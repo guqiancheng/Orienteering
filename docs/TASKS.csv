@@ -1,0 +1,26 @@
+任务ID,里程碑,类型,模块/功能名称,允许修改的文件范围,开发分支,建议开发模型,建议检验模型,当前状态,轮次,最新开发Commit,检验报告路径,最新检验结论/问题摘要,是否合入master
+M0-1,M0,核心模块,本机工具链补齐与后端/前端最小运行验证,server/pyproject.toml; client/package.json; .env.example,feat/M0-env,Antigravity(Neon/Claude),Codex,待开发,-,,,,否
+M0-2,M0,核心模块,Android空壳APK+原生LocationManager定位+拍照+局域网连PC验证,client/capacitor.config.ts; client/android/; client/src/mobile/native/,feat/M0-android-spike,Antigravity(Neon/Claude),Codex,待开发,-,,,,否
+M0-3,M0,核心模块,高德静态图四角校准+RapidOCR实拍10张点标样本验证,server/scripts/spike_amap.py; server/scripts/spike_ocr.py,feat/M0-map-ocr-spike,Antigravity(Neon/Claude),Codex,待开发,-,,,,否
+GATE-0,M0,人工闸门,【Gate 0 人工验收】真机APK定位/拍照/连PC成功+高德校准误差<=2px+OCR识别达标,-,master,人工验收,-,待人工验收,-,,,,-
+M1-1,M1,核心模块,仓库骨架+FastAPI+SQLite(WAL)+Alembic表结构+OpenAPI自动生成TS脚本,server/app/db.py; server/app/models.py; server/app/schemas.py; server/alembic/; client/src/shared/api/,feat/M1-scaffold,Antigravity(Claude),Antigravity(Neon),待开发,-,,,,否
+M1-2,M1,核心模块,核心纯计算模块(坐标转换/测距/102字符集/出图投影/贪心链判定/状态机)+轻量单测,server/app/domain/; fixtures/geo_cases.json; client/src/shared/geo/; client/src/shared/codes/; server/tests/unit/,feat/M1-domain,Antigravity(Claude),Codex,待开发,-,,,,否
+M1-3,M1,核心模块,UI视觉规范(DESIGN.md)+双端静态HTML视觉Demo+共享UI基础组件,docs/DESIGN.md; docs/ui_demo.html; client/src/shared/ui/,feat/M1-design-ui,Antigravity(Neon+ui-ux-pro-max),人工+Claude,待开发,-,,,,否
+GATE-1,M1,人工闸门,【Gate 1 人工验收】核心单测全绿+浏览器打开HTML视觉Demo确认风格+OpenAPI契约冻结(解锁并行),-,master,人工验收,-,待人工验收,-,,,,-
+M2-1,M2,轻量拆分,后端管理员登录与赛事CRUD接口,server/app/api/admin_auth.py; server/app/api/admin_events.py,feat/M2-admin-crud,Trae(DeepSeek Flash),Antigravity(Neon),待开发,-,,,,否
+M2-2,M2,核心模块,后端高德底图拉取+高清带比例尺双图合成(选手图+布点图)+二维码,server/app/services/amap_client.py; server/app/services/render_map.py; server/app/services/qr.py,feat/M2-render-map,Antigravity(Claude/Neon),Codex,待开发,-,,,,否
+M2-3,M2,轻量拆分,后端点标卡片A4拼版PDF生成(黑白大字+防倒贴横线),server/app/services/render_cards.py,feat/M2-render-cards,Trae(DeepSeek Flash),Antigravity(Neon),待开发,-,,,,否
+M2-4,M2,核心模块,网页端高德地图交互选点编辑器(平面/卫星切换/拖拽/插删/实时总距离),client/src/web/amap/; client/src/web/course-editor/,feat/M2-course-editor,Antigravity(Neon/Claude),Codex,待开发,-,,,,否
+M2-5,M2,轻量拆分,网页端登录/赛事列表/赛事详情与产物下载页面,client/src/web/pages/,feat/M2-web-pages,Trae(DeepSeek Flash),Antigravity(Neon),待开发,-,,,,否
+GATE-2,M2,人工闸门,【Gate 2 人工验收】浏览器高德选点->真实下载并肉眼核对选手图/布点图/卡片PDF/二维码,-,master,人工验收,-,待人工验收,-,,,,-
+M3-1,M3,核心模块,后端选手参赛接口+RapidOCR分级识别+DB事务隔离+判定落库,server/app/api/player.py; server/app/api/media.py; server/app/services/ocr.py; server/app/services/storage.py,feat/M3-player-api,Antigravity(Claude/Neon),Codex,待开发,-,,,,否
+M3-2,M3,核心模块,App比赛状态机+本地持久化+原生拍照/GPS(含室内模拟开关)+集中上传重试队列,client/src/mobile/race/; client/src/mobile/native/,feat/M3-race-engine,Antigravity(Neon/Claude),Codex,待开发,-,,,,否
+M3-3,M3,核心模块,App核心比赛打卡页(严格顺序推进+左上上一个/右上下一个重拍+长按弃权),client/src/mobile/pages/RacePage.tsx; client/src/mobile/pages/UploadPage.tsx,feat/M3-race-ui,Antigravity(Neon),Codex,待开发,-,,,,否
+M3-4,M3,轻量拆分,App加入(扫码/手输)/候赛/结果对照与申诉确认/设置页面,client/src/mobile/pages/JoinPage.tsx; client/src/mobile/pages/LobbyPage.tsx; client/src/mobile/pages/ResultPage.tsx; client/src/mobile/pages/SettingsPage.tsx,feat/M3-player-pages,Trae(DeepSeek Flash),Antigravity(Neon),待开发,-,,,,否
+GATE-3,M3,人工闸门,【Gate 3 人工验收】手机室内全流程实测(扫码->开始->顺序拍照/重拍->杀进程恢复->集中上传->结果与申诉),-,master,人工验收,-,待人工验收,-,,,,-
+M4-1,M4,轻量拆分,后端App管理员PIN鉴权/进度监控/申诉列表/仲裁/结束比赛DNF/排行榜+历史复盘聚合,server/app/api/event_admin.py,feat/M4-event-admin-api,Trae(DeepSeek Flash),Antigravity(Claude/Neon),待开发,-,,,,否
+M4-2,M4,轻量拆分,App管理员模式页面(PIN入口/现场监控/同屏申诉仲裁/结束确认/排行榜)+网页历史复盘页,client/src/mobile/pages/admin/; client/src/web/pages/HistoryPage.tsx,feat/M4-admin-ui,Trae(DeepSeek Flash),Antigravity(Neon),待开发,-,,,,否
+GATE-4,M4,人工闸门,【Gate 4 人工验收】手机管理员模式实测仲裁(判有效/驳回)->结束比赛DNF->排行榜+网页查看历史复盘,-,master,人工验收,-,待人工验收,-,,,,-
+M5-1,M5,核心模块,重型全量端到端测试(API闭环+OCR实拍集+Playwright网页导出+Android正式APK构建),server/tests/heavy/; client/tests/e2e/,feat/M5-heavy-e2e,Antigravity(Neon/Claude),Codex,待开发,-,,,,否
+M5-2,M5,轻量拆分,演示数据脚本+本地部署/防火墙放行说明+全仓库文档巡检精简,scripts/seed_demo.py; README.md; docs/,feat/M5-polish-docs,Trae(DeepSeek Flash),Antigravity(Neon),待开发,-,,,,否
+GATE-5,M5,人工闸门,【Gate 5 最终验收】重型全量测试全绿+户外真GPS走3-5个点实测+文档巡检通过,-,master,人工验收,-,待人工验收,-,,,,-
