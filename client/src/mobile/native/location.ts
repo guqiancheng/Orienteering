@@ -1,0 +1,397 @@
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { Preferences } from '@capacitor/preferences';
+
+export type GpsProvider = 'gps' | 'network' | 'mock' | 'unknown';
+
+export interface GeoFix {
+  lat: number;
+  lng: number;
+  accuracy: number;
+  timestamp: number;
+  receivedAt?: number;
+  provider: GpsProvider;
+}
+
+export interface ProviderStatus {
+  hasFinePermission: boolean;
+  hasCoarsePermission: boolean;
+  hasPermission: boolean;
+  gpsEnabled: boolean;
+  networkEnabled: boolean;
+  watching: boolean;
+}
+
+export interface NativeGpsPermissionStatus {
+  location: 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied';
+}
+
+export interface NativeGpsPlugin {
+  checkPermissions(): Promise<NativeGpsPermissionStatus>;
+  requestPermissions(): Promise<NativeGpsPermissionStatus>;
+  getProviderStatus(): Promise<ProviderStatus>;
+  startWatch(options?: { minTimeMs?: number; minDistanceM?: number }): Promise<{
+    watching: boolean;
+    gpsRegistered: boolean;
+    networkRegistered: boolean;
+    gpsEnabled: boolean;
+    networkEnabled: boolean;
+  }>;
+  stopWatch(): Promise<{ watching: boolean }>;
+  getLastPosition(options?: { maxAgeMs?: number }): Promise<{
+    fix: GeoFix | null;
+    reason?: string;
+  }>;
+  getCurrentPosition(options?: { timeoutMs?: number; maxAgeMs?: number }): Promise<{
+    fix: GeoFix | null;
+    reason?: string;
+  }>;
+  addListener(
+    eventName: 'locationUpdate',
+    listenerFunc: (fix: GeoFix) => void,
+  ): Promise<PluginListenerHandle>;
+}
+
+export interface MockGpsConfig {
+  enabled: boolean;
+  lat: number;
+  lng: number;
+  accuracy?: number;
+}
+
+export interface LocationWatchHandle {
+  stop: () => Promise<void>;
+}
+
+export const DEFAULT_FIX_MAX_AGE_MS = 10_000;
+export const FUTURE_SKEW_TOLERANCE_MS = 5_000;
+export const MOCK_GPS_PREF_KEY = 'orienteering.mock_gps';
+
+export const NativeGps = registerPlugin<NativeGpsPlugin>('NativeGps');
+
+function effectiveFixTimeMs(fix: GeoFix): number {
+  return typeof fix.receivedAt === 'number' && fix.receivedAt > 0 ? fix.receivedAt : fix.timestamp;
+}
+
+export function isValidGeoFix(fix: GeoFix | null | undefined): fix is GeoFix {
+  if (!fix) return false;
+  if (!Number.isFinite(fix.lat) || fix.lat < -90 || fix.lat > 90) return false;
+  if (!Number.isFinite(fix.lng) || fix.lng < -180 || fix.lng > 180) return false;
+  if (!Number.isFinite(fix.accuracy) || fix.accuracy < 0) return false;
+  const ts = effectiveFixTimeMs(fix);
+  return Number.isFinite(ts) && ts > 0;
+}
+
+function providerRank(provider: GpsProvider | string): number {
+  if (provider === 'gps') return 3;
+  if (provider === 'mock') return 2;
+  if (provider === 'network') return 1;
+  return 0;
+}
+
+/**
+ * Selects the best valid fix within maxAgeMs:
+ * 1. Lower accuracy (meters) wins.
+ * 2. On equal accuracy, gps > mock > network > unknown.
+ * 3. On further tie, newer effective timestamp wins.
+ */
+export function selectBestFix(
+  fixes: readonly (GeoFix | null | undefined)[],
+  nowMs: number = Date.now(),
+  maxAgeMs: number = DEFAULT_FIX_MAX_AGE_MS,
+): GeoFix | null {
+  if (maxAgeMs < 0) return null;
+  let best: GeoFix | null = null;
+
+  for (const candidate of fixes) {
+    if (!isValidGeoFix(candidate)) continue;
+    const ageMs = nowMs - effectiveFixTimeMs(candidate);
+    if (ageMs < -FUTURE_SKEW_TOLERANCE_MS || ageMs > maxAgeMs) continue;
+
+    if (!best) {
+      best = candidate;
+      continue;
+    }
+
+    if (candidate.accuracy !== best.accuracy) {
+      if (candidate.accuracy < best.accuracy) best = candidate;
+      continue;
+    }
+
+    const candRank = providerRank(candidate.provider);
+    const bestRank = providerRank(best.provider);
+    if (candRank !== bestRank) {
+      if (candRank > bestRank) best = candidate;
+      continue;
+    }
+
+    if (effectiveFixTimeMs(candidate) > effectiveFixTimeMs(best)) {
+      best = candidate;
+    }
+  }
+
+  return best;
+}
+
+export class FixBuffer {
+  private readonly items: GeoFix[] = [];
+
+  constructor(
+    private readonly maxSize: number = 50,
+    private readonly retentionMs: number = 60_000,
+  ) {}
+
+  push(fix: GeoFix, nowMs: number = Date.now()): void {
+    if (!isValidGeoFix(fix)) return;
+    this.items.push(fix);
+    this.prune(nowMs);
+  }
+
+  prune(nowMs: number = Date.now()): void {
+    while (this.items.length > this.maxSize) {
+      this.items.shift();
+    }
+    while (
+      this.items.length > 0 &&
+      nowMs - effectiveFixTimeMs(this.items[0]) > this.retentionMs
+    ) {
+      this.items.shift();
+    }
+  }
+
+  getBest(nowMs: number = Date.now(), maxAgeMs: number = DEFAULT_FIX_MAX_AGE_MS): GeoFix | null {
+    this.prune(nowMs);
+    return selectBestFix(this.items, nowMs, maxAgeMs);
+  }
+
+  clear(): void {
+    this.items.length = 0;
+  }
+
+  size(): number {
+    return this.items.length;
+  }
+}
+
+const sharedFixBuffer = new FixBuffer();
+
+export interface MockEnvLike {
+  DEV?: boolean;
+  VITE_ENABLE_MOCK_GPS?: string;
+}
+
+export function isMockGpsAllowed(env?: MockEnvLike): boolean {
+  const source: MockEnvLike =
+    env ?? ((import.meta as unknown as { env?: MockEnvLike }).env ?? {});
+  return source.DEV === true || source.VITE_ENABLE_MOCK_GPS === 'true';
+}
+
+export function buildMockFix(config: MockGpsConfig, nowMs: number = Date.now()): GeoFix | null {
+  const candidate: GeoFix = {
+    lat: config.lat,
+    lng: config.lng,
+    accuracy: config.accuracy ?? 5,
+    timestamp: nowMs,
+    receivedAt: nowMs,
+    provider: 'mock',
+  };
+  return isValidGeoFix(candidate) ? candidate : null;
+}
+
+export async function getMockGpsConfig(env?: MockEnvLike): Promise<MockGpsConfig | null> {
+  if (!isMockGpsAllowed(env)) return null;
+  try {
+    const { value } = await Preferences.get({ key: MOCK_GPS_PREF_KEY });
+    if (!value) return null;
+    const parsed = JSON.parse(value) as Partial<MockGpsConfig>;
+    if (
+      typeof parsed.enabled !== 'boolean' ||
+      typeof parsed.lat !== 'number' ||
+      typeof parsed.lng !== 'number'
+    ) {
+      return null;
+    }
+    return {
+      enabled: parsed.enabled,
+      lat: parsed.lat,
+      lng: parsed.lng,
+      accuracy: typeof parsed.accuracy === 'number' ? parsed.accuracy : 5,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function setMockGpsConfig(
+  config: MockGpsConfig | null,
+  env?: MockEnvLike,
+): Promise<boolean> {
+  if (!isMockGpsAllowed(env)) return false;
+  if (!config) {
+    await Preferences.remove({ key: MOCK_GPS_PREF_KEY });
+    return true;
+  }
+  const normalized = buildMockFix(config);
+  if (!normalized) {
+    throw new Error('Invalid mock GPS coordinates or accuracy');
+  }
+  await Preferences.set({
+    key: MOCK_GPS_PREF_KEY,
+    value: JSON.stringify({
+      enabled: config.enabled,
+      lat: normalized.lat,
+      lng: normalized.lng,
+      accuracy: normalized.accuracy,
+    }),
+  });
+  return true;
+}
+
+export async function ensureLocationPermission(): Promise<{
+  granted: boolean;
+  status: NativeGpsPermissionStatus['location'] | 'unavailable';
+}> {
+  if (!Capacitor.isNativePlatform()) {
+    return { granted: false, status: 'unavailable' };
+  }
+  try {
+    const current = await NativeGps.checkPermissions();
+    if (current.location === 'granted') {
+      return { granted: true, status: 'granted' };
+    }
+    const requested = await NativeGps.requestPermissions();
+    if (requested.location === 'granted') {
+      return { granted: true, status: 'granted' };
+    }
+    // On Android 12+, user may grant COARSE only while FINE is denied; verify via provider status.
+    const providerStatus = await NativeGps.getProviderStatus();
+    return {
+      granted: providerStatus.hasPermission,
+      status: providerStatus.hasPermission ? 'granted' : requested.location,
+    };
+  } catch {
+    return { granted: false, status: 'denied' };
+  }
+}
+
+export async function getProviderStatus(): Promise<ProviderStatus> {
+  if (!Capacitor.isNativePlatform()) {
+    return {
+      hasFinePermission: false,
+      hasCoarsePermission: false,
+      hasPermission: false,
+      gpsEnabled: false,
+      networkEnabled: false,
+      watching: false,
+    };
+  }
+  return NativeGps.getProviderStatus();
+}
+
+export async function startLocationWatch(
+  onFix?: (fix: GeoFix) => void,
+  options?: { minTimeMs?: number; minDistanceM?: number },
+): Promise<LocationWatchHandle> {
+  const mock = await getMockGpsConfig();
+  if (mock?.enabled) {
+    const emitMock = () => {
+      const fix = buildMockFix(mock, Date.now());
+      if (fix) {
+        sharedFixBuffer.push(fix);
+        onFix?.(fix);
+      }
+    };
+    emitMock();
+    const intervalMs = Math.max(500, options?.minTimeMs ?? 1_000);
+    const timer = setInterval(emitMock, intervalMs);
+    return {
+      stop: async () => {
+        clearInterval(timer);
+      },
+    };
+  }
+
+  if (!Capacitor.isNativePlatform()) {
+    return { stop: async () => {} };
+  }
+
+  const listener = await NativeGps.addListener('locationUpdate', (fix) => {
+    const enriched: GeoFix = { ...fix, receivedAt: fix.receivedAt ?? Date.now() };
+    sharedFixBuffer.push(enriched);
+    onFix?.(enriched);
+  });
+
+  try {
+    await NativeGps.startWatch(options);
+  } catch (err) {
+    await listener.remove();
+    throw err;
+  }
+
+  return {
+    stop: async () => {
+      await listener.remove();
+      try {
+        await NativeGps.stopWatch();
+      } catch {
+        // Ignore stop errors during teardown.
+      }
+    },
+  };
+}
+
+/**
+ * Returns the best recent fix within maxAgeMs (default 10s).
+ * Never throws on permission denial or missing signal: returns null so photo capture is never blocked.
+ */
+export async function getBestRecentFix(
+  maxAgeMs: number = DEFAULT_FIX_MAX_AGE_MS,
+): Promise<GeoFix | null> {
+  const mock = await getMockGpsConfig();
+  if (mock?.enabled) {
+    return buildMockFix(mock, Date.now());
+  }
+
+  const nowMs = Date.now();
+  const candidates: (GeoFix | null)[] = [sharedFixBuffer.getBest(nowMs, maxAgeMs)];
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const res = await NativeGps.getLastPosition({ maxAgeMs });
+      if (res?.fix) {
+        candidates.push(res.fix);
+      }
+    } catch {
+      // Non-blocking per spec: leave coordinates null if native lookup fails.
+    }
+  }
+
+  return selectBestFix(candidates, nowMs, maxAgeMs);
+}
+
+export async function getCurrentFix(options?: {
+  timeoutMs?: number;
+  maxAgeMs?: number;
+}): Promise<GeoFix | null> {
+  const mock = await getMockGpsConfig();
+  if (mock?.enabled) {
+    return buildMockFix(mock, Date.now());
+  }
+  if (!Capacitor.isNativePlatform()) {
+    return null;
+  }
+  try {
+    const res = await NativeGps.getCurrentPosition(options);
+    if (res?.fix && isValidGeoFix(res.fix)) {
+      const enriched: GeoFix = { ...res.fix, receivedAt: res.fix.receivedAt ?? Date.now() };
+      sharedFixBuffer.push(enriched);
+      return enriched;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearFixBuffer(): void {
+  sharedFixBuffer.clear();
+}
