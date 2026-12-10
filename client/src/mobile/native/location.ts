@@ -287,54 +287,155 @@ export async function getProviderStatus(): Promise<ProviderStatus> {
   return NativeGps.getProviderStatus();
 }
 
+type WatchSubscriber = (fix: GeoFix) => void;
+
+interface ActiveWatchSession {
+  mode: 'native' | 'mock';
+  listener?: PluginListenerHandle;
+  timer?: ReturnType<typeof setInterval>;
+  mockConfig?: MockGpsConfig;
+}
+
+const watchSubscribers = new Set<WatchSubscriber>();
+let activeWatchSession: ActiveWatchSession | null = null;
+let watchOpChain: Promise<unknown> = Promise.resolve();
+
+function enqueueWatchOp<T>(op: () => Promise<T>): Promise<T> {
+  const next = watchOpChain.then(op, op);
+  watchOpChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+async function teardownActiveWatchSession(): Promise<void> {
+  const session = activeWatchSession;
+  activeWatchSession = null;
+  if (!session) return;
+
+  if (session.timer !== undefined) {
+    clearInterval(session.timer);
+  }
+  if (session.listener) {
+    try {
+      await session.listener.remove();
+    } catch {
+      // Ignore cleanup errors during teardown.
+    }
+  }
+  if (session.mode === 'native') {
+    try {
+      await NativeGps.stopWatch();
+    } catch {
+      // Ignore stop errors during teardown.
+    }
+  }
+}
+
+function broadcastFix(fix: GeoFix): void {
+  sharedFixBuffer.push(fix);
+  for (const subscriber of Array.from(watchSubscribers)) {
+    subscriber(fix);
+  }
+}
+
 export async function startLocationWatch(
   onFix?: (fix: GeoFix) => void,
   options?: { minTimeMs?: number; minDistanceM?: number },
 ): Promise<LocationWatchHandle> {
-  const mock = await getMockGpsConfig();
-  if (mock?.enabled) {
-    const emitMock = () => {
-      const fix = buildMockFix(mock, Date.now());
-      if (fix) {
-        sharedFixBuffer.push(fix);
-        onFix?.(fix);
+  const subscriber: WatchSubscriber = (fix) => {
+    onFix?.(fix);
+  };
+
+  let attached = false;
+
+  await enqueueWatchOp(async () => {
+    const mock = await getMockGpsConfig();
+    const desiredMode: 'mock' | 'native' | 'none' = mock?.enabled
+      ? 'mock'
+      : Capacitor.isNativePlatform()
+        ? 'native'
+        : 'none';
+
+    if (desiredMode === 'none') {
+      return;
+    }
+
+    if (activeWatchSession && activeWatchSession.mode !== desiredMode) {
+      await teardownActiveWatchSession();
+    }
+
+    if (desiredMode === 'mock' && mock) {
+      watchSubscribers.add(subscriber);
+      attached = true;
+
+      const immediate = buildMockFix(mock, Date.now());
+      if (immediate) {
+        sharedFixBuffer.push(immediate);
+        subscriber(immediate);
       }
-    };
-    emitMock();
-    const intervalMs = Math.max(500, options?.minTimeMs ?? 1_000);
-    const timer = setInterval(emitMock, intervalMs);
-    return {
-      stop: async () => {
-        clearInterval(timer);
-      },
-    };
-  }
 
-  if (!Capacitor.isNativePlatform()) {
-    return { stop: async () => {} };
-  }
+      if (!activeWatchSession) {
+        const intervalMs = Math.max(500, options?.minTimeMs ?? 1_000);
+        const session: ActiveWatchSession = {
+          mode: 'mock',
+          mockConfig: mock,
+        };
+        session.timer = setInterval(() => {
+          const currentMock = session.mockConfig;
+          if (!currentMock) return;
+          const fix = buildMockFix(currentMock, Date.now());
+          if (fix) {
+            broadcastFix(fix);
+          }
+        }, intervalMs);
+        activeWatchSession = session;
+      } else {
+        activeWatchSession.mockConfig = mock;
+      }
+      return;
+    }
 
-  const listener = await NativeGps.addListener('locationUpdate', (fix) => {
-    const enriched: GeoFix = { ...fix, receivedAt: fix.receivedAt ?? Date.now() };
-    sharedFixBuffer.push(enriched);
-    onFix?.(enriched);
+    // Native mode: share a single NativeGps listener + startWatch across all JS subscribers.
+    watchSubscribers.add(subscriber);
+    if (!activeWatchSession) {
+      let listener: PluginListenerHandle | undefined;
+      try {
+        listener = await NativeGps.addListener('locationUpdate', (fix) => {
+          const enriched: GeoFix = { ...fix, receivedAt: fix.receivedAt ?? Date.now() };
+          broadcastFix(enriched);
+        });
+        await NativeGps.startWatch(options);
+        activeWatchSession = { mode: 'native', listener };
+      } catch (err) {
+        watchSubscribers.delete(subscriber);
+        if (listener) {
+          try {
+            await listener.remove();
+          } catch {
+            // Ignore cleanup errors during rollback.
+          }
+        }
+        throw err;
+      }
+    }
+    attached = true;
   });
 
-  try {
-    await NativeGps.startWatch(options);
-  } catch (err) {
-    await listener.remove();
-    throw err;
-  }
-
+  let stopped = false;
   return {
     stop: async () => {
-      await listener.remove();
-      try {
-        await NativeGps.stopWatch();
-      } catch {
-        // Ignore stop errors during teardown.
-      }
+      if (stopped) return;
+      stopped = true;
+      if (!attached) return;
+
+      await enqueueWatchOp(async () => {
+        watchSubscribers.delete(subscriber);
+        if (watchSubscribers.size === 0 && activeWatchSession) {
+          await teardownActiveWatchSession();
+        }
+      });
     },
   };
 }

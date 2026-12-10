@@ -1,5 +1,8 @@
 export interface ConnectivityProbeResult {
+  /** True when the HTTP response is 2xx. */
   ok: boolean;
+  /** True whenever an HTTP response was received (distinguishes 404/503 from network/cleartext block). */
+  reachable: boolean;
   url: string;
   status: number | null;
   latencyMs: number;
@@ -8,6 +11,7 @@ export interface ConnectivityProbeResult {
 }
 
 export interface ConnectivityProbeOptions {
+  /** Path appended to baseUrl (defaults to '/' so probes do not rely on an uncontracted endpoint). */
   path?: string;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -48,7 +52,7 @@ export async function probeServerConnectivity(
   options?: ConnectivityProbeOptions,
 ): Promise<ConnectivityProbeResult> {
   const normalizedBase = normalizeServerBaseUrl(baseUrl);
-  const rawPath = options?.path ?? '/health';
+  const rawPath = options?.path ?? '/';
   const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
   const targetUrl = `${normalizedBase}${normalizedPath}`;
   const timeoutMs = Math.max(500, options?.timeoutMs ?? 5_000);
@@ -73,6 +77,7 @@ export async function probeServerConnectivity(
     }
     return {
       ok: resp.ok,
+      reachable: true,
       url: targetUrl,
       status: resp.status,
       latencyMs,
@@ -84,6 +89,7 @@ export async function probeServerConnectivity(
     const isAbort = err instanceof Error && err.name === 'AbortError';
     return {
       ok: false,
+      reachable: false,
       url: targetUrl,
       status: null,
       latencyMs,

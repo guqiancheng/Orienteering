@@ -62,16 +62,23 @@ export async function persistPhotoToDataDir(
   await ensurePhotosDir();
 
   if (source.path) {
-    const copied = await Filesystem.copy({
-      from: source.path,
-      to: targetPath,
-      toDirectory: Directory.Data,
-    });
-    return {
-      photoFile: targetPath,
-      uri: copied.uri,
-      webPath: Capacitor.convertFileSrc(copied.uri),
-    };
+    try {
+      const copied = await Filesystem.copy({
+        from: source.path,
+        to: targetPath,
+        toDirectory: Directory.Data,
+      });
+      return {
+        photoFile: targetPath,
+        uri: copied.uri,
+        webPath: Capacitor.convertFileSrc(copied.uri),
+      };
+    } catch (copyErr) {
+      if (!source.webPath) {
+        throw copyErr;
+      }
+      // Fallback to webPath fetch + writeFile if absolute/content URI copy fails on a device.
+    }
   }
 
   if (source.webPath) {

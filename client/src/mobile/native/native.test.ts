@@ -1,14 +1,101 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => {
+  let activeLocationCallback: ((fix: unknown) => void) | null = null;
+  const listenerRemove = vi.fn(async () => {
+    activeLocationCallback = null;
+  });
+
+  return {
+    isNativePlatform: vi.fn(() => true),
+    convertFileSrc: vi.fn((uri: string) => `http://localhost/_capacitor_file_${uri}`),
+    nativeGps: {
+      addListener: vi.fn(async (_event: string, cb: (fix: unknown) => void) => {
+        activeLocationCallback = cb;
+        return { remove: listenerRemove };
+      }),
+      startWatch: vi.fn(async () => ({
+        watching: true,
+        gpsRegistered: true,
+        networkRegistered: true,
+        gpsEnabled: true,
+        networkEnabled: true,
+      })),
+      stopWatch: vi.fn(async () => ({ watching: false })),
+      getLastPosition: vi.fn(async () => ({ fix: null })),
+      getCurrentPosition: vi.fn(async () => ({ fix: null })),
+      getProviderStatus: vi.fn(async () => ({
+        hasFinePermission: true,
+        hasCoarsePermission: true,
+        hasPermission: true,
+        gpsEnabled: true,
+        networkEnabled: true,
+        watching: false,
+      })),
+      checkPermissions: vi.fn(async () => ({ location: 'granted' })),
+      requestPermissions: vi.fn(async () => ({ location: 'granted' })),
+    },
+    listenerRemove,
+    emitNativeFix: (fix: unknown) => {
+      activeLocationCallback?.(fix);
+    },
+    preferences: {
+      get: vi.fn(async () => ({ value: null as string | null })),
+      set: vi.fn(async () => undefined),
+      remove: vi.fn(async () => undefined),
+    },
+    filesystem: {
+      mkdir: vi.fn(async () => undefined),
+      copy: vi.fn(async () => ({ uri: 'file:///data/photos/copied.jpg' })),
+      writeFile: vi.fn(async () => ({ uri: 'file:///data/photos/written.jpg' })),
+      readFile: vi.fn(async () => ({ data: '' })),
+      getUri: vi.fn(async () => ({ uri: 'file:///data/photos/a.jpg' })),
+      deleteFile: vi.fn(async () => undefined),
+    },
+  };
+});
+
+vi.mock('@capacitor/core', () => ({
+  Capacitor: {
+    isNativePlatform: mocks.isNativePlatform,
+    convertFileSrc: mocks.convertFileSrc,
+  },
+  registerPlugin: () => mocks.nativeGps,
+}));
+
+vi.mock('@capacitor/preferences', () => ({
+  Preferences: mocks.preferences,
+}));
+
+vi.mock('@capacitor/filesystem', () => ({
+  Directory: { Data: 'DATA' },
+  Filesystem: mocks.filesystem,
+}));
+
 import {
   FixBuffer,
   buildMockFix,
+  clearFixBuffer,
   isMockGpsAllowed,
   selectBestFix,
+  setMockGpsConfig,
+  startLocationWatch,
   type GeoFix,
 } from './location';
-import { buildPhotoStoragePath } from './files';
+import { buildPhotoStoragePath, persistPhotoToDataDir } from './files';
 import { parseJoinQrPayload } from './scanner';
 import { normalizeServerBaseUrl, probeServerConnectivity } from './connectivity';
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.isNativePlatform.mockReturnValue(true);
+  mocks.preferences.get.mockResolvedValue({ value: null });
+  clearFixBuffer();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('selectBestFix & FixBuffer', () => {
   const NOW = 1_700_000_010_000;
@@ -73,8 +160,8 @@ describe('selectBestFix & FixBuffer', () => {
       lat: 39.9087,
       lng: 116.3975,
       accuracy: 8,
-      timestamp: NOW - 15_000, // GPS clock offset
-      receivedAt: NOW - 2_000, // arrived 2s ago
+      timestamp: NOW - 15_000,
+      receivedAt: NOW - 2_000,
       provider: 'gps',
     };
     expect(selectBestFix([laggingGps], NOW, 10_000)).toEqual(laggingGps);
@@ -94,12 +181,78 @@ describe('selectBestFix & FixBuffer', () => {
   });
 });
 
+describe('startLocationWatch lifecycle & ref-counting', () => {
+  it('reuses a single native listener across concurrent watches and prevents stale stop() from killing active watch', async () => {
+    const fixes1: GeoFix[] = [];
+    const fixes2: GeoFix[] = [];
+
+    const [h1, h2] = await Promise.all([
+      startLocationWatch((f) => fixes1.push(f)),
+      startLocationWatch((f) => fixes2.push(f)),
+    ]);
+
+    expect(mocks.nativeGps.addListener).toHaveBeenCalledTimes(1);
+    expect(mocks.nativeGps.startWatch).toHaveBeenCalledTimes(1);
+
+    const fixA: GeoFix = {
+      lat: 39.9087,
+      lng: 116.3975,
+      accuracy: 6,
+      timestamp: Date.now(),
+      provider: 'gps',
+    };
+    mocks.emitNativeFix(fixA);
+    expect(fixes1).toHaveLength(1);
+    expect(fixes2).toHaveLength(1);
+
+    // Stopping the older handle (even twice) must NOT stop the native watch for h2.
+    await h1.stop();
+    await h1.stop();
+    expect(mocks.nativeGps.stopWatch).not.toHaveBeenCalled();
+    expect(mocks.listenerRemove).not.toHaveBeenCalled();
+
+    const fixB: GeoFix = {
+      lat: 39.909,
+      lng: 116.398,
+      accuracy: 5,
+      timestamp: Date.now(),
+      provider: 'gps',
+    };
+    mocks.emitNativeFix(fixB);
+    expect(fixes1).toHaveLength(1);
+    expect(fixes2).toHaveLength(2);
+
+    // Stopping the last active handle tears down listener and calls NativeGps.stopWatch once.
+    await h2.stop();
+    expect(mocks.listenerRemove).toHaveBeenCalledTimes(1);
+    expect(mocks.nativeGps.stopWatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('rolls back listener on native startWatch failure and allows subsequent retry', async () => {
+    mocks.nativeGps.startWatch.mockRejectedValueOnce(new Error('PERMISSION_DENIED'));
+    await expect(startLocationWatch()).rejects.toThrow('PERMISSION_DENIED');
+    expect(mocks.listenerRemove).toHaveBeenCalledTimes(1);
+
+    const handle = await startLocationWatch();
+    expect(mocks.nativeGps.startWatch).toHaveBeenCalledTimes(2);
+    await handle.stop();
+    expect(mocks.nativeGps.stopWatch).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Mock GPS gating', () => {
-  it('disables mock GPS in production builds unless explicitly enabled', () => {
+  it('disables mock GPS in production builds unless explicitly enabled', async () => {
     expect(isMockGpsAllowed({ DEV: false })).toBe(false);
     expect(isMockGpsAllowed({ DEV: false, VITE_ENABLE_MOCK_GPS: 'false' })).toBe(false);
     expect(isMockGpsAllowed({ DEV: true })).toBe(true);
     expect(isMockGpsAllowed({ DEV: false, VITE_ENABLE_MOCK_GPS: 'true' })).toBe(true);
+
+    const wroteInProd = await setMockGpsConfig(
+      { enabled: true, lat: 39.9, lng: 116.4 },
+      { DEV: false },
+    );
+    expect(wroteInProd).toBe(false);
+    expect(mocks.preferences.set).not.toHaveBeenCalled();
   });
 
   it('rejects out-of-range mock coordinates', () => {
@@ -111,7 +264,7 @@ describe('Mock GPS gating', () => {
 });
 
 describe('parseJoinQrPayload', () => {
-  it('parses LAN HTTP and HTTPS join QR URLs and normalizes case', () => {
+  it('parses LAN HTTP and HTTPS join QR URLs using the confusion-free alphabet', () => {
     expect(parseJoinQrPayload('http://192.168.1.23:8000/join?code=a73k4c')).toEqual({
       serverUrl: 'http://192.168.1.23:8000',
       joinCode: 'A73K4C',
@@ -122,18 +275,43 @@ describe('parseJoinQrPayload', () => {
     });
   });
 
-  it('accepts a bare 6-character code and rejects unsafe or malformed payloads', () => {
+  it('rejects excluded ambiguous characters (0/O/1/I/L/2/Z/5/S/6/9/8/B/Q/W/M) and unsafe schemes', () => {
     expect(parseJoinQrPayload('  a73k4c  ')).toEqual({ serverUrl: null, joinCode: 'A73K4C' });
+    expect(parseJoinQrPayload('http://192.168.1.23:8000/join?code=A0O1IL')).toBeNull();
+    expect(parseJoinQrPayload('http://192.168.1.23:8000/join?code=A73KW9')).toBeNull();
+    expect(parseJoinQrPayload('A73K4M')).toBeNull();
     expect(parseJoinQrPayload('javascript:alert(1)?code=A73K4C')).toBeNull();
     expect(parseJoinQrPayload('http://192.168.1.23:8000/join?code=SHORT')).toBeNull();
     expect(parseJoinQrPayload('http://192.168.1.23:8000/join')).toBeNull();
   });
 });
 
-describe('buildPhotoStoragePath', () => {
+describe('photo storage path & copy-to-webPath fallback', () => {
   it('sanitizes traversal attempts and rejects empty identifiers', () => {
     expect(buildPhotoStoragePath('../../attempt-01_a', 'JPEG')).toBe('photos/attempt-01_a.jpeg');
     expect(() => buildPhotoStoragePath('../../../')).toThrow();
+  });
+
+  it('falls back to webPath writeFile when Filesystem.copy fails on an absolute cache path', async () => {
+    mocks.filesystem.copy.mockRejectedValueOnce(new Error('Invalid source path'));
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(new Uint8Array([0xff, 0xd8, 0xff]), { status: 200 }));
+
+    const result = await persistPhotoToDataDir(
+      {
+        path: 'file:///cache/cap_123.jpg',
+        webPath: 'http://localhost/_capacitor_file_/cache/cap_123.jpg',
+        format: 'jpg',
+      },
+      'attempt-fallback',
+    );
+
+    expect(mocks.filesystem.copy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(mocks.filesystem.writeFile).toHaveBeenCalledTimes(1);
+    expect(result.photoFile).toBe('photos/attempt-fallback.jpg');
+    expect(result.uri).toBe('file:///data/photos/written.jpg');
   });
 });
 
@@ -147,23 +325,28 @@ describe('LAN cleartext HTTP connectivity helpers', () => {
     expect(() => normalizeServerBaseUrl('   ')).toThrow();
   });
 
-  it('probes server health and cleanly reports success, HTTP errors, and timeouts', async () => {
+  it('distinguishes reachable HTTP responses (200 / 404 / 503) from network timeout', async () => {
     const okFetch = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(JSON.stringify({ status: 'ok' }), { status: 200 }),
     );
     const okRes = await probeServerConnectivity('192.168.1.23:8000', { fetchImpl: okFetch });
     expect(okRes.ok).toBe(true);
-    expect(okRes.url).toBe('http://192.168.1.23:8000/health');
+    expect(okRes.reachable).toBe(true);
+    expect(okRes.url).toBe('http://192.168.1.23:8000/');
     expect(okRes.status).toBe(200);
     expect(okRes.bodySnippet).toContain('ok');
 
-    const failFetch = vi.fn<typeof fetch>().mockResolvedValue(new Response('oops', { status: 503 }));
-    const failRes = await probeServerConnectivity('http://192.168.1.23:8000', {
-      fetchImpl: failFetch,
+    const notFoundFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response('not found', { status: 404 }));
+    const notFoundRes = await probeServerConnectivity('http://192.168.1.23:8000', {
+      path: '/api/v1/events/by-code/AAAAAA',
+      fetchImpl: notFoundFetch,
     });
-    expect(failRes.ok).toBe(false);
-    expect(failRes.status).toBe(503);
-    expect(failRes.error).toBe('HTTP 503');
+    expect(notFoundRes.ok).toBe(false);
+    expect(notFoundRes.reachable).toBe(true);
+    expect(notFoundRes.status).toBe(404);
+    expect(notFoundRes.error).toBe('HTTP 404');
 
     const abortErr = new Error('aborted');
     abortErr.name = 'AbortError';
@@ -173,6 +356,7 @@ describe('LAN cleartext HTTP connectivity helpers', () => {
       fetchImpl: timeoutFetch,
     });
     expect(timeoutRes.ok).toBe(false);
+    expect(timeoutRes.reachable).toBe(false);
     expect(timeoutRes.status).toBeNull();
     expect(timeoutRes.error).toContain('1200ms');
   });

@@ -225,12 +225,12 @@
         4. 局域网明文 HTTP 连 PC 验证
         <span id="netBadge" class="badge">待测试</span>
       </h2>
-      <label for="serverUrl">PC 局域网地址（例如 http://192.168.1.23:8000/health）</label>
+      <label for="serverUrl">PC 局域网地址（例如 http://192.168.1.23:8000/，可探测根路径或任意后端接口）</label>
       <input
         id="serverUrl"
         type="text"
-        placeholder="http://192.168.1.23:8000/health"
-        value="http://192.168.1.100:8000/health"
+        placeholder="http://192.168.1.23:8000/"
+        value="http://192.168.1.100:8000/"
       />
       <div class="row">
         <button id="btnPing" class="primary">测试明文 HTTP 连通性</button>
@@ -300,11 +300,37 @@
           isHttpOrigin && NativeGps ? 'ok' : 'warn',
         );
 
-        // Restore last tested LAN URL from Preferences
+        // Restore last tested LAN URL and shared mock GPS config (same key as location.ts)
+        const MOCK_GPS_PREF_KEY = 'orienteering.mock_gps';
+        function persistMockGpsPref() {
+          if (!Preferences) return;
+          Preferences.set({
+            key: MOCK_GPS_PREF_KEY,
+            value: JSON.stringify({
+              enabled: Boolean(chkMockGps.checked),
+              lat: Number(mockLat.value),
+              lng: Number(mockLng.value),
+              accuracy: 5,
+            }),
+          }).catch(function () {});
+        }
+        chkMockGps.addEventListener('change', persistMockGpsPref);
+        mockLat.addEventListener('change', persistMockGpsPref);
+        mockLng.addEventListener('change', persistMockGpsPref);
+
         if (Preferences) {
           Preferences.get({ key: 'spike.last_url' })
             .then(function (res) {
               if (res && res.value) serverUrlInput.value = res.value;
+            })
+            .catch(function () {});
+          Preferences.get({ key: MOCK_GPS_PREF_KEY })
+            .then(function (res) {
+              if (!res || !res.value) return;
+              const parsed = JSON.parse(res.value);
+              if (typeof parsed.enabled === 'boolean') chkMockGps.checked = parsed.enabled;
+              if (typeof parsed.lat === 'number') mockLat.value = String(parsed.lat);
+              if (typeof parsed.lng === 'number') mockLng.value = String(parsed.lng);
             })
             .catch(function () {});
         }
@@ -525,16 +551,22 @@
             const body = (await resp.text()).slice(0, 200);
             netLog.textContent = formatJson({
               ok: resp.ok,
+              reachable: true,
               url: url,
               status: resp.status,
               latencyMs: latencyMs,
               bodySnippet: body,
             });
-            setBadge(netBadge, resp.ok ? '连通 ' + latencyMs + 'ms' : 'HTTP ' + resp.status, resp.ok ? 'ok' : 'warn');
+            setBadge(
+              netBadge,
+              resp.ok ? '连通 ' + latencyMs + 'ms' : '已可达 HTTP ' + resp.status,
+              resp.ok ? 'ok' : 'warn',
+            );
           } catch (err) {
             const latencyMs = Date.now() - startedAt;
             netLog.textContent = formatJson({
               ok: false,
+              reachable: false,
               url: url,
               latencyMs: latencyMs,
               error: err && err.name === 'AbortError' ? '请求超时 (5s)' : String(err && err.message ? err.message : err),
