@@ -1,5 +1,5 @@
 任务ID,里程碑,类型,模块/功能名称,允许修改的文件范围,开发分支,建议开发模型,建议检验模型,当前状态,轮次,最新开发Commit,检验报告路径,最新检验结论/问题摘要,是否合入master
-M0-1,M0,核心模块,本机工具链补齐与后端/前端依赖安装及CLI自检,server/pyproject.toml; server/uv.lock; client/package.json; client/pnpm-workspace.yaml; client/pnpm-lock.yaml; .env.example,feat/M0-env,Antigravity(Neon/Claude),Codex,待检验,R2,22d23df,docs/reviews/M0-1.md,R2已修复待复检：用户追认锁文件与pnpm-workspace.yaml范围并划归启动骨架至M1-1；已补齐@playwright/test与shadcn/Radix依赖、收窄SQLAlchemy至2.0.x、固化packageManager/engines、替换.env.example弱口令,否
+M0-1,M0,核心模块,本机工具链补齐与后端/前端依赖安装及CLI自检,server/pyproject.toml; server/uv.lock; client/package.json; client/pnpm-workspace.yaml; client/pnpm-lock.yaml; .env.example,feat/M0-env,Antigravity(Neon/Claude),Codex,检验通过,R2,22d23df,docs/reviews/M0-1.md,R2复检通过(0严重/0一般/3建议)：S1经用户追认范围、G1-G3、T1-T5全部闭环；实测SQLAlchemy 2.0.59+vite/tsc/vitest/playwright CLI可用+零geolocation+.env脱敏；余3建议(playwright浏览器未装等)不阻断,否
 M0-2,M0,核心模块,Android空壳APK+原生LocationManager定位+拍照+局域网连PC验证,client/capacitor.config.ts; client/android/; client/src/mobile/native/,feat/M0-android-spike,Antigravity(Neon/Claude),Codex,待开发,-,,,,否
 M0-3,M0,核心模块,高德静态图四角校准+RapidOCR实拍10张点标样本验证,server/scripts/spike_amap.py; server/scripts/spike_ocr.py,feat/M0-map-ocr-spike,Antigravity(Neon/Claude),Codex,待开发,-,,,,否
 GATE-0,M0,人工闸门,【Gate 0 人工验收】真机APK定位/拍照/连PC成功+高德校准误差<=2px+OCR识别达标,-,master,人工验收,-,待人工验收,-,,,,-
