@@ -1,0 +1,31 @@
+[project]
+name = "orienteering-server"
+version = "0.1.0"
+description = "Orienteering MVP v1 backend service (FastAPI + SQLite + Pillow + RapidOCR)"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn[standard]>=0.32.0,<1.0.0",
+    "sqlalchemy>=2.0.35,<3.0.0",
+    "alembic>=1.13.0,<2.0.0",
+    "pydantic>=2.9.0,<3.0.0",
+    "httpx>=0.27.0,<1.0.0",
+    "pillow>=10.4.0,<12.0.0",
+    "rapidocr-onnxruntime>=1.3.24,<2.0.0",
+    "qrcode[pil]>=7.4.2,<9.0.0",
+    "python-multipart>=0.0.12,<1.0.0",
+    "itsdangerous>=2.2.0,<3.0.0",
+    "python-dotenv>=1.0.1,<2.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0,<9.0.0",
+    "pytest-asyncio>=0.24.0,<1.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "heavy: slow tests involving external APIs, real OCR datasets, or full E2E flows",
+]
