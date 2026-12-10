@@ -1,7 +1,7 @@
 # Orienteering MVP v1 技术实现方案（TECH_PLAN）
 
 > 基准需求：[`docs/PRD.md`](./PRD.md)；协作与测试规范：[`AGENTS.md`](../AGENTS.md)。
-> 本文只定架构、契约与里程碑，不包含业务代码。第 8 节列出的“待确认决策”需要用户拍板后，再同步回 PRD。
+> 本文已完成多模型交叉评审与全部决策拍板，作为 MVP v1 编码实现的唯一技术基准，不包含业务代码。
 
 ---
 
@@ -69,7 +69,7 @@ Orienteering/
 | 路由 / 数据 | React Router、TanStack Query、Zustand | Zustand 存比赛状态，配合持久化中间件 |
 | UI | Tailwind + shadcn/ui（Radix） | 视觉与交互按 `.agents/skills/ui-ux-pro-max/` 检查；移动端触控目标 ≥ 48dp |
 | 地图 | `@amap/amap-jsapi-loader`（JS API 2.0） | 需要 **Web 端 Key + securityJsCode** |
-| 原生能力 | `@capacitor/camera`、`@capacitor/geolocation`、`@capacitor/filesystem`、`@capacitor/preferences` | 定位插件依赖 GMS 的风险见 7.1 |
+| 原生能力 | `@capacitor/camera`、`@capacitor/filesystem`、`@capacitor/preferences` + 自定义 `NativeGpsPlugin` | 定位**不装** `@capacitor/geolocation`，直接用约 60–80 行 Kotlin/Java 封装 Android 原生 `LocationManager`（不依赖 GMS），开发版附带室内模拟 GPS 开关 |
 | 扫码 | 纯 JS 解码（如 `@zxing/browser`） | **不用依赖 Google Play 服务的 ML Kit 扫码**，国产手机常没有 GMS；同时保留手输赛事码 |
 
 ### 1.2 后端依赖
@@ -95,7 +95,7 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 
 ## 2. 数据库表结构（SQLite）
 
-约定：主键为整数自增；时间统一存 **UTC 毫秒整数**；坐标字段名带坐标系后缀；开启 WAL。
+约定：主键为整数自增；时间统一存 **UTC 毫秒整数**；坐标字段名带坐标系后缀；连接初始化必须开启 `PRAGMA journal_mode=WAL`、`PRAGMA busy_timeout=5000`、`PRAGMA foreign_keys=ON`。
 
 ### 2.1 `events` 赛事
 
@@ -108,9 +108,8 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 | gps_radius_m | int | GPS 容许误差半径，默认 25，允许范围 5–100 |
 | admin_pin_hash | text | App 管理员 PIN（scrypt 哈希） |
 | map_mode | text | `ONLINE`（v1）/ `IMAGE`（v2 预留） |
-| basemap_meta | json NULL | 出图参数：zoom、中心点、每像素米数、bbox、dpi、比例尺分母 N |
+| basemap_meta | json NULL | 出图参数：zoom、中心点、实际返回图幅宽高、每像素米数、bbox、dpi、比例尺分母 N |
 | total_distance_m | real NULL | 后端权威计算值 |
-| number_position | text | `CENTER`（PRD 默认）/ `OUTSIDE`（IOF 惯例，见 8.3） |
 | created_at / published_at / ended_at | int | |
 
 ### 2.2 `checkpoints` 点位
@@ -187,7 +186,8 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
   [*] --> REGISTERED: 扫码加入
-  REGISTERED --> RUNNING: 开始比赛
+  REGISTERED --> RUNNING: 开始比赛（后台静默上报）
+  REGISTERED --> SUBMITTED: 起点离线出发后，完赛/弃权一并补交 started_at_device 并上传判定
   RUNNING --> SUBMITTED: 完成或弃权，且照片全部上传，后端完成判定
   SUBMITTED --> CLOSED: 确认无误 / 申诉裁决 / 赛事结束
   REGISTERED --> CLOSED: 赛事结束，记为 DNF
@@ -242,10 +242,10 @@ stateDiagram-v2
 3. 以正方形中心为 `location`、`size=边长*边长`、`scale=2` 请求底图，拿到最大 2048×2048 的图片。
 4. 输出画布：A4 竖版，300 dpi（2480×3508）；地图区为 180 mm 见方（2126 px）。底图用 LANCZOS 缩放进地图区；**所有叠加图层都在输出分辨率上直接绘制**，所以小场地即使底图被放大，圈、线、字仍然清晰。
 5. 叠加图层（颜色采用定向越野套印紫 `#A626A4`，可配置）：
-   - 打卡点：空心圆直径 6 mm、线宽 0.5 mm；序号位置由 `number_position` 决定。
+   - 打卡点：空心圆直径 6 mm、线宽 0.5 mm；**序号统一放在圆圈外侧**（IOF 惯例，自动避开出入连线角度，避免遮挡点位地物）。
    - 连线：按顺序连接，**两端在圆周处截断**，不压住圆心。
    - 起点 `△`（边长 7 mm）、终点 `◎`（内圈 5 mm / 外圈 7 mm），两者都可选。
-   - 比例尺：每像素米数 `mpp = 156543.03392 × cos(纬度) / 2^z / 2`，再换算到输出像素；在 `[10, 20, 25, 50, 100, 200, 250, 500, 1000] m` 中选最接近地图宽度 1/5 的整数长度，并标注 `1:N`。
+   - 比例尺：按 M0 校准后的实际返回图幅宽高与 `zoom` 计算每像素米数（标准基线 `156543.03392 × cos(纬度) / 2^z / scale_factor`，若 M0 实测 `zoom=17, scale=2` 存在范围边界差异则将自动缩放上限锁定为 `z ≤ 16` 或按校准系数换算），再换算到输出像素；在 `[10, 20, 25, 50, 100, 200, 250, 500, 1000] m` 中选最接近地图宽度 1/5 的整数长度，并标注 `1:N`。
    - 标题、北向箭头、总距离 / 点数、页脚 **“底图 © 高德地图”**（署名必须保留）。
 6. 一次生成两套地图：
    - `map_player.png/pdf`：选手用图，**不含符号**。
@@ -257,10 +257,10 @@ stateDiagram-v2
 ### 4.3 点标符号与卡片拼版（`domain/codes.py`、`shared/codes/`、`services/render_cards.py`）
 
 - **符号格式**：1 个字母 + 1 个数字，顺序随机（如 `A7` / `3K`），同一赛事内不重复。
-- **字符集**（PRD 已排除 `0 O 1 I L 2 Z 5 S 6 9 8 B`）：
-  - 数字只剩 `3 4 7`。
-  - 字母：`A C D E F G H J K M N P Q R T U V W X Y`。
-  - 建议再排除 `Q`（易读成 O）和 `W`（倒置后像 M），剩 18 个字母，共 18 × 3 × 2 = **108 种组合**，足够 30 个点（见 8.2）。
+- **字符集**（已排除 `0 O 1 I L 2 Z 5 S 6 9 8 B Q W M`）：
+  - 数字：`3 4 7`（3 个）。
+  - 字母：`A C D E F G H J K N P R T U V X Y`（17 个）。
+  - 共 17 × 3 × 2 = **102 种组合**，彻底消除 `Q/O/0` 与倒置 `W/M` 歧义，远超单场 30 个点上限。
 - **生成与校验**：前端按 PRD 生成；后端在 `PUT course` 时按同一规则校验（格式、字符集、唯一性），**后端是唯一可信来源**。
 - **OCR 友好的不变量**：符号必定是“1 字母 + 1 数字”。卡片上的小号点位编号（如 `No.3`）、两位纯数字序号都不可能与符号混淆。
 - **卡片版式**：A4 竖版，每页 2 张（A5 横向），带裁切线。
@@ -275,15 +275,15 @@ stateDiagram-v2
 **识别流程（每张照片）：**
 
 1. 按 EXIF 校正方向，长边缩放到 ≤ 1280。
-2. 运行 RapidOCR（开启方向分类）。
-3. 对每段文本做规范化：转大写、只保留字母数字；任一段**完全等于**标准符号即为命中。
-4. 未命中时依次尝试旋转 90° / 270° / 180°，命中即停（处理贴在地面、拍摄角度歪斜的卡片）。
-5. 结果写入 `ocr_raw` / `ocr_code` / `ocr_pass`。
+2. 先算 `gps_pass`。运行 RapidOCR（开启方向分类）：
+   - 对每段文本转大写、去除非字母数字，先做整段精确匹配；若未命中，剔除点位标签前缀（如 `NO\d+`）后再按独立词边界匹配标准 2 位符号（兼容背景杂字粘连）。
+   - **分级省算力策略**：仅当 `gps_pass == False` 且正向未命中时，才依次尝试旋转 90° / 270° / 180°（命中即停）；若 `gps_pass == True` 则最多跑 1 次正向快速 OCR 记录参考值、跳过多角度旋转，可将 50 人并发时的服务端 OCR 耗时压低 70%–80%。
+3. 结果写入 `ocr_raw` / `ocr_code` / `ocr_pass`。
 
-**运行方式：**
+**运行与事务隔离方式：**
 
 - 进程启动时加载**单个** OCR 实例，用 `threading.Lock` 串行推理，在线程池中执行，不阻塞事件循环。
-- 每张照片在**上传时**立即识别（约 0.2–1 s）；选手分批出发、完赛时间错开，50 人规模在单台 PC 上可以承受。
+- **严禁在持有 SQLite 写事务期间执行 OCR**：上传接口必须拆分为“先落盘照片与释放 DB 连接 → 线程池跑 OCR → 开启短写事务入库 `punch_attempts`”，避免高并发上传出现 `database is locked`。
 
 **判定算法（纯函数 `score_run`）：**
 
@@ -301,10 +301,11 @@ stateDiagram-v2
 4. duration_ms = finished_at_device - started_at_device（弃权时为空）
 ```
 
-**为什么要保留全部尝试而不是物理覆盖：**
+**为什么保留全部尝试与 UI 提醒：**
 
-- 合法场景：跑到 5 号点才发现 3 号照片拍糊了，回到 3 号重拍。3 号最初那次通过的尝试时间早于 4 号，贪心链仍然成立，成绩有效。
-- 作弊场景：按 1→3→2 的顺序跑，再回头补拍 2 号。2 号唯一通过的尝试晚于 3 号，贪心链断开，成绩无效。这正好符合“错序即无效”的规则。
+- 合法场景：在当前点拍糊立刻重拍，或跑到 5 号点才发现 3 号照片拍糊了并回到 3 号重拍（此时 3 号最初若 GPS 已通过，贪心链仍然成立，成绩有效）。
+- 作弊/错序场景：按 1→3→2 的顺序跑，再回头补拍 2 号。2 号唯一通过的尝试晚于 3 号，贪心链断开，成绩无效。这正好符合“错序即无效”的规则。
+- **界面提示**：打卡拍照页需给出轻提示“离开点标前请确认照片清晰，离开后回头重拍可能导致顺序校验失败”。
 
 ### 4.5 App 本地持久化与集中上传重试（`mobile/race/`）
 
@@ -325,15 +326,16 @@ stateDiagram-v2
 
 **拍照与定位：**
 
-- 点击开始后就调用 `watchPosition({ enableHighAccuracy: true })` 预热 GPS。
+- 点击“开始比赛”时**立即本地记录 `startedAt` 并进入比赛页**，同时后台静默调用 `/start`（不因起点网络波动阻塞出发）。
+- 开赛后立即启动 `NativeGpsPlugin` 监听（`LocationManager` 优先 `GPS_PROVIDER`，辅以 `NETWORK_PROVIDER` 兜底室内调试）；开发/测试版在设置页提供**“室内模拟 GPS 开关”**，方便台式机室内桌前完整联调所有校验分支（正式构建关闭）。
 - 拍照时取最近一次定位（时间 ≤ 10 s 且精度最好的一条）；定位失败时坐标留空，不阻塞拍照。
 - 相机参数：`quality: 70`、`width: 1280`、`correctOrientation: true`。照片从缓存目录复制到 `Directory.Data`，防止系统清理缓存后丢失。
 
 **集中上传（点击完成或确认弃权后）：**
 
-1. 逐条调用 `PUT /runs/{id}/attempts/{client_attempt_id}`（multipart），该接口幂等，服务器已有则直接返回 200。
+1. 逐条串行调用 `PUT /runs/{id}/attempts/{client_attempt_id}`（multipart，单次请求超时设为 30 s），该接口幂等，服务器已有则直接返回 200。
 2. 失败按 1 → 2 → 4 → … 秒退避重试，最长间隔 30 s；进度显示“已上传 k / m”；App 重启后自动继续。
-3. 全部成功后调用 `POST /finish`，请求体带上全部 `attempt_ids`；如果返回 `409 { missing: [...] }`，补传缺失的尝试后重试。
+3. 全部成功后调用 `POST /finish`，请求体带上 `started_at_device`（防起点离线未上报）与全部 `attempt_ids`；如果返回 `409 { missing: [...] }`，补传缺失的尝试后重试。
 4. 停表时间在点击那一刻就已确定，上传耗时不影响成绩。
 
 ---
@@ -357,7 +359,7 @@ stateDiagram-v2
 | GET | `/admin/events?status=` | 列表 + 统计（参赛 / 完赛 / 有效人数） |
 | POST | `/admin/events` | `{name, gps_radius_m, admin_pin}` → 新建草稿 |
 | GET / PATCH / DELETE | `/admin/events/{id}` | 修改和删除仅限 DRAFT |
-| PUT | `/admin/events/{id}/course` | `{start?, controls:[{lng,lat,code}], finish?, number_position}` → 校验并返回 `total_distance_m` |
+| PUT | `/admin/events/{id}/course` | `{start?, controls:[{lng,lat,code}], finish?}` → 校验并返回 `total_distance_m` |
 | POST | `/admin/events/{id}/render` | 生成选手图、布点图、卡片 → 返回产物 URL + `basemap_meta` |
 | POST | `/admin/events/{id}/publish` / `unpublish` | 发布时生成 `join_code` + 二维码 |
 | GET | `/admin/events/{id}/artifacts/{name}` | `map_player.png/pdf`、`map_staff.png/pdf`、`cards.pdf`、`join_qr.png` |
@@ -368,10 +370,10 @@ stateDiagram-v2
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/events/by-code/{join_code}` | → `{event_id, name, status, control_count}` |
-| POST | `/events/{id}/runs` | `{player_name, bib, device_id}` → `{run_id, run_token, n}`；同一设备重复加入时返回原记录，参赛号被他人占用返回 409 |
-| POST | `/runs/{id}/start` | `{started_at_device}` → phase 变为 RUNNING |
-| PUT | `/runs/{id}/attempts/{client_attempt_id}` | multipart：`seq, captured_at_device, lng, lat, accuracy, photo` → 幂等；上传时触发 OCR |
-| POST | `/runs/{id}/finish` | `{type: FINISHED\|ABANDONED, finished_at_device, attempt_ids}` → 判定结果，或 `409 {missing}` |
+| POST | `/events/{id}/runs` | `{player_name, bib, device_id}` → `{run_id, run_token, n}`；同一设备在 `REGISTERED` 态重入允许更正姓名/参赛号，`RUNNING` 后返回原记录；参赛号被他人占用返回 409 |
+| POST | `/runs/{id}/start` | `{started_at_device}` → phase 变为 RUNNING（幂等，若已 RUNNING 则直接返回 200） |
+| PUT | `/runs/{id}/attempts/{client_attempt_id}` | multipart：`seq, captured_at_device, lng, lat, accuracy, photo` → 幂等；先落盘释放 DB 再触发 OCR |
+| POST | `/runs/{id}/finish` | `{type: FINISHED\|ABANDONED, started_at_device, finished_at_device, attempt_ids}` → 判定结果，或 `409 {missing}` |
 | GET | `/runs/{id}/result` | 用时、outcome、逐点对照（标准符号 / 实拍照片 URL / 偏差 / OCR 值 / 是否通过） |
 | POST | `/runs/{id}/confirm` | 确认无误，appeal_state 变为 CONFIRMED，phase 变为 CLOSED |
 | POST | `/runs/{id}/appeal` | `{reason}`，仅限 INVALID |
@@ -398,7 +400,7 @@ stateDiagram-v2
 
 | 阶段 | 工期 | 交付内容 | 退出标准 |
 | --- | --- | --- | --- |
-| **M0 技术验证** | 0.5–1 d | 检查工具链（Node 20+、pnpm、uv、JDK 17、Android SDK）；Capacitor 空壳 APK 在**目标手机**上验证拍照、定位（含无 GMS 机型）、访问 PC 局域网 HTTP；静态图范围校准；RapidOCR 识别 10 张实拍卡片 | 四项全部跑通，或确定替代方案（见 7.1） |
+| **M0 技术验证** | 0.5–1 d | 检查工具链（Node 20+、pnpm、uv、JDK 17、Android SDK）；Capacitor 空壳 APK + `NativeGpsPlugin`（`LocationManager`）在**真实手机**上验证拍照、纯 GPS 定位、家庭 Wi-Fi 连台式机 HTTP；高德静态图 `zoom`/`scale=2` 范围校准；RapidOCR 识别 10 张实拍卡片 | 四项全部跑通（室内验证可辅以模拟 GPS），确认无阻塞 |
 | **M1 骨架与核心计算** | 1.5 d | 仓库结构、FastAPI + Alembic + 表结构、`geo` / `codes` / `render_math` / `scoring` / `state` 纯函数及测试、OpenAPI → TS 类型生成脚本 | 轻量单测全绿 |
 | **M2 网页制图端** | 2 d | 管理员登录、赛事增删改查、高德选点编辑器、出图（选手图 / 布点图 / 卡片 / 二维码）、发布 | 能打印出可用的 A4 地图与卡片 |
 | **M3 App 选手端** | 2.5 d | 扫码 / 手输加入、候赛、比赛分步页（上一个 / 下一个）、拍照与定位、持久化恢复、集中上传、结果确认 / 申诉 | 杀进程后可恢复；断网后可续传 |
@@ -468,9 +470,9 @@ stateDiagram-v2
 
 | 风险 | 对策 |
 | --- | --- |
-| `@capacitor/geolocation` 在 Android 上依赖 Google Play 定位服务，**部分国产手机没有 GMS** | M0 在目标机型上实测；不可用时，改写一个约 50 行的 Capacitor 自定义插件，直接调用系统 `LocationManager` 的 GPS 定位（同样返回 WGS-84） |
+| 国产安卓手机缺少谷歌服务（GMS） | 已直接采用自定义 `NativeGpsPlugin` 调用 Android 原生 `LocationManager` + 纯 JS 扫码，**全程零 GMS 依赖** |
 | WebView 默认以 `https://localhost` 加载，请求局域网 `http://` 会被**混合内容拦截** | `capacitor.config.ts` 设置 `server.androidScheme: 'http'`，并开启明文 HTTP（`cleartext`）；后端 CORS 放行 `http://localhost` |
-| **校园 Wi-Fi 常开启 AP 隔离**，手机访问不到 PC | 赛前现场验证；备选方案：PC 和手机都连同一台便携路由器或热点 |
+| 室内调通阶段手机 GPS 信号弱 | 家庭宽带 PC + 手机同连家庭 Wi-Fi 即可局域网互通；App 开发版内置“模拟 GPS 开关”辅助室内全流程联调；正式比赛部署阿里云公网后无局域网问题 |
 | Windows 防火墙拦截 8000 端口 | 演示手册写明放行入站规则 |
 | 拍照或定位权限被拒 | 首次进入比赛页集中申请权限；被拒时给出引导；定位缺失时仍允许拍照，依赖 OCR 判定 |
 
@@ -492,11 +494,12 @@ stateDiagram-v2
 
 ---
 
-## 8. 待确认决策（确认后同步回 PRD）
+## 8. 已确认决策记录（已同步至 PRD）
 
-1. **打印底图样式**：v1 打印只用高德标准样式（静态图 API 不支持卫星图）。卫星打印是否需要？需要的话列为 v1.1，并单独评估瓦片来源是否合规。
-2. **字符集**：在 PRD 排除名单之外，是否同意再排除 `Q`、`W`（剩余 108 种组合）？
-3. **序号位置**：PRD 要求“圆心带序号”。IOF 惯例是把序号放在圈外，避免遮挡点位地物。方案默认按 PRD 放圆心，管理员可切换为圈外，是否同意？
-4. **重拍存储**：界面表现为“覆盖”，后台保留全部尝试，用于严格顺序判定（4.4）。是否同意？
-5. **布点工作图**：新增带符号的 `map_staff`，作为 PRD 产物 2 中“工作人员布点用打印图”。是否同意？
-6. **结束比赛时的未处理申诉**：自动驳回（维持原判）。是否同意？
+1. **打印底图样式**：v1 打印统一采用高德标准平面图；卫星图留待后续版本扩展。
+2. **字符集**：在原排除名单之外一并排除 `Q`、`W`、`M`（总排除 `0 O 1 I L 2 Z 5 S 6 9 8 B Q W M`，剩余 102 种组合）。
+3. **序号位置**：统一放在圆圈外侧（IOF 惯例），删除冗余的 `number_position` 切换配置。
+4. **重拍存储**：界面表现为“覆盖”，后台保留全部尝试，按时间递增贪心链判定严格顺序。
+5. **布点工作图**：保留带符号标注与点位表的 `map_staff` 工作人员布点对照图。
+6. **结束比赛时的未处理申诉**：自动驳回（维持原判）。
+7. **定位实现**：直接封装 Android 原生 `LocationManager`，不依赖谷歌服务；室内开发阶段借助家庭 Wi-Fi 局域网与开发版模拟 GPS 开关调通。
