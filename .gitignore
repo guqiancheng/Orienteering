@@ -1,0 +1,37 @@
+# Environment & Secrets (NEVER commit)
+.env
+.env.local
+.env.*.local
+client/.env
+client/.env.local
+server/.env
+
+# Python / uv
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+server/data/
+
+# Node / Frontend
+node_modules/
+client/dist/
+client/dist-web/
+client/dist-mobile/
+*.tsbuildinfo
+
+# Android / Capacitor build outputs
+client/android/.gradle/
+client/android/build/
+client/android/app/build/
+client/android/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
