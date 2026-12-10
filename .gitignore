@@ -30,6 +30,9 @@ client/android/local.properties
 *.keystore
 *.jks
 
+# Generated task tracker Excel view (regenerated locally from docs/TASKS.csv via scripts/sync_tasks_xlsx.py)
+docs/TASKS.xlsx
+
 # OS / Editor
 .DS_Store
 Thumbs.db

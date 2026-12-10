@@ -9,11 +9,11 @@
 | 层级 | 给谁看 | 文件 | 作用 |
 | --- | --- | --- | --- |
 | **人类指挥层** | **你** | `docs/PLAYBOOK.md`（本文件） | 分支命令、复制即用的 4 套指令模板、Gate 验收清单 |
-| **人类指挥层** | **你** | `docs/TASKS.xlsx` | 双击用 Excel/WPS 打开，带颜色与筛选，一眼看全局进度、里程碑、多轮检验与合并状态 |
-| **AI 规范层** | 所有 AI | `AGENTS.md` | 铁律：每改必 commit、分层测试、检验只查不改、禁止私自修复与私自合并 |
+| **人类指挥层** | **你** | `docs/TASKS.xlsx` | 纯本地派生视图（已加入 `.gitignore`，不入库），双击用 Excel/WPS 打开，带颜色与筛选，一眼看全局进度 |
+| **AI 规范层** | 所有 AI | `AGENTS.md` | 铁律：每改必 commit、分层测试、检验只查不改、禁止私自修复与私自合并、`TASKS.csv` 仅在 `master` 单一写入 |
 | **AI 规范层** | 所有 AI | `docs/PRD.md` / `docs/TECH_PLAN.md` | 需求真相与技术/接口契约真相 |
 | **AI 规范层** | 所有 AI | `docs/DESIGN.md`（M1 生成） | 视觉配色、字体与组件统一规范（配 `docs/ui_demo.html` 供你预览） |
-| **AI 规范层** | 所有 AI | `docs/TASKS.csv` | 进度总表纯文本源；AI 更新它后运行 `python scripts/sync_tasks_xlsx.py` 自动刷新 `.xlsx` |
+| **AI 规范层** | 主窗口 (`master`) | `docs/TASKS.csv` | 进度总表纯文本源，**仅允许在 `master` 更新**（功能分支禁止修改）；更新后运行 `python scripts/sync_tasks_xlsx.py` 刷新本地 `.xlsx` |
 | **临时交接层** | 检验/修复 AI | `docs/reviews/<任务ID>.md` | 存放未闭环任务的详细检验问题清单；**任务合入 `master` 后自动删除** |
 
 ### `docs/TASKS.xlsx` 颜色图例
@@ -64,11 +64,11 @@ git branch -d feat/M2-admin-crud
 ```text
 请严格阅读仓库中的 AGENTS.md、docs/PRD.md、docs/TECH_PLAN.md 和 docs/TASKS.csv，现在由你负责开发任务 <任务ID>：
 1. 确认当前处于分支 <分支名>（若不存在请基于 master 创建）；
-2. 仅允许修改 docs/TASKS.csv 中 <任务ID> 声明的“允许修改的文件范围”，严禁修改其他文件或擅自更改 models.py / schema.d.ts / domain/；
+2. 仅允许修改 docs/TASKS.csv 中 <任务ID> 声明的“允许修改的文件范围”，严禁修改其他文件、共享契约（models.py / schema.d.ts / domain/），以及严禁在功能分支修改 docs/TASKS.csv 或 docs/TASKS.xlsx（进度表实行 master 单一写入权）；
 3. 按 docs/TECH_PLAN.md 的接口契约与 docs/DESIGN.md（如已存在）实现功能；
 4. 遵循 AGENTS.md 分层测试规范：只为本次改动涉及的核心逻辑编写有价值的测试（禁止机械表面单测），收尾时运行本次相关的轻量测试一次并确保通过；
-5. 提交独立的 git commit，将 docs/TASKS.csv 中 <任务ID> 更新为：状态=待检验、轮次=R1、填入最新Commit，并运行 python scripts/sync_tasks_xlsx.py 刷新 Excel；
-6. 严禁合并到 master，完成后向我汇报改动文件、测试结果与 commit hash，并在末尾按 AGENTS.md 第 6 条附带下一棒【推荐发送给】与填好的模板 2。
+5. 提交独立的 git commit（仅包含本任务授权文件），严禁合并到 master；
+6. 完成后向我汇报改动文件、测试结果与 commit hash，并在末尾按 AGENTS.md 第 6 条附带下一棒【推荐发送给】与填好的模板 2。
 ```
 
 ### 模板 2：独立检验最新实现（只查不改）
@@ -77,17 +77,17 @@ git branch -d feat/M2-admin-crud
 ```text
 请严格阅读 AGENTS.md、docs/PRD.md、docs/TECH_PLAN.md 和 docs/TASKS.csv，现在请你作为独立检验者，审查任务 <任务ID> 的最新实现情况：
 1. 查看分支 <分支名> 相对 master 的全部代码改动（git diff master...<分支名> 及最新 commit），并运行该模块对应的轻量测试验证；
-2. 逐项核查：逻辑 Bug、并发与状态机边界遗漏、是否违背接口契约/PRD、是否越界修改了非授权文件、是否写了无意义的机械表面单测；
-3. 严禁修改任何业务代码，也不要主动修复问题；
-4. 将详细检验报告写入 docs/reviews/<任务ID>.md（按 严重/一般/建议 分级，附具体文件名和行号），同步更新 docs/TASKS.csv 中 <任务ID> 的状态（检验通过 或 待修复）、检验报告路径与简短结论，并运行 python scripts/sync_tasks_xlsx.py；
-5. 最后提交检验报告的 commit，向我汇报结论，并在末尾按 AGENTS.md 第 6 条附带下一棒【推荐发送给】与填好的模板 3A（待修复）或模板 4（检验通过）。
+2. 逐项核查：逻辑 Bug、并发与状态机边界遗漏、是否违背接口契约/PRD、是否越界修改了非授权文件（含是否违规改动了 docs/TASKS.csv）、是否写了无意义的机械表面单测；
+3. 严禁修改任何业务代码，严禁主动修复问题，也严禁在功能分支修改 docs/TASKS.csv 或 docs/TASKS.xlsx；
+4. 将详细检验报告写入当前分支的 docs/reviews/<任务ID>.md（按 严重/一般/建议 分级，附具体文件名和行号），并提交检验报告的独立 commit；
+5. 向我汇报结论（检验通过 或 待修复）与简短摘要，并在末尾按 AGENTS.md 第 6 条附带下一棒【推荐发送给】与填好的模板 3A（待修复）或模板 4（检验通过）。
 ```
 
 ### 模板 3A：看检验结果 → 先给修复方案（暂不动代码）
 > **【推荐发送给】**：`<读取 TASKS.csv 中该任务的“建议开发模型”：Neon 或 Trae(DeepSeek)>`
 
 ```text
-请你读取 docs/TASKS.csv 和 docs/reviews/<任务ID>.md 中关于任务 <任务ID> 的最新检验结果，对照当前分支 <分支名> 的代码：
+请你读取 docs/TASKS.csv 和分支 <分支名> 下 docs/reviews/<任务ID>.md 中关于任务 <任务ID> 的最新检验结果，对照当前分支代码：
 1. 逐条评估检验报告指出的每个问题（说明你是否认同、根因是什么）；
 2. 给出清晰的修复方案（计划修改哪些文件、怎么改、怎么补测）；
 3. 暂不修改代码，等待我确认方案后再动手，并在末尾按 AGENTS.md 第 6 条附带下一棒【推荐发送给】与填好的模板 3B。
@@ -98,10 +98,10 @@ git branch -d feat/M2-admin-crud
 
 ```text
 我同意你的修复方案（如有微调见下：无）。请按方案在分支 <分支名> 上执行修复：
-1. 严禁超出 <任务ID> 允许修改的文件范围；
+1. 严禁超出 <任务ID> 允许修改的文件范围，且严禁在功能分支修改 docs/TASKS.csv 或 docs/TASKS.xlsx；
 2. 修复完成后只运行相关的轻量测试一次确保全部通过；
-3. 提交独立的 git commit，更新 docs/TASKS.csv（状态=待检验、轮次递增为 R2/R3、更新最新Commit），运行 python scripts/sync_tasks_xlsx.py；
-4. 严禁合入 master，完成后汇报修复摘要与新 commit hash，并在末尾按 AGENTS.md 第 6 条附带下一棒【推荐发送给】与填好的模板 2。
+3. 提交独立的 git commit，严禁合入 master；
+4. 完成后汇报修复摘要、轮次（R2/R3）与新 commit hash，并在末尾按 AGENTS.md 第 6 条附带下一棒【推荐发送给】与填好的模板 2。
 ```
 
 ### 模板 4：检验合格 → 合入主分支并清理
@@ -111,7 +111,7 @@ git branch -d feat/M2-admin-crud
 任务 <任务ID>（分支 <分支名>）已检验合格，我批准将其合入 master：
 1. 将分支 <分支名> 合并到 master（保留清晰合并记录或快进合并，遇冲突先暂停询问我）；
 2. 删除临时检验报告 docs/reviews/<任务ID>.md（若存在）；
-3. 更新 docs/TASKS.csv 中 <任务ID> 的“是否合入master”为“是”，运行 python scripts/sync_tasks_xlsx.py 刷新 Excel 并提交；
+3. 在 master 上统一更新 docs/TASKS.csv 中 <任务ID> 的最终记录（状态=检验通过、最终轮次、最新开发Commit、检验结论摘要、是否合入master=是）并提交，同时运行 python scripts/sync_tasks_xlsx.py 刷新本地 docs/TASKS.xlsx（不入库）；
 4. 如果存在对应的临时 git worktree 或已合并分支，告知我清理命令或帮我清理完成；
 5. 最后读取 docs/TASKS.csv 中的下一个待开发任务，按 AGENTS.md 第 6 条在末尾附带【下一步推荐发送给】与填好的模板 1。
 ```
