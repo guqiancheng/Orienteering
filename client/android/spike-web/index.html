@@ -210,14 +210,14 @@
 
     <section class="card">
       <h2>
-        3. 拍照 + Directory.Data 持久化
-        <span id="camBadge" class="badge">待测试</span>
+        3. 拍照与回收恢复
+        <span id="camBadge" class="badge" role="status">待测试</span>
       </h2>
       <div class="row">
-        <button id="btnTakePhoto" class="primary">拍照并存入 Directory.Data</button>
+        <button id="btnTakePhoto" class="primary" style="min-height: 44px" disabled>拍照并存入 Directory.Data</button>
       </div>
-      <pre id="camLog">尚未拍照（参数：quality=70, width=1280, correctOrientation=true）</pre>
-      <img id="photoPreview" alt="Captured checkpoint preview" />
+      <pre id="camLog">正在初始化相机恢复监听</pre>
+      <img id="photoPreview" alt="已保存的点标照片" />
     </section>
 
     <section class="card">
@@ -238,7 +238,9 @@
       <pre id="netLog">请填入 PC 局域网 IP 后点击测试</pre>
     </section>
 
-    <script>
+    <script type="module">
+      import { installCameraProbe } from '../../src/mobile/native/spike.ts';
+
       (function () {
         const cap = window.Capacitor || null;
         const plugins = (cap && cap.Plugins) || {};
@@ -287,6 +289,7 @@
           isNative: Boolean(cap && cap.isNativePlatform && cap.isNativePlatform()),
           plugins: {
             NativeGps: Boolean(NativeGps),
+            App: Boolean(plugins.App),
             Camera: Boolean(Camera),
             Filesystem: Boolean(Filesystem),
             Preferences: Boolean(Preferences),
@@ -475,54 +478,39 @@
           }
         });
 
-        // 3. Camera + Directory.Data persistence
-        document.getElementById('btnTakePhoto').addEventListener('click', async function () {
-          if (!Camera || !Filesystem) {
-            camLog.textContent = 'Camera 或 Filesystem 插件不可用（请在 Android APK 中运行）';
-            setBadge(camBadge, '未运行在原生端', 'warn');
-            return;
-          }
-          try {
-            setBadge(camBadge, '拍照中...', 'warn');
-            const photo = await Camera.getPhoto({
-              quality: 70,
-              width: 1280,
-              correctOrientation: true,
-              resultType: 'uri',
-              source: 'CAMERA',
-              allowEditing: false,
-              saveToGallery: false,
-            });
+        // 3. Camera result and cold-start recovery
+        const takePhoto = document.getElementById('btnTakePhoto');
+        if (envInfo.isNative) {
+          let previewVersion = 0;
+          installCameraProbe(takePhoto, async (message, kind, result) => {
+            const version = ++previewVersion;
+            photoPreview.style.display = 'none';
+            photoPreview.removeAttribute('src');
+            setBadge(camBadge, result ? '正在打开已保存的照片' : message, kind);
+            camLog.textContent = result ? formatJson({
+              source: result.source,
+              persistedPath: result.photo.photoFile,
+              sizeBytes: result.sizeBytes,
+            }) : message;
 
-            try {
-              await Filesystem.mkdir({ path: 'photos', directory: 'DATA', recursive: true });
-            } catch (e) {}
-
-            const ext = (photo.format || 'jpg').toLowerCase();
-            const targetPath = 'photos/spike_' + Date.now() + '.' + ext;
-            const copied = await Filesystem.copy({
-              from: photo.path,
-              to: targetPath,
-              toDirectory: 'DATA',
-            });
-            const stat = await Filesystem.stat({ path: targetPath, directory: 'DATA' });
-            const previewUrl = cap.convertFileSrc(copied.uri);
-
-            photoPreview.src = previewUrl;
-            photoPreview.style.display = 'block';
-            camLog.textContent = formatJson({
-              cachePath: photo.path,
-              persistedPath: targetPath,
-              persistedUri: copied.uri,
-              sizeBytes: stat.size,
-              format: photo.format,
-            });
-            setBadge(camBadge, '拍照并落盘成功', 'ok');
-          } catch (err) {
-            camLog.textContent = '拍照失败: ' + (err.message || err);
-            setBadge(camBadge, '失败/取消', 'err');
-          }
-        });
+            if (result) {
+              photoPreview.src = result.photo.webPath;
+              try {
+                await photoPreview.decode();
+              } catch (error) {
+                if (version !== previewVersion) return;
+                setBadge(camBadge, '照片已保存，预览失败', 'err');
+                return;
+              }
+              if (version !== previewVersion) return;
+              photoPreview.style.display = 'block';
+              setBadge(camBadge, message, kind);
+            }
+          });
+        } else {
+          setBadge(camBadge, '需要 Android 调试包', 'warn');
+          camLog.textContent = '在真机打开外置相机。应用进程回收后，完成拍照并返回此页查看恢复结果。';
+        }
 
         // 4. LAN cleartext HTTP probe
         document.getElementById('btnPing').addEventListener('click', async function () {
