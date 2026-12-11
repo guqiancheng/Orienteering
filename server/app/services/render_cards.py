@@ -11,6 +11,10 @@ Layout contract:
 - A small ``No.k`` sits at the top-left and the (tiny) event name at the
   top-right; the card face contains no other letter/digit combination.
 
+Chinese text uses the bundled Noto Sans SC Bold (SIL OFL 1.1, see
+``assets/fonts/LICENSE_NOTO.txt``); when that font is missing the renderer
+raises ``CardFontUnavailableError`` instead of printing tofu or English.
+
 ``render_cards_pdf`` returns the raw PDF bytes so M2-2 can commit them through
 ``services.storage`` without this module touching the database or files.
 """
@@ -47,15 +51,18 @@ CUT_MARK_LENGTH_MM = 8.0
 CUT_MARK_WIDTH_MM = 0.3
 
 UPSIDE_DOWN_LABEL = "此边朝下"
-UPSIDE_DOWN_LABEL_FALLBACK = "THIS SIDE DOWN"
 
 MM_PER_INCH = 25.4
 
-#: CJK-capable fonts used only for the tiny event name and the bar label. The
-#: control code itself always uses the bundled bold font so its printed shape
-#: never depends on the host system.
+#: Bundled CJK font used for the tiny event name and the bar label, so Chinese
+#: text never depends on fonts installed on the host. The control code itself
+#: keeps using ``BUNDLED_FONT_BOLD_PATH``.
+BUNDLED_TEXT_FONT_PATH = FONTS_DIR / "NotoSansSC-Bold.otf"
+
+#: Development fallbacks only; a deployment without the bundled font is a
+#: packaging error, not something to paper over with tofu glyphs.
 _TEXT_FONT_CANDIDATES: tuple[Path, ...] = (
-    FONTS_DIR / "NotoSansSC-Bold.otf",
+    BUNDLED_TEXT_FONT_PATH,
     FONTS_DIR / "NotoSansCJKsc-Bold.otf",
     Path("C:/Windows/Fonts/msyhbd.ttc"),
     Path("C:/Windows/Fonts/msyh.ttc"),
@@ -68,6 +75,10 @@ _PROBE_SIZE = 200
 _ELLIPSIS = "…"
 
 
+class CardFontUnavailableError(ValueError):
+    """Raised when no CJK-capable font is available for the card text."""
+
+
 def _mm_to_px(value_mm: float, dpi: int) -> int:
     return int(round(value_mm * dpi / MM_PER_INCH))
 
@@ -77,7 +88,8 @@ def _page_pixels(dpi: int) -> tuple[int, int]:
 
 
 @lru_cache(maxsize=1)
-def _resolve_text_font_path() -> Path | None:
+def _require_text_font_path() -> Path:
+    """Return a usable CJK font path or fail loudly instead of drawing tofu."""
     for candidate in _TEXT_FONT_CANDIDATES:
         try:
             if candidate.is_file():
@@ -85,7 +97,11 @@ def _resolve_text_font_path() -> Path | None:
                 return candidate
         except OSError:
             continue
-    return None
+    raise CardFontUnavailableError(
+        "No CJK-capable font found for card text; bundle "
+        f"{BUNDLED_TEXT_FONT_PATH.name} under {FONTS_DIR} instead of relying on "
+        "fonts installed on the host"
+    )
 
 
 @lru_cache(maxsize=128)
@@ -276,9 +292,8 @@ def render_card_pages(
     validate_codes(code_list)
 
     title = event_name.strip()
-    cjk_font_path = _resolve_text_font_path()
-    text_font_path = cjk_font_path or BUNDLED_FONT_BOLD_PATH
-    label_text = UPSIDE_DOWN_LABEL if cjk_font_path else UPSIDE_DOWN_LABEL_FALLBACK
+    text_font_path = _require_text_font_path()
+    label_text = UPSIDE_DOWN_LABEL
 
     page_width, page_height = _page_pixels(dpi)
     card_height = page_height // CARDS_PER_PAGE

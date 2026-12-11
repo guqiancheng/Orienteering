@@ -5,18 +5,21 @@ from __future__ import annotations
 import re
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageFont
 
 from app.domain.codes import CodeValidationError
+from app.services import render_cards
 from app.services.render_cards import (
     BAR_BOTTOM_MARGIN_MM,
     BAR_HEIGHT_MM,
+    BUNDLED_TEXT_FONT_PATH,
     CARD_DPI,
+    SEQUENCE_TEXT_HEIGHT_MM,
     SIDE_MARGIN_MM,
     SYMBOL_HEIGHT_MM,
-    SEQUENCE_TEXT_HEIGHT_MM,
     SYMBOL_TOP_GAP_MM,
     TOP_MARGIN_MM,
+    CardFontUnavailableError,
     render_card_pages,
     render_cards_pdf,
 )
@@ -125,6 +128,31 @@ def test_third_card_keeps_the_last_half_page_blank(pages: list[Image.Image]) -> 
 
     blank_half = (inset, card_height + mm_px(5), page_width - inset, page_height - mm_px(5))
     assert ink_bbox(page, blank_half) is None
+
+
+def test_bundled_cjk_font_is_used_and_contains_chinese_glyphs() -> None:
+    font_path = render_cards._require_text_font_path()
+    assert font_path == BUNDLED_TEXT_FONT_PATH
+
+    font = ImageFont.truetype(str(font_path), 64)
+    school = font.getmask("校", mode="L")
+    garden = font.getmask("园", mode="L")
+    assert school.getbbox() is not None
+    # Tofu glyphs render every missing character identically, so distinct masks
+    # prove the event name will not be printed as placeholder boxes.
+    assert bytes(school) != bytes(garden)
+
+
+def test_missing_text_font_raises_instead_of_printing_tofu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(render_cards, "_TEXT_FONT_CANDIDATES", ())
+    render_cards._require_text_font_path.cache_clear()
+    try:
+        with pytest.raises(CardFontUnavailableError):
+            render_card_pages("校园百米定向", ["A7"])
+    finally:
+        render_cards._require_text_font_path.cache_clear()
 
 
 def test_empty_code_list_is_rejected() -> None:
