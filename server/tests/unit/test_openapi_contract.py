@@ -95,6 +95,22 @@ M2_1_IMPLEMENTED_OPERATIONS: set[tuple[str, str]] = {
 }
 
 
+#: M3-1A replaces the player and media placeholders it now owns.
+M3_1A_IMPLEMENTED_OPERATIONS: set[tuple[str, str]] = {
+    ("GET", "/api/v1/events/by-code/{join_code}"),
+    ("POST", "/api/v1/events/{id}/runs"),
+    ("POST", "/api/v1/runs/{id}/start"),
+    ("POST", "/api/v1/runs/{id}/finish-intent"),
+    ("PUT", "/api/v1/runs/{id}/attempts/{client_attempt_id}"),
+    ("GET", "/api/v1/runs/{id}/result"),
+    ("POST", "/api/v1/runs/{id}/confirm"),
+    ("POST", "/api/v1/runs/{id}/appeal"),
+    ("GET", "/api/v1/runs/{id}/attempts/{attempt_id}/photo"),
+}
+
+IMPLEMENTED_OPERATIONS = M2_1_IMPLEMENTED_OPERATIONS | M3_1A_IMPLEMENTED_OPERATIONS
+
+
 def _iter_api_v1_routes(app) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     for route in app.routes:
@@ -136,6 +152,11 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
     ]
     attempt_id_param = next(p for p in upload_params if p["name"] == "client_attempt_id")
     assert attempt_id_param["schema"]["pattern"] == ATTEMPT_ID_PATTERN
+
+    # Registration replays the frozen 201: no undeclared 200 on the same operation.
+    join_op = spec["paths"]["/api/v1/events/{id}/runs"]["post"]
+    assert "201" in join_op["responses"]
+    assert "200" not in join_op["responses"]
     operation_ids: list[str] = []
 
     for method, path in EXPECTED_V1_OPERATIONS:
@@ -148,9 +169,9 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
         assert any(code in responses for code in ("200", "201", "202")), (
             f"{method} {path} missing typed 2xx response in OpenAPI"
         )
-        if (method, path) in M2_1_IMPLEMENTED_OPERATIONS:
+        if (method, path) in IMPLEMENTED_OPERATIONS:
             assert "501" not in responses, (
-                f"{method} {path} still documents the M1-1 501 placeholder after M2-1"
+                f"{method} {path} still documents the M1-1 501 placeholder after implementation"
             )
         else:
             assert "501" in responses, f"{method} {path} missing 501 ErrorResponse documentation"
@@ -471,13 +492,14 @@ def test_finish_intent_dto_contract_validation(client: TestClient) -> None:
     assert finished_empty.status_code == 422
     assert finished_empty.json()["code"] == "VALIDATION_ERROR"
 
-    # ABANDONED with explicit empty list is valid and reaches the 501 placeholder.
+    # ABANDONED with explicit empty list is valid and reaches the M3-1A handler
+    # (run 1 does not exist in this empty database, so it answers 404).
     abandoned_empty = client.post(
         "/api/v1/runs/1/finish-intent",
         json={**base_payload, "type": "ABANDONED", "expected_attempt_ids": []},
     )
-    assert abandoned_empty.status_code == 501
-    assert abandoned_empty.json()["code"] == "NOT_IMPLEMENTED"
+    assert abandoned_empty.status_code == 404
+    assert abandoned_empty.json()["code"] == "RUN_NOT_FOUND"
 
     # Upload path parameter must enforce the same AttemptId rules.
     multipart_data = {
@@ -512,22 +534,23 @@ def test_finish_intent_dto_contract_validation(client: TestClient) -> None:
             assert bad_upload.status_code == 422, repr(bad_id)
             assert bad_upload.json()["code"] == "VALIDATION_ERROR"
 
-    # Valid UUID and token-style attempt IDs pass finish-intent, upload path, and object-key checks.
+    # Valid UUID and token-style attempt IDs pass DTO validation; the M3-1A
+    # handlers then answer 404 for the missing run instead of the old 501.
     for valid_id in ("550e8400-e29b-41d4-a716-446655440000", "a", "9" + "._-" * 42 + "z"):
         ok_finish = client.post(
             "/api/v1/runs/1/finish-intent",
             json={**base_payload, "type": "FINISHED", "expected_attempt_ids": [valid_id]},
         )
-        assert ok_finish.status_code == 501
-        assert ok_finish.json()["code"] == "NOT_IMPLEMENTED"
+        assert ok_finish.status_code == 404
+        assert ok_finish.json()["code"] == "RUN_NOT_FOUND"
 
         ok_upload = client.put(
             f"/api/v1/runs/1/attempts/{valid_id}",
             data=multipart_data,
             files=multipart_files,
         )
-        assert ok_upload.status_code == 501
-        assert ok_upload.json()["code"] == "NOT_IMPLEMENTED"
+        assert ok_upload.status_code == 404
+        assert ok_upload.json()["code"] == "RUN_NOT_FOUND"
 
         assert attempt_photo_object_key(1, 1, valid_id).endswith(f"/{valid_id}.jpg")
 
