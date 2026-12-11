@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic_core import PydanticCustomError
 
 
 # ---------------------------------------------------------------------------
@@ -360,7 +361,26 @@ class FinishIntentRequest(BaseModel):
     finished_at_device: int
     finished_boot_id: str = Field(..., min_length=1, max_length=128)
     finished_elapsed_ms: int = Field(..., ge=0)
-    expected_attempt_ids: list[str] = Field(default_factory=list)
+    expected_attempt_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(...)
+
+    @model_validator(mode="after")
+    def _validate_expected_attempt_ids(self) -> FinishIntentRequest:
+        if any(not attempt_id.strip() for attempt_id in self.expected_attempt_ids):
+            raise PydanticCustomError(
+                "blank_attempt_id",
+                "expected_attempt_ids must not contain blank IDs",
+            )
+        if len(set(self.expected_attempt_ids)) != len(self.expected_attempt_ids):
+            raise PydanticCustomError(
+                "duplicate_attempt_id",
+                "expected_attempt_ids must not contain duplicate IDs",
+            )
+        if self.type == FinishType.FINISHED and len(self.expected_attempt_ids) == 0:
+            raise PydanticCustomError(
+                "empty_finished_attempt_ids",
+                "expected_attempt_ids must not be empty when type is FINISHED",
+            )
+        return self
 
 
 class FinishIntentResponse(BaseModel):

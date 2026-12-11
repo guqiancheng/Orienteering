@@ -4,6 +4,7 @@ import {
   OrienteeringApiClient,
   isConflictError,
   isEventEndedError,
+  isTakeoverCodeExpiredError,
 } from './client';
 
 describe('OrienteeringApiClient', () => {
@@ -60,10 +61,92 @@ describe('OrienteeringApiClient', () => {
     } catch (err) {
       expect(err).toBeInstanceOf(ApiClientError);
       expect(isEventEndedError(err)).toBe(true);
+      expect(isTakeoverCodeExpiredError(err)).toBe(false);
       expect(isConflictError(err)).toBe(false);
       expect((err as ApiClientError).code).toBe('EVENT_ENDED');
       expect((err as ApiClientError).details).toEqual({ event_id: 1 });
     }
+
+    const expiredTakeoverFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          code: 'TAKEOVER_CODE_EXPIRED',
+          message: 'Takeover code has expired',
+          details: { expired_at: 1_700_000_000_000 },
+        }),
+        { status: 410, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    const clientTakeoverExpired = new OrienteeringApiClient({ fetchImpl: expiredTakeoverFetch });
+
+    try {
+      await clientTakeoverExpired.request('post', '/api/v1/takeover/redeem', {
+        body: { code: '012345', device_id: 'dev-2' },
+      });
+      expect.unreachable('Expected ApiClientError');
+    } catch (err) {
+      expect(err).toBeInstanceOf(ApiClientError);
+      expect((err as ApiClientError).status).toBe(410);
+      expect((err as ApiClientError).code).toBe('TAKEOVER_CODE_EXPIRED');
+      expect(isEventEndedError(err)).toBe(false);
+      expect(isTakeoverCodeExpiredError(err)).toBe(true);
+      expect(isConflictError(err)).toBe(false);
+    }
+
+    const raw410Fetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response('Gone', { status: 410, headers: { 'content-type': 'text/plain' } }),
+    );
+    const clientRaw410 = new OrienteeringApiClient({ fetchImpl: raw410Fetch });
+
+    try {
+      await clientRaw410.request('post', '/api/v1/runs/{id}/confirm', {
+        pathParams: { id: 12 },
+      });
+      expect.unreachable('Expected ApiClientError');
+    } catch (err) {
+      expect(err).toBeInstanceOf(ApiClientError);
+      expect((err as ApiClientError).code).toBe('HTTP_410');
+      expect(isEventEndedError(err)).toBe(false);
+      expect(isTakeoverCodeExpiredError(err)).toBe(false);
+    }
+
+    const validationFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          code: 'VALIDATION_ERROR',
+          message: 'Request validation failed',
+          details: { errors: [{ loc: ['body', 'expected_attempt_ids'], msg: 'Field required' }] },
+        }),
+        { status: 422, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    const clientValidation = new OrienteeringApiClient({ fetchImpl: validationFetch });
+
+    await expect(
+      clientValidation.request('post', '/api/v1/runs/{id}/finish-intent', {
+        pathParams: { id: 12 },
+        body: {
+          type: 'ABANDONED',
+          started_at_device: 1_700_000_000_000,
+          started_boot_id: 'boot-1',
+          started_elapsed_ms: 100,
+          finished_at_device: 1_700_000_010_000,
+          finished_boot_id: 'boot-1',
+          finished_elapsed_ms: 10_100,
+          expected_attempt_ids: [],
+        },
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof ApiClientError &&
+        err.status === 422 &&
+        err.code === 'VALIDATION_ERROR' &&
+        !isEventEndedError(err) &&
+        !isTakeoverCodeExpiredError(err) &&
+        !isConflictError(err) &&
+        Array.isArray(err.details.errors)
+      );
+    });
 
     const conflictFetch = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(

@@ -60,7 +60,11 @@ export function isApiClientError(err: unknown): err is ApiClientError {
 }
 
 export function isEventEndedError(err: unknown): boolean {
-  return isApiClientError(err) && (err.status === 410 || err.code === 'EVENT_ENDED');
+  return isApiClientError(err) && err.status === 410 && err.code === 'EVENT_ENDED';
+}
+
+export function isTakeoverCodeExpiredError(err: unknown): boolean {
+  return isApiClientError(err) && err.status === 410 && err.code === 'TAKEOVER_CODE_EXPIRED';
 }
 
 export function isConflictError(err: unknown): boolean {

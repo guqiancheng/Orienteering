@@ -1196,7 +1196,7 @@ export interface components {
             /** Finished Elapsed Ms */
             finished_elapsed_ms: number;
             /** Expected Attempt Ids */
-            expected_attempt_ids?: string[];
+            expected_attempt_ids: string[];
         };
         /** FinishIntentResponse */
         FinishIntentResponse: {

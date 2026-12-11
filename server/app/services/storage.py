@@ -7,9 +7,11 @@ callers or database object keys.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
+import sys
 import time
 import uuid
 from collections.abc import AsyncIterable, Iterable
@@ -306,12 +308,42 @@ class LocalDiskStorage:
             raise FileNotFoundError(f"Staged temp file does not exist: {temp_path}")
 
         target.parent.mkdir(parents=True, exist_ok=True)
-        if not overwrite and target.exists():
-            self.discard_temp(temp_path)
-            raise FileExistsError(f"Object already exists: {normalized}")
+        if overwrite:
+            try:
+                os.replace(temp_path, target)
+            except Exception:
+                self.discard_temp(temp_path)
+                raise
+            return normalized
 
-        os.replace(temp_path, target)
-        return normalized
+        try:
+            os.link(temp_path, target)
+        except FileExistsError:
+            self.discard_temp(temp_path)
+            raise FileExistsError(f"Object already exists: {normalized}") from None
+        except OSError as exc:
+            unsupported_errnos = {
+                getattr(errno, name, None)
+                for name in ("EOPNOTSUPP", "ENOTSUP", "EXDEV", "EPERM", "EINVAL", "EACCES")
+            }
+            winerror = getattr(exc, "winerror", None)
+            if sys.platform == "win32" and (
+                exc.errno in unsupported_errnos or winerror in (1, 5, 17, 50)
+            ):
+                try:
+                    os.rename(temp_path, target)
+                except FileExistsError:
+                    self.discard_temp(temp_path)
+                    raise FileExistsError(f"Object already exists: {normalized}") from None
+                except Exception:
+                    self.discard_temp(temp_path)
+                    raise
+                return normalized
+            self.discard_temp(temp_path)
+            raise
+        else:
+            self.discard_temp(temp_path)
+            return normalized
 
     def discard_temp(self, staged: StagedFile | Path) -> None:
         path = staged.temp_path if isinstance(staged, StagedFile) else staged

@@ -11,6 +11,7 @@ from sqlalchemy import (
     CheckConstraint,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -63,6 +64,7 @@ class Event(Base):
     takeover_codes: Mapped[list[TakeoverCode]] = relationship(
         back_populates="event",
         cascade="all, delete-orphan",
+        overlaps="run,takeover_codes",
     )
 
 
@@ -94,6 +96,7 @@ class Checkpoint(Base):
 class Run(Base):
     __tablename__ = "runs"
     __table_args__ = (
+        UniqueConstraint("id", "event_id", name="uq_runs_id_event"),
         UniqueConstraint("event_id", "bib", name="uq_runs_event_bib"),
         UniqueConstraint("event_id", "join_request_id", name="uq_runs_event_join_request"),
         Index("ix_runs_event_device", "event_id", "device_id"),
@@ -180,6 +183,7 @@ class Run(Base):
     takeover_codes: Mapped[list[TakeoverCode]] = relationship(
         back_populates="run",
         cascade="all, delete-orphan",
+        overlaps="event,takeover_codes",
     )
 
 
@@ -231,6 +235,12 @@ class TakeoverCode(Base):
     __tablename__ = "takeover_codes"
     __table_args__ = (
         UniqueConstraint("run_id", "request_id", name="uq_takeover_codes_run_request"),
+        ForeignKeyConstraint(
+            ["run_id", "event_id"],
+            ["runs.id", "runs.event_id"],
+            ondelete="CASCADE",
+            name="fk_takeover_codes_run_event",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -242,7 +252,6 @@ class TakeoverCode(Base):
     )
     run_id: Mapped[int] = mapped_column(
         Integer,
-        ForeignKey("runs.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -252,5 +261,11 @@ class TakeoverCode(Base):
     consumed_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=utc_now_ms)
 
-    event: Mapped[Event] = relationship(back_populates="takeover_codes")
-    run: Mapped[Run] = relationship(back_populates="takeover_codes")
+    event: Mapped[Event] = relationship(
+        back_populates="takeover_codes",
+        overlaps="run,takeover_codes",
+    )
+    run: Mapped[Run] = relationship(
+        back_populates="takeover_codes",
+        overlaps="event,takeover_codes",
+    )

@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -105,6 +107,8 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
 
     spec = app.openapi()
     assert "ErrorResponse" in spec["components"]["schemas"]
+    finish_intent_schema = spec["components"]["schemas"]["FinishIntentRequest"]
+    assert "expected_attempt_ids" in finish_intent_schema.get("required", [])
     operation_ids: list[str] = []
 
     for method, path in EXPECTED_V1_OPERATIONS:
@@ -152,6 +156,72 @@ def test_placeholder_501_validation_422_health_and_join_landing(client: TestClie
     body_422 = res_422.json()
     assert body_422["code"] == "VALIDATION_ERROR"
     assert isinstance(body_422["details"].get("errors"), list)
+
+
+def test_finish_intent_dto_contract_validation(client: TestClient) -> None:
+    base_payload = {
+        "started_at_device": 1_700_000_000_000,
+        "started_boot_id": "boot-1",
+        "started_elapsed_ms": 1_000,
+        "finished_at_device": 1_700_000_060_000,
+        "finished_boot_id": "boot-1",
+        "finished_elapsed_ms": 61_000,
+    }
+
+    # Missing expected_attempt_ids must be rejected even for ABANDONED.
+    missing_res = client.post(
+        "/api/v1/runs/1/finish-intent",
+        json={**base_payload, "type": "ABANDONED"},
+    )
+    assert missing_res.status_code == 422
+    assert missing_res.json()["code"] == "VALIDATION_ERROR"
+
+    # Explicit null must be rejected.
+    null_res = client.post(
+        "/api/v1/runs/1/finish-intent",
+        json={**base_payload, "type": "ABANDONED", "expected_attempt_ids": None},
+    )
+    assert null_res.status_code == 422
+    assert null_res.json()["code"] == "VALIDATION_ERROR"
+
+    # Duplicate IDs and blank IDs must be rejected at DTO boundary.
+    dup_res = client.post(
+        "/api/v1/runs/1/finish-intent",
+        json={**base_payload, "type": "FINISHED", "expected_attempt_ids": ["att-1", "att-1"]},
+    )
+    assert dup_res.status_code == 422
+    assert dup_res.json()["code"] == "VALIDATION_ERROR"
+
+    blank_res = client.post(
+        "/api/v1/runs/1/finish-intent",
+        json={**base_payload, "type": "ABANDONED", "expected_attempt_ids": ["   "]},
+    )
+    assert blank_res.status_code == 422
+    assert blank_res.json()["code"] == "VALIDATION_ERROR"
+
+    # FINISHED with empty list must be rejected at DTO boundary.
+    finished_empty = client.post(
+        "/api/v1/runs/1/finish-intent",
+        json={**base_payload, "type": "FINISHED", "expected_attempt_ids": []},
+    )
+    assert finished_empty.status_code == 422
+    assert finished_empty.json()["code"] == "VALIDATION_ERROR"
+
+    # ABANDONED with explicit empty list is valid and reaches the 501 placeholder.
+    abandoned_empty = client.post(
+        "/api/v1/runs/1/finish-intent",
+        json={**base_payload, "type": "ABANDONED", "expected_attempt_ids": []},
+    )
+    assert abandoned_empty.status_code == 501
+    assert abandoned_empty.json()["code"] == "NOT_IMPLEMENTED"
+
+    # FINISHED with non-empty distinct IDs passes DTO check (count < n is M3-1 business logic).
+    finished_non_empty = client.post(
+        "/api/v1/runs/1/finish-intent",
+        json={**base_payload, "type": "FINISHED", "expected_attempt_ids": ["att-1"]},
+    )
+    assert finished_non_empty.status_code == 501
+    assert finished_non_empty.json()["code"] == "NOT_IMPLEMENTED"
 
 
 def test_sqlite_pragmas_alembic_roundtrip_and_constraints(
@@ -238,6 +308,32 @@ def test_sqlite_pragmas_alembic_roundtrip_and_constraints(
         db_session.commit()
     db_session.rollback()
 
+    # Cross-event TakeoverCode referencing a run from another event must fail composite FK.
+    ev2 = Event(name="Other Meet", admin_pin_hash="scrypt$dummy2", created_at=1_700_000_001_000)
+    db_session.add(ev2)
+    db_session.flush()
+    db_session.add(
+        TakeoverCode(
+            event_id=ev2.id,
+            run_id=run.id,
+            request_id="tk-req-cross-event",
+            code_hash="code-hash-cross-event",
+            expires_at=1_700_000_600_000,
+            created_at=1_700_000_020_000,
+        )
+    )
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    # Deleting parent event cascades cleanly across runs and takeover_codes.
+    ev_to_delete = db_session.get(Event, ev.id)
+    assert ev_to_delete is not None
+    db_session.delete(ev_to_delete)
+    db_session.commit()
+    assert db_session.get(Run, run.id) is None
+    assert db_session.get(TakeoverCode, takeover.id) is None
+
     # Verify Alembic downgrade base -> upgrade head roundtrip on a fresh DB file.
     fresh_url = f"sqlite:///{(test_settings.data_dir / 'alembic_roundtrip.db').as_posix()}"
     run_alembic_upgrade(fresh_url, "head")
@@ -312,3 +408,29 @@ def test_storage_object_keys_atomic_commit_and_orphan_cleanup(storage: LocalDisk
     assert storage.exists(photo_key)
     assert storage.exists(art_key)
     assert not storage.exists(stale_art_key)
+
+
+def test_storage_concurrent_overwrite_false_is_atomic(storage: LocalDiskStorage) -> None:
+    key = attempt_photo_object_key(99, 7, "att-race")
+    workers = 8
+    barrier = threading.Barrier(workers)
+    payloads = [f"concurrent-photo-payload-{idx}".encode("utf-8") for idx in range(workers)]
+
+    def worker(idx: int) -> tuple[str, int]:
+        staged = storage.write_temp_bytes(payloads[idx], prefix=f"race-{idx}")
+        barrier.wait()
+        try:
+            storage.commit_temp(staged, key, overwrite=False)
+            return ("ok", idx)
+        except FileExistsError:
+            return ("exists", idx)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(worker, range(workers)))
+
+    winners = [idx for status, idx in results if status == "ok"]
+    losers = [idx for status, idx in results if status == "exists"]
+    assert len(winners) == 1
+    assert len(losers) == workers - 1
+    assert storage.read_bytes(key) == payloads[winners[0]]
+    assert list(storage.tmp_dir.iterdir()) == []
