@@ -27,17 +27,18 @@
 
 ## 二、多窗口并行与独立分支命令（PowerShell）
 
-> **铁律**：先完成 M0 与 M1。Gate 1 确认契约冻结后，可按授权路径和依赖并行推进 M2 制图与 M3 三点真机纵向最小闭环，无需等整个 M2 的非核心页面合入。
+> **铁律**：主目录 `D:\Learning _projects\Orienteering` 常驻 `master` 作为唯一**主控台/监控台**（只负责盘点看板、拉起 worktree、占位登记与合入收口）；所有新任务由主控台统一派发，在独立 `git worktree` 中完成自身闭环。先完成 M0 与 M1；Gate 1 确认契约冻结后，可按授权路径和依赖并行推进 M2 制图与 M3 三点真机纵向最小闭环，无需等整个 M2 的非核心页面合入。
 
-### 场景 A：同时开 Antigravity 和 Trae 两个窗口并行干活（Git Worktree）
-例如：Antigravity 留在主目录 `D:\Learning _projects\Orienteering` 做 `M2-2`，你想同时开 **Trae** 做 `M2-1`（分支 `feat/M2-admin-crud`）：
+### 场景 A：主控台常驻 master，多窗口并行干活（Git Worktree）
+例如：主目录 `D:\Learning _projects\Orienteering` 保持在 `master` 作主控台，同时并发拉起 `M2-1`（Trae）和 `M2-4`（其他窗口）：
 
 ```powershell
-# 1. 在主目录为 Trae 拉出一个独立的物理文件夹和独立分支（不会影响主目录当前分支）
-git worktree add "..\Orienteering-trae" -b feat/M2-admin-crud master
+# 1. 由主控台在 master 为并发任务各自拉出独立物理目录与独立分支（同时在 master 将 TASKS.csv 占位为“开发中”）
+git worktree add "..\Orienteering-m2-1" -b feat/M2-admin-crud master
+git worktree add "..\Orienteering-m2-4" -b feat/M2-course-editor master
 
-# 2. 用 Trae 打开新文件夹：D:\Learning _projects\Orienteering-trae
-#    把下方【模板 1】发给 Trae 即可独立开发并 commit，完全不和主目录冲突！
+# 2. 用对应工具打开独立文件夹（如 D:\Learning _projects\Orienteering-m2-1），粘贴主控台输出的【模板 1】
+#    每条任务线独立走完“开发 → 检验 → (修复) → 模板 4 交回主控台合入”即闭环关窗
 ```
 
 ### 场景 B：只开一个工具，依次做不同任务
@@ -110,15 +111,15 @@ git branch -d feat/M2-admin-crud
 
 ### 模板 4：批准合入 master
 
-推荐发送给 `Neon`（主窗口）。
+推荐发送给 `Neon`（主控台）。
 
 ```text
 任务 <任务ID> 已检验通过，我批准合入 master。
 分支：<分支名>｜基准 commit：<开发基准>｜最新开发 commit：<开发commit>｜检验报告 commit：<报告commit>
 1. 核对预定合入提交和报告对应，检查基准至待合入提交的分支差异及提交路径。发现夹带 docs/TASKS.csv、docs/TASKS.xlsx 或其他越权文件时拒绝合入并报告。
 2. 确认没有严重或一般阻断问题后合入 master，遇冲突先暂停报告。
-3. 在 master 删除临时报告 docs/reviews/<任务ID>.md，更新 docs/TASKS.csv 的最终状态、轮次、开发 commit、检验摘要及合入标记。运行 python scripts/sync_tasks_xlsx.py 刷新本地 Excel，再提交本次更新。
-4. 按 AGENTS.md 读取下一待开发任务的建议开发模型并附模板 1。
+3. 在 master 删除临时报告 docs/reviews/<任务ID>.md，更新 docs/TASKS.csv 的最终状态、轮次、开发 commit、检验摘要及合入标记，运行 python scripts/sync_tasks_xlsx.py 刷新本地 Excel 并提交；清理对应的临时 worktree 与已合并分支。
+4. 不自动附带下一任务的模板 1；改为核对 docs/TASKS.csv、git worktree list 与 git branch --no-merged master，输出《全局进度看板》（当前进行中 / 当前可新开），等待负责人发令后再统一派发。
 ```
 
 ---
