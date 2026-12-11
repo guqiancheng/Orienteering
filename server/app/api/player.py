@@ -16,8 +16,8 @@ import hmac
 import logging
 import queue
 import threading
-from dataclasses import dataclass
-from pathlib import Path
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated, Any
 
 from fastapi import (
@@ -27,12 +27,11 @@ from fastapi import (
     Form,
     Path as PathParam,
     Request,
-    Response,
     UploadFile,
     status,
 )
 from pydantic import ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -85,6 +84,7 @@ _ACTIVE_PHASES: tuple[str, ...] = ("REGISTERED", "RUNNING", "FINISHING", "SUBMIT
 #: Bounded dispatcher capacity; overflow stays persisted and is retried by the sweep.
 _VERIFY_QUEUE_SIZE = 64
 _SWEEP_INTERVAL_SECONDS = 2.0
+_WORKER_POLL_SECONDS = 0.2
 _TEMP_FILE_MIN_AGE_SECONDS = 60.0
 
 #: Serialize same-run uploads inside one process (cross-process races still hit
@@ -107,6 +107,45 @@ def derive_run_token(
 
     message = f"run:{event_id}:{run_id}:{token_version}".encode("utf-8")
     return hmac.new(settings.app_secret_key.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+
+def token_digest(token: str) -> str:
+    """Digest persisted in ``Run.token_hash``; the raw token is never stored.
+
+    Rotation is the M4-1 takeover contract: bump ``token_version``, derive the
+    new token from the bumped version, and store its digest here. Every other
+    digest then fails authentication, and the superseded join request keeps
+    answering ``409 TOKEN_REISSUED``.
+    """
+
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+@contextmanager
+def _write_transaction(db: Session) -> Iterator[None]:
+    """Run read-then-write checks inside one serialized short write transaction.
+
+    SQLite only emits ``BEGIN`` before DML, so a preceding SELECT leaves the
+    connection in autocommit and two writers can both pass capacity, receipt,
+    or PUBLISHED checks on stale reads. ``BEGIN IMMEDIATE`` takes the reserved
+    write lock up front (waiting up to ``busy_timeout``), and ``expire_all``
+    forces the following reads to come from the database after that lock is
+    held, so the checks and the write commit atomically.
+    """
+
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(text("BEGIN IMMEDIATE"))
+    db.expire_all()
+    try:
+        yield
+    except BaseException:
+        db.rollback()
+        raise
+    finally:
+        # Replay paths return without committing; release the write lock now
+        # instead of holding it until the request session closes.
+        if db.in_transaction():
+            db.rollback()
 
 
 def _get_run(db: Session, run_id: int) -> Run:
@@ -134,8 +173,8 @@ def _require_run_token(request: Request, run: Run) -> None:
     expected = derive_run_token(settings, run.event_id, run.id, run.token_version)
     if not (
         token
-        and hmac.compare_digest(token, expected)
-        and hmac.compare_digest(run.token_hash, expected)
+        and hmac.compare_digest(token_digest(token), run.token_hash)
+        and hmac.compare_digest(run.token_hash, token_digest(expected))
     ):
         raise ApiError(401, "INVALID_TOKEN", "Player run token is invalid")
 
@@ -271,85 +310,89 @@ def join_event_run(
     id: int,
     payload: JoinRunRequest,
     request: Request,
-    response: Response,
     db: Session = Depends(get_db),
 ) -> JoinRunResponse:
     settings: Settings = request.app.state.settings
-    event = _get_event(db, id)
-    _require_published(event)
 
-    # Idempotent replay is checked before capacity / uniqueness (TECH_PLAN §5.2).
-    existing = db.scalar(
-        select(Run).where(Run.event_id == id, Run.join_request_id == payload.join_request_id)
-    )
-    if existing is not None:
-        if existing.token_version != 1:
+    # Capacity, uniqueness and replay checks share one short write transaction.
+    with _write_transaction(db):
+        event = _get_event(db, id)
+        _require_published(event)
+
+        # Idempotent replay is checked before capacity / uniqueness (TECH_PLAN §5.2).
+        existing = db.scalar(
+            select(Run).where(Run.event_id == id, Run.join_request_id == payload.join_request_id)
+        )
+        if existing is not None:
+            if existing.token_version != 1:
+                raise ApiError(
+                    409,
+                    "TOKEN_REISSUED",
+                    "This join request was superseded by a takeover code",
+                )
+            if (
+                existing.player_name != payload.player_name
+                or existing.bib != payload.bib
+                or existing.device_id != payload.device_id
+            ):
+                raise ApiError(
+                    409, "JOIN_CONFLICT", "Join request content does not match the original"
+                )
+            token = derive_run_token(settings, id, existing.id, existing.token_version)
+            if not hmac.compare_digest(token_digest(token), existing.token_hash):
+                raise ApiError(
+                    409, "JOIN_CONFLICT", "Stored run token is inconsistent, contact staff"
+                )
+            return JoinRunResponse(run_id=existing.id, run_token=token, n=_control_count(db, id))
+
+        if _control_count(db, id) < 1:
+            raise ApiError(409, "EVENT_NOT_READY", "Event has no published controls")
+
+        registered = int(
+            db.scalar(select(func.count(Run.id)).where(Run.event_id == id)) or 0
+        )
+        if registered >= event.max_runners:
+            raise ApiError(409, "EVENT_FULL", f"Event already has {registered} runners")
+
+        if db.scalar(select(Run.id).where(Run.event_id == id, Run.bib == payload.bib)) is not None:
+            raise ApiError(409, "BIB_TAKEN", f"Bib {payload.bib!r} is already registered")
+
+        if (
+            db.scalar(
+                select(Run.id).where(
+                    Run.event_id == id,
+                    Run.device_id == payload.device_id,
+                    Run.phase.in_(_ACTIVE_PHASES),
+                )
+            )
+            is not None
+        ):
             raise ApiError(
                 409,
-                "TOKEN_REISSUED",
-                "This join request was superseded by a takeover code",
+                "DEVICE_ALREADY_ACTIVE",
+                "This device already has an active run for the event",
             )
-        if (
-            existing.player_name != payload.player_name
-            or existing.bib != payload.bib
-            or existing.device_id != payload.device_id
-        ):
-            raise ApiError(409, "JOIN_CONFLICT", "Join request content does not match the original")
-        token = derive_run_token(settings, id, existing.id, existing.token_version)
-        if not hmac.compare_digest(token, existing.token_hash):
-            raise ApiError(409, "JOIN_CONFLICT", "Stored run token is inconsistent, contact staff")
-        response.status_code = status.HTTP_200_OK
-        return JoinRunResponse(run_id=existing.id, run_token=token, n=_control_count(db, id))
 
-    if _control_count(db, id) < 1:
-        raise ApiError(409, "EVENT_NOT_READY", "Event has no published controls")
-
-    registered = int(
-        db.scalar(select(func.count(Run.id)).where(Run.event_id == id)) or 0
-    )
-    if registered >= event.max_runners:
-        raise ApiError(409, "EVENT_FULL", f"Event already has {registered} runners")
-
-    if db.scalar(select(Run.id).where(Run.event_id == id, Run.bib == payload.bib)) is not None:
-        raise ApiError(409, "BIB_TAKEN", f"Bib {payload.bib!r} is already registered")
-
-    if (
-        db.scalar(
-            select(Run.id).where(
-                Run.event_id == id,
-                Run.device_id == payload.device_id,
-                Run.phase.in_(_ACTIVE_PHASES),
-            )
+        run = Run(
+            event_id=id,
+            player_name=payload.player_name,
+            bib=payload.bib,
+            join_request_id=payload.join_request_id,
+            device_id=payload.device_id,
+            token_hash="pending",
+            token_version=1,
+            phase="REGISTERED",
+            upload_state="NONE",
         )
-        is not None
-    ):
-        raise ApiError(
-            409,
-            "DEVICE_ALREADY_ACTIVE",
-            "This device already has an active run for the event",
-        )
-
-    run = Run(
-        event_id=id,
-        player_name=payload.player_name,
-        bib=payload.bib,
-        join_request_id=payload.join_request_id,
-        device_id=payload.device_id,
-        token_hash="pending",
-        token_version=1,
-        phase="REGISTERED",
-        upload_state="NONE",
-    )
-    db.add(run)
-    try:
-        db.flush()
+        db.add(run)
+        try:
+            db.flush()
+        except IntegrityError as exc:
+            raise ApiError(409, "JOIN_CONFLICT", "Concurrent registration conflict, retry") from exc
         token = derive_run_token(settings, id, run.id, 1)
-        run.token_hash = token
+        run.token_hash = token_digest(token)
         _bump_state_version(db, id)
         db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise ApiError(409, "JOIN_CONFLICT", "Concurrent registration conflict, retry") from exc
 
     return JoinRunResponse(run_id=run.id, run_token=token, n=_control_count(db, id))
 
@@ -366,37 +409,40 @@ def start_run(
     request: Request,
     db: Session = Depends(get_db),
 ) -> StartRunResponse:
-    run = _get_run(db, id)
-    _require_run_token(request, run)
-    _require_published(_get_event(db, run.event_id))
+    with _write_transaction(db):
+        run = _get_run(db, id)
+        _require_run_token(request, run)
+        _require_published(_get_event(db, run.event_id))
 
-    if run.phase == "REGISTERED":
-        run.started_at_device = payload.started_at_device
-        run.started_boot_id = payload.started_boot_id
-        run.started_elapsed_ms = payload.started_elapsed_ms
-        run.server_started_at = utc_now_ms()
-        run.last_contact_at = run.server_started_at
-        run.phase = "RUNNING"
-        _bump_state_version(db, run.event_id)
-        db.commit()
-        return StartRunResponse(
-            run_id=run.id,
-            phase=run.phase,
-            server_started_at=run.server_started_at,
+        if run.phase == "REGISTERED":
+            run.started_at_device = payload.started_at_device
+            run.started_boot_id = payload.started_boot_id
+            run.started_elapsed_ms = payload.started_elapsed_ms
+            run.server_started_at = utc_now_ms()
+            run.last_contact_at = run.server_started_at
+            run.phase = "RUNNING"
+            _bump_state_version(db, run.event_id)
+            db.commit()
+            return StartRunResponse(
+                run_id=run.id,
+                phase=run.phase,
+                server_started_at=run.server_started_at,
+            )
+
+        # A receipt already froze the run: only an identical snapshot replays and
+        # a late start report can never move the record back to RUNNING.
+        if run.started_boot_id is not None and _start_snapshot_matches(run, payload):
+            return StartRunResponse(
+                run_id=run.id,
+                phase=run.phase,
+                server_started_at=run.server_started_at or run.finish_received_at or utc_now_ms(),
+            )
+
+        raise ApiError(
+            409,
+            "START_CONFLICT",
+            f"Cannot report start in phase {run.phase} with a different start snapshot",
         )
-
-    if run.started_boot_id is not None and _start_snapshot_matches(run, payload):
-        return StartRunResponse(
-            run_id=run.id,
-            phase=run.phase,
-            server_started_at=run.server_started_at or run.finish_received_at or utc_now_ms(),
-        )
-
-    raise ApiError(
-        409,
-        "START_CONFLICT",
-        f"Cannot report start in phase {run.phase} with a different start snapshot",
-    )
 
 
 @router.post(
@@ -411,75 +457,79 @@ def submit_finish_intent(
     request: Request,
     db: Session = Depends(get_db),
 ) -> FinishIntentResponse:
-    run = _get_run(db, id)
-    _require_run_token(request, run)
-    event = _get_event(db, run.event_id)
-    _require_published(event)
+    with _write_transaction(db):
+        run = _get_run(db, id)
+        _require_run_token(request, run)
+        event = _get_event(db, run.event_id)
+        _require_published(event)
 
-    # A retried receipt must match every frozen field and replays the original.
-    if run.finish_received_at is not None:
-        if not _receipt_matches(run, payload):
+        # A retried receipt must match every frozen field and replays the original
+        # without touching the receipt time or bumping the state version again.
+        if run.finish_received_at is not None:
+            if not _receipt_matches(run, payload):
+                raise ApiError(
+                    409,
+                    "FINISH_INTENT_CONFLICT",
+                    "Finish receipt differs from the one already stored",
+                )
+            return _finish_response(db, run)
+
+        if run.phase not in ("REGISTERED", "RUNNING"):
+            raise ApiError(
+                409, "FINISH_NOT_ALLOWED", f"Cannot submit finish receipt in phase {run.phase}"
+            )
+
+        if run.started_boot_id is not None and not _start_snapshot_matches(run, payload):
             raise ApiError(
                 409,
-                "FINISH_INTENT_CONFLICT",
-                "Finish receipt differs from the one already stored",
+                "START_SNAPSHOT_MISMATCH",
+                "Receipt start snapshot does not match the reported start",
             )
+
+        control_count = _control_count(db, event.id)
+        if payload.type == FinishType.FINISHED and len(payload.expected_attempt_ids) < control_count:
+            raise ApiError(
+                422,
+                "INCOMPLETE_MANIFEST",
+                f"FINISHED manifest needs at least {control_count} attempt IDs",
+            )
+
+        now = utc_now_ms()
+        if run.started_boot_id is None:
+            # Offline start: the receipt backfills the start snapshot.
+            run.started_at_device = payload.started_at_device
+            run.started_boot_id = payload.started_boot_id
+            run.started_elapsed_ms = payload.started_elapsed_ms
+            run.server_started_at = now
+
+        run.finished_at_device = payload.finished_at_device
+        run.finished_boot_id = payload.finished_boot_id
+        run.finished_elapsed_ms = payload.finished_elapsed_ms
+        run.finish_type = payload.type.value
+        run.expected_attempt_ids = list(payload.expected_attempt_ids)
+        run.finish_received_at = now
+        run.last_contact_at = now
+
+        if payload.type == FinishType.ABANDONED and not payload.expected_attempt_ids:
+            # Zero-photo abandonment scores synchronously in the receipt transaction.
+            run.phase = "SUBMITTED"
+            run.upload_state = "READY"
+            run.outcome = "ABANDONED"
+            run.duration_ms = None
+            run.result_ready_at = now
+            run.result_detail = {
+                "finish_type": "ABANDONED",
+                "expected_count": 0,
+                "uploaded_count": 0,
+                "controls": [],
+            }
+        else:
+            run.phase = "FINISHING"
+            run.upload_state = "FINISHING"
+
+        _bump_state_version(db, run.event_id)
+        db.commit()
         return _finish_response(db, run)
-
-    if run.phase not in ("REGISTERED", "RUNNING"):
-        raise ApiError(409, "FINISH_NOT_ALLOWED", f"Cannot submit finish receipt in phase {run.phase}")
-
-    if run.started_boot_id is not None and not _start_snapshot_matches(run, payload):
-        raise ApiError(
-            409,
-            "START_SNAPSHOT_MISMATCH",
-            "Receipt start snapshot does not match the reported start",
-        )
-
-    control_count = _control_count(db, event.id)
-    if payload.type == FinishType.FINISHED and len(payload.expected_attempt_ids) < control_count:
-        raise ApiError(
-            422,
-            "INCOMPLETE_MANIFEST",
-            f"FINISHED manifest needs at least {control_count} attempt IDs",
-        )
-
-    now = utc_now_ms()
-    if run.started_boot_id is None:
-        # Offline start: the receipt backfills the start snapshot.
-        run.started_at_device = payload.started_at_device
-        run.started_boot_id = payload.started_boot_id
-        run.started_elapsed_ms = payload.started_elapsed_ms
-        run.server_started_at = now
-
-    run.finished_at_device = payload.finished_at_device
-    run.finished_boot_id = payload.finished_boot_id
-    run.finished_elapsed_ms = payload.finished_elapsed_ms
-    run.finish_type = payload.type.value
-    run.expected_attempt_ids = list(payload.expected_attempt_ids)
-    run.finish_received_at = now
-    run.last_contact_at = now
-
-    if payload.type == FinishType.ABANDONED and not payload.expected_attempt_ids:
-        # Zero-photo abandonment scores synchronously in the receipt transaction.
-        run.phase = "SUBMITTED"
-        run.upload_state = "READY"
-        run.outcome = "ABANDONED"
-        run.duration_ms = None
-        run.result_ready_at = now
-        run.result_detail = {
-            "finish_type": "ABANDONED",
-            "expected_count": 0,
-            "uploaded_count": 0,
-            "controls": [],
-        }
-    else:
-        run.phase = "FINISHING"
-        run.upload_state = "FINISHING"
-
-    _bump_state_version(db, run.event_id)
-    db.commit()
-    return _finish_response(db, run)
 
 
 # ---------------------------------------------------------------------------
@@ -491,13 +541,20 @@ def _upload_lock(run_id: int) -> threading.Lock:
     return _UPLOAD_LOCKS[run_id % len(_UPLOAD_LOCKS)]
 
 
-def _photo_extension(filename: str | None, content_type: str | None) -> str:
-    suffix = Path(filename or "").suffix.lower().lstrip(".")
-    if suffix in {"jpg", "jpeg", "png", "webp"}:
-        return suffix
-    if content_type == "image/png":
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _sniff_image_extension(data: bytes) -> str:
+    """Derive the object-key extension from the bytes, never from the request.
+
+    A retried upload that renames the file or changes its Content-Type still maps
+    to the same object key, so a crashed upload can never leave two objects for
+    one attempt.
+    """
+
+    if data.startswith(_PNG_MAGIC):
         return "png"
-    if content_type == "image/webp":
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "webp"
     return "jpg"
 
@@ -536,7 +593,7 @@ def _attempt_metadata_matches(
     operation_id="uploadPunchAttempt",
     summary="Upload a punch attempt photo and metadata idempotently",
 )
-async def upload_punch_attempt(
+def upload_punch_attempt(
     id: int,
     client_attempt_id: Annotated[AttemptId, PathParam()],
     request: Request,
@@ -553,8 +610,14 @@ async def upload_punch_attempt(
     photo: UploadFile = File(...),
     db: Session = Depends(get_db),
 ) -> UploadAttemptResponse:
+    # A synchronous handler keeps file and DB work in the threadpool, so the
+    # in-process upload lock is never held across a suspension point.
     settings: Settings = request.app.state.settings
     storage = LocalDiskStorage(settings.data_dir)
+
+    data = photo.file.read()
+    if not data:
+        raise ApiError(422, "EMPTY_PHOTO", "Uploaded photo is empty")
 
     with _upload_lock(id):
         run = _get_run(db, id)
@@ -575,7 +638,6 @@ async def upload_punch_attempt(
             )
         )
         if existing is not None:
-            data = await photo.read()
             staged = storage.write_temp_bytes(data, prefix="attempt")
             try:
                 identical = existing.content_sha256 == staged.sha256 and _attempt_metadata_matches(
@@ -615,90 +677,174 @@ async def upload_punch_attempt(
         if run.phase != "FINISHING":
             raise ApiError(409, "FINISH_NOT_OPEN", f"Cannot accept first upload in phase {run.phase}")
 
-        controls = {checkpoint.seq: checkpoint for checkpoint in _control_rows(db, event.id)}
-        control = controls.get(seq)
-        if control is None:
-            raise ApiError(422, "INVALID_SEQ", f"seq {seq} is not a control of this event")
-        if attempt_seq < 1:
-            raise ApiError(422, "INVALID_ATTEMPT_SEQ", "attempt_seq must be >= 1")
-        if (
-            db.scalar(
-                select(PunchAttempt.id).where(
-                    PunchAttempt.run_id == id, PunchAttempt.attempt_seq == attempt_seq
-                )
-            )
-            is not None
-        ):
-            raise ApiError(409, "ATTEMPT_SEQ_CONFLICT", "attempt_seq already used for this run")
-
-        data = await photo.read()
-        if not data:
-            raise ApiError(422, "EMPTY_PHOTO", "Uploaded photo is empty")
+        # Commit the photo first, then re-check everything under the write lock:
+        # an upload that arrives after the event ended must leave no object and
+        # no attempt row behind.
         staged = storage.write_temp_bytes(data, prefix="attempt")
         key = attempt_photo_object_key(
-            event.id, run.id, client_attempt_id, _photo_extension(photo.filename, photo.content_type)
+            event.id, run.id, client_attempt_id, _sniff_image_extension(data)
         )
+        created_object = False
+        all_received = False
         try:
-            storage.commit_temp(staged, key, overwrite=False)
-        except FileExistsError as exc:
-            # A crash may have committed the file before the DB row. Reuse only
-            # identical bytes; never overwrite an existing original.
-            storage.discard_temp(staged)
             try:
-                on_disk = storage.read_bytes(key)
-            except (FileNotFoundError, InvalidObjectKeyError):
-                on_disk = None
-            if on_disk is None or hashlib.sha256(on_disk).hexdigest() != staged.sha256:
-                raise ApiError(
-                    409, "ATTEMPT_CONFLICT", "Stored object already exists with different content"
-                ) from exc
-        except Exception:
+                storage.commit_temp(staged, key, overwrite=False)
+                created_object = True
+            except FileExistsError as exc:
+                # A crash may have committed the file before the DB row. Reuse only
+                # identical bytes; never overwrite an existing original.
+                storage.discard_temp(staged)
+                try:
+                    on_disk = storage.read_bytes(key)
+                except (FileNotFoundError, InvalidObjectKeyError):
+                    on_disk = None
+                if on_disk is None or hashlib.sha256(on_disk).hexdigest() != staged.sha256:
+                    raise ApiError(
+                        409, "ATTEMPT_CONFLICT", "Stored object already exists with different content"
+                    ) from exc
+
+            if db.get_bind().dialect.name == "sqlite":
+                db.execute(text("BEGIN IMMEDIATE"))
+            db.expire_all()
+            try:
+                run = _get_run(db, id)
+                _require_run_token(request, run)
+                event = _get_event(db, run.event_id)
+                _require_published(event)
+                if run.finish_type is None or run.expected_attempt_ids is None:
+                    raise ApiError(
+                        409, "FINISH_NOT_RECEIVED", "Finish receipt must be stored before uploads"
+                    )
+                expected = list(run.expected_attempt_ids)
+                if client_attempt_id not in expected:
+                    raise ApiError(
+                        409, "ATTEMPT_NOT_IN_MANIFEST", "Attempt ID is not in the frozen manifest"
+                    )
+                if run.phase != "FINISHING":
+                    raise ApiError(
+                        409, "FINISH_NOT_OPEN", f"Cannot accept first upload in phase {run.phase}"
+                    )
+
+                # Another process may have committed this attempt while the object
+                # was being written. Its row references this shared object key, so
+                # keep the object and replay the stored row instead of deleting it.
+                existing = db.scalar(
+                    select(PunchAttempt).where(
+                        PunchAttempt.run_id == id,
+                        PunchAttempt.client_attempt_id == client_attempt_id,
+                    )
+                )
+                if existing is not None:
+                    if (
+                        existing.content_sha256 != staged.sha256
+                        or not _attempt_metadata_matches(
+                            existing,
+                            seq=seq,
+                            attempt_seq=attempt_seq,
+                            captured_at_device=captured_at_device,
+                            captured_boot_id=captured_boot_id,
+                            captured_elapsed_ms=captured_elapsed_ms,
+                            lng=lng,
+                            lat=lat,
+                            accuracy=accuracy,
+                            gps_fix_age_ms=gps_fix_age_ms,
+                            gps_provider=gps_provider,
+                        )
+                    ):
+                        raise ApiError(
+                            409,
+                            "ATTEMPT_CONFLICT",
+                            "Attempt already exists with different content or metadata",
+                        )
+                    replay = UploadAttemptResponse(
+                        run_id=id,
+                        attempt_id=existing.id,
+                        client_attempt_id=existing.client_attempt_id,
+                        seq=existing.seq,
+                        attempt_seq=existing.attempt_seq,
+                        content_sha256=existing.content_sha256,
+                        upload_state=run.upload_state,
+                        missing=_missing_ids(run, _uploaded_ids(db, id)),
+                        deduplicated=True,
+                    )
+                    created_object = False
+                    db.rollback()
+                    return replay
+
+                controls = {checkpoint.seq: checkpoint for checkpoint in _control_rows(db, event.id)}
+                control = controls.get(seq)
+                if control is None:
+                    raise ApiError(422, "INVALID_SEQ", f"seq {seq} is not a control of this event")
+                if attempt_seq < 1:
+                    raise ApiError(422, "INVALID_ATTEMPT_SEQ", "attempt_seq must be >= 1")
+                if (
+                    db.scalar(
+                        select(PunchAttempt.id).where(
+                            PunchAttempt.run_id == id, PunchAttempt.attempt_seq == attempt_seq
+                        )
+                    )
+                    is not None
+                ):
+                    raise ApiError(
+                        409, "ATTEMPT_SEQ_CONFLICT", "attempt_seq already used for this run"
+                    )
+
+                gps_pass = False
+                lng_gcj02: float | None = None
+                lat_gcj02: float | None = None
+                distance_m: float | None = None
+                if lng is not None and lat is not None:
+                    lng_gcj02, lat_gcj02 = wgs84_to_gcj02(lng, lat)
+                    distance_m = distance_wgs84_to_gcj02_m(
+                        (lng, lat), (control.lng_gcj02, control.lat_gcj02)
+                    )
+                    gps_pass = distance_m <= event.gps_radius_m
+
+                attempt = PunchAttempt(
+                    run_id=id,
+                    client_attempt_id=client_attempt_id,
+                    seq=seq,
+                    attempt_seq=attempt_seq,
+                    captured_at_device=captured_at_device,
+                    captured_boot_id=captured_boot_id,
+                    captured_elapsed_ms=captured_elapsed_ms,
+                    lng_wgs84=lng,
+                    lat_wgs84=lat,
+                    accuracy_m=accuracy,
+                    gps_fix_age_ms=gps_fix_age_ms,
+                    gps_provider=gps_provider,
+                    lng_gcj02=lng_gcj02,
+                    lat_gcj02=lat_gcj02,
+                    distance_m=distance_m,
+                    gps_pass=gps_pass,
+                    photo_path=key,
+                    content_sha256=staged.sha256,
+                    ocr_status="SKIPPED_GPS_PASS" if gps_pass else "PENDING",
+                    ocr_pass=False,
+                )
+                db.add(attempt)
+                try:
+                    db.flush()
+                except IntegrityError as exc:
+                    raise ApiError(
+                        409, "ATTEMPT_CONFLICT", "Concurrent attempt conflict, retry"
+                    ) from exc
+
+                uploaded = _uploaded_ids(db, id)
+                all_received = set(expected) <= uploaded
+                run.upload_state = "VERIFYING" if all_received else "UPLOADING"
+                run.last_contact_at = utc_now_ms()
+                _bump_state_version(db, run.event_id)
+                db.commit()
+            except BaseException:
+                # Delete the object this request created while the write lock is
+                # still held, so no concurrent writer can adopt it after rollback.
+                if created_object:
+                    storage.delete(key)
+                db.rollback()
+                raise
+        finally:
             storage.discard_temp(staged)
-            raise
-
-        gps_pass = False
-        lng_gcj02: float | None = None
-        lat_gcj02: float | None = None
-        distance_m: float | None = None
-        if lng is not None and lat is not None:
-            lng_gcj02, lat_gcj02 = wgs84_to_gcj02(lng, lat)
-            distance_m = distance_wgs84_to_gcj02_m((lng, lat), (control.lng_gcj02, control.lat_gcj02))
-            gps_pass = distance_m <= event.gps_radius_m
-
-        attempt = PunchAttempt(
-            run_id=id,
-            client_attempt_id=client_attempt_id,
-            seq=seq,
-            attempt_seq=attempt_seq,
-            captured_at_device=captured_at_device,
-            captured_boot_id=captured_boot_id,
-            captured_elapsed_ms=captured_elapsed_ms,
-            lng_wgs84=lng,
-            lat_wgs84=lat,
-            accuracy_m=accuracy,
-            gps_fix_age_ms=gps_fix_age_ms,
-            gps_provider=gps_provider,
-            lng_gcj02=lng_gcj02,
-            lat_gcj02=lat_gcj02,
-            distance_m=distance_m,
-            gps_pass=gps_pass,
-            photo_path=key,
-            content_sha256=staged.sha256,
-            ocr_status="SKIPPED_GPS_PASS" if gps_pass else "PENDING",
-            ocr_pass=False,
-        )
-        db.add(attempt)
-        try:
-            db.flush()
-            uploaded = _uploaded_ids(db, id)
-            all_received = set(expected) <= uploaded
-            run.upload_state = "VERIFYING" if all_received else "UPLOADING"
-            run.last_contact_at = utc_now_ms()
-            _bump_state_version(db, run.event_id)
-            db.commit()
-        except IntegrityError as exc:
-            db.rollback()
-            raise ApiError(409, "ATTEMPT_CONFLICT", "Concurrent attempt conflict, retry") from exc
 
         if all_received:
             queue_run_verification(id)
@@ -805,33 +951,34 @@ def get_run_result(
 def confirm_run_result(
     id: int, request: Request, db: Session = Depends(get_db)
 ) -> RunActionResponse:
-    run = _get_run(db, id)
-    _require_run_token(request, run)
-    event = _get_event(db, run.event_id)
+    with _write_transaction(db):
+        run = _get_run(db, id)
+        _require_run_token(request, run)
+        event = _get_event(db, run.event_id)
 
-    if run.phase == "CLOSED" and run.appeal_state == "CONFIRMED":
+        if run.phase == "CLOSED" and run.appeal_state == "CONFIRMED":
+            return _result_action(run)
+
+        if event.status == "ENDED":
+            raise ApiError(410, "EVENT_ENDED", "Event has ended; confirmation is frozen")
+
+        if run.clock_review_state == "PENDING":
+            raise ApiError(409, "CLOCK_REVIEW_PENDING", "Wait for the administrator clock review")
+
+        state = RunState(
+            phase=run.phase,
+            outcome=run.outcome,
+            appeal_state=run.appeal_state,
+            clock_review_state=run.clock_review_state,
+        )
+        if not can_confirm(state):
+            raise ApiError(409, "CONFIRM_CONFLICT", f"Cannot confirm in phase {run.phase}")
+
+        run.phase = "CLOSED"
+        run.appeal_state = "CONFIRMED"
+        _bump_state_version(db, run.event_id)
+        db.commit()
         return _result_action(run)
-
-    if event.status == "ENDED":
-        raise ApiError(410, "EVENT_ENDED", "Event has ended; confirmation is frozen")
-
-    if run.clock_review_state == "PENDING":
-        raise ApiError(409, "CLOCK_REVIEW_PENDING", "Wait for the administrator clock review")
-
-    state = RunState(
-        phase=run.phase,
-        outcome=run.outcome,
-        appeal_state=run.appeal_state,
-        clock_review_state=run.clock_review_state,
-    )
-    if not can_confirm(state):
-        raise ApiError(409, "CONFIRM_CONFLICT", f"Cannot confirm in phase {run.phase}")
-
-    run.phase = "CLOSED"
-    run.appeal_state = "CONFIRMED"
-    _bump_state_version(db, run.event_id)
-    db.commit()
-    return _result_action(run)
 
 
 @router.post(
@@ -846,36 +993,37 @@ def submit_run_appeal(
     request: Request,
     db: Session = Depends(get_db),
 ) -> RunActionResponse:
-    run = _get_run(db, id)
-    _require_run_token(request, run)
-    event = _get_event(db, run.event_id)
+    with _write_transaction(db):
+        run = _get_run(db, id)
+        _require_run_token(request, run)
+        event = _get_event(db, run.event_id)
 
-    reason = payload.reason.strip()
-    if run.appeal_state == "APPEALED" and run.appeal_reason == reason:
-        return _result_action(run)
+        reason = payload.reason.strip()
+        if run.appeal_state == "APPEALED" and run.appeal_reason == reason:
+            return _result_action(run)
 
-    if event.status == "ENDED":
-        raise ApiError(410, "EVENT_ENDED", "Event has ended; appeals are locked")
+        if event.status == "ENDED":
+            raise ApiError(410, "EVENT_ENDED", "Event has ended; appeals are locked")
 
-    state = RunState(
-        phase=run.phase,
-        outcome=run.outcome,
-        appeal_state=run.appeal_state,
-        clock_review_state=run.clock_review_state,
-    )
-    if not can_appeal(state):
-        raise ApiError(
-            409,
-            "APPEAL_NOT_ALLOWED",
-            f"Cannot appeal in phase {run.phase} outcome={run.outcome} "
-            f"clock={run.clock_review_state}",
+        state = RunState(
+            phase=run.phase,
+            outcome=run.outcome,
+            appeal_state=run.appeal_state,
+            clock_review_state=run.clock_review_state,
         )
+        if not can_appeal(state):
+            raise ApiError(
+                409,
+                "APPEAL_NOT_ALLOWED",
+                f"Cannot appeal in phase {run.phase} outcome={run.outcome} "
+                f"clock={run.clock_review_state}",
+            )
 
-    run.appeal_state = "APPEALED"
-    run.appeal_reason = reason
-    _bump_state_version(db, run.event_id)
-    db.commit()
-    return _result_action(run)
+        run.appeal_state = "APPEALED"
+        run.appeal_reason = reason
+        _bump_state_version(db, run.event_id)
+        db.commit()
+        return _result_action(run)
 
 
 # ---------------------------------------------------------------------------
@@ -953,6 +1101,7 @@ class _BackgroundVerifier:
         try:
             self._queue.put_nowait(None)
         except queue.Full:
+            # The worker also polls the stop event, so a full queue cannot strand it.
             pass
         self._worker.join(timeout=2.0)
         self._sweeper.join(timeout=2.0)
@@ -973,8 +1122,13 @@ class _BackgroundVerifier:
         return True
 
     def _run_worker(self) -> None:
-        while True:
-            item = self._queue.get()
+        # Poll with a timeout so shutdown never depends on a queue slot being
+        # free for the exit sentinel; persisted work stays for the next recovery.
+        while not self._stopped.is_set():
+            try:
+                item = self._queue.get(timeout=_WORKER_POLL_SECONDS)
+            except queue.Empty:
+                continue
             if item is None:
                 return
             try:
@@ -1064,86 +1218,104 @@ class _BackgroundVerifier:
             if run.started_boot_id is None or run.finished_boot_id is None:
                 return
 
-            expected = list(run.expected_attempt_ids or [])
-            attempts = list(
-                session.scalars(
-                    select(PunchAttempt)
-                    .where(PunchAttempt.run_id == run_id)
-                    .order_by(PunchAttempt.attempt_seq)
-                ).all()
-            )
-            if not set(expected) <= {attempt.client_attempt_id for attempt in attempts}:
-                # Not actually complete; fall back to uploading and wait for the retry.
-                run.upload_state = "UPLOADING"
-                session.commit()
-                return
-
             codes = {
                 checkpoint.seq: checkpoint.code for checkpoint in _control_rows(session, run.event_id)
             }
 
             # Inference runs outside the SQLite write transaction.
-            ocr_results: dict[int, tuple[str, str | None, Any]] = {}
-            for attempt in attempts:
-                if attempt.ocr_status != "PENDING":
-                    continue
-                ocr_results[attempt.id] = self._run_ocr(attempt, codes.get(attempt.seq))
+            pending = list(
+                session.scalars(
+                    select(PunchAttempt)
+                    .where(PunchAttempt.run_id == run_id, PunchAttempt.ocr_status == "PENDING")
+                    .order_by(PunchAttempt.attempt_seq)
+                ).all()
+            )
+            ocr_results: dict[int, tuple[str, str | None, Any]] = {
+                attempt.id: self._run_ocr(attempt, codes.get(attempt.seq)) for attempt in pending
+            }
 
-            if session.scalar(select(Event.status).where(Event.id == run.event_id)) != "PUBLISHED":
-                session.rollback()
-                return
-
-            for attempt in attempts:
-                update_result = ocr_results.get(attempt.id)
-                if update_result is None:
-                    continue
-                ocr_status, ocr_code, ocr_raw = update_result
-                attempt.ocr_status = ocr_status
-                attempt.ocr_code = ocr_code
-                attempt.ocr_raw = ocr_raw
-                attempt.ocr_pass = ocr_code is not None
-
-            scoring_attempts = [
-                ScoringAttempt(
-                    attempt_id=str(attempt.id),
-                    seq=attempt.seq,
-                    attempt_seq=attempt.attempt_seq,
-                    captured_boot_id=attempt.captured_boot_id,
-                    captured_elapsed_ms=attempt.captured_elapsed_ms,
-                    gps_pass=attempt.gps_pass,
-                    ocr_pass=attempt.ocr_pass,
-                    captured_at_device=attempt.captured_at_device,
+            # Write-back re-reads the event, run and attempts after the lock is held,
+            # so a race with event end keeps the original score and evidence.
+            with _write_transaction(session):
+                run = session.get(Run, run_id)
+                if run is None:
+                    return
+                event_status = session.scalar(
+                    select(Event.status).where(Event.id == run.event_id)
                 )
-                for attempt in attempts
-            ]
-            score = score_run(
-                n=len(codes),
-                started=ClockPoint(run.started_boot_id, run.started_elapsed_ms or 0),
-                finished=ClockPoint(run.finished_boot_id, run.finished_elapsed_ms or 0),
-                attempts=scoring_attempts,
-                finish_type=run.finish_type,
-            )
+                if event_status != "PUBLISHED":
+                    return
+                if run.upload_state != "VERIFYING" or run.finish_type is None:
+                    return
+                if run.started_boot_id is None or run.finished_boot_id is None:
+                    return
 
-            now = utc_now_ms()
-            run.outcome = score.outcome
-            run.duration_ms = score.duration_ms
-            run.clock_anomaly = score.clock_anomaly
-            run.phase = "SUBMITTED"
-            run.upload_state = "READY"
-            run.result_ready_at = run.result_ready_at or now
-            run.last_contact_at = now
-            run.result_detail = _build_result_detail(
-                score,
-                {attempt.id: attempt for attempt in attempts},
-                codes,
-                expected_count=len(expected),
-                uploaded_count=len({attempt.client_attempt_id for attempt in attempts}),
-                finish_type=run.finish_type,
-            )
-            if score.outcome == "VALID" and score.clock_anomaly:
-                run.clock_review_state = "PENDING"
-            _bump_state_version(session, run.event_id)
-            session.commit()
+                expected = list(run.expected_attempt_ids or [])
+                attempts = list(
+                    session.scalars(
+                        select(PunchAttempt)
+                        .where(PunchAttempt.run_id == run_id)
+                        .order_by(PunchAttempt.attempt_seq)
+                    ).all()
+                )
+                if not set(expected) <= {attempt.client_attempt_id for attempt in attempts}:
+                    # Not actually complete; fall back to uploading and wait for the retry.
+                    run.upload_state = "UPLOADING"
+                    _bump_state_version(session, run.event_id)
+                    session.commit()
+                    return
+
+                for attempt in attempts:
+                    update_result = ocr_results.get(attempt.id)
+                    if update_result is None or attempt.ocr_status != "PENDING":
+                        continue
+                    ocr_status, ocr_code, ocr_raw = update_result
+                    attempt.ocr_status = ocr_status
+                    attempt.ocr_code = ocr_code
+                    attempt.ocr_raw = ocr_raw
+                    attempt.ocr_pass = ocr_code is not None
+
+                scoring_attempts = [
+                    ScoringAttempt(
+                        attempt_id=str(attempt.id),
+                        seq=attempt.seq,
+                        attempt_seq=attempt.attempt_seq,
+                        captured_boot_id=attempt.captured_boot_id,
+                        captured_elapsed_ms=attempt.captured_elapsed_ms,
+                        gps_pass=attempt.gps_pass,
+                        ocr_pass=attempt.ocr_pass,
+                        captured_at_device=attempt.captured_at_device,
+                    )
+                    for attempt in attempts
+                ]
+                score = score_run(
+                    n=len(codes),
+                    started=ClockPoint(run.started_boot_id, run.started_elapsed_ms or 0),
+                    finished=ClockPoint(run.finished_boot_id, run.finished_elapsed_ms or 0),
+                    attempts=scoring_attempts,
+                    finish_type=run.finish_type,
+                )
+
+                now = utc_now_ms()
+                run.outcome = score.outcome
+                run.duration_ms = score.duration_ms
+                run.clock_anomaly = score.clock_anomaly
+                run.phase = "SUBMITTED"
+                run.upload_state = "READY"
+                run.result_ready_at = run.result_ready_at or now
+                run.last_contact_at = now
+                run.result_detail = _build_result_detail(
+                    score,
+                    {attempt.id: attempt for attempt in attempts},
+                    codes,
+                    expected_count=len(expected),
+                    uploaded_count=len({attempt.client_attempt_id for attempt in attempts}),
+                    finish_type=run.finish_type,
+                )
+                if score.outcome == "VALID" and score.clock_anomaly:
+                    run.clock_review_state = "PENDING"
+                _bump_state_version(session, run.event_id)
+                session.commit()
         except Exception:
             session.rollback()
             logger.exception("Run verification failed for run %s", run_id)
@@ -1174,15 +1346,23 @@ class _BackgroundVerifier:
             )
             ocr_status, ocr_code, ocr_raw = self._run_ocr(attempt, code)
 
-            if session.scalar(select(Event.status).where(Event.id == run.event_id)) != "PUBLISHED":
-                session.rollback()
-                return
-            attempt.ocr_status = ocr_status
-            attempt.ocr_code = ocr_code
-            attempt.ocr_raw = ocr_raw
-            attempt.ocr_pass = ocr_code is not None
-            _bump_state_version(session, run.event_id)
-            session.commit()
+            # Re-read under the write lock: evidence is never rewritten after the
+            # event ended or the attempt or run moved on during inference.
+            with _write_transaction(session):
+                attempt = session.get(PunchAttempt, attempt_id)
+                run = session.get(Run, attempt.run_id) if attempt is not None else None
+                if attempt is None or run is None:
+                    return
+                if session.scalar(select(Event.status).where(Event.id == run.event_id)) != "PUBLISHED":
+                    return
+                if run.upload_state != "READY" or attempt.ocr_status != "PENDING":
+                    return
+                attempt.ocr_status = ocr_status
+                attempt.ocr_code = ocr_code
+                attempt.ocr_raw = ocr_raw
+                attempt.ocr_pass = ocr_code is not None
+                _bump_state_version(session, run.event_id)
+                session.commit()
         except Exception:
             session.rollback()
             logger.exception("Arbitration OCR rerun failed for attempt %s", attempt_id)

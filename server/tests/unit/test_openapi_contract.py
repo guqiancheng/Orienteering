@@ -152,6 +152,11 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
     ]
     attempt_id_param = next(p for p in upload_params if p["name"] == "client_attempt_id")
     assert attempt_id_param["schema"]["pattern"] == ATTEMPT_ID_PATTERN
+
+    # Registration replays the frozen 201: no undeclared 200 on the same operation.
+    join_op = spec["paths"]["/api/v1/events/{id}/runs"]["post"]
+    assert "201" in join_op["responses"]
+    assert "200" not in join_op["responses"]
     operation_ids: list[str] = []
 
     for method, path in EXPECTED_V1_OPERATIONS:

@@ -15,7 +15,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy.orm import Session
 
 from app.api.errors import ApiError, COMMON_ERROR_RESPONSES
-from app.api.player import derive_run_token
+from app.api.player import derive_run_token, token_digest
 from app.config import Settings
 from app.db import get_db, utc_now_ms
 from app.models import PunchAttempt, Run
@@ -71,7 +71,9 @@ def _require_media_access(request: Request, run: Run) -> None:
     token = _bearer_token(request)
 
     expected = derive_run_token(settings, run.event_id, run.id, run.token_version)
-    if hmac.compare_digest(token, expected) and hmac.compare_digest(run.token_hash, expected):
+    if hmac.compare_digest(token_digest(token), run.token_hash) and hmac.compare_digest(
+        run.token_hash, token_digest(expected)
+    ):
         return
 
     try:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from app.api import api_v1_router, player
 from app.api.errors import ApiError
 from app.config import Settings, get_settings
 from app.schemas import ErrorResponse, HealthResponse
+
+logger = logging.getLogger(__name__)
 
 
 def _http_status_to_error_code(status_code: int) -> str:
@@ -42,7 +45,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # M3-1A wiring: bounded verification dispatcher plus startup recovery
         # of unfinished verification and arbitration OCR work.
         player.start_background_verifier(cfg)
-        player.run_startup_recovery()
+        try:
+            player.run_startup_recovery()
+        except Exception:
+            # Storage or a single corrupt record must not block the app; the
+            # periodic sweep picks persisted work up again.
+            logger.exception("Startup recovery failed; continuing with the sweep only")
         try:
             yield
         finally:
