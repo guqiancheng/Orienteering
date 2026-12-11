@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -11,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import api_v1_router
+from app.api import api_v1_router, player
 from app.api.errors import ApiError
 from app.config import Settings, get_settings
 from app.schemas import ErrorResponse, HealthResponse
@@ -36,10 +37,22 @@ def _http_status_to_error_code(status_code: int) -> str:
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or get_settings()
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        # M3-1A wiring: bounded verification dispatcher plus startup recovery
+        # of unfinished verification and arbitration OCR work.
+        player.start_background_verifier(cfg)
+        player.run_startup_recovery()
+        try:
+            yield
+        finally:
+            player.stop_background_verifier()
+
     app = FastAPI(
         title="Orienteering API",
         version="0.1.0",
         description="Campus orienteering course mapping, mobile punching, OCR verification, and race management API.",
+        lifespan=lifespan,
     )
     app.state.settings = cfg
 
