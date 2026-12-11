@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from app.config import BUNDLED_FONT_BOLD_PATH, Settings
 from app.db import create_db_engine
+from app.domain.geo import total_route_distance_m
 from app.main import create_app
 from app.models import Checkpoint, Event, PunchAttempt, Run, TakeoverCode
 from app.schemas import ATTEMPT_ID_PATTERN
@@ -79,6 +80,18 @@ EXPECTED_V1_OPERATIONS: set[tuple[str, str]] = {
     ("GET", "/api/v1/events/{id}/end-preview"),
     ("POST", "/api/v1/events/{id}/end"),
     ("GET", "/api/v1/events/{id}/leaderboard"),
+}
+
+
+#: M2-1 replaced these M1-1 placeholder handlers, so they must no longer document 501.
+M2_1_IMPLEMENTED_OPERATIONS: set[tuple[str, str]] = {
+    ("POST", "/api/v1/admin/login"),
+    ("GET", "/api/v1/admin/events"),
+    ("POST", "/api/v1/admin/events"),
+    ("GET", "/api/v1/admin/events/{id}"),
+    ("PATCH", "/api/v1/admin/events/{id}"),
+    ("DELETE", "/api/v1/admin/events/{id}"),
+    ("PUT", "/api/v1/admin/events/{id}/course"),
 }
 
 
@@ -135,7 +148,12 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
         assert any(code in responses for code in ("200", "201", "202")), (
             f"{method} {path} missing typed 2xx response in OpenAPI"
         )
-        assert "501" in responses, f"{method} {path} missing 501 ErrorResponse documentation"
+        if (method, path) in M2_1_IMPLEMENTED_OPERATIONS:
+            assert "501" not in responses, (
+                f"{method} {path} still documents the M1-1 501 placeholder after M2-1"
+            )
+        else:
+            assert "501" in responses, f"{method} {path} missing 501 ErrorResponse documentation"
 
     assert len(operation_ids) == len(set(operation_ids)), "Duplicate operationId in OpenAPI"
 
@@ -147,7 +165,7 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
         assert f'"{path}"' in schema_text, f"Path {path} missing from generated schema.d.ts"
 
 
-def test_placeholder_501_validation_422_health_and_join_landing(client: TestClient) -> None:
+def test_admin_login_validation_422_health_and_join_landing(client: TestClient) -> None:
     health = client.get("/health")
     assert health.status_code == 200
     assert health.json() == {"status": "ok"}
@@ -157,12 +175,21 @@ def test_placeholder_501_validation_422_health_and_join_landing(client: TestClie
     assert "text/html" in join_html.headers["content-type"]
     assert "A73K4C" in join_html.text
 
-    # Placeholder endpoint returns unified 501 ErrorResponse envelope.
-    res_501 = client.post("/api/v1/admin/login", json={"password": "secret"})
-    assert res_501.status_code == 501
-    body_501 = res_501.json()
-    assert body_501["code"] == "NOT_IMPLEMENTED"
-    assert body_501["details"]["owner_task"] == "M2-1"
+    # Admin login is implemented by M2-1: bad password 401, good password issues a bearer token.
+    bad_login = client.post("/api/v1/admin/login", json={"password": "wrong-password"})
+    assert bad_login.status_code == 401
+    assert bad_login.json()["code"] == "INVALID_CREDENTIALS"
+
+    good_login = client.post("/api/v1/admin/login", json={"password": "test-admin-password"})
+    assert good_login.status_code == 200
+    token = good_login.json()["token"]
+    assert token
+    assert good_login.json()["expires_at"] > 0
+
+    # Event management requires that bearer token; missing credentials return 401.
+    unauthorized = client.get("/api/v1/admin/events")
+    assert unauthorized.status_code == 401
+    assert unauthorized.json()["code"] == "UNAUTHORIZED"
 
     # Invalid payload returns unified 422 ErrorResponse envelope.
     res_422 = client.post("/api/v1/admin/events", json={"name": "", "gps_radius_m": 2})
@@ -170,6 +197,229 @@ def test_placeholder_501_validation_422_health_and_join_landing(client: TestClie
     body_422 = res_422.json()
     assert body_422["code"] == "VALIDATION_ERROR"
     assert isinstance(body_422["details"].get("errors"), list)
+
+
+def _admin_headers(client: TestClient) -> dict[str, str]:
+    login = client.post("/api/v1/admin/login", json={"password": "test-admin-password"})
+    assert login.status_code == 200
+    return {"Authorization": f"Bearer {login.json()['token']}"}
+
+
+def test_admin_event_crud_and_course_revision(client: TestClient, db_session: Session) -> None:
+    headers = _admin_headers(client)
+
+    created = client.post(
+        "/api/v1/admin/events",
+        headers=headers,
+        json={"name": "Spring Sprint", "gps_radius_m": 20, "admin_pin": "2468", "max_runners": 30},
+    )
+    assert created.status_code == 201
+    event = created.json()
+    assert event["status"] == "DRAFT"
+    assert event["course_revision"] == 1
+    assert event["gps_radius_m"] == 20
+    assert event["max_runners"] == 30
+    assert event["checkpoints"] == []
+    event_id = event["id"]
+
+    stored = db_session.get(Event, event_id)
+    assert stored is not None
+    assert stored.admin_pin_hash.startswith("scrypt$")
+    assert "2468" not in stored.admin_pin_hash
+
+    listing = client.get("/api/v1/admin/events", headers=headers, params={"status": "DRAFT"})
+    assert listing.status_code == 200
+    items = {item["id"]: item for item in listing.json()["items"]}
+    assert event_id in items
+    assert items[event_id]["registered_count"] == 0
+    assert items[event_id]["control_count"] == 0
+
+    start = {"lng": 116.31, "lat": 40.0}
+    controls = [
+        {"lng": 116.311, "lat": 40.0, "code": "A7"},
+        {"lng": 116.312, "lat": 40.001, "code": "3K"},
+    ]
+    finish = {"lng": 116.313, "lat": 40.001}
+    course = client.put(
+        f"/api/v1/admin/events/{event_id}/course",
+        headers=headers,
+        json={"start": start, "controls": controls, "finish": finish},
+    )
+    assert course.status_code == 200
+    course_body = course.json()
+    route = [(start["lng"], start["lat"])]
+    route += [(control["lng"], control["lat"]) for control in controls]
+    route.append((finish["lng"], finish["lat"]))
+    assert course_body["total_distance_m"] == pytest.approx(round(total_route_distance_m(route), 2))
+    assert course_body["course_revision"] == 2
+    assert course_body["control_count"] == 2
+    assert [cp["kind"] for cp in course_body["checkpoints"]] == ["START", "CONTROL", "CONTROL", "FINISH"]
+    assert [cp["seq"] for cp in course_body["checkpoints"]] == [0, 1, 2, 3]
+
+    detail = client.get(f"/api/v1/admin/events/{event_id}", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["course_revision"] == 2
+    assert len(detail.json()["checkpoints"]) == 4
+
+    # The event title is printed on the maps, so renaming a draft increments course_revision.
+    renamed = client.patch(
+        f"/api/v1/admin/events/{event_id}",
+        headers=headers,
+        json={"name": "Spring Sprint Final"},
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["course_revision"] == 3
+
+    # Patching the same title must not invalidate the rendered revision.
+    idempotent = client.patch(
+        f"/api/v1/admin/events/{event_id}",
+        headers=headers,
+        json={"name": "Spring Sprint Final"},
+    )
+    assert idempotent.status_code == 200
+    assert idempotent.json()["course_revision"] == 3
+
+    # Illegal control codes are rejected before the stored course is replaced.
+    bad_code = client.put(
+        f"/api/v1/admin/events/{event_id}/course",
+        headers=headers,
+        json={"controls": [{"lng": 116.31, "lat": 40.0, "code": "0O"}]},
+    )
+    assert bad_code.status_code == 422
+    assert bad_code.json()["code"] == "INVALID_CONTROL_CODE"
+    unchanged = client.get(f"/api/v1/admin/events/{event_id}", headers=headers).json()
+    assert unchanged["course_revision"] == 3
+    assert len(unchanged["checkpoints"]) == 4
+
+    deleted = client.delete(f"/api/v1/admin/events/{event_id}", headers=headers)
+    assert deleted.status_code == 200
+    assert deleted.json() == {"deleted": True, "event_id": event_id}
+    assert client.get(f"/api/v1/admin/events/{event_id}", headers=headers).status_code == 404
+
+
+def test_admin_event_mutations_rejected_after_publish(client: TestClient, db_session: Session) -> None:
+    headers = _admin_headers(client)
+    created = client.post(
+        "/api/v1/admin/events",
+        headers=headers,
+        json={"name": "Locked Meet", "admin_pin": "2468"},
+    )
+    event_id = created.json()["id"]
+    course = client.put(
+        f"/api/v1/admin/events/{event_id}/course",
+        headers=headers,
+        json={"controls": [{"lng": 116.31, "lat": 40.0, "code": "A7"}]},
+    )
+    revision = course.json()["course_revision"]
+
+    event = db_session.get(Event, event_id)
+    assert event is not None
+    event.status = "PUBLISHED"
+    db_session.commit()
+
+    patched = client.patch(
+        f"/api/v1/admin/events/{event_id}", headers=headers, json={"name": "Hijacked"}
+    )
+    assert patched.status_code == 409
+    assert patched.json()["code"] == "EVENT_NOT_DRAFT"
+
+    replaced = client.put(
+        f"/api/v1/admin/events/{event_id}/course",
+        headers=headers,
+        json={"controls": [{"lng": 116.5, "lat": 40.5, "code": "3K"}]},
+    )
+    assert replaced.status_code == 409
+
+    removed = client.delete(f"/api/v1/admin/events/{event_id}", headers=headers)
+    assert removed.status_code == 409
+
+    db_session.expire_all()
+    stored = db_session.get(Event, event_id)
+    assert stored is not None
+    assert stored.name == "Locked Meet"
+    assert stored.status == "PUBLISHED"
+    assert stored.course_revision == revision
+    detail = client.get(f"/api/v1/admin/events/{event_id}", headers=headers).json()
+    assert [cp["code"] for cp in detail["checkpoints"]] == ["A7"]
+
+
+def test_admin_event_list_counts_finish_receipts_not_result_state(
+    client: TestClient, db_session: Session
+) -> None:
+    headers = _admin_headers(client)
+    created = client.post(
+        "/api/v1/admin/events", headers=headers, json={"name": "Count Meet", "admin_pin": "2468"}
+    )
+    event_id = created.json()["id"]
+    db_session.add_all(
+        [
+            Run(
+                event_id=event_id,
+                player_name="Finisher",
+                bib="101",
+                join_request_id="join-00000001",
+                device_id="dev-1",
+                token_hash="th-1",
+                phase="FINISHING",
+                finish_type="FINISHED",
+                upload_state="UPLOADING",
+            ),
+            Run(
+                event_id=event_id,
+                player_name="Abandoner",
+                bib="102",
+                join_request_id="join-00000002",
+                device_id="dev-2",
+                token_hash="th-2",
+                phase="SUBMITTED",
+                finish_type="ABANDONED",
+                upload_state="READY",
+                outcome="ABANDONED",
+                result_ready_at=1_700_000_000_000,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    listing = client.get("/api/v1/admin/events", headers=headers, params={"status": "DRAFT"}).json()
+    item = next(entry for entry in listing["items"] if entry["id"] == event_id)
+    assert item["registered_count"] == 2
+    assert item["finished_count"] == 1
+    assert item["valid_count"] == 0
+
+
+def test_admin_event_detail_restores_artifacts_metadata(
+    client: TestClient, db_session: Session
+) -> None:
+    headers = _admin_headers(client)
+    created = client.post(
+        "/api/v1/admin/events", headers=headers, json={"name": "Artifact Meet", "admin_pin": "2468"}
+    )
+    event_id = created.json()["id"]
+    download_url = f"/api/v1/admin/events/{event_id}/artifacts/map_player.png"
+
+    event = db_session.get(Event, event_id)
+    assert event is not None
+    event.artifact_revision = 2
+    event.artifacts_meta = {
+        "map_player.png": {
+            "name": "map_player.png",
+            "download_url": download_url,
+            "status": "READY",
+            "revision": 2,
+        },
+        # Render task may persist only path/status/version keys; they must still surface.
+        "cards.pdf": {"status": "READY", "version": 2, "path": "artifacts/events/1/cards.pdf"},
+    }
+    db_session.commit()
+
+    detail = client.get(f"/api/v1/admin/events/{event_id}", headers=headers).json()
+    assert detail["artifact_revision"] == 2
+    assert detail["artifacts"]["map_player.png"]["revision"] == 2
+    assert detail["artifacts"]["map_player.png"]["download_url"] == download_url
+    cards = detail["artifacts"]["cards.pdf"]
+    assert cards["revision"] == 2
+    assert cards["download_url"] == f"/api/v1/admin/events/{event_id}/artifacts/cards.pdf"
 
 
 def test_finish_intent_dto_contract_validation(client: TestClient) -> None:
