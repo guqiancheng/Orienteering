@@ -7,8 +7,10 @@
  * the shared Haversine helper (TECH_PLAN 4.1).
  */
 
-import { ALL_CODES } from '../../shared/codes';
+import { ALL_CODES, isValidCode } from '../../shared/codes';
 import { haversineM, routeDistanceM, type LngLat } from '../../shared/geo/haversine';
+
+export const MAX_CONTROLS = 30;
 
 export type CoursePointKind = 'START' | 'CONTROL' | 'FINISH';
 
@@ -27,7 +29,11 @@ export interface CourseModel {
   finish: CoursePoint | null;
 }
 
-/** Payload shape of `PUT /admin/events/{id}/course` (TECH_PLAN 5.1). */
+/**
+ * Editor draft shape.  It mirrors `UpdateCourseRequest` but stays editable
+ * while empty; only the save payload requires 1–30 controls with legal unique
+ * codes, which `CourseMetrics.canSave` reports (M2-5 assembles the request).
+ */
 export interface CourseInput {
   start?: { lng: number; lat: number } | null;
   controls?: Array<{ lng: number; lat: number; code: string }>;
@@ -54,6 +60,8 @@ export interface CourseMetrics {
   totalDistanceM: number;
   legs: CourseLeg[];
   overlaps: AdjacentOverlap[];
+  /** Whether the draft can be turned into a legal 1–30 control save request. */
+  canSave: boolean;
 }
 
 export interface AddPointOptions {
@@ -140,7 +148,95 @@ export function courseMetrics(model: CourseModel, allowedRadiusM: number): Cours
           }))
       : [];
 
-  return { totalDistanceM: routeDistanceM(courseLngLats(model)), legs, overlaps };
+  return {
+    totalDistanceM: routeDistanceM(courseLngLats(model)),
+    legs,
+    overlaps,
+    canSave: isCourseSaveable(model),
+  };
+}
+
+export function canAddControl(model: CourseModel): boolean {
+  return model.controls.length < MAX_CONTROLS;
+}
+
+function isFinitePoint(point: { lng: number; lat: number } | null): boolean {
+  if (!point) return true;
+  return (
+    Number.isFinite(point.lng) &&
+    Number.isFinite(point.lat) &&
+    point.lng >= -180 &&
+    point.lng <= 180 &&
+    point.lat >= -90 &&
+    point.lat <= 90
+  );
+}
+
+/** Mirrors the `UpdateCourseRequest` contract for the 1–30 control payload. */
+export function isCourseSaveable(model: CourseModel): boolean {
+  if (model.controls.length < 1 || model.controls.length > MAX_CONTROLS) return false;
+  if (!isFinitePoint(model.start) || !isFinitePoint(model.finish)) return false;
+  const seen = new Set<string>();
+  for (const control of model.controls) {
+    if (!control.code || !isValidCode(control.code) || seen.has(control.code)) return false;
+    if (!isFinitePoint(control)) return false;
+    seen.add(control.code);
+  }
+  return true;
+}
+
+export type CoordinateAxis = 'lng' | 'lat';
+
+export type CoordinateParseResult =
+  | { ok: true; value: number }
+  | { ok: false; error: string };
+
+/** Rejects blank input instead of letting `Number('')` silently become 0. */
+export function parseCoordinate(text: string, axis: CoordinateAxis): CoordinateParseResult {
+  const trimmed = text.trim();
+  const name = axis === 'lng' ? '经度' : '纬度';
+  if (!trimmed) return { ok: false, error: `请输入${name}。` };
+  const value = Number(trimmed);
+  const min = axis === 'lng' ? -180 : -90;
+  const max = axis === 'lng' ? 180 : 90;
+  if (!Number.isFinite(value) || value < min || value > max) {
+    return { ok: false, error: `${name}需为 ${min} 到 ${max} 之间的数字。` };
+  }
+  return { ok: true, value };
+}
+
+export interface DisplaySegment {
+  from: LngLat;
+  to: LngLat;
+}
+
+/**
+ * Route polyline legs shortened by `trimM` at both ends so the line stops at
+ * the printed control circle instead of running through its centre (PRD 3.1).
+ * Legs shorter than the two trims are skipped.
+ */
+export function courseDisplaySegments(model: CourseModel, trimM: number): DisplaySegment[] {
+  const route = courseRoute(model);
+  const trim = Number.isFinite(trimM) && trimM > 0 ? trimM : 0;
+  const segments: DisplaySegment[] = [];
+  for (let index = 0; index + 1 < route.length; index += 1) {
+    const from = route[index];
+    const to = route[index + 1];
+    const distance = haversineM([from.lng, from.lat], [to.lng, to.lat]);
+    if (distance <= trim * 2) continue;
+    const ratio = trim / distance;
+    segments.push({
+      from: [
+        from.lng + (to.lng - from.lng) * ratio,
+        from.lat + (to.lat - from.lat) * ratio,
+      ],
+      to: [
+        to.lng + (from.lng - to.lng) * ratio,
+        to.lat + (from.lat - to.lat) * ratio,
+      ],
+    });
+  }
+  return segments;
 }
 
 export function usedCodes(model: CourseModel): Set<string> {
@@ -179,6 +275,7 @@ export function appendControl(
   lat: number,
   options: AddPointOptions = {},
 ): CourseModel {
+  if (!canAddControl(model)) return model;
   return { ...model, controls: [...model.controls, makeControl(model, lng, lat, options)] };
 }
 
@@ -190,6 +287,7 @@ export function insertControlAfter(
   lat: number,
   options: AddPointOptions = {},
 ): CourseModel {
+  if (!canAddControl(model)) return model;
   const insertionIndex = Math.min(Math.max(controlIndex + 1, 0), model.controls.length);
   const controls = [...model.controls];
   controls.splice(insertionIndex, 0, makeControl(model, lng, lat, options));

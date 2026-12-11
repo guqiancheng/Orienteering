@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Minus, Plus } from 'lucide-react';
 
 import type { LngLat } from '../../shared/geo/haversine';
@@ -6,14 +6,14 @@ import { Button } from '../../shared/ui';
 import {
   loadAmap,
   type AmapClickEvent,
+  type AmapCircle,
   type AmapMap,
   type AmapMarker,
   type AmapNamespace,
   type AmapOverlay,
   type AmapPolyline,
-  type AmapCircle,
 } from '../amap';
-import { courseRoute, pointLabel, type CourseModel, type CoursePoint } from './model';
+import { courseDisplaySegments, courseRoute, pointLabel, type CourseModel, type CoursePoint } from './model';
 import './course-map.css';
 
 export type MapMode = 'standard' | 'satellite';
@@ -26,6 +26,8 @@ export interface CourseMapProps {
   /** Increment to fit the viewport to every point. */
   fitToken: number;
   defaultCenter: LngLat;
+  /** Production AMap proxy host; development keeps using the security code. */
+  amapServiceHost?: string;
   onMapClick: (lngLat: LngLat) => void;
   onSelect: (id: string) => void;
   onDragPoint: (id: string, lngLat: LngLat) => void;
@@ -36,10 +38,19 @@ type LoadStatus = 'loading' | 'ready' | 'error';
 interface Overlays {
   markers: Map<string, AmapMarker>;
   circles: AmapCircle[];
-  polyline: AmapPolyline | null;
+  polylines: AmapPolyline[];
 }
 
-const EMPTY_OVERLAYS: Overlays = { markers: new Map(), circles: [], polyline: null };
+const EMPTY_OVERLAYS: Overlays = { markers: new Map(), circles: [], polylines: [] };
+
+/** Outer radius of the printed control circle in CSS pixels. */
+const MARKER_RADIUS_PX = 11;
+/** Gap between the marker outline and the route polyline. */
+const MARKER_GAP_PX = 2;
+
+function metersPerPixelAt(latDeg: number, zoom: number): number {
+  return (156543.03392 * Math.cos((latDeg * Math.PI) / 180)) / 2 ** zoom;
+}
 
 function markerLabel(model: CourseModel, point: CoursePoint): string {
   if (point.kind === 'START') return '起';
@@ -89,6 +100,7 @@ export function CourseMap({
   mapMode,
   fitToken,
   defaultCenter,
+  amapServiceHost,
   onMapClick,
   onSelect,
   onDragPoint,
@@ -101,6 +113,7 @@ export function CourseMap({
   const [status, setStatus] = useState<LoadStatus>('loading');
   const [errorMessage, setErrorMessage] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [zoom, setZoom] = useState(17);
   const instructionsId = useId();
 
   const callbacksRef = useRef({ onMapClick, onSelect, onDragPoint });
@@ -110,15 +123,25 @@ export function CourseMap({
     callbacksRef.current.onMapClick([event.lnglat.lng, event.lnglat.lat]);
   }, []);
 
+  const handleZoomEnd = useCallback(() => {
+    const map = mapRef.current;
+    if (map) setZoom(map.getZoom());
+  }, []);
+
   const centerLng = defaultCenter[0];
   const centerLat = defaultCenter[1];
+  const referenceLat = courseRoute(model)[0]?.lat ?? centerLat;
+  const trimM = useMemo(
+    () => (MARKER_RADIUS_PX + MARKER_GAP_PX) * metersPerPixelAt(referenceLat, zoom),
+    [referenceLat, zoom],
+  );
 
   useEffect(() => {
     let cancelled = false;
     setStatus('loading');
     setErrorMessage('');
 
-    loadAmap()
+    loadAmap(amapServiceHost ? { serviceHost: amapServiceHost } : {})
       .then((sdk) => {
         if (cancelled || !containerRef.current) return;
         sdkRef.current = sdk;
@@ -134,7 +157,9 @@ export function CourseMap({
           showLabel: true,
         });
         map.on('click', handleMapClick);
+        map.on('zoomend', handleZoomEnd);
         mapRef.current = map;
+        setZoom(map.getZoom());
         setStatus('ready');
       })
       .catch((error: unknown) => {
@@ -148,6 +173,7 @@ export function CourseMap({
       const map = mapRef.current;
       if (map) {
         map.off('click', handleMapClick);
+        map.off('zoomend', handleZoomEnd);
         map.destroy();
       }
       mapRef.current = null;
@@ -155,7 +181,7 @@ export function CourseMap({
       overlaysRef.current = EMPTY_OVERLAYS;
       didInitialFit.current = false;
     };
-  }, [centerLng, centerLat, handleMapClick, loadAttempt]);
+  }, [centerLng, centerLat, amapServiceHost, handleMapClick, handleZoomEnd, loadAttempt]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -164,8 +190,8 @@ export function CourseMap({
 
     const previous = overlaysRef.current;
     previous.markers.forEach((marker) => map.remove([marker]));
-    if (previous.polyline) map.remove([previous.polyline]);
     if (previous.circles.length > 0) map.remove(previous.circles);
+    if (previous.polylines.length > 0) map.remove(previous.polylines);
 
     const route = courseRoute(model);
     const circles = route.map(
@@ -181,18 +207,19 @@ export function CourseMap({
           zIndex: 10,
         }),
     );
-    const polyline =
-      route.length >= 2
-        ? new sdk.Polyline({
-            path: route.map((point) => [point.lng, point.lat]),
-            strokeColor: '#a626a4',
-            strokeWeight: 3,
-            strokeOpacity: 0.9,
-            lineJoin: 'round',
-            showDir: true,
-            zIndex: 60,
-          })
-        : null;
+    // Route legs stop at the control circle instead of its centre (PRD 3.1).
+    const polylines = courseDisplaySegments(model, trimM).map(
+      (segment) =>
+        new sdk.Polyline({
+          path: [segment.from, segment.to],
+          strokeColor: '#a626a4',
+          strokeWeight: 3,
+          strokeOpacity: 0.9,
+          lineJoin: 'round',
+          showDir: true,
+          zIndex: 60,
+        }),
+    );
     const markers = route.map((point) => {
       const marker = new sdk.Marker({
         position: [point.lng, point.lat],
@@ -210,16 +237,15 @@ export function CourseMap({
       return marker;
     });
 
-    const overlays: AmapOverlay[] = [...markers, ...circles];
-    if (polyline) overlays.push(polyline);
+    const overlays: AmapOverlay[] = [...markers, ...circles, ...polylines];
     map.add(overlays);
 
     overlaysRef.current = {
       markers: new Map(route.map((point, index) => [point.id, markers[index]])),
       circles,
-      polyline,
+      polylines,
     };
-  }, [model, allowedRadiusM, selectedId, status]);
+  }, [model, allowedRadiusM, selectedId, status, trimM]);
 
   useEffect(() => {
     const map = mapRef.current;

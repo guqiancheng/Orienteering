@@ -4,8 +4,7 @@ export {
   getLoadedAmap,
   loadAmap,
   resolveAmapConfig,
-} from './loader';
-export type {
+} from './loader';export type {
   AmapConfig,
   AmapConfigErrorCode,
   AmapEnv,

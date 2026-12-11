@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { isValidCode } from '../../shared/codes';
+import { isValidCode, ALL_CODES } from '../../shared/codes';
 import { haversineM } from '../../shared/geo/haversine';
 import {
   appendControl,
+  courseDisplaySegments,
   courseMetrics,
   courseRoute,
   courseToInput,
   createCourseModel,
   formatDistanceM,
   insertControlAfter,
+  MAX_CONTROLS,
   movePoint,
+  parseCoordinate,
   pickControlCode,
   pointLabel,
   removePoint,
@@ -181,5 +184,80 @@ describe('codes and formatting', () => {
     expect(formatDistanceM(0)).toBe('0 m');
     expect(formatDistanceM(356.4)).toBe('356 m');
     expect(formatDistanceM(1234)).toBe('1.23 km');
+  });
+});
+
+describe('control cap and save boundary', () => {
+  function modelWith(codeList: string[]) {
+    return createCourseModel({
+      controls: codeList.map((code, index) => ({
+        lng: offsetEast(index * 30)[0],
+        lat: offsetEast(index * 30)[1],
+        code,
+      })),
+    });
+  }
+
+  it('caps appends and inserts at 30 controls and frees up after a delete', () => {
+    const full = modelWith(ALL_CODES.slice(0, MAX_CONTROLS));
+
+    expect(appendControl(full, ...offsetEast(50))).toBe(full);
+    expect(insertControlAfter(full, 0, ...offsetEast(50))).toBe(full);
+
+    const afterRemove = removePoint(full, full.controls[0].id);
+    expect(appendControl(afterRemove, ...offsetEast(50)).controls).toHaveLength(MAX_CONTROLS);
+  });
+
+  it('only reports canSave for a legal 1–30 control payload', () => {
+    expect(courseMetrics(createCourseModel(), 15).canSave).toBe(false);
+    expect(courseMetrics(modelWith(['A3']), 15).canSave).toBe(true);
+    expect(courseMetrics(modelWith(ALL_CODES.slice(0, MAX_CONTROLS)), 15).canSave).toBe(true);
+    expect(courseMetrics(modelWith(ALL_CODES.slice(0, MAX_CONTROLS + 1)), 15).canSave).toBe(false);
+    expect(courseMetrics(modelWith(['A3', 'A3']), 15).canSave).toBe(false);
+    expect(courseMetrics(modelWith(['ZZ']), 15).canSave).toBe(false);
+  });
+});
+
+describe('parseCoordinate', () => {
+  it('rejects blank input instead of treating it as zero', () => {
+    expect(parseCoordinate('', 'lng')).toEqual({ ok: false, error: '请输入经度。' });
+    expect(parseCoordinate('   ', 'lng')).toEqual({ ok: false, error: '请输入经度。' });
+    expect(parseCoordinate('\t', 'lat')).toEqual({ ok: false, error: '请输入纬度。' });
+  });
+
+  it('accepts zero and rejects out-of-range or non-numeric input', () => {
+    expect(parseCoordinate('0', 'lat')).toEqual({ ok: true, value: 0 });
+    expect(parseCoordinate('-180', 'lng')).toEqual({ ok: true, value: -180 });
+    expect(parseCoordinate('181', 'lng').ok).toBe(false);
+    expect(parseCoordinate('-91', 'lat').ok).toBe(false);
+    expect(parseCoordinate('abc', 'lat').ok).toBe(false);
+  });
+});
+
+describe('courseDisplaySegments', () => {
+  it('trims both ends of each leg so the line stops at the control circle', () => {
+    const target = offsetEast(100);
+    const model = createCourseModel({
+      start: { lng: BASE[0], lat: BASE[1] },
+      controls: [control('A3', target)],
+    });
+
+    const segments = courseDisplaySegments(model, 10);
+    expect(segments).toHaveLength(1);
+    expect(segments[0].from[0]).toBeGreaterThan(BASE[0]);
+    expect(segments[0].to[0]).toBeLessThan(target[0]);
+    const trimmedLength = haversineM(segments[0].from, segments[0].to);
+    expect(trimmedLength).toBeGreaterThan(78);
+    expect(trimmedLength).toBeLessThan(82);
+
+    const untrimmed = courseDisplaySegments(model, 0);
+    expect(haversineM(untrimmed[0].from, untrimmed[0].to)).toBeCloseTo(100, 0);
+  });
+
+  it('skips legs shorter than the two trims', () => {
+    const model = createCourseModel({
+      controls: [control('A3', BASE), control('C4', offsetEast(15))],
+    });
+    expect(courseDisplaySegments(model, 10)).toHaveLength(0);
   });
 });

@@ -4,19 +4,18 @@ import { Crosshair, Map as MapIcon, Plus, Satellite, Trash2 } from 'lucide-react
 import type { LngLat } from '../../shared/geo/haversine';
 import { Badge, Button, Card, Input } from '../../shared/ui';
 import { CourseMap, type MapMode } from './CourseMap';
+import { APPEND_MODE, reduceAfterRemove, reduceMapClick, type EditorMode } from './editorState';
 import {
-  appendControl,
+  canAddControl,
   courseMetrics,
   courseRoute,
   courseToInput,
   createCourseModel,
   formatDistanceM,
-  insertControlAfter,
+  MAX_CONTROLS,
   movePoint,
+  parseCoordinate,
   pointLabel,
-  removePoint,
-  setFinish,
-  setStart,
   type CourseInput,
   type CourseMetrics,
   type CourseModel,
@@ -29,15 +28,11 @@ export interface CourseEditorProps {
   /** GPS tolerance radius from the event settings, in metres (5–100). */
   gpsRadiusM?: number;
   defaultCenter?: LngLat;
+  /** Production AMap proxy host (08a); development uses the security code. */
+  amapServiceHost?: string;
   onChange?: (course: CourseInput, metrics: CourseMetrics) => void;
   className?: string;
 }
-
-type EditorMode =
-  | { type: 'append' }
-  | { type: 'insert'; afterControlIndex: number }
-  | { type: 'start' }
-  | { type: 'finish' };
 
 const DEFAULT_CENTER: LngLat = [116.397428, 39.90923];
 
@@ -45,17 +40,14 @@ function modeHint(mode: EditorMode, model: CourseModel): string {
   if (mode.type === 'start') return '点击地图设置起点（△），按 Esc 取消。';
   if (mode.type === 'finish') return '点击地图设置终点（◎），按 Esc 取消。';
   if (mode.type === 'insert') {
-    const anchor = model.controls[mode.afterControlIndex];
-    return anchor
-      ? `点击地图，在第 ${mode.afterControlIndex + 1} 点之后插入新的打卡点，按 Esc 取消。`
-      : '点击地图在最前面插入新的打卡点，按 Esc 取消。';
+    const index = model.controls.findIndex((control) => control.id === mode.afterControlId);
+    if (index < 0) return '插入位置已失效，请重新选择。';
+    return `点击地图，在第 ${index + 1} 点之后插入新的打卡点，按 Esc 取消。`;
+  }
+  if (!canAddControl(model)) {
+    return `已达 ${MAX_CONTROLS} 个打卡点上限，删除点位后可继续添加。`;
   }
   return '点击地图依次添加打卡点；拖动标记可微调位置。';
-}
-
-function findAddedPoint(before: CourseModel, after: CourseModel): CoursePoint | null {
-  const known = new Set(courseRoute(before).map((point) => point.id));
-  return courseRoute(after).find((point) => !known.has(point.id)) ?? null;
 }
 
 function pointGlyph(point: CoursePoint, controlIndex: number): string {
@@ -85,18 +77,18 @@ function CoordinateFields({
   }, [point.id, point.lng, point.lat]);
 
   const apply = () => {
-    const lngValue = Number(lng);
-    const latValue = Number(lat);
-    if (!Number.isFinite(lngValue) || lngValue < -180 || lngValue > 180) {
-      setError('经度需为 -180 到 180 之间的数字。');
+    const lngResult = parseCoordinate(lng, 'lng');
+    if (!lngResult.ok) {
+      setError(lngResult.error);
       return;
     }
-    if (!Number.isFinite(latValue) || latValue < -90 || latValue > 90) {
-      setError('纬度需为 -90 到 90 之间的数字。');
+    const latResult = parseCoordinate(lat, 'lat');
+    if (!latResult.ok) {
+      setError(latResult.error);
       return;
     }
     setError('');
-    onApply(lngValue, latValue);
+    onApply(lngResult.value, latResult.value);
   };
 
   return (
@@ -151,11 +143,14 @@ export function CourseEditor({
   initialCourse,
   gpsRadiusM = 25,
   defaultCenter = DEFAULT_CENTER,
+  amapServiceHost,
   onChange,
   className = '',
 }: CourseEditorProps) {
   const [model, setModel] = useState<CourseModel>(() => createCourseModel(initialCourse));
-  const [mode, setMode] = useState<EditorMode>({ type: 'append' });
+  const modelRef = useRef(model);
+  const [mode, setMode] = useState<EditorMode>(APPEND_MODE);
+  const modeRef = useRef<EditorMode>(APPEND_MODE);
   const [mapMode, setMapMode] = useState<MapMode>('standard');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [fitToken, setFitToken] = useState(0);
@@ -167,53 +162,60 @@ export function CourseEditor({
     [metrics.legs],
   );
   const selectedPoint = route.find((point) => point.id === selectedId) ?? null;
+  const canAdd = canAddControl(model);
 
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  // Only route/radius changes notify the host; a new inline callback identity
+  // from a parent re-render must not restart the notification (review #02).
   useEffect(() => {
-    onChange?.(courseToInput(model), metrics);
-  }, [model, metrics, onChange]);
+    onChangeRef.current?.(courseToInput(model), metrics);
+  }, [model, metrics]);
 
   useEffect(() => {
     if (mode.type === 'append') return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMode({ type: 'append' });
+      if (event.key === 'Escape') {
+        modeRef.current = APPEND_MODE;
+        setMode(APPEND_MODE);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mode.type]);
 
-  const selectAfterChange = (before: CourseModel, after: CourseModel) => {
-    const added = findAddedPoint(before, after);
-    if (added) setSelectedId(added.id);
+  const commitModel = (next: CourseModel) => {
+    modelRef.current = next;
+    setModel(next);
+  };
+
+  const commitMode = (next: EditorMode) => {
+    modeRef.current = next;
+    setMode(next);
   };
 
   const handleMapClick = (lngLat: LngLat) => {
-    const [lng, lat] = lngLat;
-    let next: CourseModel;
-    if (mode.type === 'start') {
-      next = setStart(model, lng, lat);
-    } else if (mode.type === 'finish') {
-      next = setFinish(model, lng, lat);
-    } else if (mode.type === 'insert') {
-      next = insertControlAfter(model, mode.afterControlIndex, lng, lat);
-    } else {
-      next = appendControl(model, lng, lat);
-    }
-    setModel(next);
-    selectAfterChange(model, next);
-    if (mode.type !== 'append') setMode({ type: 'append' });
+    // Refs guarantee same-batch clicks build on the latest draft (#03).
+    const result = reduceMapClick(modelRef.current, modeRef.current, lngLat[0], lngLat[1]);
+    commitModel(result.model);
+    commitMode(result.mode);
+    if (result.added) setSelectedId(result.added.id);
   };
 
   const handleRemove = (id: string) => {
-    setModel(removePoint(model, id));
-    if (selectedId === id) setSelectedId(null);
+    const result = reduceAfterRemove(modelRef.current, id, modeRef.current);
+    commitModel(result.model);
+    commitMode(result.mode);
+    setSelectedId((current) => (current === id ? null : current));
   };
 
   const handleMove = (id: string, lng: number, lat: number) => {
-    setModel((current) => movePoint(current, id, lng, lat));
+    commitModel(movePoint(modelRef.current, id, lng, lat));
   };
 
-  const startInsertAfter = (controlIndex: number) => {
-    setMode({ type: 'insert', afterControlIndex: controlIndex });
+  const startInsertAfter = (controlId: string) => {
+    commitMode({ type: 'insert', afterControlId: controlId });
   };
 
   return (
@@ -258,13 +260,17 @@ export function CourseEditor({
         </p>
         <Badge>{model.controls.length} 个打卡点</Badge>
         <Badge>容许半径 {gpsRadiusM} m</Badge>
+        <Badge tone={metrics.canSave ? 'success' : 'warning'}>
+          {metrics.canSave ? '可保存' : '草稿未达保存条件'}
+        </Badge>
       </div>
 
       <div className="flex flex-wrap gap-2">
         <Button
           variant={mode.type === 'append' ? 'primary' : 'secondary'}
           aria-pressed={mode.type === 'append'}
-          onClick={() => setMode({ type: 'append' })}
+          disabled={!canAdd && mode.type === 'append'}
+          onClick={() => commitMode(APPEND_MODE)}
         >
           <Plus size={18} aria-hidden="true" />
           添加打卡点
@@ -272,14 +278,14 @@ export function CourseEditor({
         <Button
           variant={mode.type === 'start' ? 'primary' : 'secondary'}
           aria-pressed={mode.type === 'start'}
-          onClick={() => setMode({ type: 'start' })}
+          onClick={() => commitMode({ type: 'start' })}
         >
           {model.start ? '更新起点' : '设置起点'}
         </Button>
         <Button
           variant={mode.type === 'finish' ? 'primary' : 'secondary'}
           aria-pressed={mode.type === 'finish'}
-          onClick={() => setMode({ type: 'finish' })}
+          onClick={() => commitMode({ type: 'finish' })}
         >
           {model.finish ? '更新终点' : '设置终点'}
         </Button>
@@ -292,7 +298,7 @@ export function CourseEditor({
           缩放到全部点
         </Button>
         {mode.type !== 'append' ? (
-          <Button variant="secondary" onClick={() => setMode({ type: 'append' })}>
+          <Button variant="secondary" onClick={() => commitMode(APPEND_MODE)}>
             取消放置
           </Button>
         ) : null}
@@ -324,6 +330,7 @@ export function CourseEditor({
           mapMode={mapMode}
           fitToken={fitToken}
           defaultCenter={defaultCenter}
+          amapServiceHost={amapServiceHost}
           onMapClick={handleMapClick}
           onSelect={setSelectedId}
           onDragPoint={(id, lngLat) => handleMove(id, lngLat[0], lngLat[1])}
@@ -383,7 +390,11 @@ export function CourseEditor({
                     </div>
                     <div className="mt-2 flex flex-wrap gap-2">
                       {point.kind === 'CONTROL' ? (
-                        <Button variant="secondary" onClick={() => startInsertAfter(controlIndex)}>
+                        <Button
+                          variant="secondary"
+                          disabled={!canAdd}
+                          onClick={() => startInsertAfter(point.id)}
+                        >
                           在此后插入
                         </Button>
                       ) : null}

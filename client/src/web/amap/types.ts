@@ -33,11 +33,15 @@ export type AmapTileLayer = object;
 
 export interface AmapMap {
   on(event: 'click', handler: (event: AmapClickEvent) => void): void;
+  on(event: 'zoomend', handler: () => void): void;
   off(event: 'click', handler: (event: AmapClickEvent) => void): void;
+  off(event: 'zoomend', handler: () => void): void;
   add(overlays: AmapOverlay[]): void;
   remove(overlays: AmapOverlay[]): void;
   setLayers(layers: AmapTileLayer[]): void;
   setFitView(overlays?: AmapOverlay[], immediately?: boolean, avoid?: number[]): void;
+  getZoom(): number;
+  getCenter(): AmapLngLat;
   zoomIn(): void;
   zoomOut(): void;
   destroy(): void;

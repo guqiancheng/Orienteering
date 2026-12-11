@@ -17,7 +17,7 @@
 .oe-marker--control .oe-marker__shape {
   border: 3px solid #a626a4;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
+  background: transparent;
   box-shadow: 0 1px 3px rgba(23, 46, 42, 0.35);
 }
 
@@ -36,7 +36,7 @@
 .oe-marker--finish .oe-marker__shape {
   border: 3px solid #a626a4;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.35);
+  background: transparent;
 }
 
 .oe-marker--finish .oe-marker__shape::after {
