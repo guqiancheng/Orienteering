@@ -415,15 +415,18 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 | 模型 | 开发 | 独立检验 |
 | --- | --- | --- |
 | Neon | `M1-1`、`M1-3`、`M2-2`、`M2-4`、`M3-3` | `M2-1`、`M2-3`、`M2-5`、`M3-2`、`M3-4`、`M4-2`、`M5-1`、`M5-2` |
-| Codex(Sol) | `M0-4`、`M1-2`、`M3-1`、`M3-2`、`M4-1`、`M5-1` | — |
-| Codex(Astra) | — | `M1-2`、`M3-1`、`M4-1` |
+| Codex(Sol) | `M0-4`、`M1-2`、`M3-1A`、`M3-1B`、`M3-2`、`M4-1`、`M5-1` | — |
+| Codex(Astra) | — | `M1-2`、`M3-1A`、`M3-1B`、`M4-1` |
 | Trae(DeepSeek) | `M2-1`、`M2-3`、`M2-5`、`M3-4`、`M4-2`、`M5-2` | `M0-4`、`M1-1`、`M1-3`、`M2-2`、`M2-4`、`M3-3` |
 
 - **M0-4** 实施 Gate 0 补丁并安装 `@capacitor/app`，M3-2 复用该依赖，不修改锁文件。
-- **M1-1** 冻结模块化 router、表结构与 OpenAPI 生成类型。建立两端 `routes.tsx`，由 `App.tsx` 按构建目标接入。后续任务按冻结路由约定提供各自授权页面，同一入口只注册一次。建立 `server/app/services/storage.py`，提供稳定对象键、临时文件写入与原子 rename、孤儿文件清理接口。M2-2 与 M3-1 均调用该接口。
-- **M2-1** 接管 `admin_auth.py` 的 `POST /admin/login` 和 `admin_events.py` 的 `GET/POST /admin/events`、`GET/PATCH/DELETE /admin/events/{id}`、`PUT /admin/events/{id}/course`。
-- **M2-3 → M2-2**。M2-3 先合入独立的 `render_cards.py`。M2-2 接管 `admin_artifacts.py` 的 `POST /admin/events/{id}/render`、`POST /admin/events/{id}/publish`、`POST /admin/events/{id}/unpublish`、`GET /admin/events/{id}/artifacts/{name}`，调用卡片渲染，联调并验收整套三件。
-- **M3-1** 接管 `player.py` 和 `media.py` 的报名、打卡、停表收件及媒体接口。**M4-1** 在 `event_admin.py` 接管 §5.3 全部 App 管理员接口、`GET /admin/events/{id}/history` 及 `POST /takeover/redeem`，并补齐 `server/tests/unit/test_event_admin.py`。
+- **M1-1** 冻结模块化 router、表结构与 OpenAPI 生成类型。建立两端 `routes.tsx`，由 `App.tsx` 按构建目标接入。后续任务按冻结路由约定提供各自授权页面，同一入口只注册一次。建立 `server/app/services/storage.py`，提供稳定对象键、临时文件写入与原子 rename、孤儿文件清理接口。M2-2 与 M3-1A 均调用该接口。
+- **M2-1** 接管 `admin_auth.py` 的 `POST /admin/login` 和 `admin_events.py` 的 `GET/POST /admin/events`、`GET/PATCH/DELETE /admin/events/{id}`、`PUT /admin/events/{id}/course`，并优先顺序接管 `server/tests/unit/test_openapi_contract.py` 中本任务已落地接口的 501 占位测试。
+- **M2-3 → M2-2**。M2-3 先合入独立的 `render_cards.py`。M2-2 保持整包（含 `qr.py`），接管 `admin_artifacts.py` 的 `POST /admin/events/{id}/render`、`POST /admin/events/{id}/publish`、`POST /admin/events/{id}/unpublish`、`GET /admin/events/{id}/artifacts/{name}`，调用卡片渲染，联调并验收整套三件。
+- **M2-4 → M2-5**。M2-4 保持整包（含高德 SDK 加载器），仅导出编辑器组件；M2-5 负责 `client/src/web/routes.tsx` 的 Web 路由统一接线。
+- **M3-1A / M3-1B（Gate 1 后拆分）**。`M3-1A` 接管 `player.py`、`media.py` 的报名、打卡、停表收件、后台调度及媒体鉴权接口，补充 `server/app/main.py` 启动恢复接线授权，并在 M2-1 之后顺序接管 `server/tests/unit/test_openapi_contract.py` 中本任务已落地接口的 501 占位测试；`M3-1B` 独立负责 `server/app/services/ocr.py` 识别适配与 `server/tests/unit/test_ocr_match.py`。
+- **M3-2 / M3-3 / M4-1 / M4-2**。`M3-2` 保持整包；`M3-3` 负责 `client/src/mobile/routes.tsx` 的选手端页面最终接线（待 M3-2 引擎接口稳定后评估整包降级），`M4-2` 后续顺序接管两端路由；`M4-1` 在 `event_admin.py` 接管 §5.3 全部 App 管理员接口、`GET /admin/events/{id}/history` 及 `POST /takeover/redeem`，并补齐 `server/tests/unit/test_event_admin.py`（待 Gate 2 后复评只读查询层拆分，暂不新增任务行）。
+- **共享契约与并行隔离**。共享契约（`models.py`、`schemas.py`、`schema.d.ts`、`domain/` 等）对后续业务任务保持只读，所有配套授权均在 `docs/TASKS.csv` 明确登记；常态最多 3 个活跃开发 worktree，`master` 串行合入，每个 worktree 隔离数据库、存储目录、服务端口与运行状态。
 
 ### 6.3 分层测试计划
 
