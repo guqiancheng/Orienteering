@@ -1,10 +1,15 @@
 import type { ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
+import { EventCoursePage } from './pages/EventCoursePage';
+import { EventDetailPage } from './pages/EventDetailPage';
+import { EventListPage } from './pages/EventListPage';
+import { EventNewPage } from './pages/EventNewPage';
+import { LoginPage } from './pages/LoginPage';
 
 /**
  * Frozen Web Admin route table established in M1-1.
- * Subsequent tasks (M2-4, M2-5, M4-2) wire their authorized pages into these paths
- * without registering duplicate route trees.
+ * M2-5 wires the login, event list, create, detail and course pages into these
+ * paths; M4-2 wires the history pages through the same `elements` seam.
  */
 export const WEB_ROUTES = {
   LOGIN: '/login',
@@ -26,6 +31,14 @@ export interface WebRouteElements {
   history?: ReactNode;
   historyDetail?: ReactNode;
   joinFallback?: ReactNode;
+}
+
+export function eventDetailPath(eventId: number): string {
+  return WEB_ROUTES.EVENT_DETAIL.replace(':eventId', String(eventId));
+}
+
+export function eventCoursePath(eventId: number): string {
+  return WEB_ROUTES.EVENT_COURSE.replace(':eventId', String(eventId));
 }
 
 function WebRoutePlaceholder({
@@ -78,53 +91,16 @@ export function WebRoutes({ elements = {} }: { elements?: WebRouteElements }) {
   return (
     <Routes>
       <Route path="/" element={<Navigate to={WEB_ROUTES.EVENTS} replace />} />
-      <Route
-        path={WEB_ROUTES.LOGIN}
-        element={
-          elements.login ?? (
-            <WebRoutePlaceholder title="管理员登录" route={WEB_ROUTES.LOGIN} owner="M2-5" />
-          )
-        }
-      />
-      <Route
-        path={WEB_ROUTES.EVENTS}
-        element={
-          elements.events ?? (
-            <WebRoutePlaceholder title="赛事列表" route={WEB_ROUTES.EVENTS} owner="M2-5" />
-          )
-        }
-      />
-      <Route
-        path={WEB_ROUTES.EVENT_NEW}
-        element={
-          elements.eventNew ?? (
-            <WebRoutePlaceholder title="新建赛事" route={WEB_ROUTES.EVENT_NEW} owner="M2-5" />
-          )
-        }
-      />
+      <Route path={WEB_ROUTES.LOGIN} element={elements.login ?? <LoginPage />} />
+      <Route path={WEB_ROUTES.EVENTS} element={elements.events ?? <EventListPage />} />
+      <Route path={WEB_ROUTES.EVENT_NEW} element={elements.eventNew ?? <EventNewPage />} />
       <Route
         path={WEB_ROUTES.EVENT_DETAIL}
-        element={
-          elements.eventDetail ?? (
-            <WebRoutePlaceholder
-              title="赛事详情与产物发布"
-              route={WEB_ROUTES.EVENT_DETAIL}
-              owner="M2-5"
-            />
-          )
-        }
+        element={elements.eventDetail ?? <EventDetailPage />}
       />
       <Route
         path={WEB_ROUTES.EVENT_COURSE}
-        element={
-          elements.eventCourse ?? (
-            <WebRoutePlaceholder
-              title="高德地图路线编辑器"
-              route={WEB_ROUTES.EVENT_COURSE}
-              owner="M2-4"
-            />
-          )
-        }
+        element={elements.eventCourse ?? <EventCoursePage />}
       />
       <Route
         path={WEB_ROUTES.HISTORY}
