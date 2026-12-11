@@ -52,6 +52,7 @@ p:where(.ui-dialog-description) { margin: 8px 0 16px; color: var(--ui-muted); li
   position: absolute; inset: 0; background: rgba(255,255,255,.3); transform: scaleX(0);
   transform-origin: left; transition-property: transform; transition-timing-function: linear; pointer-events: none;
 }
+button:where(.ui-button--secondary) :where(.ui-hold-progress) { background: rgba(24,91,72,.16); }
 :where(.ui-hold-progress[data-holding=true]) { transform: scaleX(1); }
 :where(.ui-hold-label) { position: relative; pointer-events: none; }
 :where(.ui-sr-only) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }

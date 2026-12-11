@@ -23,7 +23,7 @@ a{color:inherit}
 .intro p{margin:0;color:#465f59}
 .tag{display:inline-flex;border-radius:99px;background:#e2ece5;padding:5px 12px;color:#185b48;font-weight:700;font-size:13px;white-space:nowrap}
 .layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(290px,1fr);gap:24px}
-.panel{background:#fff;border:1px solid #c8d3c9;border-radius:12px;overflow:hidden}
+.panel{background:#fff;border:1px solid #9aaa9f;border-radius:12px;overflow:hidden}
 .panelhead{padding:24px 24px 18px;display:flex;justify-content:space-between;align-items:start;gap:12px}
 .panelhead h2,.section h2{font-size:20px;margin:0}
 .panelhead p{margin:4px 0 0;color:#465f59;font-size:14px}
@@ -79,6 +79,7 @@ a{color:inherit}
 
 .sample-field input { width:100%; min-height:48px; border:1px solid #71867c; border-radius:8px; padding:10px 12px; background:white; color:#172e2a; }
 
+.sample-field input:focus-visible { outline:3px solid #ad5b00; outline-offset:3px; }
 .sample-field input[aria-invalid=true] { border:2px solid #a22d25; }
 
 .sample-field small, .sample-grid small { color:#465f59; }
@@ -97,6 +98,7 @@ a{color:inherit}
 
 .btn.danger { background:#a22d25; }
 .btn.danger:hover { background:#7e201b; }
+.btn.danger.hold-sample { background:linear-gradient(to right, #bf6964 50%, #a22d25 50%); }
 
 .dialog-sample { margin-top:24px; padding:24px; border:1px solid #71867c; border-radius:12px; max-width:480px; }
 

@@ -1,6 +1,7 @@
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import "./ui.css";
+import { createHoldController } from "./hold-controller";
 
 export type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "primary" | "secondary" | "danger";
@@ -61,34 +62,30 @@ export function HoldButton({ onComplete, duration = 1200, children, disabled = f
   { onComplete: () => void; duration?: number; children: React.ReactNode; disabled?: boolean;
     variant?: ButtonProps["variant"]; className?: string }) {
   const instructionId = React.useId();
-  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const callback = React.useRef(onComplete);
   const pointer = React.useRef<number | null>(null);
   const [holding, setHolding] = React.useState(false);
+  const controller = React.useRef<ReturnType<typeof createHoldController> | null>(null);
   callback.current = onComplete;
-  const cancel = React.useCallback(() => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
-    pointer.current = null;
-    setHolding(false);
-  }, []);
-  React.useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current); }, []);
-  React.useEffect(() => { if (disabled) cancel(); }, [disabled, cancel]);
-  const start = () => {
-    if (disabled || timer.current !== null) return;
-    setHolding(true);
-    timer.current = setTimeout(() => {
-      timer.current = null;
+  if (controller.current === null) {
+    controller.current = createHoldController(setHolding, () => {
       pointer.current = null;
-      setHolding(false);
       callback.current();
-    }, Math.max(0, duration));
-  };
+    });
+  }
+  const hold = controller.current;
+  const cancel = React.useCallback(() => {
+    pointer.current = null;
+    hold.cancel();
+  }, [hold]);
+  React.useEffect(() => () => { pointer.current = null; hold.cancel(false); }, [hold]);
+  React.useEffect(() => { if (disabled) cancel(); }, [disabled, cancel]);
+  const start = () => { if (!disabled) hold.start(duration); };
   return <Button variant={variant} className={`ui-hold ${className}`} disabled={disabled}
     aria-describedby={instructionId}
     onContextMenu={event => event.preventDefault()}
     onPointerDown={event => {
-      if (event.button !== 0 || timer.current !== null) return;
+      if (event.button !== 0 || hold.isHolding()) return;
       try { event.currentTarget.setPointerCapture(event.pointerId); } catch { return; }
       pointer.current = event.pointerId;
       start();
