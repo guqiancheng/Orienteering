@@ -394,7 +394,7 @@ stateDiagram-v2
 
 正常关赛在同一事务复查缺件、待核时、待申诉和查看申诉窗口。强制关赛按预览逐类确认，保留缺件回执与原因，未处理申诉按确认处置维持原判。已显式确认的待核时名单在关赛事务内统一写 `clock_review_state=REJECTED`、`outcome=INVALID`、`phase=CLOSED`、`appeal_state=REJECTED` 和驳回说明，移出榜单。关赛冻结剩余 `appeal_state=NONE` 的记录为 `AUTO_LOCKED`。
 
-## 6. 里程碑、模型分工与测试计划
+## 6. 里程碑、任务依赖与测试计划
 
 ### 6.1 排期（10 个工作日）
 
@@ -408,16 +408,9 @@ stateDiagram-v2
 
 Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围见 [TASKS.csv](TASKS.csv)。
 
-### 6.2 四模型分工
+### 6.2 任务依赖与顺序接管
 
-下表对应尚未合入的开发任务，派发和交接按 [TASKS.csv](TASKS.csv) 预分配读取，每个任务的开发与检验模型分开。
-
-| 模型 | 开发 | 独立检验 |
-| --- | --- | --- |
-| Neon | `M1-1`、`M1-3`、`M2-2`、`M2-4`、`M3-3` | `M2-1`、`M2-3`、`M2-5`、`M3-2`、`M3-4`、`M4-2`、`M5-1`、`M5-2` |
-| Codex(Sol) | `M0-4`、`M1-2`、`M3-1A`、`M3-1B`、`M3-2`、`M4-1`、`M5-1` | — |
-| Codex(Astra) | — | `M1-2`、`M3-1A`、`M3-1B`、`M4-1` |
-| Trae(DeepSeek) | `M2-1`、`M2-3`、`M2-5`、`M3-4`、`M4-2`、`M5-2` | `M0-4`、`M1-1`、`M1-3`、`M2-2`、`M2-4`、`M3-3` |
+授权路径及长期分工见 master 的 TASKS.csv，实际分工按 AGENTS.md 当前执行口径。
 
 - **M0-4** 实施 Gate 0 补丁并安装 `@capacitor/app`，M3-2 复用该依赖，不修改锁文件。
 - **M1-1** 冻结模块化 router、表结构与 OpenAPI 生成类型。建立两端 `routes.tsx`，由 `App.tsx` 按构建目标接入。后续任务按冻结路由约定提供各自授权页面，同一入口只注册一次。建立 `server/app/services/storage.py`，提供稳定对象键、临时文件写入与原子 rename、孤儿文件清理接口。M2-2 与 M3-1A 均调用该接口。
