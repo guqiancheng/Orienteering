@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
+import time
 from pathlib import Path
 from types import ModuleType
 
@@ -34,6 +36,8 @@ def photo(tmp_path: Path) -> Path:
         ("No.3A7", "A7", "A7"),
         ("NO.123D", "3D", "3D"),
         ("NO.12A7", "A7", "A7"),
+        ("NO.123A7", "A7", None),
+        ("NO.1234Y7", "Y7", None),
         ("NO.4-3D", "3D", "3D"),
         ("No.7Y", "7Y", None),
         ("No . 7Y", "7Y", None),
@@ -160,6 +164,49 @@ def test_default_engine_is_loaded_once_and_recovers_after_initialization_failure
     assert initializations == 2
 
 
+def test_concurrent_inference_loads_engine_once_and_never_overlaps(monkeypatch):
+    barrier = threading.Barrier(4)
+    state = {"loads": 0, "active": 0, "peak": 0}
+
+    def fake_infer(_image):
+        state["active"] += 1
+        state["peak"] = max(state["peak"], state["active"])
+        time.sleep(0.02)
+        state["active"] -= 1
+        return [[[], "A7", 0.8]], None
+
+    def fake_rapidocr(*, text_score):
+        assert text_score == 0.0
+        state["loads"] += 1
+        return fake_infer
+
+    fake_module = ModuleType("rapidocr_onnxruntime")
+    fake_module.RapidOCR = fake_rapidocr
+    monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", fake_module)
+    monkeypatch.setattr(ocr, "_engine", None)
+
+    results: list[object] = []
+    errors: list[BaseException] = []
+
+    def worker():
+        barrier.wait(timeout=5)
+        try:
+            results.append(ocr._infer(np.zeros((2, 2, 3), dtype=np.uint8)))
+        except BaseException as exc:  # surfaced through the assertion below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert errors == []
+    assert [rows for rows, _ in results] == [[[[], "A7", 0.8]]] * 4
+    assert state["loads"] == 1
+    assert state["peak"] == 1
+
+
 def test_execution_failures_propagate(photo):
     def failing_engine(_image):
         raise RuntimeError("inference failed")
@@ -170,3 +217,12 @@ def test_execution_failures_propagate(photo):
     photo.write_bytes(b"not a picture")
     with pytest.raises(UnidentifiedImageError):
         ocr.recognize_control_code(photo, "A7", engine=failing_engine)
+
+
+@pytest.mark.parametrize("score", [-0.1, 1.1, float("nan")])
+def test_invalid_confidence_is_rejected(photo, score):
+    def fake_engine(_image):
+        return [[[], "A7", score]], None
+
+    with pytest.raises(ValueError, match="Invalid OCR confidence"):
+        ocr.recognize_control_code(photo, "A7", engine=fake_engine)

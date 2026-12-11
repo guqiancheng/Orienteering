@@ -25,7 +25,10 @@ _SEPARATORS = re.compile(r"[\W_]+")
 # but NO.7Y cannot become 7Y. Card numbers have at most two digits.
 _LABEL_PREFIX = r"(?<![A-Z0-9])NO\s*\.?\s*"
 _GLUED_LABEL = re.compile(rf"{_LABEL_PREFIX}[0-9]{{1,2}}(?={_CODE}(?![A-Z0-9]))")
-_LABEL = re.compile(rf"{_LABEL_PREFIX}[0-9]+")
+# A label whose digits run into further alphanumerics is not a trustworthy card
+# label, so drop the whole run: NO.123A7 must not become a bare A7. A separator
+# after the label still lets a later standalone code match: No.4 3D -> 3D.
+_LABEL = re.compile(rf"{_LABEL_PREFIX}[0-9]+[A-Z0-9]*")
 
 # RapidOCR returns ([box, text, confidence] rows, timings), or (None, None).
 _Engine = Callable[[np.ndarray], tuple[Sequence[Sequence[Any]] | None, object]]
