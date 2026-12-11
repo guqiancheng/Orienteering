@@ -1,0 +1,211 @@
+"""Projection, square bbox, zoom selection, scale bar and circle clipping."""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from app.domain.render_math import (
+    choose_scale_bar,
+    choose_zoom,
+    circles_overlap,
+    clip_segment_between_circles,
+    compute_bbox,
+    coverage_m,
+    lnglat_to_pixel,
+    lnglat_to_web_mercator,
+    meters_per_pixel,
+    output_meters_per_pixel,
+    pixel_to_lnglat,
+    print_pixels,
+    scale_denominator,
+    web_mercator_to_lnglat,
+    wm_zoom,
+)
+
+CENTER = (114.305390, 30.593100)
+
+
+def course_square(span_m: float, center: tuple[float, float] = CENTER) -> list[tuple[float, float]]:
+    """Four corners of a ground-metre square centred on ``center``."""
+
+    center_x, center_y = lnglat_to_web_mercator(*center)
+    half = span_m / (2.0 * math.cos(math.radians(center[1])))
+    return [
+        web_mercator_to_lnglat(center_x - half, center_y - half),
+        web_mercator_to_lnglat(center_x + half, center_y - half),
+        web_mercator_to_lnglat(center_x + half, center_y + half),
+        web_mercator_to_lnglat(center_x - half, center_y + half),
+    ]
+
+
+def test_amap_double_scale_zoom_mapping_and_cap() -> None:
+    assert [wm_zoom(z, 1) for z in (1, 10, 17)] == [2, 11, 18]
+    assert [wm_zoom(z, 2) for z in (1, 10, 16, 17)] == [3, 12, 18, 18]
+
+    with pytest.raises(ValueError):
+        wm_zoom(0, 2)
+    with pytest.raises(ValueError):
+        wm_zoom(18, 2)
+    with pytest.raises(ValueError):
+        wm_zoom(10, 3)
+
+
+def test_metres_per_pixel_matches_the_reference_resolution() -> None:
+    assert meters_per_pixel(0.0, 0) == pytest.approx(156_543.03392)
+    assert meters_per_pixel(0.0, 18) == pytest.approx(156_543.03392 / 2**18)
+    assert meters_per_pixel(60.0, 0) == pytest.approx(156_543.03392 * 0.5)
+    assert meters_per_pixel(30.0, 15) == pytest.approx(
+        156_543.03392 * math.cos(math.radians(30.0)) / 2**15
+    )
+
+
+def test_lnglat_pixel_round_trip_is_exact_within_tolerance() -> None:
+    assert lnglat_to_pixel(0.0, 0.0, 0) == pytest.approx((128.0, 128.0))
+
+    for lng, lat in (CENTER, (116.397450, 39.909230), (-73.985700, 40.748400)):
+        pixel = lnglat_to_pixel(lng, lat, 17)
+        back = pixel_to_lnglat(*pixel, 17)
+        assert back[0] == pytest.approx(lng, abs=1e-9)
+        assert back[1] == pytest.approx(lat, abs=1e-9)
+
+
+def test_bbox_pads_twelve_percent_per_side_and_stays_square() -> None:
+    bbox = compute_bbox(course_square(1000.0))
+
+    # 1000 m extent + 12% on both sides -> 1240 m ground side.
+    assert bbox.side_m == pytest.approx(1240.0, abs=0.5)
+    assert bbox.width_m == bbox.side_m
+
+    corners = [
+        (bbox.min_lng, bbox.min_lat),
+        (bbox.max_lng, bbox.min_lat),
+        (bbox.max_lng, bbox.max_lat),
+        (bbox.min_lng, bbox.max_lat),
+    ]
+    projected = [lnglat_to_web_mercator(*corner) for corner in corners]
+    xs = [x for x, _ in projected]
+    ys = [y for _, y in projected]
+    assert (max(xs) - min(xs)) == pytest.approx(max(ys) - min(ys), rel=1e-9)
+
+
+def test_bbox_enforces_the_fifteen_metre_minimum_only_when_needed() -> None:
+    tiny = compute_bbox([CENTER])
+    assert tiny.side_m == pytest.approx(150.0, abs=0.01)
+
+    # Minimum coverage is defined on the ground, not in mercator metres; at
+    # latitude 60 a mercator-square would otherwise under-cover by half.
+    polar = compute_bbox([(18.0, 60.0)])
+    assert polar.side_m == pytest.approx(150.0, abs=0.01)
+
+    wide = compute_bbox([(114.30, 30.59), (114.31, 30.59)])
+    assert wide.side_m > 150.0
+
+
+def test_bbox_requires_points_and_non_negative_padding() -> None:
+    with pytest.raises(ValueError):
+        compute_bbox([])
+    with pytest.raises(ValueError):
+        compute_bbox([CENTER], padding_ratio=-0.1)
+    with pytest.raises(ValueError):
+        compute_bbox([CENTER], min_side_m=-1)
+
+
+def test_zoom_selection_covers_the_bbox_at_the_highest_possible_level() -> None:
+    for span_m in (150.0, 400.0, 4000.0):
+        bbox = compute_bbox(course_square(span_m))
+        choice = choose_zoom(bbox, 1024, scale=2, max_zoom=16)
+        assert coverage_m(1024, choice.meters_per_pixel) >= bbox.side_m
+        assert choice.scale == 2
+        assert choice.wm_zoom == min(choice.zoom + 2, 18)
+
+        if choice.zoom < 16:
+            next_choice = choose_zoom(
+                bbox, 1024, scale=2, min_zoom=choice.zoom + 1, max_zoom=choice.zoom + 1
+            )
+            assert coverage_m(1024, next_choice.meters_per_pixel) < bbox.side_m
+
+    # With a smaller viewport the 400 m course must drop one zoom below 150 m.
+    small = compute_bbox(course_square(150.0))
+    medium = compute_bbox(course_square(400.0))
+    assert choose_zoom(small, 512).zoom == 16
+    assert choose_zoom(medium, 512).zoom == 15
+    assert choose_zoom(medium, 512).zoom < choose_zoom(small, 512).zoom
+
+
+def test_zoom_choices_are_monotonic_in_course_size() -> None:
+    zoom_for = {
+        span: choose_zoom(compute_bbox(course_square(span)), 1024).zoom
+        for span in (150.0, 400.0, 4000.0)
+    }
+    assert zoom_for[150.0] >= zoom_for[400.0] >= zoom_for[4000.0]
+
+
+def test_scale_denominator_rounds_to_an_integer() -> None:
+    assert scale_denominator(0.5, dpi=300) == 5906
+    assert scale_denominator(meters_per_pixel(0.0, 0), dpi=300) == int(
+        round(156_543.03392 * 300 / 0.0254)
+    )
+    with pytest.raises(ValueError):
+        scale_denominator(0.0)
+    with pytest.raises(ValueError):
+        scale_denominator(0.5, dpi=0)
+
+
+def test_print_scale_accounts_for_output_upscaling() -> None:
+    assert print_pixels(180.0, 300) == 2126
+    with pytest.raises(ValueError):
+        print_pixels(0.0)
+    with pytest.raises(ValueError):
+        print_pixels(180.0, dpi=0)
+
+    # A 1024 px static tile at 1 m/px covers 1024 m; resampled to the 2126 px
+    # print area it becomes ~0.482 m per printed pixel.
+    printed_mpp = output_meters_per_pixel(1.0, 1024, 2126)
+    assert printed_mpp == pytest.approx(1024 / 2126)
+    assert scale_denominator(printed_mpp, dpi=300) == 5689
+    assert coverage_m(2126, printed_mpp) == pytest.approx(1024.0)
+
+    with pytest.raises(ValueError):
+        output_meters_per_pixel(0.0, 1024, 2126)
+    with pytest.raises(ValueError):
+        output_meters_per_pixel(1.0, 0, 2126)
+
+
+def test_scale_bar_targets_one_fifth_of_the_map_width() -> None:
+    exact = choose_scale_bar(1000, 1.0)
+    assert exact.length_m == 200.0
+    assert exact.length_px == pytest.approx(200.0)
+
+    rounded = choose_scale_bar(3000, 1.0)  # target 600 m -> 500 m wins over 1000 m
+    assert rounded.length_m == 500.0
+    assert rounded.length_px == pytest.approx(500.0)
+
+    small_map = choose_scale_bar(1000, 0.517)  # target ~103 m -> 100 m
+    assert small_map.length_m == 100.0
+    assert small_map.length_px == pytest.approx(100.0 / 0.517)
+
+
+def test_segment_clipping_ends_on_both_circles() -> None:
+    start, end = clip_segment_between_circles((0.0, 0.0), (100.0, 0.0), 10.0, 10.0)  # type: ignore[misc]
+    assert start == pytest.approx((10.0, 0.0))
+    assert end == pytest.approx((90.0, 0.0))
+
+    diagonal_start, diagonal_end = clip_segment_between_circles(
+        (0.0, 0.0), (30.0, 40.0), 5.0, 10.0
+    )  # type: ignore[misc]
+    assert math.dist(diagonal_start, (0.0, 0.0)) == pytest.approx(5.0)
+    assert math.dist(diagonal_end, (30.0, 40.0)) == pytest.approx(10.0)
+    assert diagonal_start == pytest.approx((3.0, 4.0))
+    assert diagonal_end == pytest.approx((24.0, 32.0))
+
+
+def test_overlapping_or_touching_circles_have_no_visible_segment() -> None:
+    assert clip_segment_between_circles((0.0, 0.0), (15.0, 0.0), 10.0, 10.0) is None
+    assert clip_segment_between_circles((0.0, 0.0), (20.0, 0.0), 10.0, 10.0) is None
+    assert clip_segment_between_circles((5.0, 5.0), (5.0, 5.0), 10.0, 10.0) is None
+
+    assert circles_overlap((0.0, 0.0), (19.9, 0.0), 10.0, 10.0)
+    assert not circles_overlap((0.0, 0.0), (20.0, 0.0), 10.0, 10.0)
+    assert not circles_overlap((0.0, 0.0), (25.0, 0.0), 10.0, 10.0)

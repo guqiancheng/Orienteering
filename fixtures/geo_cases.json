@@ -1,0 +1,119 @@
+{
+  "meta": {
+    "description": "Shared geo fixtures for Python and TypeScript tests (TECH_PLAN 4.1)",
+    "earth_radius_m": 6371008.8,
+    "lng_lat_order": true,
+    "distance_tolerance_m": 0.01,
+    "conversion_tolerance_m": 0.5
+  },
+  "haversine_cases": [
+    {
+      "name": "equator_one_degree_lng",
+      "a": [0.0, 0.0],
+      "b": [1.0, 0.0],
+      "distance_m": 111195.08
+    },
+    {
+      "name": "beijing_1km_north",
+      "a": [116.39745, 39.90923],
+      "b": [116.39745, 39.918221],
+      "distance_m": 999.755
+    },
+    {
+      "name": "wuhan_to_guangzhou",
+      "a": [114.30539, 30.5931],
+      "b": [113.26439, 23.12916],
+      "distance_m": 836336.948
+    },
+    {
+      "name": "date_line_short_hop",
+      "a": [179.9, -10.0],
+      "b": [-179.9, -10.0],
+      "distance_m": 21901.155
+    },
+    {
+      "name": "sydney_to_melbourne",
+      "a": [151.2093, -33.8688],
+      "b": [144.9631, -37.8136],
+      "distance_m": 713428.466
+    }
+  ],
+  "wgs84_to_gcj02_cases": [
+    {
+      "name": "beijing_tiananmen",
+      "wgs84": [116.39745, 39.90923],
+      "gcj02": [116.403694, 39.910634],
+      "tolerance_m": 0.5
+    },
+    {
+      "name": "wuhan_campus",
+      "wgs84": [114.30539, 30.5931],
+      "gcj02": [114.310835, 30.59069],
+      "tolerance_m": 0.5
+    },
+    {
+      "name": "guangzhou_campus",
+      "wgs84": [113.26439, 23.12916],
+      "gcj02": [113.26972, 23.126483],
+      "tolerance_m": 0.5
+    },
+    {
+      "name": "shanghai_campus",
+      "wgs84": [121.4737, 31.2304],
+      "gcj02": [121.478223, 31.228458],
+      "tolerance_m": 0.5
+    },
+    {
+      "name": "urumqi_campus",
+      "wgs84": [87.61685, 43.82559],
+      "gcj02": [87.6197, 43.826795],
+      "tolerance_m": 0.5
+    }
+  ],
+  "gcj02_to_wgs84_cases": [
+    {
+      "name": "beijing_tiananmen",
+      "gcj02": [116.403694, 39.910634],
+      "wgs84": [116.39745, 39.90923],
+      "tolerance_m": 0.5
+    },
+    {
+      "name": "wuhan_campus",
+      "gcj02": [114.310835, 30.59069],
+      "wgs84": [114.30539, 30.5931],
+      "tolerance_m": 0.5
+    },
+    {
+      "name": "guangzhou_campus",
+      "gcj02": [113.26972, 23.126483],
+      "wgs84": [113.26439, 23.12916],
+      "tolerance_m": 0.5
+    },
+    {
+      "name": "shanghai_campus",
+      "gcj02": [121.478223, 31.228458],
+      "wgs84": [121.4737, 31.2304],
+      "tolerance_m": 0.5
+    },
+    {
+      "name": "urumqi_campus",
+      "gcj02": [87.6197, 43.826795],
+      "wgs84": [87.61685, 43.82559],
+      "tolerance_m": 0.5
+    }
+  ],
+  "out_of_china_cases": [
+    {
+      "name": "tokyo",
+      "point": [139.69171, 35.6895]
+    },
+    {
+      "name": "london",
+      "point": [-0.1276, 51.5074]
+    },
+    {
+      "name": "sydney",
+      "point": [151.2093, -33.8688]
+    }
+  ]
+}
