@@ -2,25 +2,26 @@
 M0-1,M0,核心模块,本机工具链补齐与后端/前端依赖安装及CLI自检,server/pyproject.toml; server/uv.lock; client/package.json; client/pnpm-workspace.yaml; client/pnpm-lock.yaml; .env.example,feat/M0-env,Neon,Trae(DeepSeek),检验通过,R2,22d23df,,R2复检通过(0严重/0一般/3建议)：S1经用户追认范围、G1-G3、T1-T5全部闭环；实测SQLAlchemy 2.0.59+vite/tsc/vitest/playwright CLI可用+零geolocation+.env脱敏；余3建议(playwright浏览器未装等)不阻断,是
 M0-2,M0,核心模块,Android空壳APK+原生LocationManager定位+拍照+局域网连PC验证,client/capacitor.config.ts; client/android/; client/src/mobile/native/,feat/M0-android-spike,Neon,Trae(DeepSeek),检验通过,R2,1252092,,R2复检通过(0严重/0一般/7建议)：G1构建链+G2定位封装生命周期全部闭环，余7条建议不阻断,是
 M0-3,M0,核心模块,高德静态图四角校准+RapidOCR实拍10张点标样本验证,server/scripts/spike_amap.py; server/scripts/spike_ocr.py,feat/M0-map-ocr-spike,Neon,Trae(DeepSeek),检验通过,R2,97f11e2,,R2检验通过(0严重/0一般/8建议)：高德11组max scale_err=0.68px/corner_err=2.48px；OCR合成10/10及负样本0/3；10张实拍留待Gate 0用--real-dir补验,是
-GATE-0,M0,人工闸门,【Gate 0 人工验收】真机APK定位/拍照/连PC成功+高德校准达标+OCR实拍达标,-,master,人工验收,-,待人工验收,-,,,,-
-M1-1,M1,核心模块,仓库骨架(含前后端最小启动骨架)+FastAPI+SQLite(WAL)+Alembic表结构+OpenAPI自动生成TS脚本,server/alembic.ini; server/alembic/; server/app/__init__.py; server/app/main.py; server/app/config.py; server/app/db.py; server/app/models.py; server/app/schemas.py; server/tests/__init__.py; server/tests/conftest.py; client/index.html; client/vite.config.ts; client/tsconfig.json; client/postcss.config.*; client/tailwind.config.*; client/src/main.tsx; client/src/App.tsx; client/src/index.css; client/src/vite-env.d.ts; client/src/shared/api/,feat/M1-scaffold,Neon,Trae(DeepSeek),待开发,-,,,,否
-M1-2,M1,核心模块,核心纯计算模块(坐标转换/测距/102字符集/出图投影/贪心链判定/状态机)+轻量单测,server/app/domain/; fixtures/geo_cases.json; client/src/shared/geo/; client/src/shared/codes/; server/tests/unit/,feat/M1-domain,Neon,Trae(DeepSeek),待开发,-,,,,否
-M1-3,M1,核心模块,UI视觉规范(DESIGN.md)+双端静态HTML视觉Demo+共享UI基础组件,docs/DESIGN.md; docs/ui_demo.html; client/src/shared/ui/,feat/M1-design-ui,Neon,Trae(DeepSeek),待开发,-,,,,否
-GATE-1,M1,人工闸门,【Gate 1 人工验收】核心单测全绿+浏览器打开HTML视觉Demo确认风格+OpenAPI契约冻结(解锁并行),-,master,人工验收,-,待人工验收,-,,,,-
-M2-1,M2,轻量拆分,后端管理员登录与赛事CRUD接口,server/app/api/admin_auth.py; server/app/api/admin_events.py,feat/M2-admin-crud,Trae(DeepSeek),Neon,待开发,-,,,,否
-M2-2,M2,核心模块,后端高德底图拉取+高清带比例尺双图合成(选手图+布点图)+二维码,server/app/services/amap_client.py; server/app/services/render_map.py; server/app/services/qr.py,feat/M2-render-map,Neon,Trae(DeepSeek),待开发,-,,,,否
-M2-3,M2,轻量拆分,后端点标卡片A4拼版PDF生成(黑白大字+防倒贴横线),server/app/services/render_cards.py,feat/M2-render-cards,Trae(DeepSeek),Neon,待开发,-,,,,否
-M2-4,M2,核心模块,网页端高德地图交互选点编辑器(平面/卫星切换/拖拽/插删/实时总距离),client/src/web/amap/; client/src/web/course-editor/,feat/M2-course-editor,Neon,Trae(DeepSeek),待开发,-,,,,否
-M2-5,M2,轻量拆分,网页端登录/赛事列表/赛事详情与产物下载页面,client/src/web/pages/,feat/M2-web-pages,Trae(DeepSeek),Neon,待开发,-,,,,否
-GATE-2,M2,人工闸门,【Gate 2 人工验收】浏览器高德选点->真实下载并肉眼核对选手图/布点图/卡片PDF/二维码,-,master,人工验收,-,待人工验收,-,,,,-
-M3-1,M3,核心模块,后端选手参赛接口+RapidOCR分级识别+DB事务隔离+判定落库,server/app/api/player.py; server/app/api/media.py; server/app/services/ocr.py; server/app/services/storage.py,feat/M3-player-api,Neon,Trae(DeepSeek),待开发,-,,,,否
-M3-2,M3,核心模块,App比赛状态机+本地持久化+原生拍照/GPS(含室内模拟开关)+集中上传重试队列,client/src/mobile/race/; client/src/mobile/native/,feat/M3-race-engine,Neon,Trae(DeepSeek),待开发,-,,,,否
-M3-3,M3,核心模块,App核心比赛打卡页(严格顺序推进+左上上一个/右上下一个重拍+长按弃权),client/src/mobile/pages/RacePage.tsx; client/src/mobile/pages/UploadPage.tsx,feat/M3-race-ui,Neon,Trae(DeepSeek),待开发,-,,,,否
-M3-4,M3,轻量拆分,App加入(扫码/手输)/候赛/结果对照与申诉确认/设置页面,client/src/mobile/pages/JoinPage.tsx; client/src/mobile/pages/LobbyPage.tsx; client/src/mobile/pages/ResultPage.tsx; client/src/mobile/pages/SettingsPage.tsx,feat/M3-player-pages,Trae(DeepSeek),Neon,待开发,-,,,,否
-GATE-3,M3,人工闸门,【Gate 3 人工验收】手机室内全流程实测(扫码->开始->顺序拍照/重拍->杀进程恢复->集中上传->结果与申诉),-,master,人工验收,-,待人工验收,-,,,,-
-M4-1,M4,轻量拆分,后端App管理员PIN鉴权/进度监控/申诉列表/仲裁/结束比赛DNF/排行榜+历史复盘聚合,server/app/api/event_admin.py,feat/M4-event-admin-api,Trae(DeepSeek),Neon,待开发,-,,,,否
-M4-2,M4,轻量拆分,App管理员模式页面(PIN入口/现场监控/同屏申诉仲裁/结束确认/排行榜)+网页历史复盘页,client/src/mobile/pages/admin/; client/src/web/pages/HistoryPage.tsx,feat/M4-admin-ui,Trae(DeepSeek),Neon,待开发,-,,,,否
-GATE-4,M4,人工闸门,【Gate 4 人工验收】手机管理员模式实测仲裁(判有效/驳回)->结束比赛DNF->排行榜+网页查看历史复盘,-,master,人工验收,-,待人工验收,-,,,,-
-M5-1,M5,核心模块,重型全量端到端测试(API闭环+OCR实拍集+Playwright网页导出+Android正式APK构建),server/tests/heavy/; client/tests/e2e/,feat/M5-heavy-e2e,Neon,Trae(DeepSeek),待开发,-,,,,否
-M5-2,M5,轻量拆分,演示数据脚本+本地部署/防火墙放行说明+全仓库文档巡检精简,scripts/seed_demo.py; README.md; docs/,feat/M5-polish-docs,Trae(DeepSeek),Neon,待开发,-,,,,否
-GATE-5,M5,人工闸门,【Gate 5 最终验收】重型全量测试全绿+户外真GPS走3-5个点实测+文档巡检通过,-,master,人工验收,-,待人工验收,-,,,,-
+M0-4,M0,核心模块,Gate 0补丁(OCR实拍正负例清单验收+Capacitor App插件与相机回收最小探针),server/scripts/spike_ocr.py; client/package.json; client/pnpm-lock.yaml; client/src/mobile/native/camera.ts; client/src/mobile/native/spike.ts; client/android/,feat/M0-gate0-patch,Codex(Sol),Trae(DeepSeek),待开发,-,,,,否
+GATE-0,M0,人工闸门,【Gate 0 人工验收】LAN 调试包真机连家庭宽带 PC 并验证原生定位与拍照，外置相机回收后可取回结果的最小探针，高德校准图 100% 实印尺量（比例误差 ≤ 1.5 px、角点总误差 ≤ 3.0 px），spike_ocr.py 实拍清单验收（≥ 10 正例、≥ 3 负例），3 点拍照测速。,-,master,人工验收,-,待人工验收,-,,,,-
+M1-1,M1,核心模块,前后端骨架、SQLite与Alembic表结构、模块化/api/v1全路径带类型路由、打包字体、OpenAPI生成TS与契约测试,server/alembic.ini; server/alembic/; server/app/__init__.py; server/app/main.py; server/app/config.py; server/app/db.py; server/app/models.py; server/app/schemas.py; server/tests/__init__.py; server/tests/conftest.py; client/index.html; client/vite.config.ts; client/tsconfig.json; client/postcss.config.*; client/tailwind.config.*; client/src/main.tsx; client/src/App.tsx; client/src/index.css; client/src/vite-env.d.ts; client/src/shared/api/; server/app/api/; server/app/assets/fonts/; server/tests/unit/test_openapi_contract.py; client/package.json; client/pnpm-lock.yaml,feat/M1-scaffold,Neon,Trae(DeepSeek),待开发,-,,,,否
+M1-2,M1,核心模块,纯计算（WGS84↔GCJ02、测距、102字符集、高德双scale投影与比例尺、分节点boot_id单调时钟与贪心链判分、状态机）及轻量单测,server/app/domain/; fixtures/geo_cases.json; client/src/shared/geo/; client/src/shared/codes/; server/tests/unit/test_geo.py; server/tests/unit/test_codes.py; server/tests/unit/test_render_math.py; server/tests/unit/test_scoring.py; server/tests/unit/test_state.py; client/tests/unit/geo/; client/tests/unit/codes/,feat/M1-domain,Codex(Sol),Codex(Astra),待开发,-,,,,否
+M1-3,M1,核心模块,精简DESIGN.md、轻量风格确认页与共享UI基础组件,docs/DESIGN.md; docs/ui_demo.html; client/src/shared/ui/,feat/M1-design-ui,Neon,Trae(DeepSeek),待开发,-,,,,否
+GATE-1,M1,人工闸门,【Gate 1 人工验收】带类型接口路由可调用，OpenAPI 自动生成 schema.d.ts，前端编译通过，核心纯计算单测全绿，精简设计规范与轻量风格页确认通过，契约冻结。,-,master,人工验收,-,待人工验收,-,,,,-
+M2-1,M2,轻量拆分,后端管理员登录、赛事CRUD与course_revision维护（接管M1-1同路径handler）,server/app/api/admin_auth.py; server/app/api/admin_events.py,feat/M2-admin-crud,Trae(DeepSeek),Neon,待开发,-,,,,否
+M2-2,M2,核心模块,高德底图3 QPS限流退避、双图复用、高清双图合成、三件原子登记artifact_revision与二维码,server/app/services/amap_client.py; server/app/services/render_map.py; server/app/services/qr.py; server/app/api/admin_artifacts.py; server/app/services/storage.py; server/tests/unit/test_artifact_revision.py,feat/M2-render-map,Neon,Trae(DeepSeek),待开发,-,,,,否
+M2-3,M2,轻量拆分,点标卡片A4拼版PDF（黑白大字与防倒贴横线，接入render整套三件验收）,server/app/services/render_cards.py; server/tests/unit/test_render_cards.py,feat/M2-render-cards,Trae(DeepSeek),Neon,待开发,-,,,,否
+M2-4,M2,核心模块,高德交互选点编辑器（平面/卫星、拖拽插删、路线总长、相邻容许圆重叠提醒）,client/src/web/amap/; client/src/web/course-editor/,feat/M2-course-editor,Neon,Trae(DeepSeek),待开发,-,,,,否
+M2-5,M2,轻量拆分,网页登录、赛事列表、详情、发布与产物下载页,client/src/web/pages/（不含 HistoryPage.tsx，由 M4-2 负责）,feat/M2-web-pages,Trae(DeepSeek),Neon,待开发,-,,,,否
+GATE-2,M2,人工闸门,【Gate 2 人工验收】出图校验 course_revision == artifact_revision 且整套三件齐全，发布后下载二维码，正式选手图、工作人员图和卡片均以 100% 实印核对。,-,master,人工验收,-,待人工验收,-,,,,-
+M3-1,M3,核心模块,报名原子校验、finish-intent、文件原子落盘及content_sha256幂等、有界后台按需OCR与启动恢复、媒体鉴权,server/app/api/player.py; server/app/api/media.py; server/app/services/ocr.py; server/app/services/storage.py; server/tests/unit/test_receipts.py; server/tests/unit/test_ocr_match.py,feat/M3-player-api,Codex(Sol),Codex(Astra),待开发,-,,,,否
+M3-2,M3,核心模块,Android单调时钟与bootId、pendingCapture及appRestoredResult恢复、raceStore与幂等续传队列（410停传）,client/src/mobile/race/; client/src/mobile/native/; client/android/; client/tests/unit/race/,feat/M3-race-engine,Codex(Sol),Neon,待开发,-,,,,否
+M3-3,M3,核心模块,打卡页顺序推进、左上/右上重拍提示、确认采定位、长按弃权与上传双态（本机已停表/服务器已收件）,client/src/mobile/pages/RacePage.tsx; client/src/mobile/pages/UploadPage.tsx,feat/M3-race-ui,Neon,Trae(DeepSeek),待开发,-,,,,否
+M3-4,M3,轻量拆分,加入/候赛/结果对照（采用尝试与最后重拍、未执行OCR）、申诉确认及设置页,client/src/mobile/pages/JoinPage.tsx; client/src/mobile/pages/LobbyPage.tsx; client/src/mobile/pages/ResultPage.tsx; client/src/mobile/pages/SettingsPage.tsx,feat/M3-player-pages,Trae(DeepSeek),Neon,待开发,-,,,,否
+GATE-3,M3,人工闸门,【Gate 3 人工验收】真机外置相机回收后恢复至完整待确认页，完成重拍与断网续传，停表回执入库防 DNF。,-,master,人工验收,-,待人工验收,-,,,,-
+M4-1,M4,核心模块,管理员PIN、监控、待核时与核时接口、仲裁与补跑OCR、换发令牌、state_version关赛预览与原子关赛、排行榜与简版历史聚合,server/app/api/event_admin.py,feat/M4-event-admin-api,Codex(Sol),Codex(Astra),待开发,-,,,,否
+M4-2,M4,轻量拆分,App管理员PIN、监控、待核时、同屏仲裁、换发令牌亮码、关赛受影响名单确认、排行榜与网页简版历史页,client/src/mobile/pages/admin/; client/src/web/pages/HistoryPage.tsx,feat/M4-admin-ui,Trae(DeepSeek),Neon,待开发,-,,,,否
+GATE-4,M4,人工闸门,【Gate 4 人工验收】待核时人工核时、申诉仲裁、按需补跑 OCR、换发令牌，验证收件中强制关赛和正常关赛的并发行为。,-,master,人工验收,-,待人工验收,-,,,,-
+M5-1,M5,核心模块,重型并发回归（finish-intent/end、confirm/appeal）、50人仿真压测、debug LAN与release签名HTTPS构建配置及正式包构建,server/tests/heavy/; client/tests/e2e/; client/capacitor.config.ts; client/android/app/build.gradle; client/android/app/src/release/AndroidManifest.xml; client/android/app/src/release/res/xml/network_security_config.xml,feat/M5-heavy-e2e,Codex(Sol),Neon,待开发,-,,,,否
+M5-2,M5,轻量拆分,演示数据脚本、部署/HTTPS/隐私清理说明与最终文档巡检,scripts/seed_demo.py; README.md; docs/PRD.md; docs/TECH_PLAN.md,feat/M5-polish-docs,Trae(DeepSeek),Neon,待开发,-,,,,否
+GATE-5,M5,人工闸门,【Gate 5 人工验收】重型并发回归，50 人仿真压测，关闭制图 PC 后签名 APK 经 HTTPS 完成四人全场景赛，最终文档巡检。,-,master,人工验收,-,待人工验收,-,,,,-

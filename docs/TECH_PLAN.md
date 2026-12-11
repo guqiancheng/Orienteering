@@ -10,12 +10,12 @@
 | 主题 | 决策 |
 | --- | --- |
 | 前端 | **单个** Vite + React 18 + TypeScript + Tailwind 工程 `client/`，构建开关 `VITE_TARGET=web|mobile` 选择路由树；mobile 产物用 Capacitor 打包成 Android APK |
-| 后端 | Python 3.10+ / FastAPI / SQLAlchemy 2.0 + Alembic / SQLite（WAL）/ Pillow / RapidOCR（`rapidocr-onnxruntime`）/ httpx |
+| 后端 | Python 3.10+ / FastAPI / SQLAlchemy 2.0 + Alembic / SQLite（WAL，`busy_timeout=5000`，`foreign_keys=ON`）/ Pillow / RapidOCR（`rapidocr-onnxruntime`）/ httpx |
 | 契约同步 | FastAPI 自动生成 OpenAPI → `openapi-typescript` 生成前端类型，**禁止手写 DTO 类型** |
 | 坐标系 | 管理员点位按高德 **GCJ-02** 存储；手机原始 **WGS-84** 原样存储，**只在后端**转换为 GCJ-02 后再算距离 |
-| 打印地图 | 后端调用高德**静态地图 API**，**单次请求**即可覆盖所有赛事规模（见 4.2），Pillow 在 300 dpi 画布上叠加矢量图层 |
-| 顺序判定 | 保留所有拍照尝试（UI 表现为“覆盖”），后端用“时间递增贪心链”判定严格顺序，防止“先跑后补拍”作弊 |
-| 本地演示 | FastAPI 同端口托管 Web 管理端静态文件；手机通过**局域网 IP** 访问；二维码内嵌服务器地址 |
+| 打印地图 | 后端调用高德**静态地图 API**，选手图与布点图共用同一次底图响应（见 §4.2），Pillow 在 300 dpi 画布上叠加矢量图层 |
+| 顺序判定 | 保留所有拍照尝试（UI 表现为“覆盖”），后端用按 `attempt_seq` 推进的贪心链判定严格顺序，防止“先跑后补拍”作弊 |
+| 部署 | 演示使用家庭宽带 PC 和 LAN 调试包。正式赛使用独立公网 HTTPS 和正式签名 APK |
 
 ---
 
@@ -54,7 +54,7 @@ Orienteering/
    │  ├─ main.py              挂载路由、CORS、静态托管 client/dist-web
    │  ├─ config.py            环境变量（见 1.3）
    │  ├─ db.py / models.py / schemas.py
-   │  ├─ api/                 admin_auth.py、admin_events.py、player.py、event_admin.py、media.py
+   │  ├─ api/                 __init__.py、admin_auth.py、admin_events.py、admin_artifacts.py、player.py、event_admin.py、media.py
    │  ├─ domain/              纯函数，无 IO：geo.py、codes.py、scoring.py、state.py、render_math.py
    │  ├─ services/            amap_client.py、render_map.py、render_cards.py、qr.py、ocr.py、storage.py
    │  └─ assets/fonts/        打包字体（如 DejaVu Sans Bold），不依赖系统字体路径
@@ -69,7 +69,7 @@ Orienteering/
 | 路由 / 数据 | React Router、TanStack Query、Zustand | Zustand 存比赛状态，配合持久化中间件 |
 | UI | Tailwind + shadcn/ui（Radix） | 视觉与交互按 `.agents/skills/ui-ux-pro-max/` 检查；移动端触控目标 ≥ 48dp |
 | 地图 | `@amap/amap-jsapi-loader`（JS API 2.0） | 需要 **Web 端 Key + securityJsCode** |
-| 原生能力 | `@capacitor/camera`、`@capacitor/filesystem`、`@capacitor/preferences` + 自定义 `NativeGpsPlugin` | 定位**不装** `@capacitor/geolocation`，直接用约 60–80 行 Kotlin/Java 封装 Android 原生 `LocationManager`（不依赖 GMS），开发版附带室内模拟 GPS 开关 |
+| 原生能力 | `@capacitor/camera`、`@capacitor/filesystem`、`@capacitor/preferences`、`@capacitor/app` + 自定义 `NativeGpsPlugin` | 定位**不装** `@capacitor/geolocation`，直接用约 60–80 行 Kotlin/Java 封装 Android 原生 `LocationManager`（不依赖 GMS），LAN 调试包附带室内模拟 GPS 开关 |
 | 扫码 | 纯 JS 解码（如 `@zxing/browser`） | **不用依赖 Google Play 服务的 ML Kit 扫码**，国产手机常没有 GMS；同时保留手输赛事码 |
 
 ### 1.2 后端依赖
@@ -81,15 +81,16 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 | 变量 | 作用 |
 | --- | --- |
 | `AMAP_WEB_SERVICE_KEY` | 后端调用静态地图 API（高德“Web服务”类型 Key） |
-| `VITE_AMAP_JS_KEY` / `VITE_AMAP_SECURITY_CODE` | 前端 JS API（高德“Web端”类型 Key，与上面是两个不同的 Key） |
+| `VITE_AMAP_JS_KEY` / `VITE_AMAP_SECURITY_CODE` | 前端 JS API（高德“Web端”类型 Key，与 Web 服务 Key 分开配置，安全密钥仅供本地调试，正式版经生产代理） |
 | `ADMIN_PASSWORD` | 网页管理端登录口令（本地演示用单管理员） |
-| `PUBLIC_BASE_URL` | 手机可访问的服务器地址，例如 `http://192.168.1.23:8000`，写进赛事二维码；留空时自动探测本机局域网 IP |
+| `PUBLIC_BASE_URL` | 手机可访问的服务器地址，例如 `http://192.168.1.23:8000`，写进赛事二维码。仅 LAN 调试允许留空自动探测局域网 IP，正式环境必须配置固定可信 HTTPS 地址 |
 | `DATA_DIR` | 数据库、照片、产物的存储目录，默认 `server/data` |
 
 ### 1.4 本地运行形态
 
 - 开发：`vite dev`（Web，5173）+ `uvicorn --host 0.0.0.0 --port 8000`。
-- 演示：`vite build --mode web` 输出到 `client/dist-web`，由 FastAPI 在 `/` 托管，单端口 8000；APK 的服务器地址取自二维码，设置页可手动改。
+- 演示：`vite build --mode web` 输出到 `client/dist-web`，由 FastAPI 在 `/` 托管，单端口 8000；LAN 调试包的服务器地址取自二维码，设置页可修改。
+- 正式赛使用独立公网 HTTPS 服务与持久化存储，正式签名 APK 只使用固定可信 HTTPS 服务地址。
 
 ---
 
@@ -107,9 +108,14 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 | join_code | text UNIQUE NULL | 6 位赛事码，发布时生成（字符集同样排除易混字符） |
 | gps_radius_m | int | GPS 容许误差半径，默认 25，允许范围 5–100 |
 | admin_pin_hash | text | App 管理员 PIN（scrypt 哈希） |
-| map_mode | text | `ONLINE`（v1）/ `IMAGE`（v2 预留） |
+| map_mode | text | `ONLINE`（v1）/ `IMAGE`（P2 预留） |
 | basemap_meta | json NULL | 出图参数：zoom、中心点、实际返回图幅宽高、每像素米数、bbox、dpi、比例尺分母 N |
-| total_distance_m | real NULL | 后端权威计算值 |
+| total_distance_m | real NULL | 各路线段长度之和，独立于地图外接框边长 |
+| course_revision | int DEFAULT 1 | 草稿中影响打印内容的编辑均递增，包括赛事标题、点位、符号、起终点 |
+| artifact_revision | int NULL | 已登记的整套产物版本 |
+| artifacts_meta | json NULL | 整套 `map_player` / `map_staff` / `cards` 的路径、状态与版本 |
+| state_version | int DEFAULT 0 | 影响关赛预览的变动在同一事务内递增，见 §5.3 |
+| max_runners | int DEFAULT 50 | 参赛容量 |
 | created_at / published_at / ended_at | int | |
 
 ### 2.2 `checkpoints` 点位
@@ -129,19 +135,30 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| id | int PK | |
-| event_id | int FK | |
+| id / event_id | int PK / int FK | |
 | player_name / bib | text | 姓名 / 参赛号，`UNIQUE(event_id, bib)` |
-| device_id | text | App 安装时生成的 UUID，同一设备重装或清缓存后可凭此重新取回参赛记录 |
-| token_hash | text | 选手令牌哈希（令牌只在加入时返回一次） |
-| phase | text | `REGISTERED` / `RUNNING` / `SUBMITTED` / `CLOSED` |
-| outcome | text NULL | `VALID` / `INVALID` / `ABANDONED` / `DNF` |
-| appeal_state | text | `NONE` / `CONFIRMED` / `APPEALED` / `ACCEPTED` / `REJECTED` |
-| appeal_reason / resolve_note | text NULL | |
-| started_at_device / finished_at_device | int NULL | 设备时钟 |
-| duration_ms | int NULL | `finished_at_device - started_at_device`，同一设备时钟相减，抵消时钟偏差 |
-| server_started_at / server_finished_at | int NULL | 服务器收到请求的时间，只用于异常提示（偏差 > 2 分钟时在管理员端标黄） |
-| result_detail | json NULL | 判定快照：每个点选中的尝试、是否通过、原因 |
+| join_request_id | text | 本机首次报名生成并持久化，`UNIQUE(event_id, join_request_id)` |
+| device_id | text | 安装 UUID，仅用于同赛事防止同机产生并行活跃记录 |
+| token_hash | text | 服务端验证选手令牌。本机以持久化的 `run_token` 续传，换机走接管流程 |
+| phase | text | `REGISTERED / RUNNING / FINISHING / SUBMITTED / CLOSED` |
+| outcome | text NULL | `VALID / INVALID / ABANDONED / DNF / INCOMPLETE_UPLOAD` |
+| appeal_state | text | `NONE / CONFIRMED / APPEALED / ACCEPTED / REJECTED / AUTO_LOCKED` |
+| appeal_reason / resolve_note | text NULL | 申诉理由 / 仲裁说明 |
+| started_at_device / finished_at_device | int NULL | 墙钟，仅用于展示 |
+| started_boot_id / finished_boot_id | text NULL | 起止开机标识 |
+| started_elapsed_ms / finished_elapsed_ms | int NULL | 起止单调时钟读数 |
+| duration_ms | int NULL | 单调时钟计算出的基础用时（见 §4.4） |
+| server_started_at / last_contact_at | int NULL | 服务端收到开始上报及最近有效联系的时间 |
+| clock_anomaly | bool | 是否存在需核时的开机周期或单调时间异常 |
+| clock_review_state | text | `NONE / PENDING / APPROVED / REJECTED` |
+| approved_duration_ms | int NULL | 人工核准用时 |
+| clock_review_note / clock_reviewed_by | text NULL | 核时说明 / 操作人标识 |
+| upload_state | text | `NONE / FINISHING / UPLOADING / VERIFYING / READY` |
+| expected_attempt_ids | json NULL | 停表时冻结的尝试 ID 清单 |
+| finish_received_at | int NULL | 服务端收到停表回执的时间 |
+| incomplete_upload_reason | text NULL | 强制关赛时记录缺件及处置原因 |
+| result_ready_at | int NULL | 首次出分的服务端时间，用于计算查看与申诉窗口 |
+| result_detail | json NULL | 逐点判定快照，含判分采用的尝试与最后一次重拍记录 |
 
 ### 2.4 `punch_attempts` 拍照打卡尝试（只追加）
 
@@ -151,16 +168,21 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 | run_id | int FK | |
 | client_attempt_id | text | App 生成的 UUID，用作幂等键，`UNIQUE(run_id, client_attempt_id)` |
 | seq | int | 对应点位序号 |
-| captured_at_device | int | |
+| attempt_seq | int | 按参赛记录单调递增，表级约束 `UNIQUE(run_id, attempt_seq)` |
+| captured_at_device | int | 墙钟，用于展示 |
+| captured_boot_id / captured_elapsed_ms | text / int | 点位开机标识与单调时钟读数 |
 | lng_wgs84 / lat_wgs84 / accuracy_m | real NULL | 定位失败时为空，此时只依赖 OCR |
+| gps_fix_age_ms / gps_provider | int NULL / text NULL | 确认照片时采集的定位年龄和提供者 |
 | lng_gcj02 / lat_gcj02 / distance_m | real NULL | 后端换算并计算 |
 | gps_pass | bool | |
-| photo_path | text | 存储层相对路径 |
+| photo_path | text | 存储层稳定对象键 |
+| content_sha256 | text | 服务端计算的上传文件摘要 |
+| ocr_status | text | `SKIPPED_GPS_PASS / PENDING / DONE / FAILED` |
 | ocr_raw | json NULL | 原始识别结果（文本、置信度） |
 | ocr_code | text NULL | 规范化后命中的符号 |
 | ocr_pass | bool | |
 
-> v2 预留：`events.map_mode = IMAGE` 时再新增 `base_images`（静态图 + 配准参数）和 `survey_tracks`（实地采点轨迹）两张表，v1 不建。
+> P2 预留 `base_images` 与 `survey_tracks`。迁移 MySQL 时 UTC 毫秒整数映射为 `BIGINT`，媒体保持稳定对象键并通过存储接口读写。
 
 ---
 
@@ -172,7 +194,7 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 stateDiagram-v2
   [*] --> DRAFT: 创建赛事
   DRAFT --> DRAFT: 编辑点位与参数 / 生成产物
-  DRAFT --> PUBLISHED: 发布（要求产物已生成）
+  DRAFT --> PUBLISHED: 发布（当前版本整套产物齐全）
   PUBLISHED --> DRAFT: 撤回发布（仅限无选手加入）
   PUBLISHED --> ENDED: 管理员结束比赛
   ENDED --> [*]
@@ -181,42 +203,40 @@ stateDiagram-v2
 - 只有 `DRAFT` 允许修改点位和符号；发布后锁定，因为地图和点标卡片已经打印。
 - 进入 `ENDED` 后，所有选手端写接口返回 `410 EVENT_ENDED`。
 
-### 3.2 选手参赛 `runs.phase` 与 `outcome`
+### 3.2 选手参赛 `runs.phase`、`upload_state` 与 `outcome`
 
 ```mermaid
 stateDiagram-v2
-  [*] --> REGISTERED: 扫码加入
-  REGISTERED --> RUNNING: 开始比赛（后台静默上报）
-  REGISTERED --> SUBMITTED: 起点离线出发后，完赛/弃权一并补交 started_at_device 并上传判定
-  RUNNING --> SUBMITTED: 完成或弃权，且照片全部上传，后端完成判定
-  SUBMITTED --> CLOSED: 确认无误 / 申诉裁决 / 赛事结束
-  REGISTERED --> CLOSED: 赛事结束，记为 DNF
-  RUNNING --> CLOSED: 赛事结束，记为 DNF
+  [*] --> REGISTERED: 加入
+  REGISTERED --> RUNNING: 开始上报入库
+  REGISTERED --> FINISHING: 起点离线，停表回执补交起表信息
+  RUNNING --> FINISHING: 停表回执入库
+  FINISHING --> SUBMITTED: 收齐并出分
+  SUBMITTED --> CLOSED: 主动确认、仲裁完成或关赛（待核时仍可处理）
+  REGISTERED --> CLOSED: 关赛标记 DNF
+  RUNNING --> CLOSED: 关赛标记 DNF
+  FINISHING --> CLOSED: 强制关赛按名单处置
 ```
 
-| 触发 | outcome |
-| --- | --- |
-| 完成比赛 + 判定通过 | `VALID` |
-| 完成比赛 + 判定未通过 | `INVALID` |
-| 长按放弃 | `ABANDONED`（同样上传已拍照片，便于复盘） |
-| 赛事结束时仍是 REGISTERED / RUNNING | `DNF` |
+- `upload_state` 从 `NONE` 进入 `FINISHING`（停表回执入库）、`UPLOADING`（开始收到照片）、`VERIFYING`（全部收齐）、`READY`（出分）。空清单只允许用于未拍任何点直接弃权，可在回执事务中直接进入 `VERIFYING`。最后一件到齐时直接进入 `VERIFYING`。
+- 成功完成按判定写入 `VALID` 或 `INVALID`，主动放弃且完成收件写入 `ABANDONED`。只有关赛时的 `REGISTERED / RUNNING` 记为 `DNF`。强制关赛时，已停表但缺件记为 `INCOMPLETE_UPLOAD`，保留回执和原因。收齐仍在核验的记录经管理员明确确认后按核验中止锁定，记为 `INVALID` 并记录原因。关赛事务完成后，后台任务不能再写入成绩。
+- 选手端写请求收到 `410 EVENT_ENDED` 后停止重试并保留本地凭据。
 
-### 3.3 申诉 `runs.appeal_state`
+### 3.3 申诉、核时与关赛
 
 ```mermaid
 stateDiagram-v2
   [*] --> NONE
-  NONE --> CONFIRMED: 选手确认无误，不可逆
+  NONE --> CONFIRMED: 选手主动确认
   NONE --> APPEALED: 选手申诉，仅限 INVALID
-  APPEALED --> ACCEPTED: 管理员判有效，outcome 改为 VALID
-  APPEALED --> REJECTED: 管理员驳回
-  NONE --> CONFIRMED: 赛事结束时自动锁定
-  APPEALED --> REJECTED: 赛事结束时仍未处理
+  APPEALED --> ACCEPTED: 管理员判有效
+  APPEALED --> REJECTED: 管理员驳回或按强制关赛确认处置
+  NONE --> AUTO_LOCKED: 关赛超时锁定
 ```
 
-- `VALID` / `ABANDONED` 只能确认，不能申诉。
-- 结束比赛前先调用预览接口，列出“未完赛人数 / 未处理申诉”，管理员二次确认后才执行。
-- 排行榜：`outcome = VALID`，按 `duration_ms` 升序；用时相同则并列同名次。
+- `ABANDONED / DNF` 不进入成绩有效申诉。`VALID + clock_anomaly=true` 直接进入 `clock_review_state=PENDING`，无需 `APPEALED` 前态。仲裁由无效改为有效且有时钟异常时也进入待核时。
+- 核时批准后置 `APPROVED` 并写 `approved_duration_ms`，驳回置 `REJECTED` 并记录说明。有效且有可用用时的记录按 `approved_duration_ms ?? duration_ms` 升序，同用时并列。关赛后锁定榜单。
+- 正常关赛先等缺件、核验、待核时、待申诉清零，并给刚出分者查看和申诉窗口，从 `result_ready_at` 按赛事统一配置的正时长计算。强制关赛必须根据预览名单确认每类处置，使用 §5.3 的版本校验。
 
 ---
 
@@ -233,26 +253,14 @@ stateDiagram-v2
 
 ### 4.2 高清带比例尺出图（`domain/render_math.py` + `services/render_map.py`）
 
-**已核实的高德静态地图 API 限制**：`zoom` 取值 1–17；`size` 最大 `1024*1024`；`scale=2` 时返回双倍像素的高清图，覆盖的地理范围不变。
-
-**出图流程：**
-
-1. 在 Web 墨卡托坐标中，把所有点（含可选的起终点）投影成 zoom 17 的像素坐标，求外接框；四周各留 12% 边距后扩成正方形，最小边长对应 150 m。
-2. 选取 `z = 17 - ceil(log2(边长px₁₇ / 1024))`，让正方形在 zoom z 下边长 ≤ 1024。估算（纬度 30° 附近）：z17 约覆盖 1.06 km，z16 约 2.1 km，z15 约 4.2 km。**校园三类赛事都能一次请求完成，不需要拼接**。
-3. 以正方形中心为 `location`、`size=边长*边长`、`scale=2` 请求底图，拿到最大 2048×2048 的图片。
-4. 输出画布：A4 竖版，300 dpi（2480×3508）；地图区为 180 mm 见方（2126 px）。底图用 LANCZOS 缩放进地图区；**所有叠加图层都在输出分辨率上直接绘制**，所以小场地即使底图被放大，圈、线、字仍然清晰。
-5. 叠加图层（颜色采用定向越野套印紫 `#A626A4`，可配置）：
-   - 打卡点：空心圆直径 6 mm、线宽 0.5 mm；**序号统一放在圆圈外侧**（IOF 惯例，自动避开出入连线角度，避免遮挡点位地物）。
-   - 连线：按顺序连接，**两端在圆周处截断**，不压住圆心。
-   - 起点 `△`（边长 7 mm）、终点 `◎`（内圈 5 mm / 外圈 7 mm），两者都可选。
-   - 比例尺：按 M0 校准后的实际返回图幅宽高与 `zoom` 计算每像素米数（标准基线 `156543.03392 × cos(纬度) / 2^z / scale_factor`，若 M0 实测 `zoom=17, scale=2` 存在范围边界差异则将自动缩放上限锁定为 `z ≤ 16` 或按校准系数换算），再换算到输出像素；在 `[10, 20, 25, 50, 100, 200, 250, 500, 1000] m` 中选最接近地图宽度 1/5 的整数长度，并标注 `1:N`。
-   - 标题、北向箭头、总距离 / 点数、页脚 **“底图 © 高德地图”**（署名必须保留）。
-6. 一次生成两套地图：
-   - `map_player.png/pdf`：选手用图，**不含符号**。
-   - `map_staff.png/pdf`：布点工作图，每个圈旁边标注“序号 + 符号”，并附点位表（序号 / 符号 / 坐标），水印“工作人员专用”。这是 PRD 产物 2 中“供工作人员放置的打印图片”的落地形式。
-7. 产物写入 `data/artifacts/{event_id}/`，`basemap_meta` 落库，便于复现和复盘。
-
-> 校准：M0 阶段用静态图 API 的 `markers` 参数在计算出的外接框四角打点，确认像素位置误差 ≤ 2 px，以此验证投影公式和 `scale=2` 的范围假设。
+- **M0-3 R2 实测**。高德 API 缩放档 `z=1..17`，请求 `size` 最大 `1024×1024`。`scale=1 -> wm_z = z + 1`，`scale=2 -> wm_z = min(z + 2, 18)`。`z=17` 时 `scale=2` 的像素密度封顶，相比同档 `scale=1` 地理边长翻倍。自动选档使用 `scale=2` 且 `z<=16`。
+- 使用实测投影对含可选起终点的点集求外接框，四周各留 12% 后扩为正方形，最小覆盖 150 m。以实际返回图幅及 `wm_z` 推导像素覆盖范围，选可完整包含外框的最高档。路线总长按有序路线段求和，外接框边长单独用于选档与比例尺。
+- 个人 Key 以 3 QPS 限流，遇限流退避。选手图与布点图复用同一次底图响应。A4 竖版 300 dpi，地图区 180 mm 见方，底图以 LANCZOS 缩放，叠画直接在输出分辨率绘制。
+- 默认套印紫 `#A626A4`，打卡圆直径 6 mm、线宽 0.5 mm，序号置圈外避开连线，连线在圆周截断。可选起点 `△` 边长 7 mm、终点 `◎` 内外圈 5 / 7 mm。编辑器在相邻点容许圆重叠时提醒。
+- 按 `156543.03392 × cos(纬度) / 2^wm_z` 与实测图幅、输出缩放计算比例尺。在 `[10, 20, 25, 50, 100, 200, 250, 500, 1000]` m 中选接近图幅宽度 1/5 的长度，标注 `1:N`。保留底图原有高德标识与审图号，印发前核实校园分发及打印授权。
+- `map_player` 含标题、北向箭头、路线长度、点数和比例尺；`map_staff` 另含序号及符号、点位表和“工作人员专用”标记。双图各提供 PNG / PDF。`cards` 提供 A4 PDF，见 §4.3。
+- 每次 render 先读取 `course_revision` 和对应内容快照，分别写入本次生成的独立路径。仅当三件全成功时，在短事务用 `WHERE course_revision = :rev` 原子登记 `artifact_revision`、`artifacts_meta` 与 `basemap_meta`。版本变更时回报冲突，旧请求的文件不能覆盖新版的文件。publish 在同一事务强校验 `artifact_revision == course_revision` 且三件齐全。
+- 校准使用高德静态图 markers，比例误差 <= 1.5 px、角点总误差 <= 3.0 px，按实测投影校准偏差。Gate 0 对校准图 100% 实印尺量。
 
 ### 4.3 点标符号与卡片拼版（`domain/codes.py`、`shared/codes/`、`services/render_cards.py`）
 
@@ -270,169 +278,112 @@ stateDiagram-v2
   - 输出 `cards.pdf`（300 dpi）。
 - **赛事二维码**：`join_qr.png`，内容为 `{PUBLIC_BASE_URL}/join?code=XXXXXX`。App 扫码后解析出服务器地址和赛事码；浏览器打开时显示“请用 App 扫码”的提示页。
 
-### 4.4 RapidOCR 识别与校验（`services/ocr.py` + `domain/scoring.py`）
+### 4.4 判分、收件与按需 OCR（`services/ocr.py` + `domain/scoring.py`）
 
-**识别流程（每张照片）：**
+1. 先通过 `POST /runs/{id}/finish-intent` 接收停表回执，在短事务冻结清单、结束类型及起止快照并写 `finish_received_at`，秒级入库防 DNF。同内容重发返回原回执与当前缺件列表。清单、结束类型或起止快照变更返回 `409`。
+2. `PUT /runs/{id}/attempts/{client_attempt_id}` 只接受清单中的 ID。服务端写临时文件并计算 `content_sha256`，进程内协调同一 ID 的写入。已有 ID 须比较文件摘要和全部打卡元数据，包括 `seq / attempt_seq / captured_* / lng / lat`、精度、定位年龄及提供者。同内容重发成功，异内容或序号冲突返回 `409`。
+3. 临时文件原子 rename 到本次上传的稳定对象键后，短事务写入 `punch_attempts`，并发关赛后拒绝提交。最后一件在该事务置 `upload_state=VERIFYING`，提交后由进程内单写协调的有界执行器取件。启动恢复扫描所有未完成的 `VERIFYING` 并清理孤儿临时文件及无引用的残留落盘文件。重复任务须可安全重跑，结果写入时复核状态。
+4. 先算 `gps_pass`。GPS 通过默认置 `SKIPPED_GPS_PASS`，结果文案“GPS 已通过，未执行 OCR”。GPS 未通过置 `PENDING` 并执行 OCR，成功记录 `DONE`（含未识别到匹配项），执行失败置 `FAILED`。管理员仲裁页可手动补跑。推理使用单实例与有界任务队列，在 SQLite 写事务之外执行。
+5. OCR 沿用 R2 验证口径。按 EXIF 校正方向、长边压缩至 <= 1280 px，执行 BGR 通道转换。对 102 字符集做规范化精确匹配，处理 `NO\d+` 等标签粘连。正向未命中时尝试 90° / 270° / 180°。经验置信度门槛为 0.50，后续实拍校准。
 
-1. 按 EXIF 校正方向，长边缩放到 ≤ 1280。
-2. 先算 `gps_pass`。运行 RapidOCR（开启方向分类）：
-   - 对每段文本转大写、去除非字母数字，先做整段精确匹配；若未命中，剔除点位标签前缀（如 `NO\d+`）后再按独立词边界匹配标准 2 位符号（兼容背景杂字粘连）。
-   - **分级省算力策略**：仅当 `gps_pass == False` 且正向未命中时，才依次尝试旋转 90° / 270° / 180°（命中即停）；若 `gps_pass == True` 则最多跑 1 次正向快速 OCR 记录参考值、跳过多角度旋转，可将 50 人并发时的服务端 OCR 耗时压低 70%–80%。
-3. 结果写入 `ocr_raw` / `ocr_code` / `ocr_pass`。
+**纯函数 `score_run`**
 
-**运行与事务隔离方式：**
+- 起、点、终的 `boot_id` 全一致时，校验每次尝试的 `started_elapsed_ms <= captured_elapsed_ms <= finished_elapsed_ms`。时间合格且 GPS 或 OCR 至少一项通过的尝试才可采纳。用时取 `finished_elapsed_ms - started_elapsed_ms`，单调时间连续时墙钟跳变不影响计时。
+- 跨开机周期或单调时间异常时标记 `clock_anomaly=true`，跨周期尝试仍按 `attempt_seq` 检查顺序，异常用时留待人工核时，不用墙钟直接排名。
+- 按 `1..n` 构造贪心链。每个点取在上一采纳尝试之后最早通过的 `attempt_seq`，同一开机周期内单调读数也必须保持顺序。全部点有采纳尝试才为 `VALID`。失败原因包括照片清单收齐后发现的漏点 `MISSING`、未通过 `NOT_PASSED`、错序 `OUT_OF_ORDER`。弃权为 `ABANDONED`，用时为空。
+- 每点返回判分采用的尝试与最后一次重拍（该点最大 `attempt_seq`）。重新拍摄较早点位时，如果原尝试仍能构成有效链，可继续采纳原尝试。界面提示“离开前请确认照片清晰，回头补拍后，后续点可能需要依次重拍”。
 
-- 进程启动时加载**单个** OCR 实例，用 `threading.Lock` 串行推理，在线程池中执行，不阻塞事件循环。
-- **严禁在持有 SQLite 写事务期间执行 OCR**：上传接口必须拆分为“先落盘照片与释放 DB 连接 → 线程池跑 OCR → 开启短写事务入库 `punch_attempts`”，避免高并发上传出现 `database is locked`。
+### 4.5 Android 本地持久化、相机恢复与续传（`mobile/native/`、`mobile/race/`）
 
-**判定算法（纯函数 `score_run`）：**
-
-```text
-输入：点位 1..n（GCJ-02 + 符号）、全部尝试、容许半径 R、结束类型
-1. 对每个尝试：gps_pass = (distance_m ≤ R)；pass = gps_pass OR ocr_pass
-2. 顺序贪心链：prev_t = started_at_device
-   for k in 1..n:
-     在 seq = k 且 pass = true、captured_at_device > prev_t 的尝试中，选时间最早的一条
-     找不到 → 第 k 点失败（原因：MISSING / NOT_PASSED / OUT_OF_ORDER）
-     找到   → 记为 chosen，prev_t = 该尝试的时间
-3. outcome：
-     弃权 → ABANDONED
-     n 个点全部 chosen → VALID，否则 → INVALID
-4. duration_ms = finished_at_device - started_at_device（弃权时为空）
-```
-
-**为什么保留全部尝试与 UI 提醒：**
-
-- 合法场景：在当前点拍糊立刻重拍，或跑到 5 号点才发现 3 号照片拍糊了并回到 3 号重拍（此时 3 号最初若 GPS 已通过，贪心链仍然成立，成绩有效）。
-- 作弊/错序场景：按 1→3→2 的顺序跑，再回头补拍 2 号。2 号唯一通过的尝试晚于 3 号，贪心链断开，成绩无效。这正好符合“错序即无效”的规则。
-- **界面提示**：打卡拍照页需给出轻提示“离开点标前请确认照片清晰，离开后回头重拍可能导致顺序校验失败”。
-
-### 4.5 App 本地持久化与集中上传重试（`mobile/race/`）
-
-**比赛状态（Zustand，经 `@capacitor/preferences` 持久化；每次变更立即落盘，App 被杀后可恢复）：**
-
-```text
-{ server, eventId, runId, runToken, n, startedAt, finishedAt?, endType?,
-  viewSeq, maxUnlocked,
-  attempts: [{ id(uuid), seq, capturedAt, lng, lat, accuracy, photoFile, uploaded }] }
-```
-
-**导航规则（对应 PRD“上一个 / 下一个”）：**
-
-- `maxUnlocked = min(n, 已有尝试的最大 seq + 1)`；`viewSeq` 只能在 `[1, maxUnlocked]` 范围内移动。
-- 在当前目标点（`viewSeq == maxUnlocked`）拍照确认后，自动前进到下一点。
-- 回到前面的点重拍：**追加**一条尝试，界面只显示最新照片。
-- 所有 `1..n` 都至少有一条尝试时，“比赛完成”按钮才可点；“放弃比赛”任何时候都可以长按触发。
-
-**拍照与定位：**
-
-- 点击“开始比赛”时**立即本地记录 `startedAt` 并进入比赛页**，同时后台静默调用 `/start`（不因起点网络波动阻塞出发）。
-- 开赛后立即启动 `NativeGpsPlugin` 监听（`LocationManager` 优先 `GPS_PROVIDER`，辅以 `NETWORK_PROVIDER` 兜底室内调试）；开发/测试版在设置页提供**“室内模拟 GPS 开关”**，方便台式机室内桌前完整联调所有校验分支（正式构建关闭）。
-- 拍照时取最近一次定位（时间 ≤ 10 s 且精度最好的一条）；定位失败时坐标留空，不阻塞拍照。
-- 相机参数：`quality: 70`、`width: 1280`、`correctOrientation: true`。照片从缓存目录复制到 `Directory.Data`，防止系统清理缓存后丢失。
-
-**集中上传（点击完成或确认弃权后）：**
-
-1. 逐条串行调用 `PUT /runs/{id}/attempts/{client_attempt_id}`（multipart，单次请求超时设为 30 s），该接口幂等，服务器已有则直接返回 200。
-2. 失败按 1 → 2 → 4 → … 秒退避重试，最长间隔 30 s；进度显示“已上传 k / m”；App 重启后自动继续。
-3. 全部成功后调用 `POST /finish`，请求体带上 `started_at_device`（防起点离线未上报）与全部 `attempt_ids`；如果返回 `409 { missing: [...] }`，补传缺失的尝试后重试。
-4. 停表时间在点击那一刻就已确定，上传耗时不影响成绩。
+- 原生插件同步暴露 `SystemClock.elapsedRealtime()` 和同一开机周期内稳定的 `bootId`。本机点击开始、确认照片、停表时记录开机标识、单调读数与墙钟。原生模拟 GPS 仅在调试构建可用。起表后静默上报 `POST /runs/{id}/start`，离线时由停表回执补交起表时间。
+- `raceStore` 持久化赛事和参赛记录、`join_request_id`、`run_token`、起止快照、当前视图、已解锁点位、尝试与上传队列。相机拉起前先落盘 `pendingCapture(runId, seq, attemptId, attemptSeq)`。注册 Capacitor `App.addListener('appRestoredResult', ...)` 处理冷启动相机恢复，按尝试 ID 把图片落盘到 `Directory.Data` 并恢复待确认页。
+- 相机参数 `quality: 70`、`width: 1280`、`correctOrientation: true`。点击“确认”时采定位，记坐标、`accuracy`、`fix_age_ms` / `provider`（传输并存为 `gps_fix_age_ms` / `gps_provider`），无有效定位可留空走 OCR。照片与记录均成功落盘后才清除 `pendingCapture` 并解锁下一点。相机取消、相机权限被拒或磁盘满停留在当前点。
+- 在已解锁点位间可前后切换，重拍追加记录。每个点至少有一次尝试方可“比赛完成”，任一时刻均可确认弃权。
+- 停表先保存冻结快照并显示“本机已停表”。先重试停表意图，取得回执后显示“服务器已收件”并按服务器缺件列表上传。队列重启后续传，网络失败指数退避，最长间隔 30 秒。`410 EVENT_ENDED` 停传并保留本地凭据，`409` 作为契约冲突处理。
+- 默认通过本机持久化 `run_token` 恢复。换机须管理员签发一次性短效接管二维码或取回码，领用时轮换旧令牌。“旧手机未上传照片无法靠换 token 恢复”应在接管界面提示。媒体访问与双包配置见 §5 和 §7.1。
 
 ---
 
 ## 5. REST API 契约（前缀 `/api/v1`）
 
-**统一约定：**
+- `M1-1` 在 `server/app/api/__init__.py` 聚合模块化 router，所有下列完整路径只注册一次，并为占位方法提供带类型的请求、响应和明确的未实现响应（`501`）。`M2–M4` 在原模块替换同路径 handler，禁止重复挂载。Web 跳转入口 `/join?code=...` 见 §4.3。
+- 错误体为 `{ "code": "EVENT_ENDED", "message": "...", "details": {} }`。凭据缺失或无效 `401`，角色或赛事作用域不符 `403`，资源不存在 `404`，状态、版本或幂等冲突 `409`，有效身份对已关赛记录执行写操作 `410 EVENT_ENDED`，参数或字段校验错误 `422`。下表另列具体边界。
+- 管理员 Bearer 由网页登录获得（12 h），赛事管理员 Bearer 由本赛事 PIN 换取（输错 5 次锁 5 分钟），选手 Bearer 限本人的参赛记录。照片、布点图、卡片通过鉴权接口按角色及赛事读取，不公开存储路径。结果出分前选手端接口不返回点位坐标和符号，结果只供本人看对照。管理员可看本赛事仲裁原图与位置，网页历史仅含聚合榜单。赛后默认 7 天内管理员清理服务器原片、逐点定位及相关导出，选手与工作人员清理本机赛事副本，管理员通知并核实。
 
-- 错误体：`{ "code": "EVENT_ENDED", "message": "...", "details": {} }`。
-- 鉴权方式（均为 Bearer）：
-  - **管理员令牌**：网页登录获得，有效期 12 h。
-  - **赛事管理员令牌**：App 端凭 PIN 换取，限定单个赛事；PIN 输错 5 次锁定 5 分钟。
-  - **选手令牌**：加入赛事时返回，限定单个参赛记录。
-- **防作弊**：比赛结束判定前，选手端接口**绝不返回点位坐标和符号**。
+### 5.1 网页管理员
 
-### 5.1 网页管理端
-
-| 方法 | 路径 | 说明 |
+| 方法 | 路径 | 允许状态与行为 |
 | --- | --- | --- |
 | POST | `/admin/login` | `{password}` → `{token}` |
-| GET | `/admin/events?status=` | 列表 + 统计（参赛 / 完赛 / 有效人数） |
+| GET | `/admin/events?status=` | 管理列表及参赛、完赛和有效人数 |
 | POST | `/admin/events` | `{name, gps_radius_m, admin_pin}` → 新建草稿 |
-| GET / PATCH / DELETE | `/admin/events/{id}` | 修改和删除仅限 DRAFT |
-| PUT | `/admin/events/{id}/course` | `{start?, controls:[{lng,lat,code}], finish?}` → 校验并返回 `total_distance_m` |
-| POST | `/admin/events/{id}/render` | 生成选手图、布点图、卡片 → 返回产物 URL + `basemap_meta` |
-| POST | `/admin/events/{id}/publish` / `unpublish` | 发布时生成 `join_code` + 二维码 |
-| GET | `/admin/events/{id}/artifacts/{name}` | `map_player.png/pdf`、`map_staff.png/pdf`、`cards.pdf`、`join_qr.png` |
-| GET | `/admin/events/{id}/history` | 复盘：排行榜、完赛率、每个点的 GPS / OCR 通过率与平均偏差 |
+| GET / PATCH / DELETE | `/admin/events/{id}` | 修改和删除限 DRAFT，打印内容变更递增 `course_revision` |
+| PUT | `/admin/events/{id}/course` | 限 DRAFT。校验 `{start?, controls:[{lng,lat,code}], finish?}`，返回 `total_distance_m` 与 `course_revision` |
+| POST | `/admin/events/{id}/render` | 限 DRAFT。渲染整套三件并按版本原子登记，返回 `artifact_revision`、产物下载地址、`basemap_meta`。课程版本变更返 `409` |
+| POST | `/admin/events/{id}/publish` | DRAFT 且 `artifact_revision == course_revision`、三件齐全才发布，生成 `join_code` 和二维码。同一已发布版本重试返回原发布结果 |
+| POST | `/admin/events/{id}/unpublish` | 仅从 PUBLISHED 撤回到 DRAFT，且尚无报名 |
+| GET | `/admin/events/{id}/artifacts/{name}` | 下载 `map_player.png/pdf`、`map_staff.png/pdf`、`cards.pdf`、`join_qr.png`。工作人员图及卡片限本赛事授权管理人员 |
+| GET | `/admin/events/{id}/history` | 已结束赛事的最终排行榜摘要。网页历史列表使用 `/admin/events?status=ENDED`，逐点统计列入 P2 |
 
-### 5.2 选手端（App）
+### 5.2 App 选手
 
-| 方法 | 路径 | 说明 |
+| 方法 | 路径 | 允许状态、重试与错误 |
 | --- | --- | --- |
-| GET | `/events/by-code/{join_code}` | → `{event_id, name, status, control_count}` |
-| POST | `/events/{id}/runs` | `{player_name, bib, device_id}` → `{run_id, run_token, n}`；同一设备在 `REGISTERED` 态重入允许更正姓名/参赛号，`RUNNING` 后返回原记录；参赛号被他人占用返回 409 |
-| POST | `/runs/{id}/start` | `{started_at_device}` → phase 变为 RUNNING（幂等，若已 RUNNING 则直接返回 200） |
-| PUT | `/runs/{id}/attempts/{client_attempt_id}` | multipart：`seq, captured_at_device, lng, lat, accuracy, photo` → 幂等；先落盘释放 DB 再触发 OCR |
-| POST | `/runs/{id}/finish` | `{type: FINISHED\|ABANDONED, started_at_device, finished_at_device, attempt_ids}` → 判定结果，或 `409 {missing}` |
-| GET | `/runs/{id}/result` | 用时、outcome、逐点对照（标准符号 / 实拍照片 URL / 偏差 / OCR 值 / 是否通过） |
-| POST | `/runs/{id}/confirm` | 确认无误，appeal_state 变为 CONFIRMED，phase 变为 CLOSED |
-| POST | `/runs/{id}/appeal` | `{reason}`，仅限 INVALID |
-| GET | `/runs/{id}/attempts/{attempt_id}/photo` | 需选手令牌或赛事管理员令牌 |
+| GET | `/events/by-code/{join_code}` | 返回 `{event_id, name, status, control_count}` |
+| POST | `/events/{id}/runs` | `{player_name, bib, device_id, join_request_id}` → `{run_id, run_token, n}`。单事务检查 PUBLISHED、未关赛、参赛号唯一、人数低于 `max_runners`（默认 50）、同机无并行活跃记录。响应丢失时，同一高熵 `join_request_id` 与同一报名内容重发返回原记录及原令牌，异内容、参赛号冲突、满员或同机已有活跃记录返 `409`。幂等查验先于容量和唯一性检查。令牌原值须可安全重取且在换发后不得重放旧令牌 |
+| POST | `/runs/{id}/start` | `{started_at_device, started_boot_id, started_elapsed_ms}`，REGISTERED → RUNNING。相同起表快照重试成功（含随后由停表回执补录的快照），不一致或不允许的状态返 `409` |
+| POST | `/runs/{id}/finish-intent` | 从 REGISTERED 或 RUNNING 接收 `{type: FINISHED\|ABANDONED, started_at_device, started_boot_id, started_elapsed_ms, finished_at_device, finished_boot_id, finished_elapsed_ms, expected_attempt_ids}`。返回 `finish_received_at`、`upload_state` 与缺件列表 `missing`。同内容重发返回原回执及当前缺件，内容变更返 `409`。与已入库的起表快照不符也返 `409` |
+| PUT | `/runs/{id}/attempts/{client_attempt_id}` | 首次上传限 FINISHING 且 ID 在冻结清单。multipart 含 `seq, attempt_seq, captured_at_device, captured_boot_id, captured_elapsed_ms, lng, lat, accuracy, gps_fix_age_ms, gps_provider, photo`。同内容重传返回 `200`（含收齐后重传），ID 不在清单、未有回执或内容冲突返 `409` |
+| GET | `/runs/{id}/result` | 核验完成后返回用时、outcome、核时状态与逐点对照（含采用尝试、最后重拍和 OCR 状态），未出分返回收件进度 |
+| POST | `/runs/{id}/confirm` | SUBMITTED 且申诉为 NONE 时置 CONFIRMED 并关闭参赛记录。同操作重试成功，与申诉等互斥状态冲突返 `409` |
+| POST | `/runs/{id}/appeal` | SUBMITTED 且 `INVALID + NONE` 才可提交 `{reason}`。相同申诉重试成功，与主动确认或已冻结状态冲突返 `409` |
+| GET | `/runs/{id}/attempts/{attempt_id}/photo` | 本人结果对照或本赛事管理员仲裁可读，按清理时限保留 |
 
-### 5.3 App 管理员模式
+### 5.3 App 赛事管理员
 
-| 方法 | 路径 | 说明 |
+| 方法 | 路径 | 允许状态、重试与错误 |
 | --- | --- | --- |
 | POST | `/events/{id}/admin-session` | `{pin}` → `{admin_token}` |
-| GET | `/events/{id}/monitor` | 各状态人数 + 选手明细（App 端每 5 s 轮询，v1 不用 WebSocket） |
+| GET | `/events/{id}/monitor` | 每 5 秒轮询。仅返回已报名、已上报开始、最后联系时间、已停表待补图、核验中、已出结果等可证实状态 |
 | GET | `/events/{id}/appeals` | 待处理申诉列表 |
-| GET | `/runs/{id}/review` | 同屏对比所需的全部数据 |
-| POST | `/runs/{id}/appeal/resolve` | `{decision: ACCEPT\|REJECT, note}` |
-| GET | `/events/{id}/end-preview` | `{unfinished, pending_appeals}` |
-| POST | `/events/{id}/end` | 执行 DNF 标记、锁定申诉、写入 ended_at |
-| GET | `/events/{id}/leaderboard` | 最终排行榜 |
+| GET | `/runs/{id}/review` | 本赛事管理员可查看仲裁对照 |
+| POST | `/runs/{id}/appeal/resolve` | PUBLISHED 且 APPEALED 时处理 `{decision: ACCEPT\|REJECT, note}`。相同裁决重试成功，冲突返 `409` |
+| POST | `/runs/{id}/attempts/{attempt_id}/run-ocr` | PUBLISHED，限本赛事管理员在收件核验完成后发起。排队返回 `202`，同尝试已有补跑任务时复用，未就绪返 `409`。补跑更新仲裁证据，成绩变更走仲裁 |
+| GET | `/events/{id}/clock-reviews` | 本赛事 `clock_review_state=PENDING` 的有效成绩列表 |
+| POST | `/runs/{id}/clock-review` | PUBLISHED，限 `VALID + PENDING`，提交 APPROVED（须提供 `approved_duration_ms`）或 REJECTED 加说明。同裁决重试成功，冲突返 `409` |
+| POST | `/events/{id}/runs/{run_id}/reissue-token` | PUBLISHED，限该赛事活跃参赛记录。有管理员凭据且带 `request_id` 时签发一次性短效接管码，同请求重试复用未消费码。选手在同路径持码领取 `run_token`，原子消费并撤销旧令牌。已用的码返 `409`，过期返 `410 TAKEOVER_CODE_EXPIRED` |
+| GET | `/events/{id}/end-preview` | PUBLISHED，返回未上报停表、停表缺件、核验中、待核时、待申诉、仍在查看申诉窗口的分类名单和计数，以及同一快照的 `state_version` |
+| POST | `/events/{id}/end` | PUBLISHED，提交 `expected_state_version`、正常/强制模式及每类受影响名单的处置确认。单事务重验版本、条件及名单，写入各记录最终结果、赛事 ENDED 和 `ended_at`。版本、名单或状态不符返 `409`，已结束返回 `410` |
+| GET | `/events/{id}/leaderboard` | 返回当前榜单，ENDED 后返回锁定的最终榜单 |
 
----
+`state_version` 在所有影响关赛预览的写事务内递增，包括新报名、上报开始、停表回执、收件进度及核验出分、选手确认和申诉、仲裁、核时、放弃。同内容重试无状态变化，版本保持原值。正常关赛在事务内复查查看与申诉窗口是否已过。强制关赛按快照逐类确认，保留缺件回执与原因，将未处理申诉按确认处置维持原判，将待核时记录按确认处置写入核时结论。
 
 ## 6. 里程碑、模型分工与测试计划
 
-### 6.1 里程碑（约 9–10 个工作日）
+### 6.1 排期（10 个工作日）
 
-| 阶段 | 工期 | 交付内容 | 退出标准 |
-| --- | --- | --- | --- |
-| **M0 技术验证** | 0.5–1 d | 检查工具链（Node 20+、pnpm、uv、JDK 17、Android SDK）；Capacitor 空壳 APK + `NativeGpsPlugin`（`LocationManager`）在**真实手机**上验证拍照、纯 GPS 定位、家庭 Wi-Fi 连台式机 HTTP；高德静态图 `zoom`/`scale=2` 范围校准；RapidOCR 识别 10 张实拍卡片 | 四项全部跑通（室内验证可辅以模拟 GPS），确认无阻塞 |
-| **M1 骨架与核心计算** | 1.5 d | 仓库结构、FastAPI + Alembic + 表结构、`geo` / `codes` / `render_math` / `scoring` / `state` 纯函数及测试、OpenAPI → TS 类型生成脚本 | 轻量单测全绿 |
-| **M2 网页制图端** | 2 d | 管理员登录、赛事增删改查、高德选点编辑器、出图（选手图 / 布点图 / 卡片 / 二维码）、发布 | 能打印出可用的 A4 地图与卡片 |
-| **M3 App 选手端** | 2.5 d | 扫码 / 手输加入、候赛、比赛分步页（上一个 / 下一个）、拍照与定位、持久化恢复、集中上传、结果确认 / 申诉 | 杀进程后可恢复；断网后可续传 |
-| **M4 管理员端与闭环** | 1.5 d | PIN 进入、监控、仲裁、结束比赛（DNF）、排行榜；网页历史复盘 | API 端到端闭环通过 |
-| **M5 联调与现场演练** | 1 d | 重型测试全量执行；3–5 台手机在校园实地演练；按 AGENTS.md 巡检文档 | 演练中无阻断问题 |
+| 时间 | 可演示成果与验收 |
+| --- | --- |
+| D1–2 | Gate 0 实拍正负例清单、校准图实印尺量、相机回收探针及 3 点拍照测速。完成 Gate 1 的可调用带类型路由、OpenAPI 生成 `schema.d.ts`、前端编译、核心单测和精简设计规范确认，冻结契约。 |
+| D3–4 | Gate 1 后并行推进 M2 制图和 M3 核心切片，跑通三点真机纵向最小闭环，完成首份正式双图与卡片和 Gate 2 出图发布打印核对。 |
+| D5–6 | 完成重拍、杀进程恢复至待确认页、断网续传与停表防 DNF，覆盖弃权、申诉和核时。 |
+| D7–8 | 3–5 机实地走点，验证管理员流程和收件中关赛并发行为，执行 50 人仿真压测。 |
+| D9–10 | 执行重型并发回归，关闭制图 PC 后用正式签名 APK 经 HTTPS 完成四人全场景赛，巡检文档并通过 Gate 5。 |
 
-### 6.2 模型分工
+Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围见 [TASKS.csv](TASKS.csv)。
 
-| 模块 | 推荐执行者 | 理由 |
+### 6.2 四模型分工
+
+下表对应尚未合入的开发任务，派发和交接按 [TASKS.csv](TASKS.csv) 预分配读取，每个任务的开发与检验模型分开。
+
+| 模型 | 开发 | 独立检验 |
 | --- | --- | --- |
-| `domain/geo`、`render_math`、`scoring`、`state` | 强模型（Claude / Neon） | 数学与规则密集，出错会直接影响判定结果 |
-| `render_map`（投影、比例尺、截断连线） | 强模型 | 需要精确几何计算 |
-| `course-editor`（高德交互：拖拽、插入、删除） | 强模型 | 交互边界多 |
-| `raceStore` + `uploadQueue` + Capacitor 原生配置 | 强模型 | 持久化、幂等、权限等坑集中 |
-| OCR 服务 + 匹配规则 | 强模型出方案，轻量模型可补样本脚本 | |
-| 后端常规 CRUD 路由（events / course 读写 / monitor / leaderboard / history 聚合） | **轻量模型（Trae）** | 契约和表结构已定，属于填空式工作 |
-| `render_cards`（按 4.3 版式规格排版） | **轻量模型** | 规格明确 |
-| 网页赛事列表 / 详情 / 历史页；App 候赛、设置、排行榜、监控列表等页面 | **轻量模型** | 纯展示 + 调用已生成的 API 类型 |
-| 演示数据脚本、README 运行说明 | **轻量模型** | |
-| 卡住两轮以上的疑难 Bug、关键代码审查 | ChatGPT（Codex CLI）提供第二意见 | |
+| Neon | `M1-1`、`M1-3`、`M2-2`、`M2-4`、`M3-3` | `M2-1`、`M2-3`、`M2-5`、`M3-2`、`M3-4`、`M4-2`、`M5-1`、`M5-2` |
+| Codex(Sol) | `M0-4`、`M1-2`、`M3-1`、`M3-2`、`M4-1`、`M5-1` | — |
+| Codex(Astra) | — | `M1-2`、`M3-1`、`M4-1` |
+| Trae(DeepSeek) | `M2-1`、`M2-3`、`M2-5`、`M3-4`、`M4-2`、`M5-2` | `M0-4`、`M1-1`、`M1-3`、`M2-2`、`M2-4`、`M3-3` |
 
-**派给轻量模型的任务卡模板：**
-
-```text
-【任务】<一句话目标>
-【只允许修改】<文件或目录列表>（禁止修改 domain/、schema.d.ts、models.py）
-【依据】docs/TECH_PLAN.md 第 X 节；接口类型使用 client/src/shared/api/schema.d.ts
-【完成标准】<可验证的结果>
-【测试要求】遵循 AGENTS.md：只为本次改动涉及的逻辑写测试，禁止写按钮文案 / 属性赋值类机械测试；
-           收尾时只运行相关的轻量测试一次；涉及界面时只为该页面生成一张快照
-【提交】完成后单独 git commit
-```
+M0-4 独立实施 Gate 0 补丁。M1-1 冻结路由形状、表结构及前端生成类型。M2-1 接管登录、赛事 CRUD 和赛程编辑，M2-2 接管产物和发布接线，M2-3 提供 cards 渲染。M3-1 接管选手、收件和媒体路由，M4-1 在现有路由接管历史聚合与赛事管理员流程。共享文件上的授权接线按派发边界在相关依赖就绪后实施。
 
 ### 6.3 分层测试计划
 
@@ -443,10 +394,12 @@ stateDiagram-v2
 | `server/tests/unit/test_geo.py` | 已知向量的正反转换误差 < 0.5 m；Haversine 对照基准值；境外坐标原样返回；共用 `fixtures/geo_cases.json` |
 | `test_codes.py` | 格式（1 字母 + 1 数字）、字符集、唯一性；n = 30 时可生成；非法符号被拒绝 |
 | `test_render_math.py` | 150 m / 400 m / 4 km 三档外接框的 zoom 选择；经纬度 ↔ 像素往返；比例尺取整；截断后的线段端点落在圆周上 |
-| `test_scoring.py` | **复杂场景**：GPS 合格但 OCR 失败 → 通过；GPS 漂移但 OCR 合格 → 通过；两者都失败 → 无效；漏点；1→3→2 后补拍 → 无效；跑到后面再回头重拍、原尝试仍有效 → 有效；弃权；用时计算 |
-| `test_state.py` | 确认后不能再申诉；只有 INVALID 能申诉；裁决结果；结束比赛时的 DNF 与未处理申诉驳回；排行榜并列名次 |
+| `test_scoring.py` | **复杂场景**：GPS 合格且跳过 OCR → 通过；GPS 漂移但 OCR 合格 → 通过；两者都失败 → 无效；漏点；1→3→2 后补拍 → 无效；跑到后面再回头重拍、原尝试仍有效 → 有效；空清单弃权；同开机周期墙钟跳变与跨开机周期核时 |
+| `test_state.py` | 确认后不能再申诉；只有 INVALID 能申诉；裁决结果；关赛区分 DNF 和 INCOMPLETE_UPLOAD，NONE 转 AUTO_LOCKED；核准用时排序及并列名次 |
+| `test_artifact_revision.py` / `test_receipts.py` | 并发版本过期时拒绝回写和发布，重复回执不改清单，不匹配的上传不覆盖原件 |
 | `test_ocr_match.py` | 用伪造的 OCR 输出测试规范化与命中规则（不加载模型） |
-| `client/tests/unit` | `haversine.ts`（共用 fixture）、`codes`、`raceStore` 导航与追加重拍规则、`uploadQueue` 的重试 / 幂等 / 409 补传（mock fetch） |
+| `client/tests/unit` | `haversine.ts`（共用 fixture）、`codes`、`raceStore` 导航与追加重拍规则、`uploadQueue` 的缺件补传、幂等重试、409 冲突与 410 停传（mock fetch） |
+| `test_openapi_contract.py` | 检查完整路径、无重复挂载、请求和响应类型可生成 |
 | 界面快照 | 只为本次改动的那一个页面，用 Playwright 加 mock API 截一张图 |
 
 命令：`uv run pytest -m "not heavy"`、`pnpm test`（只运行 vitest 单元测试）。
@@ -455,10 +408,11 @@ stateDiagram-v2
 
 | 内容 | 命令 |
 | --- | --- |
-| 真实调用高德出图（需 Key 和网络）、实拍点标样本集 OCR 准确率 ≥ 95%（覆盖倒置、斜拍、阴影） | `uv run pytest -m heavy` |
-| API 端到端：建赛 → 选点 → 出图 → 发布 → 5 名选手加入 / 开始 / 上传 / 完成 → 申诉 → 裁决 → 结束 → 排行榜 | `uv run pytest tests/heavy/test_e2e_flow.py` |
+| 真实调用高德出图（需 Key 和网络）、实拍点标正负例回归（覆盖倒置、斜拍、阴影） | `uv run pytest -m heavy` |
+| API 端到端：建赛、发布、选手报名、停表回执和续传、按需 OCR、申诉、仲裁、核时、关赛与排行榜 | `uv run pytest tests/heavy/test_e2e_flow.py` |
 | 网页端到端（Playwright）：登录 → 选点 → 出图 → 下载 | `pnpm test:e2e` |
-| Android 打包检查 + 真机清单（拍照、定位、杀进程恢复、断网续传） | `pnpm android:build` + 人工清单 |
+| 并发回归及 50 人仿真压测 | 验证 finish-intent / end、confirm / appeal、重复上传、后台核验和关赛竞争 |
+| Android 双包及真机清单 | `assembleDebug`、`assembleRelease` 与 Gate 5 正式赛人工验收 |
 
 **明确不写的测试**：按钮文案、DTO 字段赋值、纯样式渲染、对第三方库行为的重复验证。
 
@@ -466,15 +420,14 @@ stateDiagram-v2
 
 ## 7. 风险与避坑清单
 
-### 7.1 Android 与网络
+### 7.1 Android、网络与正式赛
 
-| 风险 | 对策 |
+| 阶段 | 构建与网络 |
 | --- | --- |
-| 国产安卓手机缺少谷歌服务（GMS） | 已直接采用自定义 `NativeGpsPlugin` 调用 Android 原生 `LocationManager` + 纯 JS 扫码，**全程零 GMS 依赖** |
-| WebView 默认以 `https://localhost` 加载，请求局域网 `http://` 会被**混合内容拦截** | `capacitor.config.ts` 设置 `server.androidScheme: 'http'`，并开启明文 HTTP（`cleartext`）；后端 CORS 放行 `http://localhost` |
-| 室内调通阶段手机 GPS 信号弱 | 家庭宽带 PC + 手机同连家庭 Wi-Fi 即可局域网互通；App 开发版内置“模拟 GPS 开关”辅助室内全流程联调；正式比赛部署阿里云公网后无局域网问题 |
-| Windows 防火墙拦截 8000 端口 | 演示手册写明放行入站规则 |
-| 拍照或定位权限被拒 | 首次进入比赛页集中申请权限；被拒时给出引导；定位缺失时仍允许拍照，依赖 OCR 判定 |
+| 家庭宽带 PC 室内演示 | `assembleDebug` 生成 LAN 调试包。允许局域网明文 HTTP、`server.androidScheme: 'http'`、`cleartext`、调试 CORS 及模拟 GPS。Windows 演示步骤包含端口 8000 的入站放行。 |
+| 正式比赛 | `assembleRelease` 生成正式签名包。只允许固定可信 HTTPS，禁用明文 HTTP、混合内容与模拟 GPS。M5-1 覆盖现有 Android 主构建的明文网络设置，并验证 release 合并后的 Manifest 与网络安全配置。高德 JS 安全密钥经生产代理。独立公网服务与持久化存储在关闭制图 PC 后正常运行。 |
+
+两包均使用原生 `LocationManager` 和纯 JS 扫码，覆盖无 GMS 设备。相机回收、拒权与磁盘写入故障遵循 §4.5，定位缺失由 OCR 补判。媒体鉴权、清理与令牌接管见 §5。正式比赛验收须关闭制图 PC，用签名 APK 经 HTTPS 完成四人全场景赛。
 
 ### 7.2 地图与识别
 
@@ -489,8 +442,8 @@ stateDiagram-v2
 
 | 风险 | 对策 |
 | --- | --- |
-| 手机时钟不准 | 用时取同一设备的结束时间减开始时间；服务器时间仅用于异常提示 |
-| 50 人同时上传 | 照片约 150–250 KB；SQLite WAL；OCR 单实例串行推理。单场约 1000 张照片、约 200 MB，本地磁盘可以承受 |
+| 手机时钟不准 | 同开机周期取单调时钟差，跨开机周期进入待核时；墙钟仅用于展示 |
+| 50 人同时上传 | 先秒级写停表回执，后收照片。短写事务和有界后台任务隔离，执行 50 人仿真压测 |
 
 ---
 
@@ -499,7 +452,7 @@ stateDiagram-v2
 1. **打印底图样式**：v1 打印统一采用高德标准平面图；卫星图留待后续版本扩展。
 2. **字符集**：在原排除名单之外一并排除 `Q`、`W`、`M`（总排除 `0 O 1 I L 2 Z 5 S 6 9 8 B Q W M`，剩余 102 种组合）。
 3. **序号位置**：统一放在圆圈外侧（IOF 惯例），删除冗余的 `number_position` 切换配置。
-4. **重拍存储**：界面表现为“覆盖”，后台保留全部尝试，按时间递增贪心链判定严格顺序。
+4. **重拍存储**：界面表现为“覆盖”，后台保留全部尝试，按尝试序号与单调时钟判定严格顺序。
 5. **布点工作图**：保留带符号标注与点位表的 `map_staff` 工作人员布点对照图。
-6. **结束比赛时的未处理申诉**：自动驳回（维持原判）。
+6. **结束比赛时的未处理申诉**。正常关赛先处理，强制关赛由管理员确认后维持原判。
 7. **定位实现**：直接封装 Android 原生 `LocationManager`，不依赖谷歌服务；室内开发阶段借助家庭 Wi-Fi 局域网与开发版模拟 GPS 开关调通。
