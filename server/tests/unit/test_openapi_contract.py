@@ -92,6 +92,11 @@ M2_1_IMPLEMENTED_OPERATIONS: set[tuple[str, str]] = {
     ("PATCH", "/api/v1/admin/events/{id}"),
     ("DELETE", "/api/v1/admin/events/{id}"),
     ("PUT", "/api/v1/admin/events/{id}/course"),
+    # API-SYNC-1: M2-2 endpoints; kept in this set so M3-1A's union covers them.
+    ("POST", "/api/v1/admin/events/{id}/render"),
+    ("POST", "/api/v1/admin/events/{id}/publish"),
+    ("POST", "/api/v1/admin/events/{id}/unpublish"),
+    ("GET", "/api/v1/admin/events/{id}/artifacts/{name}"),
 }
 
 
