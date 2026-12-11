@@ -167,8 +167,11 @@ def apply_clock_review(
         )
 
     if decision == CLOCK_APPROVED:
-        if approved_duration_ms is None or approved_duration_ms <= 0:
-            raise TransitionNotAllowed("approved_duration_ms must be positive")
+        # The frozen DTO allows approved_duration_ms >= 0, so an approved
+        # zero-millisecond duration must be accepted and stay distinct from
+        # "no approved duration" on the leaderboard.
+        if approved_duration_ms is None or approved_duration_ms < 0:
+            raise TransitionNotAllowed("approved_duration_ms must be non-negative")
         return replace(
             state,
             clock_review_state=CLOCK_APPROVED,
@@ -301,18 +304,27 @@ def rank_leaderboard(candidates: Iterable[LeaderboardCandidate]) -> tuple[Leader
         scored.append((duration, candidate))
 
     scored.sort(key=lambda item: (item[0], item[1].bib, item[1].run_id))
-    durations = [duration for duration, _ in scored]
+
     rows: list[LeaderboardRow] = []
-    for index, (duration, candidate) in enumerate(scored):
-        rank = durations.index(duration) + 1
-        tied = durations.count(duration) > 1
-        rows.append(
-            LeaderboardRow(
-                rank=rank,
-                run_id=candidate.run_id,
-                effective_duration_ms=duration,
-                tied=tied,
-                bib=candidate.bib,
+    index = 0
+    while index < len(scored):
+        duration = scored[index][0]
+        group_end = index + 1
+        while group_end < len(scored) and scored[group_end][0] == duration:
+            group_end += 1
+
+        tied = group_end - index > 1
+        rank = index + 1
+        for position in range(index, group_end):
+            candidate = scored[position][1]
+            rows.append(
+                LeaderboardRow(
+                    rank=rank,
+                    run_id=candidate.run_id,
+                    effective_duration_ms=duration,
+                    tied=tied,
+                    bib=candidate.bib,
+                )
             )
-        )
+        index = group_end
     return tuple(rows)

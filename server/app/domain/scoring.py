@@ -14,6 +14,9 @@ Key rules (TECH_PLAN sections 4.4 and 3.2):
   readings must satisfy ``started <= captured <= finished``; attempts from a
   different boot are still ordered by ``attempt_seq`` but the run is flagged
   ``clock_anomaly`` and the duration is left for manual clock review;
+- within one boot, every adopted reading must not go backwards relative to any
+  earlier adopted reading from that same boot -- not merely the immediately
+  preceding control.  Boots are never compared to each other in milliseconds;
 - wall-clock fields are display-only and never affect the result.
 """
 
@@ -125,8 +128,7 @@ def score_run(
     duration_ms, clock_anomaly = _evaluate_clock(started, finished, attempts)
 
     adopted_seq = 0
-    adopted_boot: str | None = None
-    adopted_elapsed: int | None = None
+    last_adopted_elapsed_by_boot: dict[str, int] = {}
     controls: list[ControlScore] = []
 
     for seq in range(1, n + 1):
@@ -139,20 +141,15 @@ def score_run(
                 continue
             if not candidate.passed or not _time_eligible(candidate, started, finished):
                 continue
-            if (
-                adopted_boot is not None
-                and candidate.captured_boot_id == adopted_boot
-                and adopted_elapsed is not None
-                and candidate.captured_elapsed_ms < adopted_elapsed
-            ):
+            last_elapsed = last_adopted_elapsed_by_boot.get(candidate.captured_boot_id)
+            if last_elapsed is not None and candidate.captured_elapsed_ms < last_elapsed:
                 continue
             adopted = candidate
             break
 
         if adopted is not None:
             adopted_seq = adopted.attempt_seq
-            adopted_boot = adopted.captured_boot_id
-            adopted_elapsed = adopted.captured_elapsed_ms
+            last_adopted_elapsed_by_boot[adopted.captured_boot_id] = adopted.captured_elapsed_ms
             controls.append(ControlScore(seq, True, None, adopted, latest))
             continue
 

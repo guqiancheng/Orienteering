@@ -7,6 +7,7 @@ import math
 import pytest
 
 from app.domain.render_math import (
+    NoZoomCoversBbox,
     choose_scale_bar,
     choose_zoom,
     circles_overlap,
@@ -121,10 +122,11 @@ def test_zoom_selection_covers_the_bbox_at_the_highest_possible_level() -> None:
         assert choice.wm_zoom == min(choice.zoom + 2, 18)
 
         if choice.zoom < 16:
-            next_choice = choose_zoom(
-                bbox, 1024, scale=2, min_zoom=choice.zoom + 1, max_zoom=choice.zoom + 1
+            next_level = wm_zoom(choice.zoom + 1, 2)
+            next_coverage = coverage_m(
+                1024, meters_per_pixel(bbox.center_lat, next_level)
             )
-            assert coverage_m(1024, next_choice.meters_per_pixel) < bbox.side_m
+            assert next_coverage < bbox.side_m
 
     # With a smaller viewport the 400 m course must drop one zoom below 150 m.
     small = compute_bbox(course_square(150.0))
@@ -132,6 +134,18 @@ def test_zoom_selection_covers_the_bbox_at_the_highest_possible_level() -> None:
     assert choose_zoom(small, 512).zoom == 16
     assert choose_zoom(medium, 512).zoom == 15
     assert choose_zoom(medium, 512).zoom < choose_zoom(small, 512).zoom
+
+
+def test_uncoverable_bbox_is_reported_instead_of_silently_clipped() -> None:
+    bbox = compute_bbox([(116.0, 40.0), (116.05, 40.0)])
+
+    with pytest.raises(NoZoomCoversBbox, match="best coverage"):
+        choose_zoom(bbox, 2048, min_zoom=16, max_zoom=16)
+
+    # The same bbox is coverable when the caller allows lower zoom levels.
+    choice = choose_zoom(bbox, 2048, min_zoom=1)
+    assert choice.zoom == 13
+    assert coverage_m(2048, choice.meters_per_pixel) >= bbox.side_m
 
 
 def test_zoom_choices_are_monotonic_in_course_size() -> None:

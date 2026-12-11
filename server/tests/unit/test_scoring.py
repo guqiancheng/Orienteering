@@ -209,6 +209,57 @@ def test_single_cross_boot_attempt_flags_the_whole_run() -> None:
     assert result.duration_ms is None
 
 
+def test_cross_boot_bridge_cannot_hide_same_boot_reversal() -> None:
+    started = ClockPoint("boot-a", 1_000)
+    finished = ClockPoint("boot-a", 9_000)
+    result = score_run(
+        n=3,
+        started=started,
+        finished=finished,
+        attempts=[
+            attempt("s1", 1, 1, 5_000, gps=True),
+            # A different boot in the middle must not reset the monotonic
+            # history of boot-a.
+            attempt("s2_on_b", 2, 2, 2_000, gps=True, boot="boot-b"),
+            attempt("s3_too_early", 3, 3, 4_000, gps=True),
+        ],
+    )
+
+    assert result.outcome == "INVALID"
+    assert result.clock_anomaly is True
+    assert result.duration_ms is None
+    assert result.control(1).passed
+    assert result.control(2).passed
+    assert result.control(2).adopted is not None
+    assert result.control(2).adopted.attempt_id == "s2_on_b"
+    assert result.control(3).failure_reason == "OUT_OF_ORDER"
+    assert result.control(3).adopted is None
+
+
+def test_cross_boot_bridge_accepts_a_later_reshoot_of_the_reversed_control() -> None:
+    started = ClockPoint("boot-a", 1_000)
+    finished = ClockPoint("boot-a", 9_000)
+    result = score_run(
+        n=3,
+        started=started,
+        finished=finished,
+        attempts=[
+            attempt("s1", 1, 1, 5_000, gps=True),
+            attempt("s2_on_b", 2, 2, 2_000, gps=True, boot="boot-b"),
+            attempt("s3_too_early", 3, 3, 4_000, gps=True),
+            attempt("s3_reshot", 3, 4, 6_000, gps=True),
+        ],
+    )
+
+    assert result.outcome == "VALID"
+    assert result.clock_anomaly is True
+    assert result.duration_ms is None
+    assert result.control(3).adopted is not None
+    assert result.control(3).adopted.attempt_id == "s3_reshot"
+    assert result.control(3).latest is not None
+    assert result.control(3).latest.attempt_id == "s3_reshot"
+
+
 def test_attempt_before_start_is_not_adopted_and_flags_anomaly() -> None:
     result = score_run(
         n=1,

@@ -197,11 +197,44 @@ def test_clock_review_inputs_are_validated() -> None:
     with pytest.raises(TransitionNotAllowed):
         apply_clock_review(pending, CLOCK_APPROVED, approved_duration_ms=None)
     with pytest.raises(TransitionNotAllowed):
-        apply_clock_review(pending, CLOCK_APPROVED, approved_duration_ms=0)
+        apply_clock_review(pending, CLOCK_APPROVED, approved_duration_ms=-1)
     with pytest.raises(TransitionNotAllowed):
         apply_clock_review(pending, CLOCK_REJECTED, note="  ")
     with pytest.raises(TransitionNotAllowed):
         apply_clock_review(pending, "PENDING")
+
+    # The frozen DTO uses ge=0, so a zero-millisecond approval is valid.
+    zero = apply_clock_review(pending, CLOCK_APPROVED, approved_duration_ms=0)
+    assert zero.clock_review_state == CLOCK_APPROVED
+    assert zero.approved_duration_ms == 0
+    assert zero.outcome == VALID
+
+
+def test_zero_approved_duration_is_ranked_instead_of_falling_back() -> None:
+    zero = apply_clock_review(
+        submitted_valid(clock_anomaly=True, clock_review_state=CLOCK_PENDING),
+        CLOCK_APPROVED,
+        approved_duration_ms=0,
+    )
+    assert zero.approved_duration_ms == 0
+    assert effective_duration_ms(zero.approved_duration_ms, zero.duration_ms) == 0
+
+    rows = rank_leaderboard(
+        [
+            LeaderboardCandidate(
+                1,
+                VALID,
+                CLOCK_APPROVED,
+                duration_ms=60_000,
+                approved_duration_ms=0,
+                bib="a",
+            ),
+            LeaderboardCandidate(2, VALID, CLOCK_NONE, duration_ms=5_000, bib="b"),
+        ]
+    )
+    assert [row.run_id for row in rows] == [1, 2]
+    assert rows[0].effective_duration_ms == 0
+    assert rows[0].rank == 1
 
 
 def test_force_end_distinguishes_dnf_from_incomplete_upload() -> None:
@@ -324,6 +357,26 @@ def test_leaderboard_filters_unrankable_runs_and_ranks_ties() -> None:
     assert [row.rank for row in rows] == [1, 2, 2]
     assert [row.tied for row in rows] == [False, True, True]
     assert [row.bib for row in rows] == ["a", "a", "b"]
+
+
+def test_leaderboard_all_tied_runs_share_rank_one_in_stable_order() -> None:
+    rows = rank_leaderboard(
+        [
+            LeaderboardCandidate(
+                run_id,
+                VALID,
+                CLOCK_NONE,
+                duration_ms=6_000,
+                bib=f"{run_id:02d}",
+            )
+            for run_id in range(1, 51)
+        ]
+    )
+
+    assert len(rows) == 50
+    assert {row.rank for row in rows} == {1}
+    assert all(row.tied for row in rows)
+    assert [row.run_id for row in rows] == list(range(1, 51))
 
 
 def test_approved_clock_review_without_any_duration_is_not_rankable() -> None:

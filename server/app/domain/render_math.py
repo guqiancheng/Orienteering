@@ -114,6 +114,14 @@ class ScaleBar:
     length_px: float
 
 
+class NoZoomCoversBbox(ValueError):
+    """No zoom in the allowed range can fully contain the square bbox.
+
+    Rendering a clipped map would silently drop controls, so callers must
+    either widen the zoom range or enlarge the viewport instead.
+    """
+
+
 def compute_bbox(
     points: Sequence[LngLat],
     *,
@@ -177,9 +185,10 @@ def choose_zoom(
 ) -> ZoomChoice:
     """Highest AMap zoom whose viewport completely contains ``bbox``.
 
-    Automatic selection uses ``scale=2`` and ``zoom <= 16``; if even the lowest
-    zoom cannot contain the bbox, the lowest zoom is returned so the caller can
-    still render (the bbox is clipped at the map edge).
+    Automatic selection uses ``scale=2`` and ``zoom <= 16``.  If no zoom in the
+    caller's range can contain the bbox, :class:`NoZoomCoversBbox` is raised so
+    the caller can widen the range or viewport instead of silently clipping
+    controls.
     """
 
     if viewport_px <= 0:
@@ -194,11 +203,10 @@ def choose_zoom(
             return ZoomChoice(zoom=zoom, scale=scale, wm_zoom=level, meters_per_pixel=mpp)
 
     level = wm_zoom(min_zoom, scale)
-    return ZoomChoice(
-        zoom=min_zoom,
-        scale=scale,
-        wm_zoom=level,
-        meters_per_pixel=meters_per_pixel(bbox.center_lat, level),
+    best_coverage = coverage_m(viewport_px, meters_per_pixel(bbox.center_lat, level))
+    raise NoZoomCoversBbox(
+        f"no zoom in [{min_zoom}, {max_zoom}] covers bbox side {bbox.side_m:.1f} m "
+        f"at {viewport_px} px (best coverage {best_coverage:.1f} m at zoom {min_zoom})"
     )
 
 
