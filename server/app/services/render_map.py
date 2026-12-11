@@ -1,0 +1,687 @@
+"""High-resolution player/staff map composition (TECH_PLAN section 4.2, task M2-2).
+
+The AMap static basemap is fetched exactly once per render and reused by both
+printed maps, which is what keeps the player map and the staff map in perfect
+register while staying inside the personal-key 3 QPS budget.  The 1024 logical
+pixel request at ``scale=2`` returns a 2048 px image that is upscaled with
+LANCZOS to the 180 mm A4 map area at 300 dpi; all overlays are drawn at the
+output resolution so circles, lines and numbers stay crisp.
+
+The module is IO-light by design: :func:`plan_basemap` is pure geometry,
+:func:`compose_map_image` turns an already-fetched basemap into a page image, and
+:func:`render_artifact_package` orchestrates them (plus ``render_cards``) and
+returns raw bytes for M2-2 to commit through ``services.storage``.
+"""
+
+from __future__ import annotations
+
+import io
+import math
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Callable
+
+from PIL import Image, ImageDraw, ImageFont
+
+from app.config import BUNDLED_FONT_BOLD_PATH, FONTS_DIR, Settings
+from app.domain.render_math import (
+    MapBbox,
+    ScaleBar,
+    choose_scale_bar,
+    choose_zoom,
+    clip_segment_between_circles,
+    compute_bbox,
+    lnglat_to_pixel,
+    output_meters_per_pixel,
+    print_pixels,
+    scale_denominator,
+)
+from app.services.amap_client import AmapStaticMapClient, StaticMapImage
+from app.services.render_cards import CARD_DPI, render_cards_pdf
+
+MAP_SIZE_MM = 180.0
+MAP_DPI = 300
+A4_WIDTH_MM = 210.0
+A4_HEIGHT_MM = 297.0
+MAP_TOP_MM = 26.0
+OVERPRINT_RGB = (166, 38, 164)  # #A626A4 default overprint purple
+INK_RGB = (0, 0, 0)
+
+CONTROL_CIRCLE_DIAMETER_MM = 6.0
+LINE_WIDTH_MM = 0.5
+START_TRIANGLE_SIDE_MM = 7.0
+FINISH_OUTER_DIAMETER_MM = 7.0
+FINISH_INNER_DIAMETER_MM = 5.0
+NUMBER_HEIGHT_MM = 4.0
+CODE_HEIGHT_MM = 3.4
+TITLE_HEIGHT_MM = 8.0
+TEXT_HEIGHT_MM = 3.6
+TABLE_TEXT_HEIGHT_MM = 3.2
+
+BASEMAP_LOGICAL_SIZE_PX = 1024
+BASEMAP_SCALE = 2
+BASEMAP_MAX_ZOOM = 16
+
+STAFF_BANNER = "工作人员专用"
+MM_PER_INCH = 25.4
+
+
+@dataclass(frozen=True)
+class ControlPoint:
+    """One control drawn on the map: print sequence, GCJ-02 position, card code."""
+
+    seq: int
+    lng: float
+    lat: float
+    code: str
+
+
+@dataclass(frozen=True)
+class CourseSnapshot:
+    """Everything the renderer needs, read once at the snapshot's revision."""
+
+    event_id: int
+    name: str
+    course_revision: int
+    controls: tuple[ControlPoint, ...]
+    start: tuple[float, float] | None = None
+    finish: tuple[float, float] | None = None
+    total_distance_m: float | None = None
+
+    @property
+    def route_points(self) -> list[tuple[float, float]]:
+        """Ordered print route: optional start, controls by seq, optional finish."""
+        points: list[tuple[float, float]] = []
+        if self.start is not None:
+            points.append(self.start)
+        points.extend((control.lng, control.lat) for control in self.controls)
+        if self.finish is not None:
+            points.append(self.finish)
+        return points
+
+
+@dataclass(frozen=True)
+class BasemapLayout:
+    """Chosen zoom/scale plus the printed scale derived from the actual image."""
+
+    bbox: MapBbox
+    zoom: int
+    scale: int
+    wm_zoom: int
+    source_size_px: int
+    source_meters_per_px: float
+    output_size_px: int
+    printed_meters_per_px: float
+    scale_bar: ScaleBar
+    scale_denominator: int
+    dpi: int
+
+    def basemap_meta(self) -> dict[str, Any]:
+        """``events.basemap_meta`` payload (TECH_PLAN section 2.1)."""
+        return {
+            "zoom": self.zoom,
+            "scale": self.scale,
+            "wm_zoom": float(self.wm_zoom),
+            "center_lng_gcj02": self.bbox.center_lng,
+            "center_lat_gcj02": self.bbox.center_lat,
+            "width_px": self.source_size_px,
+            "height_px": self.source_size_px,
+            "meters_per_px": round(self.printed_meters_per_px, 4),
+            "source_meters_per_px": round(self.source_meters_per_px, 4),
+            "bbox_gcj02": [
+                self.bbox.min_lng,
+                self.bbox.min_lat,
+                self.bbox.max_lng,
+                self.bbox.max_lat,
+            ],
+            "dpi": self.dpi,
+            "scale_denominator": self.scale_denominator,
+        }
+
+
+@dataclass(frozen=True)
+class ArtifactPackage:
+    """Rendered bytes for the whole three-artifact set plus basemap metadata."""
+
+    files: dict[str, bytes]
+    basemap_meta: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class _RouteVertex:
+    x: float
+    y: float
+    radius_px: float
+    kind: str  # "start" / "control" / "finish"
+    control: ControlPoint | None = None
+
+
+def _mm_to_px(value_mm: float, dpi: int) -> int:
+    return int(round(value_mm * dpi / MM_PER_INCH))
+
+
+def plan_basemap(
+    snapshot: CourseSnapshot,
+    *,
+    dpi: int = MAP_DPI,
+    map_size_mm: float = MAP_SIZE_MM,
+    logical_size_px: int = BASEMAP_LOGICAL_SIZE_PX,
+    scale: int = BASEMAP_SCALE,
+) -> BasemapLayout:
+    """Pick the highest zoom that fully contains the padded course bbox.
+
+    ``scale=2`` doubles the returned pixel grid, so the coverage test uses the
+    expected 2048 px wide image.  If AMap ever returns a different size the
+    printed scale is recomputed from the real image in
+    :func:`_layout_for_actual_size`.
+    """
+    if isinstance(dpi, bool) or not isinstance(dpi, int) or dpi <= 0:
+        raise ValueError(f"dpi must be a positive int, got {dpi!r}")
+    if not snapshot.controls:
+        raise ValueError("at least one control is required to render a map")
+
+    bbox = compute_bbox(snapshot.route_points)
+    source_size_px = logical_size_px * scale
+    choice = choose_zoom(bbox, source_size_px, scale=scale, max_zoom=BASEMAP_MAX_ZOOM)
+    output_size_px = print_pixels(map_size_mm, dpi)
+    printed_mpp = output_meters_per_pixel(
+        choice.meters_per_pixel, source_size_px, output_size_px
+    )
+    return BasemapLayout(
+        bbox=bbox,
+        zoom=choice.zoom,
+        scale=choice.scale,
+        wm_zoom=choice.wm_zoom,
+        source_size_px=source_size_px,
+        source_meters_per_px=choice.meters_per_pixel,
+        output_size_px=output_size_px,
+        printed_meters_per_px=printed_mpp,
+        scale_bar=choose_scale_bar(output_size_px, printed_mpp),
+        scale_denominator=scale_denominator(printed_mpp, dpi),
+        dpi=dpi,
+    )
+
+
+def _layout_for_actual_size(layout: BasemapLayout, actual_size_px: int) -> BasemapLayout:
+    if actual_size_px == layout.source_size_px:
+        return layout
+    printed_mpp = output_meters_per_pixel(
+        layout.source_meters_per_px, actual_size_px, layout.output_size_px
+    )
+    return replace(
+        layout,
+        source_size_px=actual_size_px,
+        printed_meters_per_px=printed_mpp,
+        scale_bar=choose_scale_bar(layout.output_size_px, printed_mpp),
+        scale_denominator=scale_denominator(printed_mpp, layout.dpi),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Text helpers
+# ---------------------------------------------------------------------------
+
+
+@lru_cache(maxsize=1)
+def _text_font_path() -> Path:
+    """CJK-capable font for Chinese labels (bundled Noto Sans SC Bold first)."""
+    candidates = (
+        FONTS_DIR / "NotoSansSC-Bold.otf",
+        FONTS_DIR / "NotoSansCJKsc-Bold.otf",
+        Path("C:/Windows/Fonts/msyhbd.ttc"),
+        Path("C:/Windows/Fonts/simhei.ttf"),
+        Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"),
+    )
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                ImageFont.truetype(str(candidate), 32)
+                return candidate
+        except OSError:
+            continue
+    raise FileNotFoundError(
+        "No CJK-capable font found for map labels; bundle NotoSansSC-Bold.otf under "
+        f"{FONTS_DIR}"
+    )
+
+
+@lru_cache(maxsize=128)
+def _font(path: str, size_px: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(path, max(1, size_px))
+
+
+def _draw_text(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont,
+    xy: tuple[float, float],
+    *,
+    fill: tuple[int, int, int] = INK_RGB,
+    anchor: str = "mm",
+    halo: bool = False,
+) -> None:
+    """Draw text with an optional white halo so it stays readable over the map."""
+    if halo:
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)):
+            draw.text(
+                (xy[0] + dx, xy[1] + dy),
+                text,
+                font=font,
+                fill=(255, 255, 255),
+                anchor=anchor,
+            )
+    draw.text(xy, text, font=font, fill=fill, anchor=anchor)
+
+
+def _ellipsize(font: ImageFont.FreeTypeFont, text: str, max_width: float) -> str:
+    if font.getlength(text) <= max_width:
+        return text
+    ellipsis = "…"
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if font.getlength(text[:middle] + ellipsis) <= max_width:
+            low = middle
+        else:
+            high = middle - 1
+    return (text[:low] + ellipsis) if low > 0 else ""
+
+
+# ---------------------------------------------------------------------------
+# Overlay drawing
+# ---------------------------------------------------------------------------
+
+
+def _vertex_radius_px(kind: str, dpi: int) -> float:
+    if kind == "control":
+        return _mm_to_px(CONTROL_CIRCLE_DIAMETER_MM, dpi) / 2.0
+    if kind == "start":
+        # Circumradius of the equilateral start triangle.
+        side = _mm_to_px(START_TRIANGLE_SIDE_MM, dpi)
+        return side / math.sqrt(3.0)
+    return _mm_to_px(FINISH_OUTER_DIAMETER_MM, dpi) / 2.0
+
+
+def _route_vertices(
+    snapshot: CourseSnapshot,
+    project: Callable[[float, float], tuple[float, float]],
+    dpi: int,
+) -> list[_RouteVertex]:
+    vertices: list[_RouteVertex] = []
+    radius = _vertex_radius_px("start", dpi)
+    if snapshot.start is not None:
+        x, y = project(*snapshot.start)
+        vertices.append(_RouteVertex(x=x, y=y, radius_px=radius, kind="start"))
+    for control in snapshot.controls:
+        x, y = project(control.lng, control.lat)
+        vertices.append(
+            _RouteVertex(
+                x=x,
+                y=y,
+                radius_px=_vertex_radius_px("control", dpi),
+                kind="control",
+                control=control,
+            )
+        )
+    if snapshot.finish is not None:
+        x, y = project(*snapshot.finish)
+        vertices.append(
+            _RouteVertex(x=x, y=y, radius_px=_vertex_radius_px("finish", dpi), kind="finish")
+        )
+    return vertices
+
+
+def _outside_direction(
+    vertices: list[_RouteVertex],
+    index: int,
+) -> tuple[float, float]:
+    """Unit direction pointing away from the route at vertex ``index``."""
+    x, y = vertices[index].x, vertices[index].y
+    previous = vertices[index - 1] if index > 0 else None
+    following = vertices[index + 1] if index + 1 < len(vertices) else None
+
+    if previous is not None and following is not None:
+        d1x, d1y = x - previous.x, y - previous.y
+        d2x, d2y = following.x - x, following.y - y
+        n1, n2 = math.hypot(d1x, d1y), math.hypot(d2x, d2y)
+        if n1 and n2:
+            average = ((d1x / n1 + d2x / n2) / 2.0, (d1y / n1 + d2y / n2) / 2.0)
+            length = math.hypot(*average)
+            if length > 1e-6:
+                average = (average[0] / length, average[1] / length)
+                outward = (-(d1x / n1 + d2x / n2), -(d1y / n1 + d2y / n2))
+                out_len = math.hypot(*outward)
+                if out_len > 1e-6:
+                    outward = (outward[0] / out_len, outward[1] / out_len)
+                    # A straight-through course has no turn to point away from,
+                    # so place the number beside the line instead of on it.
+                    if outward[0] * average[0] + outward[1] * average[1] < -0.9:
+                        return (-average[1], average[0])
+                    return outward
+            # Doubling back on itself: offset perpendicular to the incoming leg.
+            return (-d1y / n1, d1x / n1)
+
+    reference = None
+    if following is not None:
+        reference = (following.x - x, following.y - y)
+    elif previous is not None:
+        reference = (x - previous.x, y - previous.y)
+    if reference is None:
+        return (0.0, -1.0)
+    length = math.hypot(*reference)
+    if length == 0.0:
+        return (0.0, -1.0)
+    return (-reference[1] / length, reference[0] / length)
+
+
+def _draw_controls(
+    draw: ImageDraw.ImageDraw,
+    vertices: list[_RouteVertex],
+    *,
+    dpi: int,
+    staff: bool,
+) -> None:
+    stroke = max(1, _mm_to_px(LINE_WIDTH_MM, dpi))
+    number_font = _font(str(_text_font_path()), _mm_to_px(NUMBER_HEIGHT_MM, dpi))
+    code_font = _font(str(BUNDLED_FONT_BOLD_PATH), _mm_to_px(CODE_HEIGHT_MM, dpi))
+    gap = _mm_to_px(1.2, dpi)
+
+    for index, vertex in enumerate(vertices):
+        box = [
+            vertex.x - vertex.radius_px,
+            vertex.y - vertex.radius_px,
+            vertex.x + vertex.radius_px,
+            vertex.y + vertex.radius_px,
+        ]
+        if vertex.kind == "start":
+            side = _mm_to_px(START_TRIANGLE_SIDE_MM, dpi)
+            height = side * math.sqrt(3.0) / 2.0
+            draw.polygon(
+                [
+                    (vertex.x, vertex.y - height * 2.0 / 3.0),
+                    (vertex.x - side / 2.0, vertex.y + height / 3.0),
+                    (vertex.x + side / 2.0, vertex.y + height / 3.0),
+                ],
+                outline=OVERPRINT_RGB,
+                width=stroke,
+            )
+            continue
+        if vertex.kind == "finish":
+            draw.ellipse(box, outline=OVERPRINT_RGB, width=stroke)
+            inner = _mm_to_px(FINISH_INNER_DIAMETER_MM, dpi) / 2.0
+            draw.ellipse(
+                [vertex.x - inner, vertex.y - inner, vertex.x + inner, vertex.y + inner],
+                outline=OVERPRINT_RGB,
+                width=stroke,
+            )
+            continue
+
+        control = vertex.control
+        assert control is not None
+        draw.ellipse(box, outline=OVERPRINT_RGB, width=stroke)
+        direction = _outside_direction(vertices, index)
+        offset = vertex.radius_px + gap + _mm_to_px(NUMBER_HEIGHT_MM, dpi) / 2.0
+        _draw_text(
+            draw,
+            str(control.seq),
+            number_font,
+            (vertex.x + direction[0] * offset, vertex.y + direction[1] * offset),
+            fill=OVERPRINT_RGB,
+            halo=True,
+        )
+        if staff:
+            code_offset = vertex.radius_px + gap + _mm_to_px(CODE_HEIGHT_MM, dpi) / 2.0
+            _draw_text(
+                draw,
+                control.code,
+                code_font,
+                (vertex.x - direction[0] * code_offset, vertex.y - direction[1] * code_offset),
+                fill=INK_RGB,
+                halo=True,
+            )
+
+
+def _draw_route(
+    draw: ImageDraw.ImageDraw,
+    vertices: list[_RouteVertex],
+    *,
+    dpi: int,
+) -> None:
+    stroke = max(1, _mm_to_px(LINE_WIDTH_MM, dpi))
+    for first, second in zip(vertices, vertices[1:]):
+        clipped = clip_segment_between_circles(
+            (first.x, first.y),
+            (second.x, second.y),
+            first.radius_px + stroke / 2.0,
+            second.radius_px + stroke / 2.0,
+        )
+        if clipped is None:
+            continue
+        draw.line([clipped[0], clipped[1]], fill=OVERPRINT_RGB, width=stroke)
+
+
+def _draw_north_arrow(
+    draw: ImageDraw.ImageDraw,
+    *,
+    dpi: int,
+    right: float,
+    top: float,
+) -> None:
+    size = _mm_to_px(13.0, dpi)
+    left = right - size
+    draw.rectangle([left, top, right, top + size], fill=(255, 255, 255), outline=INK_RGB, width=1)
+    tip = (left + size / 2.0, top + _mm_to_px(1.5, dpi))
+    base_y = top + _mm_to_px(7.0, dpi)
+    draw.polygon(
+        [tip, (tip[0] - size * 0.18, base_y), (tip[0] + size * 0.18, base_y)],
+        fill=INK_RGB,
+    )
+    label_font = _font(str(_text_font_path()), _mm_to_px(3.2, dpi))
+    _draw_text(draw, "北", label_font, (tip[0], top + _mm_to_px(9.4, dpi)))
+
+
+def _draw_scale_bar(
+    draw: ImageDraw.ImageDraw,
+    layout: BasemapLayout,
+    *,
+    center_x: float,
+    y: float,
+    dpi: int,
+) -> None:
+    length_px = layout.scale_bar.length_px
+    half = length_px / 2.0
+    tick = _mm_to_px(2.0, dpi)
+    stroke = max(1, _mm_to_px(0.4, dpi))
+    draw.line([(center_x - half, y), (center_x + half, y)], fill=INK_RGB, width=stroke)
+    for x in (center_x - half, center_x + half):
+        draw.line([(x, y - tick), (x, y + tick)], fill=INK_RGB, width=stroke)
+    label_font = _font(str(_text_font_path()), _mm_to_px(TEXT_HEIGHT_MM, dpi))
+    _draw_text(
+        draw,
+        f"{layout.scale_bar.length_m:.0f} m",
+        label_font,
+        (center_x, y - tick - _mm_to_px(2.4, dpi)),
+    )
+
+
+def _draw_staff_table(
+    draw: ImageDraw.ImageDraw,
+    controls: tuple[ControlPoint, ...],
+    *,
+    top_px: int,
+    dpi: int,
+) -> None:
+    font = _font(str(BUNDLED_FONT_BOLD_PATH), _mm_to_px(TABLE_TEXT_HEIGHT_MM, dpi))
+    row_height = _mm_to_px(4.2, dpi)
+    column_x = (_mm_to_px(12.0, dpi), _mm_to_px(100.0, dpi))
+    for index, control in enumerate(controls):
+        column = index // 15
+        row = index % 15
+        if column > 1:
+            break
+        _draw_text(
+            draw,
+            f"{control.seq:02d}  {control.code}",
+            font,
+            (column_x[column], top_px + row * row_height),
+            anchor="lm",
+        )
+
+
+def compose_map_image(
+    snapshot: CourseSnapshot,
+    layout: BasemapLayout,
+    basemap: StaticMapImage,
+    *,
+    dpi: int = MAP_DPI,
+    staff: bool = False,
+) -> Image.Image:
+    """Compose one A4 page: basemap, route, controls, scale bar and captions."""
+    if basemap.image.width != basemap.image.height:
+        raise ValueError(
+            f"static map must be square, got {basemap.image.width}x{basemap.image.height}"
+        )
+    canvas_width = _mm_to_px(A4_WIDTH_MM, dpi)
+    canvas_height = _mm_to_px(A4_HEIGHT_MM, dpi)
+    map_size = layout.output_size_px
+    map_left = (canvas_width - map_size) / 2.0
+    map_top = float(_mm_to_px(MAP_TOP_MM, dpi))
+
+    canvas = Image.new("RGB", (canvas_width, canvas_height), (255, 255, 255))
+    canvas.paste(
+        basemap.image.resize((map_size, map_size), Image.LANCZOS),
+        (int(map_left), int(map_top)),
+    )
+    draw = ImageDraw.Draw(canvas)
+
+    center_px = lnglat_to_pixel(
+        layout.bbox.center_lng, layout.bbox.center_lat, layout.wm_zoom
+    )
+    ratio = layout.output_size_px / layout.source_size_px
+
+    def project(lng: float, lat: float) -> tuple[float, float]:
+        px, py = lnglat_to_pixel(lng, lat, layout.wm_zoom)
+        return (
+            map_left + map_size / 2.0 + (px - center_px[0]) * ratio,
+            map_top + map_size / 2.0 + (py - center_px[1]) * ratio,
+        )
+
+    vertices = _route_vertices(snapshot, project, dpi)
+    _draw_route(draw, vertices, dpi=dpi)
+    _draw_controls(draw, vertices, dpi=dpi, staff=staff)
+    _draw_north_arrow(
+        draw,
+        dpi=dpi,
+        right=map_left + map_size - _mm_to_px(4, dpi),
+        top=map_top + _mm_to_px(4, dpi),
+    )
+
+    title_font = _font(str(_text_font_path()), _mm_to_px(TITLE_HEIGHT_MM, dpi))
+    title = _ellipsize(
+        title_font,
+        snapshot.name.strip() or "未命名赛事",
+        canvas_width - _mm_to_px(40, dpi),
+    )
+    _draw_text(draw, title, title_font, (canvas_width / 2.0, _mm_to_px(13.0, dpi)))
+
+    if staff:
+        banner_font = _font(str(_text_font_path()), _mm_to_px(TEXT_HEIGHT_MM, dpi))
+        _draw_text(
+            draw,
+            STAFF_BANNER,
+            banner_font,
+            (canvas_width - _mm_to_px(6, dpi), _mm_to_px(13.0, dpi)),
+            fill=OVERPRINT_RGB,
+            anchor="rm",
+        )
+
+    # Caption block below the map: scale bar, route summary, staff point table.
+    map_bottom = map_top + map_size
+    _draw_scale_bar(
+        draw,
+        layout,
+        center_x=canvas_width * 0.27,
+        y=map_bottom + _mm_to_px(10.0, dpi),
+        dpi=dpi,
+    )
+
+    stats_font = _font(str(_text_font_path()), _mm_to_px(TEXT_HEIGHT_MM, dpi))
+    distance = (
+        f"路线长度 {snapshot.total_distance_m:.0f} m"
+        if snapshot.total_distance_m is not None
+        else "路线长度未知"
+    )
+    stats = f"{distance}    点数 {len(snapshot.controls)}    比例尺 1:{layout.scale_denominator}"
+    _draw_text(
+        draw,
+        stats,
+        stats_font,
+        (_mm_to_px(12.0, dpi), map_bottom + _mm_to_px(18.0, dpi)),
+        anchor="lm",
+    )
+
+    if staff:
+        _draw_staff_table(
+            draw,
+            snapshot.controls,
+            top_px=int(map_bottom) + _mm_to_px(24.0, dpi),
+            dpi=dpi,
+        )
+    return canvas
+
+
+def _to_png(image: Image.Image, dpi: int) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG", dpi=(dpi, dpi))
+    return buffer.getvalue()
+
+
+def _to_pdf(image: Image.Image, dpi: int) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, format="PDF", resolution=dpi)
+    return buffer.getvalue()
+
+
+def render_artifact_package(
+    snapshot: CourseSnapshot,
+    settings: Settings,
+    *,
+    dpi: int = MAP_DPI,
+    basemap: StaticMapImage | None = None,
+) -> ArtifactPackage:
+    """Render player map, staff map and control cards for one course revision.
+
+    ``basemap`` lets callers (tests, offline re-renders) reuse an already-fetched
+    image; otherwise the basemap is fetched once from AMap and shared by both
+    maps.
+    """
+    layout = plan_basemap(snapshot, dpi=dpi)
+    image = basemap
+    if image is None:
+        with AmapStaticMapClient(settings.amap_web_service_key) as amap:
+            image = amap.fetch(
+                layout.bbox.center_lng,
+                layout.bbox.center_lat,
+                zoom=layout.zoom,
+                scale=layout.scale,
+                size=BASEMAP_LOGICAL_SIZE_PX,
+            )
+    if image.image.width != image.image.height:
+        raise ValueError(
+            f"static map must be square, got {image.image.width}x{image.image.height}"
+        )
+
+    layout = _layout_for_actual_size(layout, image.width_px)
+    player = compose_map_image(snapshot, layout, image, dpi=dpi, staff=False)
+    staff = compose_map_image(snapshot, layout, image, dpi=dpi, staff=True)
+    files = {
+        "map_player.png": _to_png(player, dpi),
+        "map_player.pdf": _to_pdf(player, dpi),
+        "map_staff.png": _to_png(staff, dpi),
+        "map_staff.pdf": _to_pdf(staff, dpi),
+        "cards.pdf": render_cards_pdf(
+            snapshot.name, [control.code for control in snapshot.controls], dpi=CARD_DPI
+        ),
+    }
+    return ArtifactPackage(files=files, basemap_meta=layout.basemap_meta())
