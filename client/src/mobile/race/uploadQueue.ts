@@ -294,11 +294,7 @@ export class UploadQueue {
    */
   async syncOnce(): Promise<SyncResult> {
     if (this.ready) {
-      try {
-        await this.ready;
-      } catch (error) {
-        return this.abort('rejected', error, 0);
-      }
+      await this.ready;
       if (this.stopped) {
         return { outcome: 'idle', uploaded: 0 };
       }

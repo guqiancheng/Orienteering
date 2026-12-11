@@ -1,8 +1,29 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { AppRestoredResult } from '@capacitor/app';
+
+const appMock = vi.hoisted(() => {
+  const listeners: ((event: AppRestoredResult) => void)[] = [];
+  return {
+    listeners,
+    addListener: vi.fn(async (_eventName: string, cb: (event: AppRestoredResult) => void) => {
+      listeners.push(cb);
+      return { remove: vi.fn(async () => undefined) };
+    }),
+  };
+});
+
+vi.mock('@capacitor/app', () => ({
+  App: {
+    addListener: appMock.addListener,
+  },
+}));
+
+import * as cameraModule from '../../../src/mobile/native/camera';
 import {
   beginCapture,
   cancelPendingCapture,
   confirmPendingCapture,
+  installRaceCameraRecovery,
   reconcileDanglingPendingCapture,
   stageRecoveredCapture,
 } from '../../../src/mobile/race/capture';
@@ -237,6 +258,7 @@ describe('reconcileDanglingPendingCapture', () => {
       store: handle.store,
       ready: handle.ready,
       flush: handle.flush,
+      initialRecoverySettled: Promise.resolve(),
     });
     expect(cleared).toEqual({ cleared: true, discardedAttemptId: 'attempt-2', seq: 1 });
     expect(handle.store.getState().pendingCapture).toBeNull();
@@ -256,9 +278,80 @@ describe('reconcileDanglingPendingCapture', () => {
       store: handle.store,
       ready: handle.ready,
       flush: handle.flush,
+      initialRecoverySettled: Promise.resolve(),
     });
     expect(kept).toEqual({ cleared: false, discardedAttemptId: null, seq: null });
     expect(handle.store.getState().view).toBe('confirm');
     expect(handle.store.getState().pendingCapture?.photoFile).toBe('photos/attempt-3.jpg');
+  });
+
+  it('serializes self-healing behind an in-flight appRestoredResult so real photos are never dropped', async () => {
+    appMock.listeners.length = 0;
+    const first = await startedRun();
+    first.store.getState().reserveCapture(1, clock(1_000));
+    await first.flush();
+
+    const restarted = createRaceStore({
+      storage: first.storage,
+      now: () => T0,
+      idFactory: () => 'unused',
+    });
+
+    let markPersistStarted!: () => void;
+    const persistStarted = new Promise<void>((resolve) => {
+      markPersistStarted = resolve;
+    });
+    let releasePersist!: (photo: cameraModule.CapturedCheckpointPhoto) => void;
+    const persistSpy = vi
+      .spyOn(cameraModule, 'persistCheckpointPhoto')
+      .mockImplementation(() => {
+        markPersistStarted();
+        return new Promise<cameraModule.CapturedCheckpointPhoto>((resolve) => {
+          releasePersist = resolve;
+        });
+      });
+
+    try {
+      const recovery = await installRaceCameraRecovery({
+        store: restarted.store,
+        flush: restarted.flush,
+        ready: restarted.ready,
+      });
+
+      // Capacitor replays appRestoredResult and starts copying the photo asynchronously.
+      for (const listener of appMock.listeners) {
+        listener({
+          pluginId: 'Camera',
+          methodName: 'getPhoto',
+          success: true,
+          data: { path: 'file:///cache/cap.jpg', format: 'jpeg' },
+        } as AppRestoredResult);
+      }
+
+      // Wait until photo persistence is actively in-flight, then trigger self-heal.
+      await persistStarted;
+      const reconcilePromise = recovery.reconcileDangling();
+      await Promise.resolve();
+      expect(restarted.store.getState().pendingCapture?.attemptId).toBe('attempt-2');
+
+      // Release the async photo persistence after ready has already resolved.
+      releasePersist({
+        photoFile: 'photos/attempt-2.jpg',
+        uri: 'file:///data/photos/attempt-2.jpg',
+        webPath: 'http://localhost/_capacitor_file_/data/photos/attempt-2.jpg',
+        mimeType: 'image/jpeg',
+      });
+
+      const reconcileResult = await reconcilePromise;
+      await recovery();
+
+      expect(reconcileResult).toEqual({ cleared: false, discardedAttemptId: null, seq: null });
+      expect(restarted.store.getState().view).toBe('confirm');
+      expect(restarted.store.getState().pendingCapture?.attemptId).toBe('attempt-2');
+      expect(restarted.store.getState().pendingCapture?.photoFile).toBe('photos/attempt-2.jpg');
+      expect(restarted.store.getState().unlockedThrough).toBe(1);
+    } finally {
+      persistSpy.mockRestore();
+    }
   });
 });

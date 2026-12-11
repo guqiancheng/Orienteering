@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiClientError } from '../../../src/shared/api/client';
-import { createMemoryStorage } from '../../../src/mobile/race/persistence';
+import { createMemoryStorage, RACE_STORAGE_KEY } from '../../../src/mobile/race/persistence';
 import { createRaceStore, type RaceStoreHandle } from '../../../src/mobile/race/raceStore';
 import {
   buildAttemptFormData,
@@ -268,6 +268,55 @@ describe('uploadQueue receipt and missing-list uploads', () => {
     expect(calls.finishIntent.length).toBeGreaterThanOrEqual(1);
     expect(calls.upload.map((call) => call.attemptId)).toEqual([attemptId]);
     expect(second.store.getState().upload.status).toBe('complete');
+  });
+
+  it('keeps hydration failures completely read-only with zero storage writes on both syncOnce() and start()', async () => {
+    const { handle: first, storage } = await createFinishedRun(1);
+    await first.flush();
+    const rawBefore = storage.dump()[RACE_STORAGE_KEY];
+    expect(rawBefore).toContain('run-token-1');
+
+    let setCalls = 0;
+    const countedStorage = {
+      getItem: storage.getItem,
+      async setItem(name: string, value: string) {
+        setCalls += 1;
+        return storage.setItem(name, value);
+      },
+      removeItem: storage.removeItem,
+    };
+
+    // Entry 1: direct syncOnce()
+    storage.failNextGet(new Error('transient preferences read failure'));
+    const storeA = createRaceStore({ storage: countedStorage, now: () => T0 });
+    const { api: apiA } = createFakeApi();
+    const queueA = createUploadQueue({
+      store: storeA.store,
+      api: apiA,
+      ready: storeA.ready,
+      readPhoto: async () => fakePhoto(),
+      now: () => T0,
+    });
+    await expect(queueA.syncOnce()).rejects.toThrow('transient preferences read failure');
+    await storeA.flush();
+    expect(setCalls).toBe(0);
+    expect(storage.dump()[RACE_STORAGE_KEY]).toBe(rawBefore);
+
+    // Entry 2: start() loop
+    storage.failNextGet(new Error('transient preferences read failure'));
+    const storeB = createRaceStore({ storage: countedStorage, now: () => T0 });
+    const { api: apiB } = createFakeApi();
+    const queueB = createUploadQueue({
+      store: storeB.store,
+      api: apiB,
+      ready: storeB.ready,
+      readPhoto: async () => fakePhoto(),
+      now: () => T0,
+    });
+    await expect(queueB.start()).rejects.toThrow('transient preferences read failure');
+    await storeB.flush();
+    expect(setCalls).toBe(0);
+    expect(storage.dump()[RACE_STORAGE_KEY]).toBe(rawBefore);
   });
 
   it('freezes the finish manifest with start/finish snapshots and every attempt id', async () => {

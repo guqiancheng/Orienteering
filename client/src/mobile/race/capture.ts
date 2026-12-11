@@ -1,6 +1,7 @@
 import type { ClockSnapshot } from '../native/clock';
 import {
   installCameraRecovery,
+  type CameraRecoveryHandle,
   type RecoveredPhoto,
   type RestoredPhotoInput,
 } from '../native/cameraRecovery';
@@ -191,6 +192,32 @@ export async function stageRecoveredCapture(input: {
   }
 }
 
+export interface ReconcilePendingCaptureResult {
+  cleared: boolean;
+  discardedAttemptId: string | null;
+  seq: number | null;
+}
+
+export type RaceCameraRecoveryHandle = CameraRecoveryHandle & {
+  /** Self-heals a dangling photo-less `pendingCapture` inside the recovery serial chain. */
+  reconcileDangling(): Promise<ReconcilePendingCaptureResult>;
+};
+
+export type ReconcilePendingCaptureDeps = {
+  store: RaceStore;
+  flush: () => Promise<void>;
+  ready?: Promise<void>;
+} & (
+  | {
+      runSerialized: <T>(task: () => Promise<T>) => Promise<T>;
+      initialRecoverySettled?: never;
+    }
+  | {
+      initialRecoverySettled: Promise<void>;
+      runSerialized?: never;
+    }
+);
+
 /**
  * Production wiring for `App.addListener('appRestoredResult', ...)`. Register it
  * during app bootstrap, before the router renders, because Capacitor may replay
@@ -202,10 +229,10 @@ export async function installRaceCameraRecovery(deps: {
   ready?: Promise<void>;
   deletePhoto?: (photoFile: string) => Promise<void>;
   onError?: (error: unknown) => void;
-}): Promise<() => Promise<void>> {
+}): Promise<RaceCameraRecoveryHandle> {
   const { store } = deps;
 
-  return installCameraRecovery<PendingCapture>({
+  const baseHandle = await installCameraRecovery<PendingCapture>({
     getPendingCapture: async () => {
       if (deps.ready) {
         await deps.ready;
@@ -236,39 +263,49 @@ export async function installRaceCameraRecovery(deps: {
     },
     onError: deps.onError,
   });
-}
 
-export interface ReconcilePendingCaptureResult {
-  cleared: boolean;
-  discardedAttemptId: string | null;
-  seq: number | null;
+  const handle = baseHandle as RaceCameraRecoveryHandle;
+  handle.reconcileDangling = () =>
+    reconcileDanglingPendingCapture({
+      store,
+      flush: deps.flush,
+      ready: deps.ready,
+      runSerialized: baseHandle.runSerialized,
+    });
+  return handle;
 }
 
 /**
  * Self-heals a dangling `pendingCapture` that still has no photo (for example,
  * when the OS killed the app while the camera was open without replaying
- * `appRestoredResult`). Call only after hydration and initial camera recovery
- * settlement so a genuine restore is never raced.
+ * `appRestoredResult`). Must be serialized behind camera recovery or await
+ * `initialRecoverySettled` so an in-flight restore is never cleared.
  */
-export async function reconcileDanglingPendingCapture(deps: {
-  store: RaceStore;
-  flush: () => Promise<void>;
-  ready?: Promise<void>;
-}): Promise<ReconcilePendingCaptureResult> {
-  if (deps.ready) {
-    await deps.ready;
-  }
-  const pending = deps.store.getState().pendingCapture;
-  if (!pending || pending.photoFile) {
-    return { cleared: false, discardedAttemptId: null, seq: null };
-  }
-  deps.store
-    .getState()
-    .discardPendingCapture(pending.attemptId, 'missing_photo_on_restore');
-  await deps.flush();
-  return {
-    cleared: true,
-    discardedAttemptId: pending.attemptId,
-    seq: pending.seq,
+export async function reconcileDanglingPendingCapture(
+  deps: ReconcilePendingCaptureDeps,
+): Promise<ReconcilePendingCaptureResult> {
+  const execute = async (): Promise<ReconcilePendingCaptureResult> => {
+    if (deps.ready) {
+      await deps.ready;
+    }
+    const pending = deps.store.getState().pendingCapture;
+    if (!pending || pending.photoFile) {
+      return { cleared: false, discardedAttemptId: null, seq: null };
+    }
+    deps.store
+      .getState()
+      .discardPendingCapture(pending.attemptId, 'missing_photo_on_restore');
+    await deps.flush();
+    return {
+      cleared: true,
+      discardedAttemptId: pending.attemptId,
+      seq: pending.seq,
+    };
   };
+
+  if (deps.runSerialized) {
+    return deps.runSerialized(execute);
+  }
+  await deps.initialRecoverySettled;
+  return execute();
 }

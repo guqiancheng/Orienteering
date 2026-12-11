@@ -115,6 +115,13 @@ export async function handleAppRestoredResult<P extends PendingCaptureLike>(
   return 'recovered';
 }
 
+export type CameraRecoveryHandle = (() => Promise<void>) & {
+  /** Resolves once all queued recovery and serialized tasks have settled. */
+  whenSettled(): Promise<void>;
+  /** Serializes `task` behind any in-flight `appRestoredResult` handling. */
+  runSerialized<T>(task: () => Promise<T>): Promise<T>;
+};
+
 /**
  * Registers the cold-start camera recovery listener. Capacitor may deliver the
  * restored result as soon as the listener is registered, so this must be called
@@ -122,29 +129,39 @@ export async function handleAppRestoredResult<P extends PendingCaptureLike>(
  */
 export async function installCameraRecovery<P extends PendingCaptureLike>(
   deps: CameraRecoveryDeps<P>,
-): Promise<() => Promise<void>> {
+): Promise<CameraRecoveryHandle> {
   let chain: Promise<unknown> = Promise.resolve();
+
+  const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+    const next = chain.then(task);
+    chain = next.catch(() => undefined);
+    return next;
+  };
+
   const listener = await App.addListener('appRestoredResult', (event: AppRestoredResult) => {
-    chain = chain
-      .then(() =>
-        handleAppRestoredResult(
-          {
-            pluginId: event.pluginId,
-            methodName: event.methodName,
-            success: event.success,
-            data: event.data as Record<string, unknown> | null | undefined,
-            error: event.error as { message?: string } | null | undefined,
-          },
-          deps,
-        ),
-      )
-      .catch((error) => {
-        deps.onError?.(error);
-      });
+    enqueue(() =>
+      handleAppRestoredResult(
+        {
+          pluginId: event.pluginId,
+          methodName: event.methodName,
+          success: event.success,
+          data: event.data as Record<string, unknown> | null | undefined,
+          error: event.error as { message?: string } | null | undefined,
+        },
+        deps,
+      ),
+    ).catch((error) => {
+      deps.onError?.(error);
+    });
   });
 
-  return async () => {
+  const uninstall = async (): Promise<void> => {
     await listener.remove();
     await chain;
   };
+
+  uninstall.whenSettled = (): Promise<void> => chain.then(() => undefined);
+  uninstall.runSerialized = <T>(task: () => Promise<T>): Promise<T> => enqueue(task);
+
+  return uninstall;
 }

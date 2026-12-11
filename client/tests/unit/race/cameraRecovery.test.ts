@@ -170,4 +170,46 @@ describe('handleAppRestoredResult', () => {
     expect(errors).toHaveLength(1);
     expect((errors[0] as Error).message).toBe('hydration failed');
   });
+
+  it('serializes follow-up tasks via runSerialized after in-flight restore events', async () => {
+    appMock.listeners.length = 0;
+    const order: string[] = [];
+    let markPersistStarted!: () => void;
+    const persistStarted = new Promise<void>((resolve) => {
+      markPersistStarted = resolve;
+    });
+    let releasePersist!: () => void;
+
+    const recovery = await installCameraRecovery({
+      getPendingCapture: () => PENDING,
+      persistPhoto: () => {
+        markPersistStarted();
+        return new Promise((resolve) => {
+          releasePersist = () => {
+            order.push('persisted');
+            resolve({ photoFile: 'photos/attempt-7.jpg', mimeType: 'image/jpeg' });
+          };
+        });
+      },
+      onRecovered: () => {
+        order.push('recovered');
+      },
+    });
+
+    for (const listener of appMock.listeners) {
+      listener(cameraEvent() as AppRestoredResult);
+    }
+
+    const followUp = recovery.runSerialized(async () => {
+      order.push('serialized');
+    });
+    await persistStarted;
+    expect(order).toEqual([]);
+
+    releasePersist();
+    await followUp;
+    await recovery();
+
+    expect(order).toEqual(['persisted', 'recovered', 'serialized']);
+  });
 });
