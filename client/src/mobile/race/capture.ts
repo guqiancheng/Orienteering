@@ -5,91 +5,190 @@ import {
   type RestoredPhotoInput,
 } from '../native/cameraRecovery';
 import { persistCheckpointPhoto } from '../native/camera';
+import { deletePersistedPhoto } from '../native/files';
 import type { AttemptGps, PendingCapture, RaceAttempt } from './types';
-import type { RaceStore } from './raceStore';
+import { pickRaceData, RaceStoreError, type RaceStore } from './raceStore';
 
-export interface CaptureDeps {
+export interface BeginCaptureDeps {
   store: RaceStore;
   /** Atomic boot-id + monotonic + wall-clock reading (see native/clock.ts). */
   readClock: () => Promise<ClockSnapshot>;
   /** Camera capture; the file must already be copied into Directory.Data. */
   capturePhoto: (attemptId: string) => Promise<{ photoFile: string; mimeType: string }>;
-  /** Best recent GPS fix; null when unavailable (OCR-only scoring). */
-  readGps: () => Promise<AttemptGps | null>;
-  /** Resolves after the race store write is durable. */
+  /** Resolves after the race store write is durable; rejects on storage error. */
   flush: () => Promise<void>;
+  /** Optional cleanup hook for an unconfirmed staged photo after persistence failure. */
+  deletePhoto?: (photoFile: string) => Promise<void>;
+}
+
+export interface ConfirmCaptureDeps {
+  store: RaceStore;
+  /** Clock snapshot read when the runner taps Confirm. */
+  readClock: () => Promise<ClockSnapshot>;
+  /** Best recent GPS fix read at confirmation time; null when unavailable. */
+  readGps: () => Promise<AttemptGps | null>;
+  /** Resolves after the race store write is durable; rejects on storage error. */
+  flush: () => Promise<void>;
+}
+
+export interface CancelCaptureDeps {
+  store: RaceStore;
+  flush: () => Promise<void>;
+  deletePhoto?: (photoFile: string) => Promise<void>;
+  reason?: string;
 }
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+async function cleanupUnconfirmedPhoto(
+  photoFile: string | null | undefined,
+  deletePhoto: (path: string) => Promise<void>,
+): Promise<void> {
+  if (!photoFile) {
+    return;
+  }
+  await deletePhoto(photoFile).catch(() => undefined);
+}
+
 /**
- * Full capture flow from docs/TECH_PLAN.md §4.5:
- * 1. persist `pendingCapture` before the camera is launched;
- * 2. capture + persist the photo;
- * 3. read the clock and GPS at confirmation time;
- * 4. commit the attempt, which only then unlocks the next point.
+ * Phase 1 of capture (docs/TECH_PLAN.md §4.5):
+ * 1. persist `pendingCapture` before launching the camera;
+ * 2. capture + persist the photo into Directory.Data;
+ * 3. stage the photo onto `pendingCapture` and enter the confirmation view.
  *
- * Any failure (cancel, permission denied, full disk) discards the pending
- * capture and leaves the runner on the current point.
+ * Neither GPS nor point unlocking happens here; the runner must confirm the
+ * photo on the confirmation page (or retake/cancel).
  */
-export async function captureAttempt(
+export async function beginCapture(
   seq: number,
-  deps: CaptureDeps,
-): Promise<RaceAttempt> {
+  deps: BeginCaptureDeps,
+): Promise<PendingCapture> {
+  const deletePhoto = deps.deletePhoto ?? deletePersistedPhoto;
   const requestSnapshot = await deps.readClock();
   const pending = deps.store.getState().reserveCapture(seq, requestSnapshot);
 
   try {
     await deps.flush();
+  } catch (error) {
+    deps.store.getState().discardPendingCapture(pending.attemptId, errorText(error));
+    await deps.flush().catch(() => undefined);
+    throw error;
+  }
+
+  let stagedPhotoFile: string | null = null;
+  try {
     const photo = await deps.capturePhoto(pending.attemptId);
-    const snapshot = await deps.readClock();
-    const gps = await deps.readGps().catch(() => null);
-    const attempt = deps.store.getState().completeCapture({
+    stagedPhotoFile = photo.photoFile;
+    const staged = deps.store.getState().stagePendingPhoto({
       attemptId: pending.attemptId,
       photoFile: photo.photoFile,
       mimeType: photo.mimeType,
-      gps,
-      snapshot,
     });
+    await deps.flush();
+    return staged;
+  } catch (error) {
+    deps.store.getState().discardPendingCapture(pending.attemptId, errorText(error));
+    await deps.flush().catch(() => undefined);
+    await cleanupUnconfirmedPhoto(stagedPhotoFile, deletePhoto);
+    throw error;
+  }
+}
+
+/**
+ * Phase 2 of capture (docs/TECH_PLAN.md §4.5):
+ * Reads the clock and GPS when the runner taps Confirm, commits the attempt,
+ * and unlocks the next control ONLY after `flush()` succeeds.
+ */
+export async function confirmPendingCapture(
+  deps: ConfirmCaptureDeps,
+): Promise<RaceAttempt> {
+  const before = deps.store.getState();
+  const pending = before.pendingCapture;
+  if (!pending) {
+    throw new RaceStoreError('NO_PENDING_CAPTURE');
+  }
+  if (!pending.photoFile) {
+    throw new RaceStoreError('PHOTO_NOT_PERSISTED');
+  }
+
+  const snapshot = await deps.readClock();
+  const gps = await deps.readGps().catch(() => null);
+  const rollback = pickRaceData(before);
+
+  const attempt = deps.store.getState().completeCapture({
+    attemptId: pending.attemptId,
+    photoFile: pending.photoFile,
+    mimeType: pending.mimeType ?? 'image/jpeg',
+    gps,
+    snapshot,
+  });
+
+  try {
     await deps.flush();
     return attempt;
   } catch (error) {
-    deps.store.getState().discardPendingCapture(pending.attemptId, errorText(error));
+    deps.store.setState(rollback);
     await deps.flush().catch(() => undefined);
     throw error;
   }
 }
 
 /**
- * Completes an attempt whose photo arrived through the cold-start camera restore
- * path. The pending record must still match the one persisted before capture.
+ * Discards the pending capture when the runner taps Retake or Cancel on the
+ * confirmation page, staying on the current control.
  */
-export async function completeRecoveredCapture(input: {
+export async function cancelPendingCapture(deps: CancelCaptureDeps): Promise<void> {
+  const pending = deps.store.getState().pendingCapture;
+  if (!pending) {
+    return;
+  }
+  const photoFile = pending.photoFile;
+  const rollback = pickRaceData(deps.store.getState());
+  deps.store.getState().discardPendingCapture(pending.attemptId, deps.reason ?? 'cancelled');
+  try {
+    await deps.flush();
+  } catch (error) {
+    deps.store.setState(rollback);
+    await deps.flush().catch(() => undefined);
+    throw error;
+  }
+  await cleanupUnconfirmedPhoto(photoFile, deps.deletePhoto ?? deletePersistedPhoto);
+}
+
+/**
+ * Stages a photo recovered from `appRestoredResult` onto the matching
+ * `pendingCapture` and leaves the runner on the confirmation page (`view: 'confirm'`).
+ */
+export async function stageRecoveredCapture(input: {
   store: RaceStore;
   pending: PendingCapture;
   photo: RecoveredPhoto;
-  readClock: () => Promise<ClockSnapshot>;
-  readGps: () => Promise<AttemptGps | null>;
   flush: () => Promise<void>;
-}): Promise<RaceAttempt> {
-  const { store, pending, photo, readClock, readGps, flush } = input;
+  deletePhoto?: (photoFile: string) => Promise<void>;
+}): Promise<PendingCapture> {
+  const { store, pending, photo, flush, deletePhoto } = input;
   const current = store.getState().pendingCapture;
   if (!current || current.attemptId !== pending.attemptId) {
     throw new Error('NO_MATCHING_PENDING_CAPTURE');
   }
-  const snapshot = await readClock();
-  const gps = await readGps().catch(() => null);
-  const attempt = store.getState().completeCapture({
+
+  const staged = store.getState().stagePendingPhoto({
     attemptId: pending.attemptId,
     photoFile: photo.photoFile,
     mimeType: photo.mimeType,
-    gps,
-    snapshot,
   });
-  await flush();
-  return attempt;
+
+  try {
+    await flush();
+    return staged;
+  } catch (error) {
+    store.getState().discardPendingCapture(pending.attemptId, 'persist_failed');
+    await flush().catch(() => undefined);
+    await cleanupUnconfirmedPhoto(photo.photoFile, deletePhoto ?? deletePersistedPhoto);
+    throw error;
+  }
 }
 
 /**
@@ -97,13 +196,19 @@ export async function completeRecoveredCapture(input: {
  * during app bootstrap, before the router renders, because Capacitor may replay
  * a saved camera result as soon as the listener exists.
  */
-export async function installRaceCameraRecovery(
-  deps: Omit<CaptureDeps, 'capturePhoto'>,
-): Promise<() => Promise<void>> {
+export async function installRaceCameraRecovery(deps: {
+  store: RaceStore;
+  flush: () => Promise<void>;
+  ready?: Promise<void>;
+  deletePhoto?: (photoFile: string) => Promise<void>;
+}): Promise<() => Promise<void>> {
   const { store } = deps;
 
   return installCameraRecovery<PendingCapture>({
-    getPendingCapture: () => {
+    getPendingCapture: async () => {
+      if (deps.ready) {
+        await deps.ready;
+      }
       const state = store.getState();
       const pending = state.pendingCapture;
       if (!pending) {
@@ -116,18 +221,17 @@ export async function installRaceCameraRecovery(
       return { photoFile: persisted.photoFile, mimeType: persisted.mimeType };
     },
     onRecovered: async ({ pending, photo }) => {
-      await completeRecoveredCapture({
+      await stageRecoveredCapture({
         store,
         pending,
         photo,
-        readClock: deps.readClock,
-        readGps: deps.readGps,
         flush: deps.flush,
+        deletePhoto: deps.deletePhoto,
       });
     },
     onDiscarded: async (pending, reason) => {
       store.getState().discardPendingCapture(pending.attemptId, reason);
-      await deps.flush();
+      await deps.flush().catch(() => undefined);
     },
   });
 }

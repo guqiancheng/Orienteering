@@ -30,10 +30,16 @@ export class RaceStoreError extends Error {
 
 export interface CompleteCaptureInput {
   attemptId: string;
-  photoFile: string;
-  mimeType: string;
+  photoFile?: string;
+  mimeType?: string;
   gps?: AttemptGps | null;
   snapshot: ClockSnapshot;
+}
+
+export interface StagePendingPhotoInput {
+  attemptId: string;
+  photoFile: string;
+  mimeType?: string;
 }
 
 export interface RaceActions {
@@ -45,6 +51,7 @@ export interface RaceActions {
   }): void;
   startRun(snapshot: ClockSnapshot): void;
   reserveCapture(seq: number, snapshot: ClockSnapshot): PendingCapture;
+  stagePendingPhoto(input: StagePendingPhotoInput): PendingCapture;
   completeCapture(input: CompleteCaptureInput): RaceAttempt;
   discardPendingCapture(attemptId?: string, reason?: string): void;
   navigate(seq: number): void;
@@ -71,9 +78,11 @@ export interface RaceStoreOptions {
 
 export interface RaceStoreHandle {
   store: RaceStore;
-  /** Resolves after the persisted state has been merged into the store. */
+  /** Resolves after persisted state is merged, or rejects if hydration fails. */
   ready: Promise<void>;
-  /** Resolves once queued writes are durable. */
+  /** Returns the hydration error if initial storage loading or parsing failed. */
+  getHydrationError(): unknown | null;
+  /** Resolves once queued writes are durable (rejects if the write failed). */
   flush(): Promise<void>;
   /** Clears persisted state and resets the in-memory store. */
   clearPersisted(): Promise<void>;
@@ -129,12 +138,8 @@ function assertSnapshot(snapshot: ClockSnapshot): void {
   }
 }
 
-/**
- * Persisted projection. Transient queue progress is normalized so a run that
- * was killed mid-upload resumes from `idle` rather than a stale `running`.
- */
-export function snapshotPersisted(state: RaceData): RaceData {
-  const status = state.upload.status;
+/** Extracts a plain `RaceData` copy without action functions. */
+export function pickRaceData(state: RaceData): RaceData {
   return {
     deviceId: state.deviceId,
     joinRequestId: state.joinRequestId,
@@ -153,14 +158,57 @@ export function snapshotPersisted(state: RaceData): RaceData {
     nextAttemptSeq: state.nextAttemptSeq,
     pendingCapture: state.pendingCapture,
     view: state.view,
+    upload: { ...state.upload },
+    updatedAtWallMs: state.updatedAtWallMs,
+  };
+}
+
+/**
+ * Persisted projection. Transient queue progress is normalized so a run that
+ * was killed mid-upload resumes from `idle` rather than a stale `running`.
+ */
+export function snapshotPersisted(state: RaceData): RaceData {
+  const data = pickRaceData(state);
+  const status = data.upload.status;
+  return {
+    ...data,
     upload: {
       status: status === 'running' || status === 'waiting' ? 'idle' : status,
       failures: 0,
-      lastError: state.upload.lastError,
+      lastError: data.upload.lastError,
       nextRetryAt: null,
-      lastSyncedAt: state.upload.lastSyncedAt,
+      lastSyncedAt: data.upload.lastSyncedAt,
     },
-    updatedAtWallMs: state.updatedAtWallMs,
+  };
+}
+
+function normalizePendingCapture(raw: unknown): PendingCapture | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const p = raw as Partial<PendingCapture>;
+  if (
+    typeof p.runId !== 'number' ||
+    typeof p.seq !== 'number' ||
+    typeof p.attemptId !== 'string' ||
+    !p.attemptId ||
+    typeof p.attemptSeq !== 'number' ||
+    typeof p.requestedAtDevice !== 'number' ||
+    typeof p.requestedBootId !== 'string' ||
+    typeof p.requestedElapsedMs !== 'number'
+  ) {
+    return null;
+  }
+  return {
+    runId: p.runId,
+    seq: p.seq,
+    attemptId: p.attemptId,
+    attemptSeq: p.attemptSeq,
+    requestedAtDevice: p.requestedAtDevice,
+    requestedBootId: p.requestedBootId,
+    requestedElapsedMs: p.requestedElapsedMs,
+    photoFile: typeof p.photoFile === 'string' && p.photoFile ? p.photoFile : null,
+    mimeType: typeof p.mimeType === 'string' && p.mimeType ? p.mimeType : null,
   };
 }
 
@@ -178,19 +226,33 @@ export function normalizeRaceData(persisted: unknown, nowMs: number = Date.now()
               typeof attempt.id === 'string' &&
               typeof attempt.seq === 'number' &&
               typeof attempt.attemptSeq === 'number' &&
-              typeof attempt.photoFile === 'string',
+              typeof attempt.photoFile === 'string' &&
+              typeof attempt.capturedBootId === 'string' &&
+              typeof attempt.capturedElapsedMs === 'number' &&
+              typeof attempt.capturedAtDevice === 'number',
           ),
       )
     : [];
+  const rawUpload = { ...base.upload, ...(partial.upload ?? {}) };
+  const uploadStatus =
+    rawUpload.status === 'running' || rawUpload.status === 'waiting'
+      ? 'idle'
+      : rawUpload.status;
   return {
     ...base,
     ...partial,
     attempts,
+    pendingCapture: normalizePendingCapture(partial.pendingCapture),
     nextAttemptSeq:
       typeof partial.nextAttemptSeq === 'number' && partial.nextAttemptSeq > 0
         ? partial.nextAttemptSeq
         : Math.max(1, ...attempts.map((attempt) => attempt.attemptSeq + 1)),
-    upload: { ...base.upload, ...(partial.upload ?? {}) },
+    upload: {
+      ...rawUpload,
+      status: uploadStatus,
+      failures: 0,
+      nextRetryAt: null,
+    },
   };
 }
 
@@ -199,10 +261,14 @@ export function createRaceStore(options: RaceStoreOptions = {}): RaceStoreHandle
   const idFactory = options.idFactory ?? defaultIdFactory;
   const tracked = createTrackedStorage(options.storage ?? createPreferencesStorage());
 
+  let hydrationError: unknown | null = null;
   let resolveReady: () => void = () => undefined;
-  const ready = new Promise<void>((resolve) => {
+  let rejectReady: (error: unknown) => void = () => undefined;
+  const ready = new Promise<void>((resolve, reject) => {
     resolveReady = resolve;
+    rejectReady = reject;
   });
+  ready.catch(() => undefined);
 
   const store = createStore<RaceState>()(
     persist(
@@ -222,12 +288,17 @@ export function createRaceStore(options: RaceStoreOptions = {}): RaceStoreHandle
         applyJoinResult(input): void {
           const state = get();
           if (state.run && input.run && state.run.runId === input.run.runId) {
-            // Idempotent re-join retry (same join_request_id returns the same run):
-            // keep every captured attempt.
+            // Idempotent re-join retry or takeover token rotation on the same run:
+            // keep every captured attempt, and re-arm auth-failed uploads if token changed.
+            const tokenRotated = input.run.runToken !== state.run.runToken;
+            const resetAuth = tokenRotated && state.upload.status === 'auth_failed';
             set({
               event: input.event,
               run: input.run,
               joinRequestId: input.joinRequestId,
+              upload: resetAuth
+                ? { ...state.upload, status: 'idle', lastError: null, nextRetryAt: null }
+                : state.upload,
               updatedAtWallMs: now(),
             });
             return;
@@ -297,6 +368,8 @@ export function createRaceStore(options: RaceStoreOptions = {}): RaceStoreHandle
             requestedAtDevice: snapshot.wallClockMs,
             requestedBootId: snapshot.bootId,
             requestedElapsedMs: snapshot.elapsedMs,
+            photoFile: null,
+            mimeType: null,
           };
 
           set({
@@ -308,13 +381,36 @@ export function createRaceStore(options: RaceStoreOptions = {}): RaceStoreHandle
           return pending;
         },
 
-        completeCapture(input): RaceAttempt {
+        stagePendingPhoto(input): PendingCapture {
           const state = get();
           const pending = state.pendingCapture;
           if (!pending || pending.attemptId !== input.attemptId) {
             throw new RaceStoreError('NO_PENDING_CAPTURE');
           }
           if (!input.photoFile) {
+            throw new RaceStoreError('PHOTO_NOT_PERSISTED');
+          }
+          const staged: PendingCapture = {
+            ...pending,
+            photoFile: input.photoFile,
+            mimeType: input.mimeType || pending.mimeType || 'image/jpeg',
+          };
+          set({
+            pendingCapture: staged,
+            view: 'confirm',
+            updatedAtWallMs: now(),
+          });
+          return staged;
+        },
+
+        completeCapture(input): RaceAttempt {
+          const state = get();
+          const pending = state.pendingCapture;
+          if (!pending || pending.attemptId !== input.attemptId) {
+            throw new RaceStoreError('NO_PENDING_CAPTURE');
+          }
+          const photoFile = input.photoFile || pending.photoFile;
+          if (!photoFile) {
             throw new RaceStoreError('PHOTO_NOT_PERSISTED');
           }
           assertSnapshot(input.snapshot);
@@ -326,8 +422,8 @@ export function createRaceStore(options: RaceStoreOptions = {}): RaceStoreHandle
             capturedAtDevice: input.snapshot.wallClockMs,
             capturedBootId: input.snapshot.bootId,
             capturedElapsedMs: input.snapshot.elapsedMs,
-            photoFile: input.photoFile,
-            mimeType: input.mimeType || 'image/jpeg',
+            photoFile,
+            mimeType: input.mimeType || pending.mimeType || 'image/jpeg',
             gps: normalizeGps(input.gps),
             uploadState: 'pending',
             uploadError: null,
@@ -440,6 +536,7 @@ export function createRaceStore(options: RaceStoreOptions = {}): RaceStoreHandle
             state.upload.status,
           );
           set({
+            startReported: state.startReported || Boolean(state.startSnapshot),
             receipt: { ...receipt, missing },
             view: 'upload',
             upload: terminal
@@ -513,8 +610,17 @@ export function createRaceStore(options: RaceStoreOptions = {}): RaceStoreHandle
         version: RACE_STORAGE_VERSION,
         storage: createJSONStorage(() => tracked),
         partialize: (state) => snapshotPersisted(state),
-        migrate: (persisted, _version) => normalizeRaceData(persisted),
-        onRehydrateStorage: () => () => {
+        merge: (persisted, current) => ({
+          ...current,
+          ...normalizeRaceData(persisted, now()),
+        }),
+        migrate: (persisted, _version) => normalizeRaceData(persisted, now()),
+        onRehydrateStorage: () => (_state, error) => {
+          if (error !== undefined) {
+            hydrationError = error;
+            rejectReady(error);
+            return;
+          }
           resolveReady();
         },
       },
@@ -524,6 +630,7 @@ export function createRaceStore(options: RaceStoreOptions = {}): RaceStoreHandle
   return {
     store,
     ready,
+    getHydrationError: () => hydrationError,
     flush: () => tracked.flush(),
     async clearPersisted(): Promise<void> {
       store.getState().resetAll();
@@ -583,10 +690,16 @@ export function canFinishRun(state: RaceState | RaceData): boolean {
   );
 }
 
-/** Attempts frozen at stop time that still need an upload attempt. */
+/** Attempts frozen at stop time that still need to be uploaded to the server. */
 export function pendingUploadAttempts(state: RaceData): RaceAttempt[] {
   if (!state.localStopped || !state.expectedAttemptIds) {
     return [];
+  }
+  if (state.receipt) {
+    const missing = new Set(state.receipt.missing);
+    return state.attempts
+      .filter((attempt) => missing.has(attempt.id) && attempt.uploadState !== 'conflict')
+      .sort((a, b) => a.attemptSeq - b.attemptSeq);
   }
   const expected = new Set(state.expectedAttemptIds);
   return state.attempts

@@ -116,7 +116,16 @@ describe('handleAppRestoredResult', () => {
         },
       }),
     ).resolves.toBe('discarded');
+    await expect(
+      handleAppRestoredResult(cameraEvent(), {
+        ...deps,
+        getPendingCapture: async () => PENDING,
+        onRecovered: async () => {
+          throw new Error('flush failed');
+        },
+      }),
+    ).resolves.toBe('discarded');
 
-    expect(reasons).toEqual(['cancelled', 'restore_failed', 'persist_failed']);
+    expect(reasons).toEqual(['cancelled', 'restore_failed', 'persist_failed', 'persist_failed']);
   });
 });

@@ -4,11 +4,7 @@ import {
   isEventEndedError,
   type OrienteeringApiClient,
 } from '../../shared/api/client';
-import type {
-  FinishIntentRequest,
-  FinishIntentResponse,
-  StartRunRequest,
-} from '../../shared/api/schema';
+import type { components } from '../../shared/api/schema';
 import { readPhotoAsBlob } from '../native/files';
 import {
   conflictingUploadAttempts,
@@ -22,6 +18,11 @@ import type {
   UploadStatus,
 } from './types';
 
+export type StartRunRequest = components['schemas']['StartRunRequest'];
+export type FinishIntentRequest = components['schemas']['FinishIntentRequest'];
+export type FinishIntentResponse = components['schemas']['FinishIntentResponse'];
+export type UploadAttemptResponse = components['schemas']['UploadAttemptResponse'];
+
 export interface RaceApi {
   start(runId: number, token: string, body: StartRunRequest): Promise<unknown>;
   finishIntent(
@@ -34,7 +35,7 @@ export interface RaceApi {
     token: string,
     attemptId: string,
     form: FormData,
-  ): Promise<{ upload_state: string; missing?: string[] }>;
+  ): Promise<Pick<UploadAttemptResponse, 'upload_state' | 'missing'>>;
 }
 
 /** HTTP implementation against the shared typed client (M1-1 contract). */
@@ -333,20 +334,7 @@ export class UploadQueue {
         const response = await this.api.finishIntent(runId, runToken, body);
         this.store.getState().applyReceipt(toFinishReceipt(response, this.now()));
       } catch (error) {
-        if (isEventEndedError(error)) {
-          this.store.getState().markEventEnded();
-          return { outcome: 'event_ended', uploaded };
-        }
-        if (isConflictError(error)) {
-          return this.abort('conflict', error, uploaded);
-        }
-        if (isAuthError(error)) {
-          return this.abort('auth_failed', error, uploaded);
-        }
-        if (isRetryableError(error)) {
-          return { outcome: 'retry', uploaded, error };
-        }
-        return this.abort('rejected', error, uploaded);
+        return this.handleFinishIntentError(error, uploaded);
       }
     }
 
@@ -407,17 +395,7 @@ export class UploadQueue {
           const response = await this.api.finishIntent(runId, runToken, body);
           this.store.getState().applyReceipt(toFinishReceipt(response, this.now()));
         } catch (error) {
-          if (isEventEndedError(error)) {
-            this.store.getState().markEventEnded();
-            return { outcome: 'event_ended', uploaded };
-          }
-          if (isConflictError(error)) {
-            return this.abort('conflict', error, uploaded);
-          }
-          if (isRetryableError(error)) {
-            return { outcome: 'retry', uploaded, error };
-          }
-          return this.abort('rejected', error, uploaded);
+          return this.handleFinishIntentError(error, uploaded);
         }
       }
     }
@@ -439,6 +417,23 @@ export class UploadQueue {
     }
 
     return { outcome: 'complete', uploaded };
+  }
+
+  private handleFinishIntentError(error: unknown, uploaded: number): SyncResult {
+    if (isEventEndedError(error)) {
+      this.store.getState().markEventEnded();
+      return { outcome: 'event_ended', uploaded };
+    }
+    if (isConflictError(error)) {
+      return this.abort('conflict', error, uploaded);
+    }
+    if (isAuthError(error)) {
+      return this.abort('auth_failed', error, uploaded);
+    }
+    if (isRetryableError(error)) {
+      return { outcome: 'retry', uploaded, error };
+    }
+    return this.abort('rejected', error, uploaded);
   }
 
   private abort(outcome: SyncOutcome, error: unknown, uploaded: number): SyncResult {

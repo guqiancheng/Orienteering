@@ -283,16 +283,60 @@ describe('raceStore persistence', () => {
     expect(second.store.getState().upload.failures).toBe(0);
   });
 
-  it('only uploads attempts frozen in the finish manifest', async () => {
+  it('only uploads attempts frozen in the finish manifest and honors receipt.missing', async () => {
     const handle = await createStore();
     joinRun(handle, 2);
     handle.store.getState().startRun(clock(0));
     capture(handle, 1, 1_000);
+    capture(handle, 2, 2_000);
+    const [firstId, secondId] = handle.store.getState().attempts.map((a) => a.id);
 
     expect(pendingUploadAttempts(handle.store.getState())).toEqual([]);
 
-    handle.store.getState().markFinished('ABANDONED', clock(2_000));
-    expect(pendingUploadAttempts(handle.store.getState())).toHaveLength(1);
+    handle.store.getState().markFinished('FINISHED', clock(3_000));
+    expect(pendingUploadAttempts(handle.store.getState())).toHaveLength(2);
+
+    // Even if local state marked secondId uploaded, server receipt.missing stays authoritative.
+    handle.store.getState().markAttemptUploaded(secondId, T0);
+    handle.store.getState().applyReceipt({
+      finishReceivedAt: T0 + 100,
+      uploadState: 'FINISHING',
+      missing: [secondId],
+      receivedAtDevice: T0 + 100,
+    });
+    expect(pendingUploadAttempts(handle.store.getState()).map((a) => a.id)).toEqual([secondId]);
+    expect(firstId).not.toBe(secondId);
+  });
+
+  it('rejects ready and records hydration error when storage read or JSON parse fails', async () => {
+    const failingStorage = createMemoryStorage();
+    failingStorage.failNextGet(new Error('preferences read failed'));
+    const failedHandle = createRaceStore({ storage: failingStorage, now: () => T0 });
+    await expect(failedHandle.ready).rejects.toThrow('preferences read failed');
+    expect(failedHandle.getHydrationError()).toBeInstanceOf(Error);
+
+    const corruptStorage = createMemoryStorage({
+      'orienteering.race.state': '{not-valid-json',
+    });
+    const corruptHandle = createRaceStore({ storage: corruptStorage, now: () => T0 });
+    await expect(corruptHandle.ready).rejects.toThrow();
+    expect(corruptHandle.getHydrationError()).not.toBeNull();
+  });
+
+  it('re-arms auth_failed uploads when applyJoinResult rotates the run token', async () => {
+    const handle = await createStore();
+    joinRun(handle, 2);
+    handle.store.getState().setUploadStatus({ status: 'auth_failed', lastError: '401' });
+
+    handle.store.getState().applyJoinResult({
+      event: { eventId: 1, name: 'Campus Sprint', controlCount: 2 },
+      run: { runId: 42, runToken: 'run-token-rotated', playerName: 'Li Lei', bib: '007', n: 2 },
+      joinRequestId: 'join-req-2',
+    });
+
+    expect(handle.store.getState().run?.runToken).toBe('run-token-rotated');
+    expect(handle.store.getState().upload.status).toBe('idle');
+    expect(handle.store.getState().upload.lastError).toBeNull();
   });
 
   it('resetAll clears the run but keeps the install device id', async () => {

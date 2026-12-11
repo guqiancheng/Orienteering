@@ -18,8 +18,8 @@ export function createTrackedStorage(inner: StateStorage): TrackedStateStorage {
   let tail: Promise<void> = Promise.resolve();
 
   return {
-    getItem(name: string): Promise<string | null> | string | null {
-      return inner.getItem(name);
+    async getItem(name: string): Promise<string | null> {
+      return (await inner.getItem(name)) ?? null;
     },
     setItem(name: string, value: string): Promise<void> {
       const write = (async () => {
@@ -29,11 +29,16 @@ export function createTrackedStorage(inner: StateStorage): TrackedStateStorage {
       tail = write;
       return write;
     },
-    removeItem(name: string): Promise<void> | void {
-      return inner.removeItem(name);
+    removeItem(name: string): Promise<void> {
+      const removal = (async () => {
+        await tail.catch(() => undefined);
+        await inner.removeItem(name);
+      })();
+      tail = removal;
+      return removal;
     },
     async flush(): Promise<void> {
-      await tail.catch(() => undefined);
+      await tail;
     },
   };
 }
@@ -57,6 +62,7 @@ export function createPreferencesStorage(): StateStorage {
 export interface MemoryStateStorage extends StateStorage {
   dump(): Record<string, string>;
   failNextSet(error?: Error): void;
+  failNextGet(error?: Error): void;
 }
 
 /** Test double; async so it exercises the same hydration path as Preferences. */
@@ -65,9 +71,15 @@ export function createMemoryStorage(
 ): MemoryStateStorage {
   const data = new Map(Object.entries(initial));
   let nextSetError: Error | null = null;
+  let nextGetError: Error | null = null;
 
   return {
     async getItem(name: string): Promise<string | null> {
+      if (nextGetError) {
+        const error = nextGetError;
+        nextGetError = null;
+        throw error;
+      }
       return data.get(name) ?? null;
     },
     async setItem(name: string, value: string): Promise<void> {
@@ -86,6 +98,9 @@ export function createMemoryStorage(
     },
     failNextSet(error: Error = new Error('storage write failed')): void {
       nextSetError = error;
+    },
+    failNextGet(error: Error = new Error('storage read failed')): void {
+      nextGetError = error;
     },
   };
 }

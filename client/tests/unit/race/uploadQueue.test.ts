@@ -7,13 +7,11 @@ import {
   buildFinishIntentBody,
   computeBackoffMs,
   createUploadQueue,
+  type FinishIntentRequest,
+  type FinishIntentResponse,
   type RaceApi,
 } from '../../../src/mobile/race/uploadQueue';
 import type { RaceAttempt, RaceData } from '../../../src/mobile/race/types';
-import type {
-  FinishIntentRequest,
-  FinishIntentResponse,
-} from '../../../src/shared/api/schema';
 import type { ClockSnapshot } from '../../../src/mobile/native/clock';
 
 const T0 = 1_700_000_000_000;
@@ -153,6 +151,33 @@ describe('uploadQueue receipt and missing-list uploads', () => {
     expect(calls.upload).toHaveLength(1);
     expect(calls.upload[0].attemptId).toBe(secondId);
     expect(handle.store.getState().upload.status).toBe('complete');
+    expect(handle.store.getState().receipt?.missing).toEqual([]);
+  });
+
+  it('re-uploads an attempt still listed in receipt.missing even if local uploadState is uploaded', async () => {
+    const { handle } = await createFinishedRun(2);
+    const [firstId, secondId] = expectAttemptIds(handle.store.getState());
+    handle.store.getState().markAttemptUploaded(firstId, T0);
+    handle.store.getState().markAttemptUploaded(secondId, T0);
+    handle.store.getState().applyReceipt({
+      finishReceivedAt: T0 + 100,
+      uploadState: 'FINISHING',
+      missing: [secondId],
+      receivedAtDevice: T0 + 100,
+    });
+    await handle.flush();
+
+    const { api, calls } = createFakeApi({ uploaded: new Set([firstId]) });
+    const queue = createUploadQueue({
+      store: handle.store,
+      api,
+      readPhoto: async () => fakePhoto(),
+      now: () => T0,
+    });
+
+    const result = await queue.syncOnce();
+    expect(result.outcome).toBe('complete');
+    expect(calls.upload.map((call) => call.attemptId)).toEqual([secondId]);
     expect(handle.store.getState().receipt?.missing).toEqual([]);
   });
 
@@ -338,7 +363,7 @@ describe('uploadQueue contract errors', () => {
     expect(calls.upload).toHaveLength(before);
   });
 
-  it('treats a 401 as a terminal auth failure', async () => {
+  it('treats a 401 on upload or receipt refresh as a terminal auth failure', async () => {
     const { handle } = await createFinishedRun(1);
     const { api } = createFakeApi({
       uploadError: () => new ApiClientError(401, 'UNAUTHORIZED', 'token invalid'),
@@ -353,6 +378,31 @@ describe('uploadQueue contract errors', () => {
     const result = await queue.syncOnce();
     expect(result.outcome).toBe('auth_failed');
     expect(handle.store.getState().upload.status).toBe('auth_failed');
+
+    // Also verify receipt refresh (step 4) returning 401/403 after an upload classifies as auth_failed.
+    const { handle: handle2 } = await createFinishedRun(1);
+    let finishCalls = 0;
+    const base = createFakeApi();
+    const refreshAuthApi: RaceApi = {
+      ...base.api,
+      async finishIntent(runId, token, body) {
+        finishCalls += 1;
+        if (finishCalls >= 2) {
+          throw new ApiClientError(403, 'FORBIDDEN', 'token rotated');
+        }
+        return base.api.finishIntent(runId, token, body);
+      },
+    };
+    const queue2 = createUploadQueue({
+      store: handle2.store,
+      api: refreshAuthApi,
+      readPhoto: async () => fakePhoto(),
+      now: () => T0,
+    });
+
+    const refreshResult = await queue2.syncOnce();
+    expect(refreshResult.outcome).toBe('auth_failed');
+    expect(handle2.store.getState().upload.status).toBe('auth_failed');
   });
 });
 

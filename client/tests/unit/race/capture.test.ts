@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { captureAttempt, completeRecoveredCapture } from '../../../src/mobile/race/capture';
+import {
+  beginCapture,
+  cancelPendingCapture,
+  confirmPendingCapture,
+  stageRecoveredCapture,
+} from '../../../src/mobile/race/capture';
 import { createMemoryStorage } from '../../../src/mobile/race/persistence';
 import { createRaceStore, type RaceStoreHandle } from '../../../src/mobile/race/raceStore';
 import type { ClockSnapshot } from '../../../src/mobile/native/clock';
@@ -10,11 +15,15 @@ function clock(elapsedMs: number, bootId = 'boot-a'): ClockSnapshot {
   return { bootId, elapsedMs, wallClockMs: T0 + elapsedMs };
 }
 
-async function startedRun(): Promise<RaceStoreHandle> {
+async function startedRun(): Promise<
+  RaceStoreHandle & { storage: ReturnType<typeof createMemoryStorage> }
+> {
+  const storage = createMemoryStorage();
+  let counter = 0;
   const handle = createRaceStore({
-    storage: createMemoryStorage(),
+    storage,
     now: () => T0,
-    idFactory: () => 'attempt-1',
+    idFactory: () => `attempt-${(counter += 1)}`,
   });
   await handle.ready;
   handle.store.getState().ensureDeviceId();
@@ -24,81 +33,180 @@ async function startedRun(): Promise<RaceStoreHandle> {
     joinRequestId: 'join-req-1',
   });
   handle.store.getState().startRun(clock(0));
-  return handle;
+  await handle.flush();
+  return { ...handle, storage };
 }
 
-describe('captureAttempt', () => {
-  it('persists pendingCapture, then commits the attempt with the confirmation clock', async () => {
+describe('two-phase capture flow', () => {
+  it('stages the photo into confirm view first, then reads GPS and unlocks only after confirm flush succeeds', async () => {
     const handle = await startedRun();
-    const clocks = [clock(1_000), clock(1_600)];
-    let clockIndex = 0;
-    let flushes = 0;
+    let gpsReads = 0;
 
-    const attempt = await captureAttempt(1, {
+    const staged = await beginCapture(1, {
       store: handle.store,
-      readClock: async () => clocks[clockIndex++],
+      readClock: async () => clock(1_000),
       capturePhoto: async (attemptId) => ({
         photoFile: `photos/${attemptId}.jpg`,
         mimeType: 'image/jpeg',
       }),
-      readGps: async () => null,
-      flush: async () => {
-        flushes += 1;
-        await handle.flush();
-      },
+      flush: handle.flush,
     });
 
-    expect(attempt.id).toBe('attempt-1');
+    expect(staged.attemptId).toBe('attempt-2');
+    expect(staged.photoFile).toBe('photos/attempt-2.jpg');
+    expect(gpsReads).toBe(0);
+    expect(handle.store.getState().view).toBe('confirm');
+    expect(handle.store.getState().unlockedThrough).toBe(1);
+    expect(handle.store.getState().attempts).toHaveLength(0);
+
+    const attempt = await confirmPendingCapture({
+      store: handle.store,
+      readClock: async () => clock(1_600),
+      readGps: async () => {
+        gpsReads += 1;
+        return { lng: 116.4, lat: 39.9, accuracy: 6, fixAgeMs: 400, provider: 'gps' };
+      },
+      flush: handle.flush,
+    });
+
+    expect(gpsReads).toBe(1);
     expect(attempt.capturedElapsedMs).toBe(1_600);
-    expect(attempt.photoFile).toBe('photos/attempt-1.jpg');
-    expect(flushes).toBe(2);
+    expect(attempt.gps?.provider).toBe('gps');
     const state = handle.store.getState();
     expect(state.pendingCapture).toBeNull();
     expect(state.unlockedThrough).toBe(2);
+    expect(state.currentSeq).toBe(2);
+    expect(state.view).toBe('race');
     expect(state.attempts).toHaveLength(1);
   });
 
-  it('discards the pending capture and keeps the runner on the point when the camera fails', async () => {
+  it('keeps pendingCapture and does not unlock when confirmation flush fails (disk full)', async () => {
     const handle = await startedRun();
+    await beginCapture(1, {
+      store: handle.store,
+      readClock: async () => clock(1_000),
+      capturePhoto: async (attemptId) => ({
+        photoFile: `photos/${attemptId}.jpg`,
+        mimeType: 'image/jpeg',
+      }),
+      flush: handle.flush,
+    });
+
+    handle.storage.failNextSet(new Error('ENOSPC'));
+    await expect(
+      confirmPendingCapture({
+        store: handle.store,
+        readClock: async () => clock(1_600),
+        readGps: async () => null,
+        flush: handle.flush,
+      }),
+    ).rejects.toThrow('ENOSPC');
+
+    const state = handle.store.getState();
+    expect(state.pendingCapture?.photoFile).toBe('photos/attempt-2.jpg');
+    expect(state.view).toBe('confirm');
+    expect(state.unlockedThrough).toBe(1);
+    expect(state.attempts).toHaveLength(0);
+  });
+
+  it('discards the staged photo and stays on the point when the runner cancels or camera fails', async () => {
+    const handle = await startedRun();
+    const deleted: string[] = [];
+
+    await beginCapture(1, {
+      store: handle.store,
+      readClock: async () => clock(1_000),
+      capturePhoto: async (attemptId) => ({
+        photoFile: `photos/${attemptId}.jpg`,
+        mimeType: 'image/jpeg',
+      }),
+      flush: handle.flush,
+    });
+
+    await cancelPendingCapture({
+      store: handle.store,
+      flush: handle.flush,
+      deletePhoto: async (path) => {
+        deleted.push(path);
+      },
+      reason: 'retake',
+    });
+
+    expect(deleted).toEqual(['photos/attempt-2.jpg']);
+    expect(handle.store.getState().pendingCapture).toBeNull();
+    expect(handle.store.getState().view).toBe('race');
+    expect(handle.store.getState().unlockedThrough).toBe(1);
+    expect(handle.store.getState().nextAttemptSeq).toBe(2);
 
     await expect(
-      captureAttempt(1, {
+      beginCapture(1, {
         store: handle.store,
-        readClock: async () => clock(1_000),
+        readClock: async () => clock(1_200),
         capturePhoto: async () => {
           throw new Error('CAMERA_PERMISSION_DENIED');
         },
-        readGps: async () => null,
         flush: handle.flush,
       }),
     ).rejects.toThrow('CAMERA_PERMISSION_DENIED');
 
-    const state = handle.store.getState();
-    expect(state.pendingCapture).toBeNull();
-    expect(state.attempts).toHaveLength(0);
-    expect(state.unlockedThrough).toBe(1);
-    expect(state.nextAttemptSeq).toBe(2);
+    expect(handle.store.getState().pendingCapture).toBeNull();
+    expect(handle.store.getState().view).toBe('race');
+    expect(handle.store.getState().unlockedThrough).toBe(1);
+    expect(handle.store.getState().nextAttemptSeq).toBe(3);
+  });
+
+  it('rolls back pendingCapture if pre-camera flush fails', async () => {
+    const handle = await startedRun();
+    let cameraCalled = false;
+    handle.storage.failNextSet(new Error('ENOSPC'));
+
+    await expect(
+      beginCapture(1, {
+        store: handle.store,
+        readClock: async () => clock(1_000),
+        capturePhoto: async () => {
+          cameraCalled = true;
+          return { photoFile: 'photos/x.jpg', mimeType: 'image/jpeg' };
+        },
+        flush: handle.flush,
+      }),
+    ).rejects.toThrow('ENOSPC');
+
+    expect(cameraCalled).toBe(false);
+    expect(handle.store.getState().pendingCapture).toBeNull();
+    expect(handle.store.getState().view).toBe('race');
   });
 });
 
-describe('completeRecoveredCapture', () => {
-  it('completes the attempt restored by appRestoredResult', async () => {
+describe('stageRecoveredCapture', () => {
+  it('restores the photo to the confirmation page without auto-unlocking until confirmed', async () => {
     const handle = await startedRun();
     const pending = handle.store.getState().reserveCapture(1, clock(1_000));
     await handle.flush();
 
-    const attempt = await completeRecoveredCapture({
+    const staged = await stageRecoveredCapture({
       store: handle.store,
       pending,
       photo: { photoFile: `photos/${pending.attemptId}.jpeg`, mimeType: 'image/jpeg' },
+      flush: handle.flush,
+    });
+
+    expect(staged.photoFile).toBe('photos/attempt-2.jpeg');
+    expect(handle.store.getState().view).toBe('confirm');
+    expect(handle.store.getState().unlockedThrough).toBe(1);
+    expect(handle.store.getState().attempts).toHaveLength(0);
+
+    const attempt = await confirmPendingCapture({
+      store: handle.store,
       readClock: async () => clock(1_800),
       readGps: async () => null,
       flush: handle.flush,
     });
 
-    expect(attempt.photoFile).toBe('photos/attempt-1.jpeg');
+    expect(attempt.photoFile).toBe('photos/attempt-2.jpeg');
     expect(attempt.capturedElapsedMs).toBe(1_800);
     expect(handle.store.getState().pendingCapture).toBeNull();
+    expect(handle.store.getState().unlockedThrough).toBe(2);
     expect(handle.store.getState().attempts).toHaveLength(1);
   });
 
@@ -107,12 +215,10 @@ describe('completeRecoveredCapture', () => {
     const pending = handle.store.getState().reserveCapture(1, clock(1_000));
 
     await expect(
-      completeRecoveredCapture({
+      stageRecoveredCapture({
         store: handle.store,
         pending: { ...pending, attemptId: 'stale-attempt' },
         photo: { photoFile: 'photos/stale.jpg', mimeType: 'image/jpeg' },
-        readClock: async () => clock(1_800),
-        readGps: async () => null,
         flush: handle.flush,
       }),
     ).rejects.toThrow('NO_MATCHING_PENDING_CAPTURE');

@@ -27,7 +27,7 @@ export type CameraRecoveryFailureReason = 'cancelled' | 'restore_failed' | 'pers
 
 export interface CameraRecoveryDeps<P extends PendingCaptureLike = PendingCaptureLike> {
   /** Read at event time: the store may have been rehydrated after the listener was installed. */
-  getPendingCapture: () => P | null;
+  getPendingCapture: () => P | null | Promise<P | null>;
   /** Copies the restored camera file into Directory.Data under the attempt id. */
   persistPhoto: (photo: RestoredPhotoInput, attemptId: string) => Promise<RecoveredPhoto>;
   /** Called after the photo is safely on disk, so the UI can open the confirmation page. */
@@ -80,7 +80,7 @@ export async function handleAppRestoredResult<P extends PendingCaptureLike>(
   if (!isCameraRestoreEvent(event)) {
     return 'ignored';
   }
-  const pending = deps.getPendingCapture();
+  const pending = await deps.getPendingCapture();
   if (!pending) {
     return 'ignored';
   }
@@ -104,7 +104,12 @@ export async function handleAppRestoredResult<P extends PendingCaptureLike>(
     return 'discarded';
   }
 
-  await deps.onRecovered({ pending, photo: persisted });
+  try {
+    await deps.onRecovered({ pending, photo: persisted });
+  } catch {
+    await deps.onDiscarded?.(pending, 'persist_failed');
+    return 'discarded';
+  }
   return 'recovered';
 }
 

@@ -62,7 +62,7 @@ export async function captureCheckpointPhoto(
 }
 
 export async function persistCheckpointPhoto(
-  photo: Pick<Photo, 'path' | 'webPath' | 'format'>,
+  photo: Pick<Photo, 'path' | 'webPath'> & { format?: string },
   attemptId: string,
 ): Promise<CapturedCheckpointPhoto> {
   const persisted = await persistPhotoToDataDir(

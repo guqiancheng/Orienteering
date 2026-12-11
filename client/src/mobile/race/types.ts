@@ -78,6 +78,9 @@ export interface PendingCapture {
   requestedAtDevice: number;
   requestedBootId: string;
   requestedElapsedMs: number;
+  /** Populated once the captured or restored photo is safely copied to Directory.Data. */
+  photoFile: string | null;
+  mimeType: string | null;
 }
 
 export interface FinishReceipt {
