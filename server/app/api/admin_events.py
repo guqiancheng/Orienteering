@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request, status
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.api.admin_auth import ADMIN_ERROR_RESPONSES, require_admin
@@ -18,6 +19,8 @@ from app.models import Checkpoint, Event, Run
 from app.schemas import (
     AdminEventListResponse,
     AdminEventSummary,
+    ArtifactDescriptor,
+    ArtifactName,
     BasemapMeta,
     CheckpointResponse,
     CreateEventRequest,
@@ -66,14 +69,19 @@ def _require_draft(event: Event) -> None:
 
 
 def _run_counts(db: Session, event_ids: list[int]) -> dict[int, tuple[int, int, int]]:
-    """Map event id -> (registered, finished, valid) runner counts."""
+    """Map event id -> (registered, finished, valid) runner counts.
+
+    ``finished`` counts the finish receipt ``finish_type == 'FINISHED'`` and stays
+    independent of ``upload_state`` (result-ready progress), so an abandoned run
+    that already has a result is not counted as finished.
+    """
     if not event_ids:
         return {}
     rows = db.execute(
         select(
             Run.event_id,
             func.count(Run.id),
-            func.sum(case((Run.upload_state == "READY", 1), else_=0)),
+            func.sum(case((Run.finish_type == "FINISHED", 1), else_=0)),
             func.sum(case((Run.outcome == "VALID", 1), else_=0)),
         )
         .where(Run.event_id.in_(event_ids))
@@ -139,6 +147,36 @@ def _event_summary(event: Event, counts: tuple[int, int, int], control_count: in
     )
 
 
+def _event_artifacts(event: Event) -> dict[ArtifactName, ArtifactDescriptor]:
+    """Rebuild the artifact list from ``artifacts_meta`` written by the render task."""
+    meta = event.artifacts_meta
+    if not isinstance(meta, dict):
+        return {}
+    artifacts: dict[ArtifactName, ArtifactDescriptor] = {}
+    for raw_name, raw_descriptor in meta.items():
+        if not isinstance(raw_descriptor, dict):
+            continue
+        try:
+            name = ArtifactName(raw_name)
+        except ValueError:
+            continue
+        descriptor = dict(raw_descriptor)
+        descriptor.setdefault("name", name.value)
+        descriptor.setdefault(
+            "download_url",
+            f"/api/v1/admin/events/{event.id}/artifacts/{name.value}",
+        )
+        descriptor.setdefault(
+            "revision",
+            descriptor.get("version", event.artifact_revision or 0),
+        )
+        try:
+            artifacts[name] = ArtifactDescriptor.model_validate(descriptor)
+        except ValueError:
+            continue
+    return artifacts
+
+
 def _event_detail(db: Session, event: Event) -> EventDetailResponse:
     registered, _, _ = _run_counts(db, [event.id]).get(event.id, (0, 0, 0))
     return EventDetailResponse(
@@ -152,6 +190,7 @@ def _event_detail(db: Session, event: Event) -> EventDetailResponse:
         total_distance_m=event.total_distance_m,
         course_revision=event.course_revision,
         artifact_revision=event.artifact_revision,
+        artifacts=_event_artifacts(event),
         state_version=event.state_version,
         max_runners=event.max_runners,
         registered_count=registered,
@@ -250,26 +289,41 @@ def update_admin_event(
     db: Session = Depends(get_db),
 ) -> EventDetailResponse:
     require_admin(request)
-    event = _get_event(db, id)
-    _require_draft(event)
-
     updates = payload.model_dump(exclude_unset=True, exclude_none=True)
-    # The event title is printed on both maps, so renaming a draft bumps course_revision.
-    renamed = "name" in updates and updates["name"] != event.name
-    if "name" in updates:
-        event.name = updates["name"]
-    if "gps_radius_m" in updates:
-        event.gps_radius_m = updates["gps_radius_m"]
-    if "max_runners" in updates:
-        event.max_runners = updates["max_runners"]
-    if "admin_pin" in updates:
-        event.admin_pin_hash = _hash_admin_pin(updates["admin_pin"])
-    if renamed:
-        event.course_revision += 1
 
+    values: dict[str, Any] = {}
+    if "name" in updates:
+        values["name"] = updates["name"]
+        # The title is printed on both maps: bump only when the stored title really changes,
+        # evaluated against the row as it exists at write time (not a stale read).
+        values["course_revision"] = Event.course_revision + case(
+            (Event.name != updates["name"], 1), else_=0
+        )
+    if "gps_radius_m" in updates:
+        values["gps_radius_m"] = updates["gps_radius_m"]
+    if "max_runners" in updates:
+        values["max_runners"] = updates["max_runners"]
+    if "admin_pin" in updates:
+        values["admin_pin_hash"] = _hash_admin_pin(updates["admin_pin"])
+
+    if not values:
+        event = _get_event(db, id)
+        _require_draft(event)
+        return _event_detail(db, event)
+
+    # Condition the write on DRAFT so a concurrent publish cannot be overwritten.
+    result = db.execute(
+        update(Event)
+        .where(Event.id == id, Event.status == EventStatus.DRAFT.value)
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount == 0:
+        db.rollback()
+        _require_draft(_get_event(db, id))
+        raise ApiError(409, "EVENT_UPDATE_CONFLICT", "Event changed concurrently, retry the update")
     db.commit()
-    db.refresh(event)
-    return _event_detail(db, event)
+    return _event_detail(db, _get_event(db, id))
 
 
 @router.delete(
@@ -284,9 +338,16 @@ def delete_admin_event(
     db: Session = Depends(get_db),
 ) -> DeleteEventResponse:
     require_admin(request)
-    event = _get_event(db, id)
-    _require_draft(event)
-    db.delete(event)
+    # Condition the delete on DRAFT so a concurrent publish cannot lose the event.
+    result = db.execute(
+        delete(Event)
+        .where(Event.id == id, Event.status == EventStatus.DRAFT.value)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount == 0:
+        db.rollback()
+        _require_draft(_get_event(db, id))
+        raise ApiError(409, "EVENT_DELETE_CONFLICT", "Event changed concurrently, retry the delete")
     db.commit()
     return DeleteEventResponse(deleted=True, event_id=id)
 
@@ -304,8 +365,6 @@ def update_event_course(
     db: Session = Depends(get_db),
 ) -> UpdateCourseResponse:
     require_admin(request)
-    event = _get_event(db, id)
-    _require_draft(event)
 
     codes = [control.code for control in payload.controls]
     try:
@@ -321,12 +380,28 @@ def update_event_course(
         route.append((payload.finish.lng, payload.finish.lat))
     total_distance_m = round(total_route_distance_m(route), 2)
 
-    db.execute(delete(Checkpoint).where(Checkpoint.event_id == event.id))
+    # Condition the write on DRAFT and bump the revision in SQL so concurrent edits
+    # based on a stale read can never commit the same course_revision.
+    result = db.execute(
+        update(Event)
+        .where(Event.id == id, Event.status == EventStatus.DRAFT.value)
+        .values(
+            total_distance_m=total_distance_m,
+            course_revision=Event.course_revision + 1,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount == 0:
+        db.rollback()
+        _require_draft(_get_event(db, id))
+        raise ApiError(409, "EVENT_COURSE_CONFLICT", "Event changed concurrently, retry the course update")
+
+    db.execute(delete(Checkpoint).where(Checkpoint.event_id == id))
     checkpoints: list[Checkpoint] = []
     if payload.start is not None:
         checkpoints.append(
             Checkpoint(
-                event_id=event.id,
+                event_id=id,
                 kind="START",
                 seq=0,
                 lng_gcj02=payload.start.lng,
@@ -337,7 +412,7 @@ def update_event_course(
     for seq, control in enumerate(payload.controls, start=1):
         checkpoints.append(
             Checkpoint(
-                event_id=event.id,
+                event_id=id,
                 kind="CONTROL",
                 seq=seq,
                 lng_gcj02=control.lng,
@@ -348,7 +423,7 @@ def update_event_course(
     if payload.finish is not None:
         checkpoints.append(
             Checkpoint(
-                event_id=event.id,
+                event_id=id,
                 kind="FINISH",
                 seq=len(payload.controls) + 1,
                 lng_gcj02=payload.finish.lng,
@@ -357,15 +432,13 @@ def update_event_course(
             )
         )
     db.add_all(checkpoints)
-
-    event.total_distance_m = total_distance_m
-    event.course_revision += 1
+    course_revision = db.scalar(select(Event.course_revision).where(Event.id == id))
     db.commit()
 
     return UpdateCourseResponse(
-        event_id=event.id,
+        event_id=id,
         total_distance_m=total_distance_m,
-        course_revision=event.course_revision,
+        course_revision=course_revision,
         control_count=len(payload.controls),
         checkpoints=[_checkpoint_response(cp) for cp in checkpoints],
     )

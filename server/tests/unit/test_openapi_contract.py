@@ -199,9 +199,14 @@ def test_admin_login_validation_422_health_and_join_landing(client: TestClient) 
     assert isinstance(body_422["details"].get("errors"), list)
 
 
-def test_admin_event_crud_and_course_revision(client: TestClient, db_session: Session) -> None:
+def _admin_headers(client: TestClient) -> dict[str, str]:
     login = client.post("/api/v1/admin/login", json={"password": "test-admin-password"})
-    headers = {"Authorization": f"Bearer {login.json()['token']}"}
+    assert login.status_code == 200
+    return {"Authorization": f"Bearer {login.json()['token']}"}
+
+
+def test_admin_event_crud_and_course_revision(client: TestClient, db_session: Session) -> None:
+    headers = _admin_headers(client)
 
     created = client.post(
         "/api/v1/admin/events",
@@ -265,6 +270,15 @@ def test_admin_event_crud_and_course_revision(client: TestClient, db_session: Se
     assert renamed.status_code == 200
     assert renamed.json()["course_revision"] == 3
 
+    # Patching the same title must not invalidate the rendered revision.
+    idempotent = client.patch(
+        f"/api/v1/admin/events/{event_id}",
+        headers=headers,
+        json={"name": "Spring Sprint Final"},
+    )
+    assert idempotent.status_code == 200
+    assert idempotent.json()["course_revision"] == 3
+
     # Illegal control codes are rejected before the stored course is replaced.
     bad_code = client.put(
         f"/api/v1/admin/events/{event_id}/course",
@@ -281,6 +295,131 @@ def test_admin_event_crud_and_course_revision(client: TestClient, db_session: Se
     assert deleted.status_code == 200
     assert deleted.json() == {"deleted": True, "event_id": event_id}
     assert client.get(f"/api/v1/admin/events/{event_id}", headers=headers).status_code == 404
+
+
+def test_admin_event_mutations_rejected_after_publish(client: TestClient, db_session: Session) -> None:
+    headers = _admin_headers(client)
+    created = client.post(
+        "/api/v1/admin/events",
+        headers=headers,
+        json={"name": "Locked Meet", "admin_pin": "2468"},
+    )
+    event_id = created.json()["id"]
+    course = client.put(
+        f"/api/v1/admin/events/{event_id}/course",
+        headers=headers,
+        json={"controls": [{"lng": 116.31, "lat": 40.0, "code": "A7"}]},
+    )
+    revision = course.json()["course_revision"]
+
+    event = db_session.get(Event, event_id)
+    assert event is not None
+    event.status = "PUBLISHED"
+    db_session.commit()
+
+    patched = client.patch(
+        f"/api/v1/admin/events/{event_id}", headers=headers, json={"name": "Hijacked"}
+    )
+    assert patched.status_code == 409
+    assert patched.json()["code"] == "EVENT_NOT_DRAFT"
+
+    replaced = client.put(
+        f"/api/v1/admin/events/{event_id}/course",
+        headers=headers,
+        json={"controls": [{"lng": 116.5, "lat": 40.5, "code": "3K"}]},
+    )
+    assert replaced.status_code == 409
+
+    removed = client.delete(f"/api/v1/admin/events/{event_id}", headers=headers)
+    assert removed.status_code == 409
+
+    db_session.expire_all()
+    stored = db_session.get(Event, event_id)
+    assert stored is not None
+    assert stored.name == "Locked Meet"
+    assert stored.status == "PUBLISHED"
+    assert stored.course_revision == revision
+    detail = client.get(f"/api/v1/admin/events/{event_id}", headers=headers).json()
+    assert [cp["code"] for cp in detail["checkpoints"]] == ["A7"]
+
+
+def test_admin_event_list_counts_finish_receipts_not_result_state(
+    client: TestClient, db_session: Session
+) -> None:
+    headers = _admin_headers(client)
+    created = client.post(
+        "/api/v1/admin/events", headers=headers, json={"name": "Count Meet", "admin_pin": "2468"}
+    )
+    event_id = created.json()["id"]
+    db_session.add_all(
+        [
+            Run(
+                event_id=event_id,
+                player_name="Finisher",
+                bib="101",
+                join_request_id="join-00000001",
+                device_id="dev-1",
+                token_hash="th-1",
+                phase="FINISHING",
+                finish_type="FINISHED",
+                upload_state="UPLOADING",
+            ),
+            Run(
+                event_id=event_id,
+                player_name="Abandoner",
+                bib="102",
+                join_request_id="join-00000002",
+                device_id="dev-2",
+                token_hash="th-2",
+                phase="SUBMITTED",
+                finish_type="ABANDONED",
+                upload_state="READY",
+                outcome="ABANDONED",
+                result_ready_at=1_700_000_000_000,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    listing = client.get("/api/v1/admin/events", headers=headers, params={"status": "DRAFT"}).json()
+    item = next(entry for entry in listing["items"] if entry["id"] == event_id)
+    assert item["registered_count"] == 2
+    assert item["finished_count"] == 1
+    assert item["valid_count"] == 0
+
+
+def test_admin_event_detail_restores_artifacts_metadata(
+    client: TestClient, db_session: Session
+) -> None:
+    headers = _admin_headers(client)
+    created = client.post(
+        "/api/v1/admin/events", headers=headers, json={"name": "Artifact Meet", "admin_pin": "2468"}
+    )
+    event_id = created.json()["id"]
+    download_url = f"/api/v1/admin/events/{event_id}/artifacts/map_player.png"
+
+    event = db_session.get(Event, event_id)
+    assert event is not None
+    event.artifact_revision = 2
+    event.artifacts_meta = {
+        "map_player.png": {
+            "name": "map_player.png",
+            "download_url": download_url,
+            "status": "READY",
+            "revision": 2,
+        },
+        # Render task may persist only path/status/version keys; they must still surface.
+        "cards.pdf": {"status": "READY", "version": 2, "path": "artifacts/events/1/cards.pdf"},
+    }
+    db_session.commit()
+
+    detail = client.get(f"/api/v1/admin/events/{event_id}", headers=headers).json()
+    assert detail["artifact_revision"] == 2
+    assert detail["artifacts"]["map_player.png"]["revision"] == 2
+    assert detail["artifacts"]["map_player.png"]["download_url"] == download_url
+    cards = detail["artifacts"]["cards.pdf"]
+    assert cards["revision"] == 2
+    assert cards["download_url"] == f"/api/v1/admin/events/{event_id}/artifacts/cards.pdf"
 
 
 def test_finish_intent_dto_contract_validation(client: TestClient) -> None:
