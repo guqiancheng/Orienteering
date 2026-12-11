@@ -27,7 +27,7 @@
 
 ## 二、多窗口并行与独立分支命令（PowerShell）
 
-> **铁律**：主目录 `D:\Learning _projects\Orienteering` 常驻 `master` 作为唯一**主控台/监控台**（只负责盘点看板、拉起 worktree、占位登记与合入收口）；所有新任务由主控台统一派发，在独立 `git worktree` 中完成自身闭环。常态最多保持 **5 个**活跃开发 worktree，`master` 串行合入；每个 worktree 必须隔离数据库（`DATABASE_URL`）、存储目录（`DATA_DIR`）、服务端口（后端与前端 dev 端口及代理目标）与运行状态。先完成 M0 与 M1；Gate 1 确认契约冻结后，可按授权路径和依赖并行推进 M2 制图与 M3 三点真机纵向最小闭环，无需等整个 M2 的非核心页面合入。
+> **铁律**：主目录 `D:\Learning _projects\Orienteering` 常驻 `master` 作为唯一**主控台/监控台**（只负责盘点看板、拉起 worktree、占位登记与合入收口）；所有新任务由主控台统一派发，在独立 `git worktree` 中完成自身闭环。常态最多保持 **8 个**活跃开发 worktree，`master` 串行合入；每个 worktree 必须隔离数据库（`DATABASE_URL`）、存储目录（`DATA_DIR`）、服务端口（后端与前端 dev 端口及代理目标）与运行状态。先完成 M0 与 M1；Gate 1 确认契约冻结后，可按授权路径和依赖并行推进 M2 制图与 M3 三点真机纵向最小闭环，无需等整个 M2 的非核心页面合入。
 
 ### 场景 A：主控台常驻 master，多窗口并行干活（Git Worktree）
 例如：主目录 `D:\Learning _projects\Orienteering` 保持在 `master` 作主控台，同时并发拉起 `M2-1`（Trae）和 `M2-4`（其他窗口）：
