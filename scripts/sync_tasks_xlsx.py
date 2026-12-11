@@ -36,7 +36,8 @@ def col_letter(idx_1based: int) -> str:
 def pick_style(row_type: str, status: str) -> int:
     # Style indices defined in styles.xml below:
     # 0 = default, 1 = header, 2 = gate (purple), 3 = pass (green),
-    # 4 = fix (red), 5 = waiting review/gate (amber), 6 = in progress (blue), 7 = pending (white)
+    # 4 = fix (red), 5 = waiting review/gate (amber), 6 = in progress (blue),
+    # 7 = pending (white), 8 = ready to merge (teal), 9 = cancelled (gray)
     if row_type == "人工闸门":
         return 3 if status == "已通过" else 2
     if status in ("检验通过", "已通过"):
@@ -47,6 +48,10 @@ def pick_style(row_type: str, status: str) -> int:
         return 5
     if status == "开发中":
         return 6
+    if status == "待合入":
+        return 8
+    if status == "已取消":
+        return 9
     return 7
 
 
@@ -59,7 +64,7 @@ def build_styles_xml() -> str:
     <font><b/><sz val="10"/><color rgb="FF4A148C"/><name val="Microsoft YaHei"/></font>
     <font><sz val="10"/><color rgb="FF1F2937"/><name val="Microsoft YaHei"/></font>
   </fonts>
-  <fills count="8">
+  <fills count="10">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF4A148C"/></patternFill></fill>
@@ -68,6 +73,8 @@ def build_styles_xml() -> str:
     <fill><patternFill patternType="solid"><fgColor rgb="FFFFEBEE"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFFF8E1"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFE3F2FD"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE0F2F1"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF5F5F5"/></patternFill></fill>
   </fills>
   <borders count="2">
     <border><left/><right/><top/><bottom/><diagonal/></border>
@@ -82,7 +89,7 @@ def build_styles_xml() -> str:
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="8">
+  <cellXfs count="10">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
       <alignment horizontal="center" vertical="center" wrapText="1"/>
@@ -103,6 +110,12 @@ def build_styles_xml() -> str:
       <alignment horizontal="left" vertical="center" wrapText="1"/>
     </xf>
     <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" wrapText="1"/>
+    </xf>
+    <xf numFmtId="0" fontId="3" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" wrapText="1"/>
+    </xf>
+    <xf numFmtId="0" fontId="3" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
       <alignment horizontal="left" vertical="center" wrapText="1"/>
     </xf>
   </cellXfs>
