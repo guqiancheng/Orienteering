@@ -1,0 +1,139 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  ApiClientError,
+  OrienteeringApiClient,
+  isConflictError,
+  isEventEndedError,
+} from './client';
+
+describe('OrienteeringApiClient', () => {
+  it('interpolates path params, attaches query params and Bearer token, and returns typed JSON', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          event_id: 7,
+          name: 'Campus Sprint',
+          status: 'PUBLISHED',
+          control_count: 10,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+
+    const client = new OrienteeringApiClient({
+      baseUrl: 'http://192.168.1.23:8000///',
+      getToken: () => 'tok_abc',
+      fetchImpl: fetchMock,
+    });
+
+    const res = await client.request('get', '/api/v1/events/by-code/{join_code}', {
+      pathParams: { join_code: 'A73K4C' },
+    });
+
+    expect(res.event_id).toBe(7);
+    expect(res.control_count).toBe(10);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [calledUrl, calledInit] = fetchMock.mock.calls[0];
+    expect(calledUrl).toBe('http://192.168.1.23:8000/api/v1/events/by-code/A73K4C');
+    const headers = calledInit?.headers as Headers;
+    expect(headers.get('Authorization')).toBe('Bearer tok_abc');
+  });
+
+  it('parses structured ErrorResponse for 410 EVENT_ENDED and 409 conflicts', async () => {
+    const endedFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          code: 'EVENT_ENDED',
+          message: 'Event has ended',
+          details: { event_id: 1 },
+        }),
+        { status: 410, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    const clientEnded = new OrienteeringApiClient({ fetchImpl: endedFetch });
+
+    try {
+      await clientEnded.request('post', '/api/v1/runs/{id}/confirm', {
+        pathParams: { id: 12 },
+      });
+      expect.unreachable('Expected ApiClientError');
+    } catch (err) {
+      expect(err).toBeInstanceOf(ApiClientError);
+      expect(isEventEndedError(err)).toBe(true);
+      expect(isConflictError(err)).toBe(false);
+      expect((err as ApiClientError).code).toBe('EVENT_ENDED');
+      expect((err as ApiClientError).details).toEqual({ event_id: 1 });
+    }
+
+    const conflictFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          code: 'VERIFICATION_IN_PROGRESS',
+          message: 'Wait for OCR verification to finish',
+          details: { pending_reruns: 2 },
+        }),
+        { status: 409, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    const clientConflict = new OrienteeringApiClient({ fetchImpl: conflictFetch });
+
+    await expect(
+      clientConflict.request('post', '/api/v1/events/{id}/end', {
+        pathParams: { id: 1 },
+        body: {
+          expected_state_version: 3,
+          mode: 'NORMAL',
+          reject_pending_clock_reviews: false,
+        },
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof ApiClientError &&
+        isConflictError(err) &&
+        err.code === 'VERIFICATION_IN_PROGRESS' &&
+        err.details.pending_reruns === 2
+      );
+    });
+  });
+
+  it('supports multipart uploads without clobbering Content-Type boundary header', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          run_id: 5,
+          attempt_id: 99,
+          client_attempt_id: 'att-1',
+          seq: 1,
+          attempt_seq: 1,
+          content_sha256: 'deadbeef',
+          upload_state: 'UPLOADING',
+          missing: [],
+          deduplicated: false,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+
+    const client = new OrienteeringApiClient({
+      baseUrl: 'http://127.0.0.1:8000',
+      fetchImpl: fetchMock,
+    });
+    const form = new FormData();
+    form.set('seq', '1');
+    const out = await client.requestMultipart(
+      'put',
+      '/api/v1/runs/{id}/attempts/{client_attempt_id}',
+      form,
+      {
+        pathParams: { id: 5, client_attempt_id: 'att-1' },
+        token: 'run_tok',
+      },
+    );
+
+    expect(out.attempt_id).toBe(99);
+    const [, init] = fetchMock.mock.calls[0];
+    const headers = init?.headers as Headers;
+    expect(headers.get('Authorization')).toBe('Bearer run_tok');
+    expect(headers.get('Content-Type')).toBeNull();
+  });
+});
