@@ -181,6 +181,95 @@ describe('uploadQueue receipt and missing-list uploads', () => {
     expect(handle.store.getState().receipt?.missing).toEqual([]);
   });
 
+  it('submits an unstarted empty ABANDONED receipt using finishSnapshot for zero duration without calling start', async () => {
+    const storage = createMemoryStorage();
+    const handle = createRaceStore({
+      storage,
+      now: () => T0,
+      idFactory: () => 'unused',
+    });
+    await handle.ready;
+    handle.store.getState().applyJoinResult({
+      event: { eventId: 1, name: 'Campus Sprint', controlCount: 3 },
+      run: { runId: 42, runToken: 'run-token-1', playerName: 'Li Lei', bib: '007', n: 3 },
+      joinRequestId: 'join-req-1',
+    });
+    handle.store.getState().markFinished('ABANDONED', clock(1_250));
+    await handle.flush();
+
+    const { api, calls } = createFakeApi();
+    const queue = createUploadQueue({
+      store: handle.store,
+      api,
+      readPhoto: async () => fakePhoto(),
+      now: () => T0,
+    });
+
+    const result = await queue.syncOnce();
+    expect(result.outcome).toBe('complete');
+    expect(calls.start).toBe(0);
+    expect(calls.upload).toHaveLength(0);
+    expect(calls.finishIntent).toEqual([
+      {
+        type: 'ABANDONED',
+        started_at_device: T0 + 1_250,
+        started_boot_id: 'boot-a',
+        started_elapsed_ms: 1_250,
+        finished_at_device: T0 + 1_250,
+        finished_boot_id: 'boot-a',
+        finished_elapsed_ms: 1_250,
+        expected_attempt_ids: [],
+      },
+    ]);
+    expect(handle.store.getState().receipt?.outcome).toBe('ABANDONED');
+    expect(handle.store.getState().upload.status).toBe('complete');
+  });
+
+  it('waits for delayed store hydration when ready gate is provided before uploading', async () => {
+    const { handle: first, storage } = await createFinishedRun(1);
+    const [attemptId] = expectAttemptIds(first.store.getState());
+    await first.flush();
+
+    let releaseGet!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGet = resolve;
+    });
+    const delayedStorage = {
+      async getItem(name: string) {
+        await gate;
+        return storage.getItem(name);
+      },
+      setItem: storage.setItem,
+      removeItem: storage.removeItem,
+    };
+
+    const second = createRaceStore({
+      storage: delayedStorage,
+      now: () => T0,
+      idFactory: () => 'unused',
+    });
+    const { api, calls } = createFakeApi();
+    const queue = createUploadQueue({
+      store: second.store,
+      api,
+      ready: second.ready,
+      readPhoto: async () => fakePhoto(),
+      now: () => T0,
+    });
+
+    // Start immediately before hydration finishes; queue must wait rather than exiting idle.
+    const runPromise = queue.start();
+    await Promise.resolve();
+    expect(calls.finishIntent).toHaveLength(0);
+
+    releaseGet();
+    await runPromise;
+
+    expect(calls.finishIntent.length).toBeGreaterThanOrEqual(1);
+    expect(calls.upload.map((call) => call.attemptId)).toEqual([attemptId]);
+    expect(second.store.getState().upload.status).toBe('complete');
+  });
+
   it('freezes the finish manifest with start/finish snapshots and every attempt id', async () => {
     const { handle } = await createFinishedRun(2);
     const body = buildFinishIntentBody(handle.store.getState());

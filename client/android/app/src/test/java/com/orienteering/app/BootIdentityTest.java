@@ -30,4 +30,16 @@ public class BootIdentityTest {
         // A different boot epoch after reboot: identity changes.
         assertNotEquals(id, BootIdentity.composeBootId(null, null, WALL_MS + 3_600_000L, 5_000L));
     }
+
+    @Test
+    public void coarseBucketQuantizesToTenMinutesAndClampsNegativeEpoch() {
+        // Known trade-off: shifts staying inside the same 10-minute bucket share an id;
+        // shifts crossing the 600,000 ms boundary produce a new id.
+        long bucketStartWallMs = 2_942_386L * 600_000L + ELAPSED_MS;
+        String base = BootIdentity.composeBootId(null, null, bucketStartWallMs, ELAPSED_MS);
+        assertEquals("rt-2942386", base);
+        assertEquals(base, BootIdentity.composeBootId(null, null, bucketStartWallMs + 599_999L, ELAPSED_MS));
+        assertEquals("rt-2942387", BootIdentity.composeBootId(null, null, bucketStartWallMs + 600_000L, ELAPSED_MS));
+        assertEquals("rt-0", BootIdentity.composeBootId(null, null, 1_000L, 5_000L));
+    }
 }

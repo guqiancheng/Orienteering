@@ -6,6 +6,7 @@ import {
   canFinishRun,
   createRaceStore,
   latestAttempt,
+  normalizeRaceData,
   pendingUploadAttempts,
   type RaceStoreHandle,
 } from '../../../src/mobile/race/raceStore';
@@ -337,6 +338,36 @@ describe('raceStore persistence', () => {
     expect(handle.store.getState().run?.runToken).toBe('run-token-rotated');
     expect(handle.store.getState().upload.status).toBe('idle');
     expect(handle.store.getState().upload.lastError).toBeNull();
+  });
+
+  it('converges invalid enums and orphaned confirm/stopped states during normalization', () => {
+    const normalized = normalizeRaceData(
+      {
+        run: { runId: 42, runToken: 'run-token-1', playerName: 'Li Lei', bib: '007', n: 3 },
+        view: 'confirm',
+        pendingCapture: null,
+        localStopped: true,
+        finishType: 'BOGUS',
+        finishSnapshot: null,
+        unlockedThrough: 99,
+        currentSeq: 99,
+        upload: { status: 'BOGUS_STATUS', failures: 4 },
+      },
+      T0,
+    );
+
+    expect(normalized.localStopped).toBe(false);
+    expect(normalized.finishType).toBeNull();
+    expect(normalized.view).toBe('race');
+    expect(normalized.unlockedThrough).toBe(3);
+    expect(normalized.currentSeq).toBe(3);
+    expect(normalized.upload.status).toBe('idle');
+    expect(normalized.upload.failures).toBe(0);
+
+    const noRun = normalizeRaceData({ run: { runId: 0 }, view: 'upload', localStopped: true }, T0);
+    expect(noRun.run).toBeNull();
+    expect(noRun.view).toBe('join');
+    expect(noRun.localStopped).toBe(false);
   });
 
   it('resetAll clears the run but keeps the install device id', async () => {

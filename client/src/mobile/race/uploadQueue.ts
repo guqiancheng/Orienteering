@@ -67,14 +67,22 @@ export function createRaceApi(client: OrienteeringApiClient): RaceApi {
 }
 
 export function buildFinishIntentBody(state: RaceData): FinishIntentRequest | null {
-  if (!state.startSnapshot || !state.finishSnapshot || !state.finishType) {
+  if (!state.finishSnapshot || !state.finishType) {
+    return null;
+  }
+  const isUnstartedEmptyAbandon =
+    !state.startSnapshot &&
+    state.finishType === 'ABANDONED' &&
+    (state.expectedAttemptIds?.length ?? 0) === 0;
+  const startSnapshot = state.startSnapshot ?? (isUnstartedEmptyAbandon ? state.finishSnapshot : null);
+  if (!startSnapshot) {
     return null;
   }
   return {
     type: state.finishType,
-    started_at_device: state.startSnapshot.wallClockMs,
-    started_boot_id: state.startSnapshot.bootId,
-    started_elapsed_ms: state.startSnapshot.elapsedMs,
+    started_at_device: startSnapshot.wallClockMs,
+    started_boot_id: startSnapshot.bootId,
+    started_elapsed_ms: startSnapshot.elapsedMs,
     finished_at_device: state.finishSnapshot.wallClockMs,
     finished_boot_id: state.finishSnapshot.bootId,
     finished_elapsed_ms: state.finishSnapshot.elapsedMs,
@@ -176,6 +184,8 @@ export interface SyncResult {
 export interface UploadQueueOptions {
   store: RaceStore;
   api: RaceApi;
+  /** Optional hydration gate; waits for persisted store rehydration before reading state. */
+  ready?: Promise<void>;
   readPhoto?: (photoFile: string, mimeType: string) => Promise<Blob>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -204,6 +214,7 @@ function errorText(error: unknown): string {
 export class UploadQueue {
   private readonly store: RaceStore;
   private readonly api: RaceApi;
+  private readonly ready: Promise<void> | null;
   private readonly readPhoto: (photoFile: string, mimeType: string) => Promise<Blob>;
   private readonly now: () => number;
   private readonly customSleep: ((ms: number) => Promise<void>) | null;
@@ -216,6 +227,7 @@ export class UploadQueue {
   constructor(options: UploadQueueOptions) {
     this.store = options.store;
     this.api = options.api;
+    this.ready = options.ready ?? null;
     this.readPhoto =
       options.readPhoto ?? ((photoFile, mimeType) => readPhotoAsBlob(photoFile, mimeType));
     this.now = options.now ?? (() => Date.now());
@@ -281,6 +293,16 @@ export class UploadQueue {
    * `client_attempt_id`, so a retried request is idempotent on the server.
    */
   async syncOnce(): Promise<SyncResult> {
+    if (this.ready) {
+      try {
+        await this.ready;
+      } catch (error) {
+        return this.abort('rejected', error, 0);
+      }
+      if (this.stopped) {
+        return { outcome: 'idle', uploaded: 0 };
+      }
+    }
     const initial = this.store.getState();
     if (!initial.run) {
       return { outcome: 'idle', uploaded: 0 };

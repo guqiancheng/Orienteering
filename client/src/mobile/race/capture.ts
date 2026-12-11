@@ -201,6 +201,7 @@ export async function installRaceCameraRecovery(deps: {
   flush: () => Promise<void>;
   ready?: Promise<void>;
   deletePhoto?: (photoFile: string) => Promise<void>;
+  onError?: (error: unknown) => void;
 }): Promise<() => Promise<void>> {
   const { store } = deps;
 
@@ -233,5 +234,41 @@ export async function installRaceCameraRecovery(deps: {
       store.getState().discardPendingCapture(pending.attemptId, reason);
       await deps.flush().catch(() => undefined);
     },
+    onError: deps.onError,
   });
+}
+
+export interface ReconcilePendingCaptureResult {
+  cleared: boolean;
+  discardedAttemptId: string | null;
+  seq: number | null;
+}
+
+/**
+ * Self-heals a dangling `pendingCapture` that still has no photo (for example,
+ * when the OS killed the app while the camera was open without replaying
+ * `appRestoredResult`). Call only after hydration and initial camera recovery
+ * settlement so a genuine restore is never raced.
+ */
+export async function reconcileDanglingPendingCapture(deps: {
+  store: RaceStore;
+  flush: () => Promise<void>;
+  ready?: Promise<void>;
+}): Promise<ReconcilePendingCaptureResult> {
+  if (deps.ready) {
+    await deps.ready;
+  }
+  const pending = deps.store.getState().pendingCapture;
+  if (!pending || pending.photoFile) {
+    return { cleared: false, discardedAttemptId: null, seq: null };
+  }
+  deps.store
+    .getState()
+    .discardPendingCapture(pending.attemptId, 'missing_photo_on_restore');
+  await deps.flush();
+  return {
+    cleared: true,
+    discardedAttemptId: pending.attemptId,
+    seq: pending.seq,
+  };
 }

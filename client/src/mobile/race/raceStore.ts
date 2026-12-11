@@ -18,7 +18,9 @@ import {
   type RaceData,
   type RaceEventRef,
   type RaceRunRef,
+  type RaceView,
   type UploadQueueState,
+  type UploadStatus,
 } from './types';
 
 export class RaceStoreError extends Error {
@@ -212,37 +214,150 @@ function normalizePendingCapture(raw: unknown): PendingCapture | null {
   };
 }
 
+const VALID_VIEWS = new Set<RaceView>(['join', 'race', 'confirm', 'upload', 'result']);
+const VALID_FINISH_TYPES = new Set<FinishType>(['FINISHED', 'ABANDONED']);
+const VALID_UPLOAD_STATUSES = new Set<UploadStatus>([
+  'idle',
+  'running',
+  'waiting',
+  'complete',
+  'event_ended',
+  'conflict',
+  'auth_failed',
+  'rejected',
+]);
+
+function normalizeRunRef(raw: unknown): RaceRunRef | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const run = raw as Partial<RaceRunRef>;
+  if (
+    typeof run.runId !== 'number' ||
+    !Number.isInteger(run.runId) ||
+    run.runId <= 0 ||
+    typeof run.runToken !== 'string' ||
+    !run.runToken ||
+    typeof run.n !== 'number' ||
+    !Number.isInteger(run.n) ||
+    run.n < 1
+  ) {
+    return null;
+  }
+  return {
+    runId: run.runId,
+    runToken: run.runToken,
+    playerName: typeof run.playerName === 'string' ? run.playerName : '',
+    bib: typeof run.bib === 'string' ? run.bib : '',
+    n: run.n,
+  };
+}
+
+function normalizeSnapshot(raw: unknown): ClockSnapshot | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const s = raw as Partial<ClockSnapshot>;
+  if (
+    typeof s.bootId !== 'string' ||
+    !s.bootId ||
+    typeof s.elapsedMs !== 'number' ||
+    !Number.isFinite(s.elapsedMs) ||
+    typeof s.wallClockMs !== 'number' ||
+    !Number.isFinite(s.wallClockMs)
+  ) {
+    return null;
+  }
+  return { bootId: s.bootId, elapsedMs: s.elapsedMs, wallClockMs: s.wallClockMs };
+}
+
 export function normalizeRaceData(persisted: unknown, nowMs: number = Date.now()): RaceData {
   const base = createInitialRaceData(nowMs);
   if (!persisted || typeof persisted !== 'object') {
     return base;
   }
   const partial = persisted as Partial<RaceData>;
+  const run = normalizeRunRef(partial.run);
+  const startSnapshot = normalizeSnapshot(partial.startSnapshot);
+  const finishSnapshot = normalizeSnapshot(partial.finishSnapshot);
   const attempts = Array.isArray(partial.attempts)
-    ? partial.attempts.filter(
-        (attempt): attempt is RaceAttempt =>
-          Boolean(
-            attempt &&
-              typeof attempt.id === 'string' &&
-              typeof attempt.seq === 'number' &&
-              typeof attempt.attemptSeq === 'number' &&
-              typeof attempt.photoFile === 'string' &&
-              typeof attempt.capturedBootId === 'string' &&
-              typeof attempt.capturedElapsedMs === 'number' &&
-              typeof attempt.capturedAtDevice === 'number',
-          ),
-      )
+    ? partial.attempts
+        .filter(
+          (attempt): attempt is RaceAttempt =>
+            Boolean(
+              attempt &&
+                typeof attempt.id === 'string' &&
+                typeof attempt.seq === 'number' &&
+                typeof attempt.attemptSeq === 'number' &&
+                typeof attempt.photoFile === 'string' &&
+                typeof attempt.capturedBootId === 'string' &&
+                typeof attempt.capturedElapsedMs === 'number' &&
+                typeof attempt.capturedAtDevice === 'number',
+            ),
+        )
+        .map((attempt) => ({
+          ...attempt,
+          uploadState:
+            attempt.uploadState === 'uploaded' || attempt.uploadState === 'conflict'
+              ? attempt.uploadState
+              : ('pending' as const),
+        }))
     : [];
+
   const rawUpload = { ...base.upload, ...(partial.upload ?? {}) };
-  const uploadStatus =
-    rawUpload.status === 'running' || rawUpload.status === 'waiting'
-      ? 'idle'
-      : rawUpload.status;
+  const candidateStatus = VALID_UPLOAD_STATUSES.has(rawUpload.status) ? rawUpload.status : 'idle';
+  const uploadStatus: UploadStatus =
+    candidateStatus === 'running' || candidateStatus === 'waiting' ? 'idle' : candidateStatus;
+
+  const finishType: FinishType | null =
+    partial.finishType && VALID_FINISH_TYPES.has(partial.finishType) ? partial.finishType : null;
+  const localStopped = Boolean(run && partial.localStopped && finishSnapshot && finishType);
+  const pendingCapture =
+    run && startSnapshot ? normalizePendingCapture(partial.pendingCapture) : null;
+
+  const maxSeq = run?.n ?? partial.event?.controlCount ?? 1;
+  const unlockedThrough =
+    typeof partial.unlockedThrough === 'number' && Number.isInteger(partial.unlockedThrough)
+      ? Math.min(Math.max(1, partial.unlockedThrough), Math.max(1, maxSeq))
+      : 1;
+  const currentSeq =
+    typeof partial.currentSeq === 'number' && Number.isInteger(partial.currentSeq)
+      ? Math.min(Math.max(1, partial.currentSeq), unlockedThrough)
+      : 1;
+
+  let view: RaceView =
+    partial.view && VALID_VIEWS.has(partial.view)
+      ? partial.view
+      : localStopped
+        ? 'upload'
+        : run
+          ? 'race'
+          : 'join';
+  if (!run) {
+    view = 'join';
+  } else if (view === 'confirm' && !pendingCapture) {
+    view = localStopped ? 'upload' : 'race';
+  } else if (localStopped && view !== 'upload' && view !== 'result') {
+    view = 'upload';
+  }
+
   return {
     ...base,
     ...partial,
+    run,
+    startSnapshot,
+    finishSnapshot: localStopped ? finishSnapshot : null,
+    finishType: localStopped ? finishType : null,
+    localStopped,
+    expectedAttemptIds: localStopped && Array.isArray(partial.expectedAttemptIds)
+      ? partial.expectedAttemptIds.filter((id): id is string => typeof id === 'string')
+      : null,
+    receipt: localStopped ? (partial.receipt ?? null) : null,
     attempts,
-    pendingCapture: normalizePendingCapture(partial.pendingCapture),
+    pendingCapture,
+    unlockedThrough,
+    currentSeq,
+    view,
     nextAttemptSeq:
       typeof partial.nextAttemptSeq === 'number' && partial.nextAttemptSeq > 0
         ? partial.nextAttemptSeq

@@ -1,7 +1,27 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { AppRestoredResult } from '@capacitor/app';
+
+const appMock = vi.hoisted(() => {
+  const listeners: ((event: AppRestoredResult) => void)[] = [];
+  return {
+    listeners,
+    addListener: vi.fn(async (_eventName: string, cb: (event: AppRestoredResult) => void) => {
+      listeners.push(cb);
+      return { remove: vi.fn(async () => undefined) };
+    }),
+  };
+});
+
+vi.mock('@capacitor/app', () => ({
+  App: {
+    addListener: appMock.addListener,
+  },
+}));
+
 import {
   extractRestoredPhoto,
   handleAppRestoredResult,
+  installCameraRecovery,
   isCameraRestoreEvent,
   type CameraRestoreEvent,
   type PendingCaptureLike,
@@ -127,5 +147,27 @@ describe('handleAppRestoredResult', () => {
     ).resolves.toBe('discarded');
 
     expect(reasons).toEqual(['cancelled', 'restore_failed', 'persist_failed', 'persist_failed']);
+  });
+
+  it('surfaces hydration errors from getPendingCapture via onError instead of swallowing them silently', async () => {
+    appMock.listeners.length = 0;
+    const errors: unknown[] = [];
+    const uninstall = await installCameraRecovery({
+      getPendingCapture: async () => {
+        throw new Error('hydration failed');
+      },
+      persistPhoto: async () => ({ photoFile: 'photos/x.jpg', mimeType: 'image/jpeg' }),
+      onRecovered: () => undefined,
+      onError: (err) => {
+        errors.push(err);
+      },
+    });
+    for (const listener of appMock.listeners) {
+      listener(cameraEvent() as AppRestoredResult);
+    }
+    await uninstall();
+
+    expect(errors).toHaveLength(1);
+    expect((errors[0] as Error).message).toBe('hydration failed');
   });
 });

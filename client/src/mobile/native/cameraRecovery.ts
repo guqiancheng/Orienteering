@@ -34,6 +34,8 @@ export interface CameraRecoveryDeps<P extends PendingCaptureLike = PendingCaptur
   onRecovered: (input: { pending: P; photo: RecoveredPhoto }) => void | Promise<void>;
   /** Called when the restored capture cannot be used; the app stays on the current point. */
   onDiscarded?: (pending: P, reason: CameraRecoveryFailureReason) => void | Promise<void>;
+  /** Called when an unexpected error (e.g. store hydration failure) aborts recovery handling. */
+  onError?: (error: unknown) => void;
 }
 
 export interface CameraRestoreEvent {
@@ -136,7 +138,9 @@ export async function installCameraRecovery<P extends PendingCaptureLike>(
           deps,
         ),
       )
-      .catch(() => undefined);
+      .catch((error) => {
+        deps.onError?.(error);
+      });
   });
 
   return async () => {

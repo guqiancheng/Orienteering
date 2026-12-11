@@ -3,6 +3,7 @@ import {
   beginCapture,
   cancelPendingCapture,
   confirmPendingCapture,
+  reconcileDanglingPendingCapture,
   stageRecoveredCapture,
 } from '../../../src/mobile/race/capture';
 import { createMemoryStorage } from '../../../src/mobile/race/persistence';
@@ -223,5 +224,41 @@ describe('stageRecoveredCapture', () => {
       }),
     ).rejects.toThrow('NO_MATCHING_PENDING_CAPTURE');
     expect(handle.store.getState().attempts).toHaveLength(0);
+  });
+});
+
+describe('reconcileDanglingPendingCapture', () => {
+  it('clears a photo-less pendingCapture on startup while preserving one that already has a staged photo', async () => {
+    const handle = await startedRun();
+    handle.store.getState().reserveCapture(1, clock(1_000));
+    await handle.flush();
+
+    const cleared = await reconcileDanglingPendingCapture({
+      store: handle.store,
+      ready: handle.ready,
+      flush: handle.flush,
+    });
+    expect(cleared).toEqual({ cleared: true, discardedAttemptId: 'attempt-2', seq: 1 });
+    expect(handle.store.getState().pendingCapture).toBeNull();
+    expect(handle.store.getState().view).toBe('race');
+
+    await beginCapture(1, {
+      store: handle.store,
+      readClock: async () => clock(1_500),
+      capturePhoto: async (attemptId) => ({
+        photoFile: `photos/${attemptId}.jpg`,
+        mimeType: 'image/jpeg',
+      }),
+      flush: handle.flush,
+    });
+
+    const kept = await reconcileDanglingPendingCapture({
+      store: handle.store,
+      ready: handle.ready,
+      flush: handle.flush,
+    });
+    expect(kept).toEqual({ cleared: false, discardedAttemptId: null, seq: null });
+    expect(handle.store.getState().view).toBe('confirm');
+    expect(handle.store.getState().pendingCapture?.photoFile).toBe('photos/attempt-3.jpg');
   });
 });
