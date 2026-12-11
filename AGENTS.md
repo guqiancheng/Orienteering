@@ -66,6 +66,30 @@
 - 每次改动完成后，都必须创建一个对应的 Git commit，以便后续追踪和回滚。
 - 后续提交/推送项目到 GitHub 时，采用**孤立分支法**：基于当前最终状态创建孤立分支（`git checkout --orphan`），重新打包为单个干净的初始提交并仅推送该分支到远端（切勿使用 `git push --all`），以保留本地完整历史并隐藏真实开发过程中的 commit 信息；推送前需确认提交者名称/邮箱及需要排除的文件（如 `AGENTS.md`）。
 
+## Git Commit 日志规范
+本项目本地提交历史面向负责人与多模型 AI 溯源、回滚与独立性核查（推送 GitHub 时走孤立分支法，不对外暴露本地提交）。从本规范生效起，所有新 commit 禁止只写单行英文标题，须统一采用**中文结构化三段式 + 标准化 Trailer**（常规提交用精简版；核心模块开发、重要修复或架构变更须补写 `背景` 与关键取舍）：
+
+```text
+<type>(<任务ID或master>): <中文核心摘要> [<轮次，可选>]
+
+背景：<常规文档/小改动可省；核心功能或重要修复必写问题根因与关键取舍>
+变更：
+- <模块/文件：改动内容与目的>
+影响：<无共享契约变更 / 涉及 models.py 与迁移 / 更新 schema.d.ts 等>
+验证：<实际执行的轻量命令与结果；纯文档改动写“git diff --check 通过”>
+
+Task: <任务ID，如 M1-1 / master>
+Round: <R1 / R2 / ->
+Agent: <Neon / Codex(Sol) / Codex(Astra) / Codex(Terra) / Hydrogen / Trae(DeepSeek) / CC(DeepSeek)>
+Role: <Dev / Review / Merge / Docs>
+Target-Commit: <仅 Review 或 R2/R3 修复填写前序开发 commit，可选>
+Review-Result: <仅 Review 填写 PASS / NEEDS_FIX，可选>
+```
+
+- `<type>` 约定：`feat`（开发）、`fix`（修复）、`review`（独立检验报告）、`merge`（合入主干）、`docs`（规范/任务表/文档）、`chore`（工程配置）。
+- **多行提交写法**：在 PowerShell / bash 下统一使用多段 `-m` 参数（`git commit -m "标题" -m "正文" -m "Trailers"`）或 `-F <临时文件>`，避免换行转义错误。
+- **不改写历史**：已提交的旧历史保持不变，新提交严格执行。
+
 ## 测试分层与执行规范
 每次改动后需按以下分层策略编写、更新并执行测试（向子代理/任务派发需求时同步附带此要求），确保对应层级的验证通过后再交付：
 
