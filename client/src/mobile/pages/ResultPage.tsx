@@ -1,0 +1,829 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Image as ImageIcon,
+  MapPin,
+  RefreshCw,
+  Settings as SettingsIcon,
+  ShieldAlert,
+  Timer,
+  XCircle,
+} from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { apiClient, isApiClientError } from '../../shared/api';
+import type { components } from '../../shared/api/schema';
+import { Badge, Button, Card, Dialog } from '../../shared/ui';
+import { MOBILE_ROUTES } from '../routes';
+import { loadPlayerSession, type PlayerSession } from './JoinPage';
+
+type RunResult = components['schemas']['RunResultResponse'];
+type ControlResult = components['schemas']['ControlResultItem'];
+type AttemptSummary = components['schemas']['AttemptSummary'];
+type Outcome = components['schemas']['RunOutcome'];
+
+export function formatDuration(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return '—';
+  const totalTenths = Math.round(ms / 100);
+  const tenths = totalTenths % 10;
+  const totalSeconds = Math.floor(totalTenths / 10);
+  const seconds = totalSeconds % 60;
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const hours = Math.floor(totalSeconds / 3600);
+  const body = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${tenths}`;
+  return hours > 0 ? `${hours}:${body}` : body;
+}
+
+function formatTime(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
+  return new Intl.DateTimeFormat('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date(ms));
+}
+
+function outcomeText(outcome: Outcome | null | undefined): string {
+  if (outcome === 'VALID') return '成绩有效';
+  if (outcome === 'INVALID') return '成绩无效';
+  if (outcome === 'ABANDONED') return '已弃权';
+  if (outcome === 'DNF') return '未完赛';
+  if (outcome === 'INCOMPLETE_UPLOAD') return '缺件未完成';
+  return '核验中';
+}
+
+function outcomeTone(
+  outcome: Outcome | null | undefined,
+): 'success' | 'warning' | 'danger' | 'neutral' {
+  if (outcome === 'VALID') return 'success';
+  if (outcome === 'INVALID') return 'danger';
+  if (outcome === 'ABANDONED' || outcome === 'DNF' || outcome === 'INCOMPLETE_UPLOAD') {
+    return 'warning';
+  }
+  return 'neutral';
+}
+
+function uploadStateText(state: RunResult['upload_state']): string {
+  if (state === 'NONE') return '尚未停表';
+  if (state === 'FINISHING') return '已收停表回执';
+  if (state === 'UPLOADING') return '照片上传中';
+  if (state === 'VERIFYING') return '核验中';
+  return '已出分';
+}
+
+function failureText(reason: ControlResult['failure_reason']): string {
+  if (reason === 'MISSING') return '漏点：未收到该点照片';
+  if (reason === 'NOT_PASSED') return '未通过：GPS 与 OCR 均未通过';
+  if (reason === 'OUT_OF_ORDER') return '错序：该点尝试晚于后续点位';
+  return '未通过';
+}
+
+function describeGps(attempt: AttemptSummary): string {
+  const distance =
+    attempt.distance_m === null || attempt.distance_m === undefined
+      ? null
+      : `${attempt.distance_m.toFixed(1)} m`;
+  if (attempt.gps_pass) {
+    return distance ? `通过（偏差 ${distance}）` : '通过';
+  }
+  return distance ? `未通过（偏差 ${distance}）` : '无有效定位';
+}
+
+function describeOcr(attempt: AttemptSummary): string {
+  if (attempt.ocr_status === 'SKIPPED_GPS_PASS') {
+    return 'GPS 已通过，未执行 OCR';
+  }
+  if (attempt.ocr_status === 'PENDING') {
+    return 'OCR 识别中';
+  }
+  if (attempt.ocr_status === 'FAILED') {
+    return 'OCR 执行失败';
+  }
+  if (attempt.ocr_status === 'DONE') {
+    if (attempt.ocr_pass) {
+      return attempt.ocr_code ? `识别通过（${attempt.ocr_code}）` : '识别通过';
+    }
+    return attempt.ocr_code ? `未匹配到正确符号（识别为 ${attempt.ocr_code}）` : '未匹配到正确符号';
+  }
+  return '—';
+}
+
+function primaryTime(result: RunResult): { value: string; label: string } {
+  if (result.clock_review_state === 'PENDING') {
+    return { value: '等待核时', label: '管理员核时完成前不展示排名用时' };
+  }
+  if (result.clock_review_state === 'REJECTED') {
+    return { value: '最终驳回', label: '核时驳回，成绩无效并移出榜单' };
+  }
+  if (result.outcome === 'ABANDONED') {
+    return { value: '弃权', label: '未完成全部打卡' };
+  }
+  if (result.outcome === 'DNF') {
+    return { value: '未完赛', label: '未上报停表回执' };
+  }
+  if (result.outcome === 'INCOMPLETE_UPLOAD') {
+    return { value: '缺件', label: '停表回执已保留，照片未收齐' };
+  }
+  if (result.clock_review_state === 'APPROVED') {
+    return {
+      value: formatDuration(result.approved_duration_ms ?? result.duration_ms),
+      label: '核准用时',
+    };
+  }
+  if (result.outcome === 'VALID') {
+    return { value: formatDuration(result.duration_ms), label: '比赛用时' };
+  }
+  if (result.outcome === 'INVALID') {
+    return { value: formatDuration(result.duration_ms), label: '比赛用时（不计入排名）' };
+  }
+  return { value: '—', label: '尚未出分' };
+}
+
+function appealStateText(result: RunResult): string | null {
+  if (result.appeal_state === 'CONFIRMED') return '已确认成绩，不可撤销。';
+  if (result.appeal_state === 'APPEALED') {
+    return result.appeal_reason
+      ? `申诉已提交，等待管理员处理。理由：${result.appeal_reason}`
+      : '申诉已提交，等待管理员处理。';
+  }
+  if (result.appeal_state === 'ACCEPTED') return '申诉已成立，成绩按仲裁结果处理。';
+  if (result.appeal_state === 'REJECTED') {
+    return result.resolve_note ? `申诉已驳回：${result.resolve_note}` : '申诉已驳回。';
+  }
+  if (result.appeal_state === 'AUTO_LOCKED') return '关赛后已自动锁定。';
+  return null;
+}
+
+function describeResultError(error: unknown): string {
+  if (isApiClientError(error)) {
+    if (error.status === 404) return '未找到本机参赛记录，请返回加入页重新报名。';
+    if (error.status === 401 || error.status === 403) {
+      return '参赛凭证无效或已失效，请重新报名或在设置页领用取回码。';
+    }
+    if (error.status === 410 || error.code === 'EVENT_ENDED') {
+      return '赛事已结束，无法读取最新成绩；如本机已有结果会继续显示。';
+    }
+    return error.message || '读取成绩失败，请稍后重试。';
+  }
+  return '网络异常，请检查连接后重试。';
+}
+
+function describeActionError(error: unknown): string {
+  if (isApiClientError(error)) {
+    if (error.code === 'CLOCK_REVIEW_PENDING') {
+      return '管理员正在核时，暂时不能确认成绩。请等待核时完成。';
+    }
+    if (error.status === 410 || error.code === 'EVENT_ENDED') {
+      return '赛事已结束，无法再修改成绩状态。';
+    }
+    if (error.status === 409) {
+      return error.message || '当前成绩状态不允许该操作，请刷新后重试。';
+    }
+    return error.message || '操作失败，请稍后重试。';
+  }
+  return '网络异常，请检查连接后重试。';
+}
+
+async function fetchPhotoBlob(url: string, token: string): Promise<Blob> {
+  if (/^https?:\/\//i.test(url)) {
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) {
+      throw new Error(`照片读取失败（HTTP ${response.status}）`);
+    }
+    return response.blob();
+  }
+  return apiClient.fetchBinary(url, { token });
+}
+
+function AttemptBlock({
+  label,
+  attempt,
+  photoLoading,
+  onViewPhoto,
+}: {
+  label: string;
+  attempt: AttemptSummary | null | undefined;
+  photoLoading: string | null;
+  onViewPhoto: (attempt: AttemptSummary) => void;
+}) {
+  if (!attempt) {
+    return (
+      <div className="rounded-lg border border-dashed border-[#C8D3C9] p-3 text-sm text-[#465F59]">
+        <p className="font-bold text-[#172E2A]">{label}</p>
+        <p className="mt-1">未采用任何尝试</p>
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-lg border border-[#D7DFD7] p-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-bold">{label}</p>
+        <span className="text-xs text-[#465F59]">第 {attempt.attempt_seq} 次</span>
+      </div>
+      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+        <dt className="text-[#465F59]">拍摄时间</dt>
+        <dd>{formatTime(attempt.captured_at_device)}</dd>
+        <dt className="text-[#465F59]">GPS</dt>
+        <dd>{describeGps(attempt)}</dd>
+        <dt className="text-[#465F59]">OCR</dt>
+        <dd>{describeOcr(attempt)}</dd>
+      </dl>
+      {attempt.photo_url ? (
+        <Button
+          variant="secondary"
+          className="mt-3 w-full"
+          onClick={() => onViewPhoto(attempt)}
+          disabled={photoLoading === attempt.client_attempt_id}
+        >
+          <ImageIcon size={18} aria-hidden="true" />
+          {photoLoading === attempt.client_attempt_id ? '读取照片…' : '查看照片'}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+export interface ResultPageProps {
+  initialSession?: PlayerSession | null;
+  initialResult?: RunResult | null;
+}
+
+export default function ResultPage({
+  initialSession,
+  initialResult,
+}: ResultPageProps = {}) {
+  const navigate = useNavigate();
+  const [session, setSession] = useState<PlayerSession | null>(initialSession ?? null);
+  const [sessionLoading, setSessionLoading] = useState(initialSession === undefined);
+  const [result, setResult] = useState<RunResult | null>(initialResult ?? null);
+  const [loading, setLoading] = useState(initialResult === undefined);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [appealOpen, setAppealOpen] = useState(false);
+  const [appealReason, setAppealReason] = useState('');
+  const [appealError, setAppealError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [photo, setPhoto] = useState<{ url: string; title: string } | null>(null);
+  const [photoLoading, setPhotoLoading] = useState<string | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (initialSession !== undefined) return;
+    let cancelled = false;
+    void loadPlayerSession().then((stored) => {
+      if (cancelled) return;
+      setSession(stored);
+      setSessionLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialSession]);
+
+  const loadResult = useCallback(
+    async (mode: 'initial' | 'refresh' = 'refresh') => {
+      if (!session) return;
+      if (mode === 'initial') setLoading(true);
+      else setRefreshing(true);
+      setError(null);
+      try {
+        const data = await apiClient.request('get', '/api/v1/runs/{id}/result', {
+          pathParams: { id: session.runId },
+          token: session.runToken,
+        });
+        setResult(data);
+      } catch (loadError) {
+        setError(describeResultError(loadError));
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [session],
+  );
+
+  useEffect(() => {
+    if (initialResult !== undefined || !session) return;
+    void loadResult('initial');
+  }, [initialResult, loadResult, session]);
+
+  useEffect(() => {
+    if (!session || !result) return;
+    const settled =
+      result.phase === 'SUBMITTED' || result.phase === 'CLOSED' || result.upload_state === 'READY';
+    const waiting =
+      result.clock_review_state === 'PENDING' || result.appeal_state === 'APPEALED';
+    if (settled && !waiting) return;
+    const interval = waiting ? 15000 : 5000;
+    const timer = window.setInterval(() => {
+      void loadResult('refresh');
+    }, interval);
+    return () => window.clearInterval(timer);
+  }, [loadResult, result, session]);
+
+  useEffect(() => {
+    return () => {
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  const closePhoto = () => {
+    setPhoto(null);
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+  };
+
+  const openPhoto = async (attempt: AttemptSummary, seq: number) => {
+    if (!session) return;
+    setPhotoLoading(attempt.client_attempt_id);
+    setActionError(null);
+    try {
+      const blob = await fetchPhotoBlob(attempt.photo_url, session.runToken);
+      const url = URL.createObjectURL(blob);
+      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = url;
+      setPhoto({ url, title: `第 ${seq} 点 · 第 ${attempt.attempt_seq} 次尝试` });
+    } catch (photoError) {
+      setActionError(
+        photoError instanceof Error ? photoError.message : '照片读取失败，请稍后重试。',
+      );
+    } finally {
+      setPhotoLoading(null);
+    }
+  };
+
+  const handleConfirm = async () => {
+    if (!session) return;
+    setSubmitting(true);
+    setActionError(null);
+    try {
+      const response = await apiClient.request('post', '/api/v1/runs/{id}/confirm', {
+        pathParams: { id: session.runId },
+        token: session.runToken,
+      });
+      setConfirmOpen(false);
+      setResult((previous) =>
+        previous
+          ? {
+              ...previous,
+              phase: response.phase,
+              outcome: response.outcome ?? previous.outcome,
+              appeal_state: response.appeal_state,
+            }
+          : previous,
+      );
+      await loadResult('refresh');
+    } catch (confirmError) {
+      setConfirmOpen(false);
+      setActionError(describeActionError(confirmError));
+      if (isApiClientError(confirmError) && confirmError.code === 'CLOCK_REVIEW_PENDING') {
+        await loadResult('refresh');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAppeal = async () => {
+    if (!session) return;
+    const reason = appealReason.trim();
+    if (!reason) {
+      setAppealError('请填写申诉理由。');
+      return;
+    }
+    if (reason.length > 1000) {
+      setAppealError('申诉理由请控制在 1000 字以内。');
+      return;
+    }
+    setSubmitting(true);
+    setAppealError(null);
+    setActionError(null);
+    try {
+      await apiClient.request('post', '/api/v1/runs/{id}/appeal', {
+        pathParams: { id: session.runId },
+        token: session.runToken,
+        body: { reason },
+      });
+      setAppealOpen(false);
+      setAppealReason('');
+      await loadResult('refresh');
+    } catch (appealRequestError) {
+      setAppealError(describeActionError(appealRequestError));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const resultReady = result
+    ? result.phase === 'SUBMITTED' || result.phase === 'CLOSED' || result.upload_state === 'READY'
+    : false;
+  const pendingClock = result?.clock_review_state === 'PENDING';
+  const canConfirm =
+    Boolean(result) &&
+    result?.phase === 'SUBMITTED' &&
+    result?.appeal_state === 'NONE' &&
+    !pendingClock;
+  const canAppeal =
+    Boolean(result) &&
+    result?.phase === 'SUBMITTED' &&
+    result?.outcome === 'INVALID' &&
+    result?.appeal_state === 'NONE' &&
+    !pendingClock &&
+    result?.clock_review_state !== 'REJECTED';
+  const appealNotice = result ? appealStateText(result) : null;
+  const controls = result?.controls ?? [];
+  const missingCount = result?.missing?.length ?? 0;
+  const time = result ? primaryTime(result) : null;
+
+  return (
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
+      <header className="flex items-center justify-between gap-2">
+        <Button
+          variant="secondary"
+          className="h-12 w-12 px-0"
+          aria-label="返回候赛"
+          onClick={() => navigate(MOBILE_ROUTES.LOBBY)}
+        >
+          <ArrowLeft size={22} aria-hidden="true" />
+        </Button>
+        <div className="flex items-center gap-2">
+          <MapPin size={18} className="text-[#185B48]" aria-hidden="true" />
+          <p className="text-sm font-bold">成绩对照</p>
+        </div>
+        <Button
+          variant="secondary"
+          className="h-12 w-12 px-0"
+          aria-label="打开设置"
+          onClick={() => navigate(MOBILE_ROUTES.SETTINGS)}
+        >
+          <SettingsIcon size={22} aria-hidden="true" />
+        </Button>
+      </header>
+
+      <div>
+        <p className="text-sm font-semibold text-[#185B48]">选手端 · 结果</p>
+        <h1 className="mt-1 text-2xl font-bold leading-tight">
+          {session?.eventName ?? '成绩对照'}
+        </h1>
+        <p className="mt-2 text-base leading-6 text-[#465F59]">
+          分别查看判分采用的尝试与最后一次重拍记录；GPS 通过时默认跳过 OCR。
+        </p>
+      </div>
+
+      {sessionLoading ? (
+        <Card className="p-4">
+          <p className="text-sm text-[#465F59]">正在读取本机参赛记录…</p>
+        </Card>
+      ) : !session ? (
+        <Card className="p-4">
+          <h2 className="text-lg font-bold">未找到本机参赛记录</h2>
+          <p className="mt-2 text-base leading-6 text-[#465F59]">
+            请先加入比赛。若已换机，请在设置页使用管理员签发的 6 位取回码领用。
+          </p>
+          <div className="mt-4 grid gap-2">
+            <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>前往加入比赛</Button>
+            <Button variant="secondary" onClick={() => navigate(MOBILE_ROUTES.SETTINGS)}>
+              打开设置
+            </Button>
+          </div>
+        </Card>
+      ) : loading && !result ? (
+        <Card className="p-4">
+          <div className="flex items-center gap-2 text-sm text-[#465F59]">
+            <RefreshCw
+              size={18}
+              className="animate-spin motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+            正在读取成绩…
+          </div>
+        </Card>
+      ) : error && !result ? (
+        <Card className="p-4">
+          <div className="flex items-start gap-2 text-base leading-6 text-[#8B251E]">
+            <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <p>{error}</p>
+          </div>
+          <Button
+            variant="secondary"
+            className="mt-3 w-full"
+            onClick={() => void loadResult('initial')}
+          >
+            <RefreshCw size={18} aria-hidden="true" />
+            重试
+          </Button>
+        </Card>
+      ) : result ? (
+        <>
+          <Card className="p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold tracking-wide text-[#465F59]">
+                  {result.player_name} · 参赛号 {result.bib}
+                </p>
+                <p className="mt-2 text-3xl font-bold tabular-nums">{time?.value}</p>
+                <p className="mt-1 text-sm text-[#465F59]">{time?.label}</p>
+              </div>
+              <Badge tone={outcomeTone(result.outcome)}>{outcomeText(result.outcome)}</Badge>
+            </div>
+
+            <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-[#F4F6EF] p-3 text-sm">
+              <div>
+                <dt className="text-[#465F59]">收件状态</dt>
+                <dd className="mt-0.5 font-bold">{uploadStateText(result.upload_state)}</dd>
+              </div>
+              <div>
+                <dt className="text-[#465F59]">已上传</dt>
+                <dd className="mt-0.5 font-bold">
+                  {result.uploaded_count} / {result.expected_count} 张
+                </dd>
+              </div>
+            </dl>
+
+            <Button
+              variant="secondary"
+              className="mt-3 w-full"
+              onClick={() => void loadResult('refresh')}
+              disabled={refreshing}
+            >
+              <RefreshCw
+                size={18}
+                className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined}
+                aria-hidden="true"
+              />
+              {refreshing ? '刷新中…' : '刷新成绩'}
+            </Button>
+
+            {pendingClock ? (
+              <div className="mt-3 flex items-start gap-2 rounded-lg bg-[#FFF0CB] p-3 text-base leading-6 text-[#744400]">
+                <Timer size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+                <p>等待管理员核时。核时完成前不展示未核准排名用时，也不能确认成绩。</p>
+              </div>
+            ) : null}
+
+            {result.clock_review_state === 'REJECTED' ? (
+              <div className="mt-3 flex items-start gap-2 rounded-lg bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]">
+                <XCircle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+                <p>
+                  核时驳回为最终裁决，成绩无效并移出榜单。
+                  {result.clock_review_note ? `说明：${result.clock_review_note}` : ''}
+                </p>
+              </div>
+            ) : null}
+
+            {result.clock_anomaly &&
+            result.clock_review_state !== 'PENDING' &&
+            result.clock_review_state !== 'REJECTED' ? (
+              <div className="mt-3 flex items-start gap-2 rounded-lg bg-[#FFF0CB] p-3 text-base leading-6 text-[#744400]">
+                <AlertTriangle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+                <p>系统检测到时钟异常，已记录；如影响排名将转为待核时。</p>
+              </div>
+            ) : null}
+
+            {result.incomplete_upload_reason ? (
+              <p className="mt-3 text-base leading-6 text-[#465F59]">
+                缺件说明：{result.incomplete_upload_reason}
+              </p>
+            ) : null}
+          </Card>
+
+          {actionError ? (
+            <p
+              role="alert"
+              className="rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-sm font-bold text-[#8B251E]"
+            >
+              {actionError}
+            </p>
+          ) : null}
+
+          {!resultReady ? (
+            <Card className="p-4">
+              <h2 className="text-lg font-bold">收件进度</h2>
+              <p className="mt-3 text-base leading-6 text-[#465F59]">
+                已上传 {result.uploaded_count} / {result.expected_count} 张
+                {missingCount > 0 ? `，待补传 ${missingCount} 张。` : '，服务器正在核验。'}
+              </p>
+              <p className="mt-1 text-xs leading-5 text-[#465F59]">
+                页面每 5 秒自动刷新。上传耗时不计入比赛用时。
+              </p>
+            </Card>
+          ) : null}
+
+          {error ? (
+            <p
+              role="alert"
+              className="rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-sm font-bold text-[#8B251E]"
+            >
+              刷新失败：{error}
+            </p>
+          ) : null}
+
+          {appealNotice ? (
+            <div className="flex items-start gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-base leading-6 text-[#465F59]">
+              <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
+              <p>{appealNotice}</p>
+            </div>
+          ) : null}
+
+          <section className="grid gap-3" aria-labelledby="controls-heading">
+            <div className="flex items-end justify-between gap-2">
+              <h2 id="controls-heading" className="text-lg font-bold">
+                逐点对照
+              </h2>
+              <p className="text-sm text-[#465F59]">共 {controls.length} 个点</p>
+            </div>
+            {controls.length === 0 ? (
+              <Card className="p-4">
+                <p className="text-base leading-6 text-[#465F59]">
+                  暂无逐点对照。成绩出分后会显示每个点判分采用的尝试与最后一次重拍记录。
+                </p>
+              </Card>
+            ) : (
+              controls.map((control) => {
+                const adopted = control.adopted_attempt ?? null;
+                const latest = control.latest_attempt ?? null;
+                const sameAttempt =
+                  adopted && latest && adopted.attempt_id === latest.attempt_id;
+                return (
+                  <Card key={control.seq} className="p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold tracking-wide text-[#465F59]">
+                          第 {control.seq} 点
+                        </p>
+                        <p className="mt-0.5 text-lg font-bold">
+                          {control.expected_code ?? '—'}
+                        </p>
+                      </div>
+                      <Badge tone={control.passed ? 'success' : 'danger'}>
+                        {control.passed ? '通过' : '未通过'}
+                      </Badge>
+                    </div>
+                    {control.failure_reason ? (
+                      <p className="mt-2 text-sm font-semibold text-[#8B251E]">
+                        {failureText(control.failure_reason)}
+                      </p>
+                    ) : null}
+                    <div className="mt-3 grid gap-2">
+                      <AttemptBlock
+                        label="判分采用的尝试"
+                        attempt={adopted}
+                        photoLoading={photoLoading}
+                        onViewPhoto={(attempt) => void openPhoto(attempt, control.seq)}
+                      />
+                      {latest && !sameAttempt ? (
+                        <AttemptBlock
+                          label="最后一次重拍记录"
+                          attempt={latest}
+                          photoLoading={photoLoading}
+                          onViewPhoto={(attempt) => void openPhoto(attempt, control.seq)}
+                        />
+                      ) : (
+                        <p className="text-xs leading-5 text-[#465F59]">
+                          采用尝试即最后一次重拍记录。
+                        </p>
+                      )}
+                    </div>
+                    {control.status_text ? (
+                      <p className="mt-2 text-xs leading-5 text-[#465F59]">
+                        {control.status_text}
+                      </p>
+                    ) : null}
+                  </Card>
+                );
+              })
+            )}
+          </section>
+
+          <Card className="p-4">
+            <h2 className="text-lg font-bold">成绩操作</h2>
+            {pendingClock ? (
+              <p className="mt-2 text-base leading-6 text-[#744400]">
+                等待管理员核时，完成后才能确认成绩。
+              </p>
+            ) : null}
+            {appealNotice ? null : (
+              <p className="mt-2 text-base leading-6 text-[#465F59]">
+                确认成绩不可撤销。申诉仅适用于普通 GPS/OCR 判分无效；核时驳回为最终裁决。
+              </p>
+            )}
+            <div className="mt-3 grid gap-2">
+              {canConfirm ? (
+                <Button onClick={() => setConfirmOpen(true)} disabled={submitting}>
+                  <CheckCircle2 size={18} aria-hidden="true" />
+                  确认成绩
+                </Button>
+              ) : null}
+              {canAppeal ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setAppealError(null);
+                    setAppealOpen(true);
+                  }}
+                  disabled={submitting}
+                >
+                  <AlertTriangle size={18} aria-hidden="true" />
+                  提交申诉
+                </Button>
+              ) : null}
+              {!canConfirm && !canAppeal && !pendingClock && !appealNotice ? (
+                <p className="text-base leading-6 text-[#465F59]">
+                  当前状态不可确认或申诉。
+                </p>
+              ) : null}
+            </div>
+          </Card>
+        </>
+      ) : (
+        <Card className="p-4">
+          <p className="text-sm text-[#465F59]">暂无可展示的成绩。</p>
+        </Card>
+      )}
+
+      <Dialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title="确认成绩？"
+        description="确认后参赛记录将关闭，且不可撤销。如对判分有异议，请先提交申诉。"
+        actions={
+          <Button onClick={() => void handleConfirm()} disabled={submitting}>
+            {submitting ? '提交中…' : '确认成绩'}
+          </Button>
+        }
+        cancelLabel="取消"
+      >
+        <p className="text-base leading-6 text-[#465F59]">确认前请核对逐点对照与用时。</p>
+      </Dialog>
+
+      <Dialog
+        open={appealOpen}
+        onOpenChange={setAppealOpen}
+        title="提交成绩申诉"
+        description="仅普通 GPS/OCR 判分无效可申诉；核时驳回为最终裁决。请说明判分有误的原因，便于管理员核对。"
+        actions={
+          <Button onClick={() => void handleAppeal()} disabled={submitting}>
+            {submitting ? '提交中…' : '提交申诉'}
+          </Button>
+        }
+        cancelLabel="取消"
+      >
+        <div className="grid gap-2">
+          <label htmlFor="appeal-reason" className="text-sm font-bold">
+            申诉理由
+          </label>
+          <textarea
+            id="appeal-reason"
+            value={appealReason}
+            onChange={(event) => {
+              setAppealReason(event.target.value);
+              setAppealError(null);
+            }}
+            className="min-h-24 w-full rounded-lg border border-[#71867C] bg-white p-3 text-[#172E2A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#AD5B00]"
+            aria-invalid={appealError ? true : undefined}
+            aria-describedby={appealError ? 'appeal-reason-error' : 'appeal-reason-hint'}
+            maxLength={1000}
+            placeholder="例如：该点 GPS 漂移但照片中的点标符号清晰可见。"
+          />
+          <p id="appeal-reason-hint" className="text-xs leading-5 text-[#465F59]">
+            请勿填写与判分无关的信息。申诉提交后等待管理员处理。
+          </p>
+          {appealError ? (
+            <p id="appeal-reason-error" role="alert" className="text-sm font-bold text-[#A22D25]">
+              {appealError}
+            </p>
+          ) : null}
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={photo !== null}
+        onOpenChange={(open) => {
+          if (!open) closePhoto();
+        }}
+        title={photo?.title ?? '打卡照片'}
+        description="照片仅在本人结果核对与管理员仲裁期间可查看，赛后按清理时限删除。"
+        cancelLabel="关闭"
+      >
+        {photo ? (
+          <img
+            src={photo.url}
+            alt={photo.title}
+            className="w-full rounded-lg border border-[#D7DFD7]"
+          />
+        ) : null}
+      </Dialog>
+    </main>
+  );
+}
