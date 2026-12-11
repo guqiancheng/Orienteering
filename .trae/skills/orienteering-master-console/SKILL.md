@@ -1,11 +1,11 @@
 ---
 name: orienteering-master-console
-description: Run Orienteering master-console checks and approved merges. Use for status, scan-handoffs, merge, dispatch-prompt, 主控台看板, 待检验, 待合入, 合入, 可独立派发提示词. Do not use for feature development.
+description: Run Orienteering master-console checks and approved merges. Use for status, scan, merge, dispatch, 主控台看板, 待检验, 待合入, 合入, 可独立派发提示词. Do not use for feature development.
 ---
 
 # Orienteering Master Console
 
-仅在 Orienteering 主控台使用这四个入口：`status`、`scan-handoffs`、`merge`、`dispatch-prompt`。用中文输出。
+仅在 Orienteering 主控台使用这四个入口：`status`、`scan`、`merge`、`dispatch`。用中文输出。
 
 ## 通用约束
 
@@ -28,7 +28,7 @@ git worktree list
 git branch --no-merged master
 ```
 
-结合任务表识别已闭环、开发中、待修复、待开发及 Gate 状态。需要判断待检验或待合入时，按 `scan-handoffs` 的只读规则继续核查，不凭任务表猜测分支进度。
+结合任务表识别已闭环、开发中、待修复、待开发及 Gate 状态。需要判断待检验或待合入时，按 `scan` 的只读规则继续核查，不凭任务表猜测分支进度。
 
 ### 输出
 
@@ -41,7 +41,7 @@ git branch --no-merged master
 
 不修改任务表，不附带模板 1。
 
-## scan-handoffs
+## scan
 
 扫描开发完成待检验、检验通过待合入及交接异常。
 
@@ -107,7 +107,7 @@ python scripts/sync_tasks_xlsx.py
 
 任一步骤失败都不得继续伪装完成；明确已完成步骤、当前 HEAD、残留现场和需要负责人决定的事项。
 
-## dispatch-prompt
+## dispatch
 
 只读筛选当前可独立派发任务，并生成**模板 1 只读预览草稿**。本入口不正式派发，不创建 worktree，不修改任务表，不生成已授权可执行的开发指令。
 
