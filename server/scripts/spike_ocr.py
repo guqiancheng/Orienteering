@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """
-M0-3 技术验证：RapidOCR 识别点标卡片样本（覆盖倾斜、透视变形、旋转 90°/180°/270°、阴影、模糊、背景干扰字与负样本）。
+Gate 0 技术验证：RapidOCR 识别点标卡片样本（覆盖倾斜、透视变形、旋转 90°/180°/270°、阴影、模糊、背景干扰字与负样本）。
 
 模式说明（严格区分样本来源，避免口径混淆）：
 - 合成验证模式（默认）：自动生成 10 张正样本 + 3 张负样本到 `server/data/spike/ocr_samples/`，
   用于验证字符集、旋转策略、标签粘连剔除、置信度门槛与 0 误报；**不能替代 Gate 0 的真机实拍证据**。
-- 实拍验证模式（`--real-dir <目录>`）：读取真实手机拍摄的 10+ 张照片（文件名 `<CODE>_*.jpg/png/webp`，
-  如 `A7_01.jpg`），输出逐图识别结果、置信度、命中角度与耗时，并生成 JSON 证据报告供 Gate 0 验收留档。
+- 实拍验证模式（--real-dir <目录>）：在该目录创建 UTF-8 manifest.json，写入 JSON 数组，例如：
+  [
+    {"file": "01.jpg", "expected": "A7", "should_match": true, "desc": "正拍 A7"},
+    {"file": "11.jpg", "expected": "A7", "should_match": false, "desc": "错点，实际 3K"}
+  ]
+  每条对应一张独立拍摄的原片。至少 10 张正例，覆盖正拍、倒置、斜拍和阴影；至少 3 张负例，
+  覆盖错点、字符反序和无点标干扰。由验收人核对实拍来源及场景，脚本核对清单与 OCR 结果。
+  通过条件为正例命中率 ≥95%、负例零误报、全部照片可正常处理，且按默认 0.50 置信度门槛运行。
 
 运行依赖（已安装于 server/.venv）：numpy, Pillow, rapidocr-onnxruntime
 运行方式：
@@ -17,6 +23,7 @@ M0-3 技术验证：RapidOCR 识别点标卡片样本（覆盖倾斜、透视变
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -306,7 +313,8 @@ def run_ocr_with_rotation(
     min_confidence: float = DEFAULT_MIN_CONFIDENCE,
 ) -> dict:
     t0 = time.perf_counter()
-    img = ImageOps.exif_transpose(Image.open(img_path)).convert("RGB")
+    with Image.open(img_path) as original:
+        img = ImageOps.exif_transpose(original).convert("RGB")
     max_side = max(img.size)
     if max_side > 1280:
         ratio = 1280.0 / max_side
@@ -335,6 +343,7 @@ def run_ocr_with_rotation(
                 "confidence": round(score, 4) if score is not None else None,
                 "low_conf_hit": False,
                 "raw_texts": [t for t, _ in items],
+                "rotations": tried,
                 "elapsed_ms": round(elapsed_ms, 1),
             }
 
@@ -347,17 +356,88 @@ def run_ocr_with_rotation(
         "confidence": None,
         "low_conf_hit": any_low_conf_hit,
         "raw_texts": first_raw,
+        "rotations": tried,
         "elapsed_ms": round(elapsed_ms, 1),
     }
 
 
+def load_real_manifest(
+    real_dir: Path,
+) -> tuple[list[tuple[str, str, Path]], list[tuple[str, str, Path]], dict[str, str]]:
+    real_dir = real_dir.resolve()
+    entries = json.loads((real_dir / "manifest.json").read_text(encoding="utf-8-sig"))
+    if not isinstance(entries, list):
+        raise ValueError("manifest.json 须为 JSON 数组")
+
+    positives: list[tuple[str, str, Path]] = []
+    negatives: list[tuple[str, str, Path]] = []
+    digests: dict[str, str] = {}
+    seen_digests: set[str] = set()
+    for row, entry in enumerate(entries, start=1):
+        if not isinstance(entry, dict):
+            raise ValueError(f"清单第 {row} 条须为 JSON 对象")
+        name = entry.get("file")
+        expected = entry.get("expected")
+        should_match = entry.get("should_match")
+        desc = entry.get("desc")
+        if not isinstance(name, str) or Path(name).name != name:
+            raise ValueError(f"清单第 {row} 条须使用照片文件名")
+        if not isinstance(expected, str) or not is_valid_code(expected):
+            raise ValueError(f"清单第 {row} 条 expected 须为合法点标")
+        if not isinstance(should_match, bool) or not isinstance(desc, str) or not desc.strip():
+            raise ValueError(f"清单第 {row} 条须提供布尔值 should_match 和场景说明 desc")
+
+        path = real_dir / name
+        if (
+            path.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}
+            or path.resolve().parent != real_dir
+            or not path.is_file()
+        ):
+            raise ValueError(f"清单第 {row} 条无法读取支持的照片文件: {name}")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if name in digests or digest in seen_digests:
+            raise ValueError(f"清单第 {row} 条照片重复: {name}")
+        digests[name] = digest
+        seen_digests.add(digest)
+        (positives if should_match else negatives).append((expected.upper(), desc, path))
+
+    if len(positives) < 10 or len(negatives) < 3:
+        raise ValueError(f"至少需要 10 张正例及 3 张负例，当前 {len(positives)} 正 / {len(negatives)} 负")
+    return positives, negatives, digests
+
+
+def write_report(mode: str, report: dict) -> None:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    report_path = OUT_DIR / f"ocr_report_{mode.lower()}.json"
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Report saved to: {report_path}")
+
+
+def evaluate_sample(
+    engine: RapidOCR, code: str, path: Path, min_confidence: float,
+) -> dict:
+    try:
+        return run_ocr_with_rotation(engine, path, code, min_confidence=min_confidence)
+    except Exception as exc:
+        print(f"[ERROR] {path.name}: {exc}", file=sys.stderr)
+        return {
+            "pass": None,
+            "angle": None,
+            "confidence": None,
+            "low_conf_hit": False,
+            "elapsed_ms": 0.0,
+            "raw_texts": [],
+            "error": str(exc),
+        }
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="M0-3 RapidOCR verification spike")
+    parser = argparse.ArgumentParser(description="Gate 0 RapidOCR verification spike")
     parser.add_argument(
         "--real-dir",
         type=Path,
         default=None,
-        help="实拍照片目录，文件名形如 A7_01.jpg（Gate 0 人工实拍验收模式）",
+        help="包含 manifest.json 与手机实拍照片的目录",
     )
     parser.add_argument(
         "--min-confidence",
@@ -377,38 +457,34 @@ def main() -> int:
     if args.unit_only:
         return 0
 
-    t_init = time.perf_counter()
-    engine = RapidOCR()
-    init_ms = (time.perf_counter() - t_init) * 1000.0
-    print(f"RapidOCR initialized in {init_ms:.0f} ms (min_confidence={args.min_confidence:.2f})")
+    if not 0.0 <= args.min_confidence <= 1.0:
+        parser.error("--min-confidence 须在 0 到 1 之间")
 
     is_real_mode = args.real_dir is not None
-    negatives: list[tuple[str, str, Path]] = []
+    mode_label = "REAL" if is_real_mode else "SYNTHETIC"
+    digests: dict[str, str] = {}
     if is_real_mode:
-        real_dir: Path = args.real_dir
-        if not real_dir.exists():
-            print(f"ERROR: 实拍目录不存在: {real_dir}", file=sys.stderr)
+        try:
+            positives, negatives, digests = load_real_manifest(args.real_dir)
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            write_report(mode_label, {"mode": mode_label, "is_real_gate0_evidence": False,
+                                      "gate0_passed": False, "error": str(exc)})
             return 1
-        positives: list[tuple[str, str, Path]] = []
-        for p in sorted(real_dir.iterdir()):
-            if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
-                code = p.stem.split("_")[0].upper()
-                if not is_valid_code(code):
-                    print(f"ERROR: 实拍文件名首段不是合法 2 位点标符号: {p.name}", file=sys.stderr)
-                    return 1
-                positives.append((code, p.name, p))
-        if not positives:
-            print(f"ERROR: 实拍目录中未找到图片文件: {real_dir}", file=sys.stderr)
-            return 1
-        mode_label = "REAL"
-        print(f"[MODE: REAL] 实拍目录={real_dir}，共 {len(positives)} 张真实样本")
     else:
         positives, negatives = generate_synthetic_suite()
-        mode_label = "SYNTHETIC"
-        print(
-            f"[MODE: SYNTHETIC] 自动生成 {len(positives)} 正样本 + {len(negatives)} 负样本"
-            "（仅用于算法/旋转/规则验证，非 Gate 0 实拍证据；实拍请传 --real-dir）"
-        )
+    print(f"[MODE: {mode_label}] {len(positives)} 正例 + {len(negatives)} 负例")
+
+    t_init = time.perf_counter()
+    try:
+        engine = RapidOCR()
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        write_report(mode_label, {"mode": mode_label, "is_real_gate0_evidence": False,
+                                  "gate0_passed": False, "error": str(exc)})
+        return 1
+    init_ms = (time.perf_counter() - t_init) * 1000.0
+    print(f"RapidOCR initialized in {init_ms:.0f} ms (min_confidence={args.min_confidence:.2f})")
 
     pos_results: list[dict] = []
     passed = 0
@@ -417,7 +493,7 @@ def main() -> int:
     low_conf_hits = 0
 
     for code, desc, path in positives:
-        out = run_ocr_with_rotation(engine, path, code, min_confidence=args.min_confidence)
+        out = evaluate_sample(engine, code, path, args.min_confidence)
         total_ms += out["elapsed_ms"]
         if out["pass"]:
             passed += 1
@@ -425,7 +501,7 @@ def main() -> int:
                 confs.append(out["confidence"])
         if out["low_conf_hit"]:
             low_conf_hits += 1
-        tag = "PASS" if out["pass"] else "FAIL"
+        tag = "ERROR" if out["pass"] is None else ("PASS" if out["pass"] else "FAIL")
         conf_str = f"{out['confidence']:.3f}" if out["confidence"] is not None else "N/A"
         print(
             f"[{tag}] expected={code} ({desc}) | angle={out['angle']} | conf={conf_str} | "
@@ -436,10 +512,10 @@ def main() -> int:
     neg_results: list[dict] = []
     false_positives = 0
     for code, desc, path in negatives:
-        out = run_ocr_with_rotation(engine, path, code, min_confidence=args.min_confidence)
+        out = evaluate_sample(engine, code, path, args.min_confidence)
         if out["pass"]:
             false_positives += 1
-        tag = "PASS" if not out["pass"] else "FALSE_POS"
+        tag = "ERROR" if out["pass"] is None else ("FALSE_POS" if out["pass"] else "PASS")
         print(
             f"[{tag}] expected_reject={code} ({desc}) | {out['elapsed_ms']:.0f}ms | raw={out['raw_texts']}"
         )
@@ -451,11 +527,17 @@ def main() -> int:
     min_conf = min(confs) if confs else 0.0
     avg_conf = (sum(confs) / len(confs)) if confs else 0.0
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    report_path = OUT_DIR / f"ocr_report_{mode_label.lower()}.json"
+    errors = sum(row["pass"] is None for row in pos_results + neg_results)
+    passed_suite = acc >= 95.0 and false_positives == 0 and errors == 0
+    gate0_evidence = is_real_mode and args.min_confidence == DEFAULT_MIN_CONFIDENCE
+    for row in pos_results + neg_results:
+        if is_real_mode:
+            row["sha256"] = digests[row["file"]]
+
     report = {
         "mode": mode_label,
-        "is_real_gate0_evidence": is_real_mode,
+        "is_real_gate0_evidence": gate0_evidence,
+        "gate0_passed": gate0_evidence and passed_suite,
         "min_confidence": args.min_confidence,
         "summary": {
             "positive_passed": passed,
@@ -467,19 +549,19 @@ def main() -> int:
             "low_conf_rejected": low_conf_hits,
             "negative_false_positives": false_positives,
             "negative_total": len(negatives),
+            "processing_errors": errors,
         },
         "positives": pos_results,
         "negatives": neg_results,
     }
-    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_report(mode_label, report)
 
     print(
         f"\nSummary [{mode_label}]: positive={passed}/{total} ({acc:.1f}%), "
         f"negative_fp={false_positives}/{len(negatives)}, avg_latency={avg_ms:.0f}ms/image, "
         f"conf(min={min_conf:.3f}, avg={avg_conf:.3f}), low_conf_rejected={low_conf_hits}"
     )
-    print(f"Report saved to: {report_path}")
-    return 0 if (acc >= 95.0 and false_positives == 0) else 2
+    return 0 if passed_suite and (not is_real_mode or gate0_evidence) else 2
 
 
 if __name__ == "__main__":

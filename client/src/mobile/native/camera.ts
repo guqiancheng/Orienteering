@@ -3,6 +3,7 @@ import {
   CameraResultType,
   CameraSource,
   type ImageOptions,
+  type Photo,
   type PermissionStatus,
 } from '@capacitor/camera';
 import { Capacitor } from '@capacitor/core';
@@ -57,6 +58,13 @@ export async function captureCheckpointPhoto(
   }
 
   const photo = await Camera.getPhoto(CAMERA_CAPTURE_OPTIONS);
+  return persistCheckpointPhoto(photo, attemptId);
+}
+
+export async function persistCheckpointPhoto(
+  photo: Pick<Photo, 'path' | 'webPath' | 'format'>,
+  attemptId: string,
+): Promise<CapturedCheckpointPhoto> {
   const persisted = await persistPhotoToDataDir(
     {
       path: photo.path,

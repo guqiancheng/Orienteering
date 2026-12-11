@@ -7,21 +7,15 @@ $ErrorActionPreference = 'Stop'
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $androidDir = Split-Path -Parent $scriptDir
 $clientDir = Split-Path -Parent $androidDir
-$spikeIndex = Join-Path $scriptDir 'index.html'
-$distMobileDir = Join-Path $clientDir 'dist-mobile'
-$distIndex = Join-Path $distMobileDir 'index.html'
-
-if (-not (Test-Path $spikeIndex)) {
-    throw "Spike page not found: $spikeIndex"
-}
-
-Write-Host "[M0-2] Staging spike verification page -> $distIndex"
-New-Item -ItemType Directory -Force -Path $distMobileDir | Out-Null
-Copy-Item -Force $spikeIndex $distIndex
-
-Write-Host "[M0-2] Running Capacitor Android sync (regenerates assets/public and capacitor.settings.gradle)..."
+Write-Host "[Gate 0] Building the spike page with its native camera wrapper..."
 Push-Location $clientDir
 try {
+    pnpm exec vite build android/spike-web --base ./ --outDir ../../dist-mobile --emptyOutDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "Vite spike build failed with exit code $LASTEXITCODE"
+    }
+
+    Write-Host "[Gate 0] Running Capacitor Android sync..."
     pnpm exec cap sync android
     if ($LASTEXITCODE -ne 0) {
         throw "cap sync android failed with exit code $LASTEXITCODE"
