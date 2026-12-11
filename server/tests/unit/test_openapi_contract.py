@@ -8,8 +8,10 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
+import sys
 import threading
 import time
 from collections import Counter
@@ -24,8 +26,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import BUNDLED_FONT_BOLD_PATH, Settings
+from app.db import create_db_engine
 from app.main import create_app
 from app.models import Checkpoint, Event, PunchAttempt, Run, TakeoverCode
+from app.schemas import ATTEMPT_ID_PATTERN
 from app.services.storage import (
     InvalidObjectKeyError,
     LocalDiskStorage,
@@ -109,6 +113,15 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
     assert "ErrorResponse" in spec["components"]["schemas"]
     finish_intent_schema = spec["components"]["schemas"]["FinishIntentRequest"]
     assert "expected_attempt_ids" in finish_intent_schema.get("required", [])
+    assert (
+        finish_intent_schema["properties"]["expected_attempt_ids"]["items"]["pattern"]
+        == ATTEMPT_ID_PATTERN
+    )
+    upload_params = spec["paths"]["/api/v1/runs/{id}/attempts/{client_attempt_id}"]["put"][
+        "parameters"
+    ]
+    attempt_id_param = next(p for p in upload_params if p["name"] == "client_attempt_id")
+    assert attempt_id_param["schema"]["pattern"] == ATTEMPT_ID_PATTERN
     operation_ids: list[str] = []
 
     for method, path in EXPECTED_V1_OPERATIONS:
@@ -215,19 +228,58 @@ def test_finish_intent_dto_contract_validation(client: TestClient) -> None:
     assert abandoned_empty.status_code == 501
     assert abandoned_empty.json()["code"] == "NOT_IMPLEMENTED"
 
-    # FINISHED with non-empty distinct IDs passes DTO check (count < n is M3-1 business logic).
-    finished_non_empty = client.post(
-        "/api/v1/runs/1/finish-intent",
-        json={**base_payload, "type": "FINISHED", "expected_attempt_ids": ["att-1"]},
-    )
-    assert finished_non_empty.status_code == 501
-    assert finished_non_empty.json()["code"] == "NOT_IMPLEMENTED"
+    # Disallowed URL/object-key characters and dot segments must fail DTO validation.
+    for bad_id in ("a/b", ".", "..", "a\\b", "att 1", "att?x=1"):
+        bad_res = client.post(
+            "/api/v1/runs/1/finish-intent",
+            json={**base_payload, "type": "FINISHED", "expected_attempt_ids": [bad_id]},
+        )
+        assert bad_res.status_code == 422, f"Expected 422 for attempt id {bad_id!r}"
+        assert bad_res.json()["code"] == "VALIDATION_ERROR"
+
+    # Upload path parameter must enforce the same AttemptId rules.
+    multipart_data = {
+        "seq": "1",
+        "attempt_seq": "1",
+        "captured_at_device": "1700000005000",
+        "captured_boot_id": "boot-1",
+        "captured_elapsed_ms": "5000",
+    }
+    multipart_files = {"photo": ("p.jpg", b"img", "image/jpeg")}
+    for bad_path_id in ("att%201", "a%5Cb", "%2E%2E"):
+        bad_upload = client.put(
+            f"/api/v1/runs/1/attempts/{bad_path_id}",
+            data=multipart_data,
+            files=multipart_files,
+        )
+        assert bad_upload.status_code == 422, f"Expected 422 for upload path id {bad_path_id!r}"
+        assert bad_upload.json()["code"] == "VALIDATION_ERROR"
+
+    # Valid UUID and token-style attempt IDs pass finish-intent, upload path, and object-key checks.
+    for valid_id in ("550e8400-e29b-41d4-a716-446655440000", "att-1"):
+        ok_finish = client.post(
+            "/api/v1/runs/1/finish-intent",
+            json={**base_payload, "type": "FINISHED", "expected_attempt_ids": [valid_id]},
+        )
+        assert ok_finish.status_code == 501
+        assert ok_finish.json()["code"] == "NOT_IMPLEMENTED"
+
+        ok_upload = client.put(
+            f"/api/v1/runs/1/attempts/{valid_id}",
+            data=multipart_data,
+            files=multipart_files,
+        )
+        assert ok_upload.status_code == 501
+        assert ok_upload.json()["code"] == "NOT_IMPLEMENTED"
+
+        assert attempt_photo_object_key(1, 1, valid_id).endswith(f"/{valid_id}.jpg")
 
 
 def test_sqlite_pragmas_alembic_roundtrip_and_constraints(
     test_settings: Settings,
     db_engine: Engine,
     db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with db_engine.connect() as conn:
         journal_mode = conn.execute(text("PRAGMA journal_mode")).scalar_one()
@@ -308,10 +360,50 @@ def test_sqlite_pragmas_alembic_roundtrip_and_constraints(
         db_session.commit()
     db_session.rollback()
 
-    # Cross-event TakeoverCode referencing a run from another event must fail composite FK.
+    # Cross-event TakeoverCode via ORM relationships or mixed event_id/run must fail fast.
     ev2 = Event(name="Other Meet", admin_pin_hash="scrypt$dummy2", created_at=1_700_000_001_000)
     db_session.add(ev2)
     db_session.flush()
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        TakeoverCode(
+            event=ev2,
+            run=run,
+            request_id="tk-req-rel-1",
+            code_hash="code-hash-rel-1",
+            expires_at=1_700_000_600_000,
+        )
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        TakeoverCode(
+            run=run,
+            event=ev2,
+            request_id="tk-req-rel-2",
+            code_hash="code-hash-rel-2",
+            expires_at=1_700_000_600_000,
+        )
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        TakeoverCode(
+            event_id=ev2.id,
+            run=run,
+            request_id="tk-req-rel-3",
+            code_hash="code-hash-rel-3",
+            expires_at=1_700_000_600_000,
+        )
+    same_event_code = TakeoverCode(
+        event=ev,
+        run=run,
+        request_id="tk-req-rel-ok",
+        code_hash="code-hash-rel-ok",
+        expires_at=1_700_000_600_000,
+    )
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        same_event_code.event = ev2
+    db_session.add(same_event_code)
+    db_session.flush()
+    assert same_event_code.event_id == ev.id
+    db_session.delete(same_event_code)
+    db_session.flush()
+
+    # Cross-event TakeoverCode via raw FK columns must fail composite DB FK.
     db_session.add(
         TakeoverCode(
             event_id=ev2.id,
@@ -334,11 +426,118 @@ def test_sqlite_pragmas_alembic_roundtrip_and_constraints(
     assert db_session.get(Run, run.id) is None
     assert db_session.get(TakeoverCode, takeover.id) is None
 
-    # Verify Alembic downgrade base -> upgrade head roundtrip on a fresh DB file.
+    # Verify Alembic downgrade/upgrade roundtrip on a fresh DB file.
     fresh_url = f"sqlite:///{(test_settings.data_dir / 'alembic_roundtrip.db').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", fresh_url)
+    run_alembic_upgrade(fresh_url, "head")
+    run_alembic_downgrade(fresh_url, "0001_initial_schema")
     run_alembic_upgrade(fresh_url, "head")
     run_alembic_downgrade(fresh_url, "base")
     run_alembic_upgrade(fresh_url, "head")
+
+
+def test_alembic_0002_inplace_upgrade_and_dirty_data_guard(
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. Clean R1 (0001) DB upgrades in-place to 0002, preserves valid rows, and enforces composite FK.
+    clean_url = f"sqlite:///{(test_settings.data_dir / 'upgrade_r1_clean.db').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", clean_url)
+    run_alembic_upgrade(clean_url, "0001_initial_schema")
+
+    eng = create_db_engine(clean_url)
+    try:
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO events (id, name, admin_pin_hash, created_at) "
+                    "VALUES (1, 'Meet A', 'h1', 1000), (2, 'Meet B', 'h2', 1000)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO runs (id, event_id, player_name, bib, join_request_id, device_id, token_hash) "
+                    "VALUES (10, 1, 'Alice', '101', 'req-11111111', 'dev-1', 'th-1')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO punch_attempts "
+                    "(id, run_id, client_attempt_id, seq, attempt_seq, captured_at_device, captured_boot_id, "
+                    "captured_elapsed_ms, photo_path, content_sha256) "
+                    "VALUES (100, 10, 'att-1', 1, 1, 1001, 'b1', 10, 'media/events/1/runs/10/attempts/att-1.jpg', :sha)"
+                ),
+                {"sha": "a" * 64},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO takeover_codes "
+                    "(id, event_id, run_id, request_id, code_hash, expires_at, created_at) "
+                    "VALUES (200, 1, 10, 'tk-valid', 'ch-valid', 2000, 1000)"
+                )
+            )
+    finally:
+        eng.dispose()
+
+    run_alembic_upgrade(clean_url, "head")
+
+    eng_after = create_db_engine(clean_url)
+    try:
+        with eng_after.connect() as conn:
+            assert conn.execute(text("SELECT COUNT(*) FROM takeover_codes WHERE id = 200")).scalar_one() == 1
+            assert conn.execute(text("SELECT COUNT(*) FROM punch_attempts WHERE id = 100")).scalar_one() == 1
+            with pytest.raises(IntegrityError):
+                conn.execute(
+                    text(
+                        "INSERT INTO takeover_codes "
+                        "(event_id, run_id, request_id, code_hash, expires_at, created_at) "
+                        "VALUES (2, 10, 'tk-bad', 'ch-bad', 2000, 1000)"
+                    )
+                )
+                conn.commit()
+    finally:
+        eng_after.dispose()
+
+    # 2. Dirty R1 (0001) DB with cross-event takeover_code blocks 0002 upgrade without silent deletion.
+    dirty_url = f"sqlite:///{(test_settings.data_dir / 'upgrade_r1_dirty.db').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", dirty_url)
+    run_alembic_upgrade(dirty_url, "0001_initial_schema")
+
+    eng_dirty = create_db_engine(dirty_url)
+    try:
+        with eng_dirty.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO events (id, name, admin_pin_hash, created_at) "
+                    "VALUES (1, 'Meet A', 'h1', 1000), (2, 'Meet B', 'h2', 1000)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO runs (id, event_id, player_name, bib, join_request_id, device_id, token_hash) "
+                    "VALUES (10, 1, 'Alice', '101', 'req-11111111', 'dev-1', 'th-1')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO takeover_codes "
+                    "(id, event_id, run_id, request_id, code_hash, expires_at, created_at) "
+                    "VALUES (300, 2, 10, 'tk-dirty', 'ch-dirty', 2000, 1000)"
+                )
+            )
+    finally:
+        eng_dirty.dispose()
+
+    with pytest.raises(RuntimeError, match="inconsistent rows"):
+        run_alembic_upgrade(dirty_url, "head")
+
+    eng_check = create_db_engine(dirty_url)
+    try:
+        with eng_check.connect() as conn:
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0001_initial_schema"
+            assert conn.execute(text("SELECT COUNT(*) FROM takeover_codes WHERE id = 300")).scalar_one() == 1
+    finally:
+        eng_check.dispose()
 
 
 def test_bundled_font_exists_and_loads_with_pillow() -> None:
@@ -413,11 +612,46 @@ def test_storage_object_keys_atomic_commit_and_orphan_cleanup(storage: LocalDisk
 def test_storage_concurrent_overwrite_false_is_atomic(storage: LocalDiskStorage) -> None:
     key = attempt_photo_object_key(99, 7, "att-race")
     workers = 8
-    barrier = threading.Barrier(workers)
+    barrier = threading.Barrier(workers, timeout=5.0)
     payloads = [f"concurrent-photo-payload-{idx}".encode("utf-8") for idx in range(workers)]
 
     def worker(idx: int) -> tuple[str, int]:
         staged = storage.write_temp_bytes(payloads[idx], prefix=f"race-{idx}")
+        barrier.wait()
+        try:
+            storage.commit_temp(staged, key, overwrite=False)
+            return ("ok", idx)
+        except FileExistsError:
+            return ("exists", idx)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(worker, range(workers)))
+
+    winners = [idx for status, idx in results if status == "ok"]
+    losers = [idx for status, idx in results if status == "exists"]
+    assert len(winners) == 1
+    assert len(losers) == workers - 1
+    assert storage.read_bytes(key) == payloads[winners[0]]
+    assert list(storage.tmp_dir.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows os.rename fallback applies only on win32")
+def test_storage_concurrent_windows_rename_fallback_is_atomic(
+    storage: LocalDiskStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_link(_src: os.PathLike[str] | str, _dst: os.PathLike[str] | str) -> None:
+        raise OSError(errno.EOPNOTSUPP, "hardlink unsupported")
+
+    monkeypatch.setattr(os, "link", fail_link)
+
+    key = attempt_photo_object_key(99, 8, "att-win-fallback")
+    workers = 8
+    barrier = threading.Barrier(workers, timeout=5.0)
+    payloads = [f"win-fallback-payload-{idx}".encode("utf-8") for idx in range(workers)]
+
+    def worker(idx: int) -> tuple[str, int]:
+        staged = storage.write_temp_bytes(payloads[idx], prefix=f"win-{idx}")
         barrier.wait()
         try:
             storage.commit_temp(staged, key, overwrite=False)

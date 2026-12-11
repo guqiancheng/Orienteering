@@ -6,6 +6,7 @@ from fastapi import APIRouter, File, Form, UploadFile, status
 
 from app.api.errors import COMMON_ERROR_RESPONSES, not_implemented
 from app.schemas import (
+    AttemptId,
     EventByCodeResponse,
     FinishIntentRequest,
     FinishIntentResponse,
@@ -75,7 +76,7 @@ def submit_finish_intent(id: int, payload: FinishIntentRequest) -> FinishIntentR
 )
 async def upload_punch_attempt(
     id: int,
-    client_attempt_id: str,
+    client_attempt_id: AttemptId,
     seq: int = Form(...),
     attempt_seq: int = Form(...),
     captured_at_device: int = Form(...),

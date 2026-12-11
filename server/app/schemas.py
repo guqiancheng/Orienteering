@@ -5,8 +5,26 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
+
+ATTEMPT_ID_PATTERN = r"^[A-Za-z0-9._-]+$"
+
+
+def _reject_dot_attempt_id(value: str) -> str:
+    if value in {".", ".."}:
+        raise PydanticCustomError(
+            "invalid_attempt_id",
+            "client_attempt_id must not be '.' or '..'",
+        )
+    return value
+
+
+AttemptId = Annotated[
+    str,
+    Field(min_length=1, max_length=128, pattern=ATTEMPT_ID_PATTERN),
+    AfterValidator(_reject_dot_attempt_id),
+]
 
 
 # ---------------------------------------------------------------------------
@@ -361,15 +379,10 @@ class FinishIntentRequest(BaseModel):
     finished_at_device: int
     finished_boot_id: str = Field(..., min_length=1, max_length=128)
     finished_elapsed_ms: int = Field(..., ge=0)
-    expected_attempt_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(...)
+    expected_attempt_ids: list[AttemptId] = Field(...)
 
     @model_validator(mode="after")
     def _validate_expected_attempt_ids(self) -> FinishIntentRequest:
-        if any(not attempt_id.strip() for attempt_id in self.expected_attempt_ids):
-            raise PydanticCustomError(
-                "blank_attempt_id",
-                "expected_attempt_ids must not contain blank IDs",
-            )
         if len(set(self.expected_attempt_ids)) != len(self.expected_attempt_ids):
             raise PydanticCustomError(
                 "duplicate_attempt_id",

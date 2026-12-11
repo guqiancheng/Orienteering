@@ -104,7 +104,6 @@ def upgrade() -> None:
         sa.Column("result_detail", sa.JSON(), nullable=True),
         sa.ForeignKeyConstraint(["event_id"], ["events.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("id", "event_id", name="uq_runs_id_event"),
         sa.UniqueConstraint("event_id", "bib", name="uq_runs_event_bib"),
         sa.UniqueConstraint("event_id", "join_request_id", name="uq_runs_event_join_request"),
         sa.CheckConstraint(
@@ -186,12 +185,7 @@ def upgrade() -> None:
         sa.Column("consumed_at", sa.BigInteger(), nullable=True),
         sa.Column("created_at", sa.BigInteger(), nullable=False),
         sa.ForeignKeyConstraint(["event_id"], ["events.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(
-            ["run_id", "event_id"],
-            ["runs.id", "runs.event_id"],
-            ondelete="CASCADE",
-            name="fk_takeover_codes_run_event",
-        ),
+        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("code_hash"),
         sa.UniqueConstraint("run_id", "request_id", name="uq_takeover_codes_run_request"),

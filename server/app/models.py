@@ -18,7 +18,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.db import Base, utc_now_ms
 
@@ -269,3 +269,48 @@ class TakeoverCode(Base):
         back_populates="takeover_codes",
         overlaps="event,takeover_codes",
     )
+
+    @staticmethod
+    def _check_event_run_consistency(
+        current_event: Event | None,
+        current_run: Run | None,
+        current_event_id: int | None,
+    ) -> None:
+        if current_event is not None and current_run is not None:
+            run_event = current_run.__dict__.get("event")
+            if run_event is not None and run_event is not current_event:
+                raise ValueError("TakeoverCode.event must match run.event")
+            if current_event.id is None and current_run.event_id is not None:
+                raise ValueError("TakeoverCode.event must match persisted run.event_id")
+            if (
+                current_event.id is not None
+                and current_run.event_id is not None
+                and current_event.id != current_run.event_id
+            ):
+                raise ValueError("TakeoverCode.event.id must match run.event_id")
+
+        if current_event_id is not None:
+            if current_run is not None and current_run.event_id is not None:
+                if current_event_id != current_run.event_id:
+                    raise ValueError("TakeoverCode.event_id must match run.event_id")
+            if current_event is not None and current_event.id is not None:
+                if current_event_id != current_event.id:
+                    raise ValueError("TakeoverCode.event_id must match event.id")
+
+    def __init__(self, **kwargs: Any) -> None:
+        self._check_event_run_consistency(
+            kwargs.get("event"),
+            kwargs.get("run"),
+            kwargs.get("event_id"),
+        )
+        super().__init__(**kwargs)
+
+    @validates("event", "run", "event_id")
+    def _validate_event_run_consistency(self, key: str, value: Any) -> Any:
+        state = self.__dict__
+        self._check_event_run_consistency(
+            value if key == "event" else state.get("event"),
+            value if key == "run" else state.get("run"),
+            value if key == "event_id" else state.get("event_id"),
+        )
+        return value
