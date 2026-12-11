@@ -19,9 +19,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Protocol, runtime_checkable
 
+from pydantic import TypeAdapter, ValidationError
+
+from app.schemas import AttemptId
+
 ALLOWED_KEY_PREFIXES: tuple[str, ...] = ("media/", "artifacts/")
 _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _SAFE_EXT_RE = re.compile(r"^[a-z0-9]{1,8}$")
+_ATTEMPT_ID_ADAPTER = TypeAdapter(AttemptId)
+_WINDOWS_DEVICE_STEM_RE = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])")
 
 ARTIFACT_FILENAMES: frozenset[str] = frozenset(
     {
@@ -112,7 +118,15 @@ def attempt_photo_object_key(
     """Build a stable object key for a player's punch attempt photo."""
     eid = _validate_positive_id(event_id, "event_id")
     rid = _validate_positive_id(run_id, "run_id")
-    aid = _validate_token_segment(client_attempt_id, "client_attempt_id")
+    try:
+        aid = _ATTEMPT_ID_ADAPTER.validate_python(client_attempt_id)
+    except ValidationError as exc:
+        raise InvalidObjectKeyError(f"Invalid client_attempt_id: {client_attempt_id!r}") from exc
+
+    # These stems are device names on Windows even with an extension. A leading
+    # underscore is outside the ID grammar, so the escape cannot alias another ID.
+    if _WINDOWS_DEVICE_STEM_RE.fullmatch(aid.partition(".")[0]):
+        aid = f"_{aid}"
     normalized_ext = ext.lower().lstrip(".")
     if not _SAFE_EXT_RE.fullmatch(normalized_ext):
         raise InvalidObjectKeyError(f"Invalid file extension: {ext!r}")

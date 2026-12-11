@@ -44,12 +44,6 @@ def _assert_no_cross_event_takeover_codes(bind: sa.Connection) -> None:
         )
 
 
-def _sqlite_toggle_fk(bind: sa.Connection, enabled: bool) -> None:
-    flag = "ON" if enabled else "OFF"
-    with op.get_context().autocommit_block():
-        bind.execute(sa.text(f"PRAGMA foreign_keys = {flag}"))
-
-
 def upgrade() -> None:
     bind = op.get_bind()
     is_sqlite = bind.dialect.name == "sqlite"
@@ -76,33 +70,27 @@ def upgrade() -> None:
         None,
     )
 
-    if is_sqlite:
-        _sqlite_toggle_fk(bind, False)
-    try:
-        if "uq_runs_id_event" not in run_uqs:
-            with op.batch_alter_table("runs", recreate="always" if is_sqlite else "auto") as batch_op:
-                batch_op.create_unique_constraint("uq_runs_id_event", ["id", "event_id"])
+    if "uq_runs_id_event" not in run_uqs:
+        with op.batch_alter_table("runs", recreate="always" if is_sqlite else "auto") as batch_op:
+            batch_op.create_unique_constraint("uq_runs_id_event", ["id", "event_id"])
 
-        if single_run_fk is not None or not has_composite_fk:
-            with op.batch_alter_table(
-                "takeover_codes",
-                recreate="always" if is_sqlite else "auto",
-                naming_convention=_NAMING_CONVENTION,
-            ) as batch_op:
-                if single_run_fk is not None:
-                    fk_name = single_run_fk.get("name") or "fk_takeover_codes_run_id_runs"
-                    batch_op.drop_constraint(fk_name, type_="foreignkey")
-                if not has_composite_fk:
-                    batch_op.create_foreign_key(
-                        "fk_takeover_codes_run_event",
-                        "runs",
-                        ["run_id", "event_id"],
-                        ["id", "event_id"],
-                        ondelete="CASCADE",
-                    )
-    finally:
-        if is_sqlite:
-            _sqlite_toggle_fk(bind, True)
+    if single_run_fk is not None or not has_composite_fk:
+        with op.batch_alter_table(
+            "takeover_codes",
+            recreate="always" if is_sqlite else "auto",
+            naming_convention=_NAMING_CONVENTION,
+        ) as batch_op:
+            if single_run_fk is not None:
+                fk_name = single_run_fk.get("name") or "fk_takeover_codes_run_id_runs"
+                batch_op.drop_constraint(fk_name, type_="foreignkey")
+            if not has_composite_fk:
+                batch_op.create_foreign_key(
+                    "fk_takeover_codes_run_event",
+                    "runs",
+                    ["run_id", "event_id"],
+                    ["id", "event_id"],
+                    ondelete="CASCADE",
+                )
 
     if is_sqlite:
         violations = bind.execute(sa.text("PRAGMA foreign_key_check")).fetchall()
@@ -134,33 +122,27 @@ def downgrade() -> None:
         for fk in tc_fks
     )
 
-    if is_sqlite:
-        _sqlite_toggle_fk(bind, False)
-    try:
-        if composite_fk is not None or not has_single_run_fk:
-            with op.batch_alter_table(
-                "takeover_codes",
-                recreate="always" if is_sqlite else "auto",
-                naming_convention=_NAMING_CONVENTION,
-            ) as batch_op:
-                if composite_fk is not None:
-                    fk_name = composite_fk.get("name") or "fk_takeover_codes_run_event"
-                    batch_op.drop_constraint(fk_name, type_="foreignkey")
-                if not has_single_run_fk:
-                    batch_op.create_foreign_key(
-                        "fk_takeover_codes_run_id_runs",
-                        "runs",
-                        ["run_id"],
-                        ["id"],
-                        ondelete="CASCADE",
-                    )
+    if composite_fk is not None or not has_single_run_fk:
+        with op.batch_alter_table(
+            "takeover_codes",
+            recreate="always" if is_sqlite else "auto",
+            naming_convention=_NAMING_CONVENTION,
+        ) as batch_op:
+            if composite_fk is not None:
+                fk_name = composite_fk.get("name") or "fk_takeover_codes_run_event"
+                batch_op.drop_constraint(fk_name, type_="foreignkey")
+            if not has_single_run_fk:
+                batch_op.create_foreign_key(
+                    "fk_takeover_codes_run_id_runs",
+                    "runs",
+                    ["run_id"],
+                    ["id"],
+                    ondelete="CASCADE",
+                )
 
-        if "uq_runs_id_event" in run_uqs:
-            with op.batch_alter_table("runs", recreate="always" if is_sqlite else "auto") as batch_op:
-                batch_op.drop_constraint("uq_runs_id_event", type_="unique")
-    finally:
-        if is_sqlite:
-            _sqlite_toggle_fk(bind, True)
+    if "uq_runs_id_event" in run_uqs:
+        with op.batch_alter_table("runs", recreate="always" if is_sqlite else "auto") as batch_op:
+            batch_op.drop_constraint("uq_runs_id_event", type_="unique")
 
     if is_sqlite:
         violations = bind.execute(sa.text("PRAGMA foreign_key_check")).fetchall()

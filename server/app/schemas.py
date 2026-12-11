@@ -5,25 +5,15 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Any
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
 
-ATTEMPT_ID_PATTERN = r"^[A-Za-z0-9._-]+$"
-
-
-def _reject_dot_attempt_id(value: str) -> str:
-    if value in {".", ".."}:
-        raise PydanticCustomError(
-            "invalid_attempt_id",
-            "client_attempt_id must not be '.' or '..'",
-        )
-    return value
+ATTEMPT_ID_PATTERN = r"^[a-z0-9][a-z0-9._-]{0,127}$"
 
 
 AttemptId = Annotated[
     str,
-    Field(min_length=1, max_length=128, pattern=ATTEMPT_ID_PATTERN),
-    AfterValidator(_reject_dot_attempt_id),
+    Field(strict=True, min_length=1, max_length=128, pattern=ATTEMPT_ID_PATTERN),
 ]
 
 

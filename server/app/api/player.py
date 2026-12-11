@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, File, Form, UploadFile, status
+from typing import Annotated
+
+from fastapi import APIRouter, File, Form, Path, UploadFile, status
 
 from app.api.errors import COMMON_ERROR_RESPONSES, not_implemented
 from app.schemas import (
@@ -76,7 +78,7 @@ def submit_finish_intent(id: int, payload: FinishIntentRequest) -> FinishIntentR
 )
 async def upload_punch_attempt(
     id: int,
-    client_attempt_id: AttemptId,
+    client_attempt_id: Annotated[AttemptId, Path()],
     seq: int = Form(...),
     attempt_seq: int = Form(...),
     captured_at_device: int = Form(...),

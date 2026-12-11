@@ -17,8 +17,9 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event as sqlalchemy_event,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
+from sqlalchemy.orm import Mapped, Session, mapped_column, relationship, validates
 
 from app.db import Base, utc_now_ms
 
@@ -276,26 +277,18 @@ class TakeoverCode(Base):
         current_run: Run | None,
         current_event_id: int | None,
     ) -> None:
-        if current_event is not None and current_run is not None:
-            run_event = current_run.__dict__.get("event")
-            if run_event is not None and run_event is not current_event:
-                raise ValueError("TakeoverCode.event must match run.event")
-            if current_event.id is None and current_run.event_id is not None:
-                raise ValueError("TakeoverCode.event must match persisted run.event_id")
-            if (
-                current_event.id is not None
-                and current_run.event_id is not None
-                and current_event.id != current_run.event_id
-            ):
-                raise ValueError("TakeoverCode.event.id must match run.event_id")
-
+        run_event = current_run.__dict__.get("event") if current_run is not None else None
+        # Until flush, the relationship can be the only source of a Run's event ID.
+        events = [linked_event for linked_event in (current_event, run_event) if linked_event is not None]
+        event_ids = {linked_event.id for linked_event in events if linked_event.id is not None}
         if current_event_id is not None:
-            if current_run is not None and current_run.event_id is not None:
-                if current_event_id != current_run.event_id:
-                    raise ValueError("TakeoverCode.event_id must match run.event_id")
-            if current_event is not None and current_event.id is not None:
-                if current_event_id != current_event.id:
-                    raise ValueError("TakeoverCode.event_id must match event.id")
+            event_ids.add(current_event_id)
+        if current_run is not None and current_run.event_id is not None:
+            event_ids.add(current_run.event_id)
+
+        unresolved = any(linked_event.id is None for linked_event in events)
+        if len(event_ids) > 1 or (unresolved and (event_ids or len(set(events)) > 1)):
+            raise ValueError("TakeoverCode and its run must refer to the same event")
 
     def __init__(self, **kwargs: Any) -> None:
         self._check_event_run_consistency(
@@ -314,3 +307,13 @@ class TakeoverCode(Base):
             value if key == "event_id" else state.get("event_id"),
         )
         return value
+
+
+@sqlalchemy_event.listens_for(Session, "before_flush")
+def _validate_takeover_codes_before_flush(session: Session, _flush_context: Any, _instances: Any) -> None:
+    # Run.event / Run.event_id can be assigned after the code's attribute validators run.
+    for code in session.new.union(session.dirty).difference(session.deleted):
+        if isinstance(code, TakeoverCode):
+            code._check_event_run_consistency(
+                code.__dict__.get("event"), code.__dict__.get("run"), code.event_id
+            )

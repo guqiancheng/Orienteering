@@ -17,12 +17,13 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import ImageFont
-from sqlalchemy import Engine, inspect, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import Engine, event, inspect, text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.config import BUNDLED_FONT_BOLD_PATH, Settings
@@ -228,15 +229,6 @@ def test_finish_intent_dto_contract_validation(client: TestClient) -> None:
     assert abandoned_empty.status_code == 501
     assert abandoned_empty.json()["code"] == "NOT_IMPLEMENTED"
 
-    # Disallowed URL/object-key characters and dot segments must fail DTO validation.
-    for bad_id in ("a/b", ".", "..", "a\\b", "att 1", "att?x=1"):
-        bad_res = client.post(
-            "/api/v1/runs/1/finish-intent",
-            json={**base_payload, "type": "FINISHED", "expected_attempt_ids": [bad_id]},
-        )
-        assert bad_res.status_code == 422, f"Expected 422 for attempt id {bad_id!r}"
-        assert bad_res.json()["code"] == "VALIDATION_ERROR"
-
     # Upload path parameter must enforce the same AttemptId rules.
     multipart_data = {
         "seq": "1",
@@ -246,17 +238,32 @@ def test_finish_intent_dto_contract_validation(client: TestClient) -> None:
         "captured_elapsed_ms": "5000",
     }
     multipart_files = {"photo": ("p.jpg", b"img", "image/jpeg")}
-    for bad_path_id in ("att%201", "a%5Cb", "%2E%2E"):
-        bad_upload = client.put(
-            f"/api/v1/runs/1/attempts/{bad_path_id}",
-            data=multipart_data,
-            files=multipart_files,
+    invalid_ids = (
+        "att-A", "att-a ", " a", "a\n", "a" * 129, "a/b", ".", "..", ".a", "_a", "-a", "a\\b", "att?x=1",
+    )
+    for bad_id in invalid_ids:
+        bad_finish = client.post(
+            "/api/v1/runs/1/finish-intent",
+            json={**base_payload, "type": "FINISHED", "expected_attempt_ids": [bad_id]},
         )
-        assert bad_upload.status_code == 422, f"Expected 422 for upload path id {bad_path_id!r}"
-        assert bad_upload.json()["code"] == "VALIDATION_ERROR"
+        assert bad_finish.status_code == 422, repr(bad_id)
+        assert bad_finish.json()["code"] == "VALIDATION_ERROR"
+        with pytest.raises(InvalidObjectKeyError, match="client_attempt_id"):
+            attempt_photo_object_key(1, 1, bad_id)
+
+        # An embedded slash is rejected by URL routing before path validation.
+        if "/" not in bad_id:
+            path_id = quote(bad_id, safe="").replace(".", "%2E")
+            bad_upload = client.put(
+                f"/api/v1/runs/1/attempts/{path_id}",
+                data=multipart_data,
+                files=multipart_files,
+            )
+            assert bad_upload.status_code == 422, repr(bad_id)
+            assert bad_upload.json()["code"] == "VALIDATION_ERROR"
 
     # Valid UUID and token-style attempt IDs pass finish-intent, upload path, and object-key checks.
-    for valid_id in ("550e8400-e29b-41d4-a716-446655440000", "att-1"):
+    for valid_id in ("550e8400-e29b-41d4-a716-446655440000", "a", "9" + "._-" * 42 + "z"):
         ok_finish = client.post(
             "/api/v1/runs/1/finish-intent",
             json={**base_payload, "type": "FINISHED", "expected_attempt_ids": [valid_id]},
@@ -273,6 +280,59 @@ def test_finish_intent_dto_contract_validation(client: TestClient) -> None:
         assert ok_upload.json()["code"] == "NOT_IMPLEMENTED"
 
         assert attempt_photo_object_key(1, 1, valid_id).endswith(f"/{valid_id}.jpg")
+
+
+def test_takeover_code_validates_pending_run_event_in_both_assignment_orders(db_session: Session) -> None:
+    event_a = Event(name="Meet A", admin_pin_hash="a")
+    event_b = Event(name="Meet B", admin_pin_hash="b")
+    db_session.add_all([event_a, event_b])
+    db_session.flush()
+
+    run = Run(
+        event=event_a, player_name="Alice", bib="101", join_request_id="join", device_id="dev", token_hash="th",
+    )
+    code_fields = {"request_id": "takeover", "code_hash": "ch", "expires_at": 1000}
+    assert run.event_id is None
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        TakeoverCode(event_id=event_b.id, run=run, **code_fields)
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        TakeoverCode(event=event_b, run=run, **code_fields)
+
+    code = TakeoverCode(event_id=event_b.id, **code_fields)
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        code.run = run
+    code = TakeoverCode(run=run, **code_fields)
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        code.event_id = event_b.id
+    code.event_id = event_a.id
+
+    # Changing either side of the Run's event after wiring the code is also checked at flush.
+    run.event = event_b
+    db_session.add_all([run, code])
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        db_session.flush()
+    run.event = event_a
+    # Reparenting can expunge pending delete-orphans, so enroll both again.
+    db_session.add_all([run, code])
+    run.event_id = event_b.id
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        db_session.flush()
+    run.event_id = event_a.id
+    db_session.commit()
+    db_session.expire_all()
+    assert code.event_id == code.run.event_id == event_a.id
+
+    # Two pending objects can share a new Event before either side has an ID.
+    new_event = Event(name="New meet", admin_pin_hash="new")
+    new_run = Run(
+        event=new_event, player_name="Bob", bib="102", join_request_id="new", device_id="dev", token_hash="th",
+    )
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        TakeoverCode(event_id=event_a.id, run=new_run, **code_fields)
+    new_code = TakeoverCode(event=new_event, run=new_run, request_id="new", code_hash="new", expires_at=1000)
+    db_session.add(new_code)
+    db_session.commit()
+    assert new_code.event_id == new_run.event_id == new_event.id
 
 
 def test_sqlite_pragmas_alembic_roundtrip_and_constraints(
@@ -547,12 +607,111 @@ def test_bundled_font_exists_and_loads_with_pillow() -> None:
     assert bbox[2] > bbox[0] and bbox[3] > bbox[1]
 
 
+@pytest.mark.parametrize("failure_at", [None, "foreign_key_check", "version update"])
+def test_alembic_0002_writer_lock_and_transaction_rollback(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch, failure_at: str | None,
+) -> None:
+    database_url = f"sqlite:///{(test_settings.data_dir / 'atomic_upgrade.db').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    run_alembic_upgrade(database_url, "0001_initial_schema")
+    dirty_insert = (
+        "INSERT INTO takeover_codes (id, event_id, run_id, request_id, code_hash, expires_at, created_at) "
+        "VALUES (30, 2, 10, 'dirty', 'dirty', 2000, 1000)"
+    )
+
+    engine = create_db_engine(database_url)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "INSERT INTO events (id, name, admin_pin_hash, created_at) "
+                "VALUES (1, 'Meet A', 'a', 1000), (2, 'Meet B', 'b', 1000)"
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO runs (id, event_id, player_name, bib, join_request_id, device_id, token_hash) "
+                "VALUES (10, 1, 'Alice', '101', 'join', 'dev', 'th')"
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO takeover_codes (id, event_id, run_id, request_id, code_hash, expires_at, created_at) "
+                "VALUES (20, 1, 10, 'valid', 'valid', 2000, 1000)"
+            )
+
+        def snapshot(conn):
+            statements = (
+                "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY name",
+                "SELECT * FROM alembic_version",
+                "SELECT * FROM events ORDER BY id",
+                "SELECT * FROM runs ORDER BY id",
+                "SELECT * FROM takeover_codes ORDER BY id",
+            )
+            return [conn.exec_driver_sql(statement).all() for statement in statements]
+
+        with engine.connect() as conn:
+            before = snapshot(conn)
+
+        def try_dirty_write() -> None:
+            with engine.begin() as writer:
+                writer.exec_driver_sql("PRAGMA busy_timeout = 0")
+                writer.exec_driver_sql(dirty_insert)
+
+        writer_blocked = False
+        with ThreadPoolExecutor(max_workers=1) as pool:
+
+            def before_execute(conn, _cursor, statement, _params, _context, _many):
+                nonlocal writer_blocked
+                if "FROM takeover_codes tc" in statement:
+                    with pytest.raises(OperationalError, match="database is locked"):
+                        pool.submit(try_dirty_write).result(timeout=5)
+                    writer_blocked = True
+                if failure_at == "foreign_key_check" and statement == "PRAGMA foreign_key_check":
+                    conn.exec_driver_sql(dirty_insert)
+
+            def after_execute(conn, _cursor, statement, _params, _context, _many):
+                if failure_at == "version update" and statement.startswith("UPDATE alembic_version"):
+                    revision = conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
+                    assert revision == "0002_takeover_same_event_fk"
+                    raise RuntimeError("injected failure after version update")
+
+            event.listen(Engine, "before_cursor_execute", before_execute)
+            event.listen(Engine, "after_cursor_execute", after_execute)
+            try:
+                if failure_at is None:
+                    run_alembic_upgrade(database_url, "head")
+                else:
+                    with pytest.raises(RuntimeError, match=failure_at):
+                        run_alembic_upgrade(database_url, "head")
+            finally:
+                event.remove(Engine, "before_cursor_execute", before_execute)
+                event.remove(Engine, "after_cursor_execute", after_execute)
+
+        assert writer_blocked
+        if failure_at is not None:
+            with engine.connect() as conn:
+                assert snapshot(conn) == before
+            run_alembic_upgrade(database_url, "head")
+
+        with engine.connect() as conn:
+            revision = conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
+            assert revision == "0002_takeover_same_event_fk"
+            assert conn.exec_driver_sql("SELECT id FROM takeover_codes").scalars().all() == [20]
+            assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+        with pytest.raises(IntegrityError, match="FOREIGN KEY constraint failed"):
+            try_dirty_write()
+    finally:
+        engine.dispose()
+
+
 def test_storage_object_keys_atomic_commit_and_orphan_cleanup(storage: LocalDiskStorage) -> None:
     art_key = artifact_object_key(12, 3, "run-abc", "map_player.png")
     assert art_key == "artifacts/events/12/rev-3/run-abc/map_player.png"
     assert join_qr_object_key(12, "a73k4c") == "artifacts/events/12/publish/A73K4C/join_qr.png"
     photo_key = attempt_photo_object_key(12, 5, "att-001", "JPEG")
     assert photo_key == "media/events/12/runs/5/attempts/att-001.jpeg"
+
+    device_name_key = attempt_photo_object_key(12, 5, "con.backup")
+    assert device_name_key == "media/events/12/runs/5/attempts/_con.backup.jpg"
+    storage.commit_temp(storage.write_temp_bytes(b"photo"), device_name_key, overwrite=False)
+    assert storage.read_bytes(device_name_key) == b"photo"
+    storage.delete(device_name_key)
 
     for bad_key in (
         "",

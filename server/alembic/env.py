@@ -6,7 +6,7 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
+from sqlalchemy.engine import Connection
 
 from app import models  # noqa: F401 - register all ORM models on Base.metadata
 from app.config import load_settings
@@ -45,20 +45,41 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _run_online_migrations(connection: Connection) -> None:
+    is_sqlite = connection.dialect.name == "sqlite"
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        render_as_batch=is_sqlite,
+        transactional_ddl=True if is_sqlite else None,
+        compare_type=True,
+    )
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+def _run_sqlite_migrations(connection: Connection) -> None:
+    # Batch rebuilds must retain dependent rows when dropping the original tables.
+    # SQLite requires changing foreign_keys outside the physical transaction.
+    try:
+        with connection.begin():
+            connection.exec_driver_sql("PRAGMA foreign_keys = OFF")
+            # Lock out writers before Alembic reads the revision or 0002 checks the data.
+            # The outer transaction also owns Alembic's revision row update.
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            _run_online_migrations(connection)
+    finally:
+        connection.exec_driver_sql("PRAGMA foreign_keys = ON")
+
+
 def run_migrations_online() -> None:
-    url = _get_database_url()
-    connectable = create_db_engine(url)
+    connectable = create_db_engine(_get_database_url())
     try:
         with connectable.connect() as connection:
-            context.configure(
-                connection=connection,
-                target_metadata=target_metadata,
-                render_as_batch=url.startswith("sqlite"),
-                compare_type=True,
-            )
-
-            with context.begin_transaction():
-                context.run_migrations()
+            if connection.dialect.name == "sqlite":
+                _run_sqlite_migrations(connection)
+            else:
+                _run_online_migrations(connection)
     finally:
         connectable.dispose()
 
