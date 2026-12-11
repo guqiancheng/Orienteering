@@ -565,4 +565,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # OCR may return characters that do not exist in the Windows console code page.
+    sys.stdout.reconfigure(errors="backslashreplace")
+    sys.stderr.reconfigure(errors="backslashreplace")
     raise SystemExit(main())
