@@ -27,6 +27,7 @@ from PIL import Image, ImageDraw, ImageFont
 from app.config import BUNDLED_FONT_BOLD_PATH, FONTS_DIR, Settings
 from app.domain.render_math import (
     MapBbox,
+    NoZoomCoversBbox,
     ScaleBar,
     choose_scale_bar,
     choose_zoom,
@@ -62,6 +63,8 @@ TABLE_TEXT_HEIGHT_MM = 3.2
 BASEMAP_LOGICAL_SIZE_PX = 1024
 BASEMAP_SCALE = 2
 BASEMAP_MAX_ZOOM = 16
+#: One planned fetch plus one re-plan if the service returns a smaller grid.
+BASEMAP_FETCH_ATTEMPTS = 2
 
 STAFF_BANNER = "工作人员专用"
 MM_PER_INCH = 25.4
@@ -181,19 +184,36 @@ def plan_basemap(
     if not snapshot.controls:
         raise ValueError("at least one control is required to render a map")
 
+    return _plan_with_viewport(
+        snapshot,
+        viewport_px=logical_size_px * scale,
+        scale=scale,
+        dpi=dpi,
+        map_size_mm=map_size_mm,
+    )
+
+
+def _plan_with_viewport(
+    snapshot: CourseSnapshot,
+    *,
+    viewport_px: int,
+    scale: int,
+    dpi: int,
+    map_size_mm: float,
+) -> BasemapLayout:
+    """Choose the highest zoom whose ``viewport_px`` wide image contains the bbox."""
     bbox = compute_bbox(snapshot.route_points)
-    source_size_px = logical_size_px * scale
-    choice = choose_zoom(bbox, source_size_px, scale=scale, max_zoom=BASEMAP_MAX_ZOOM)
+    choice = choose_zoom(bbox, viewport_px, scale=scale, max_zoom=BASEMAP_MAX_ZOOM)
     output_size_px = print_pixels(map_size_mm, dpi)
     printed_mpp = output_meters_per_pixel(
-        choice.meters_per_pixel, source_size_px, output_size_px
+        choice.meters_per_pixel, viewport_px, output_size_px
     )
     return BasemapLayout(
         bbox=bbox,
         zoom=choice.zoom,
         scale=choice.scale,
         wm_zoom=choice.wm_zoom,
-        source_size_px=source_size_px,
+        source_size_px=viewport_px,
         source_meters_per_px=choice.meters_per_pixel,
         output_size_px=output_size_px,
         printed_meters_per_px=printed_mpp,
@@ -201,6 +221,11 @@ def plan_basemap(
         scale_denominator=scale_denominator(printed_mpp, dpi),
         dpi=dpi,
     )
+
+
+def _covers_bbox(layout: BasemapLayout, image_px: int) -> bool:
+    """Whether an ``image_px`` wide tile still contains the padded course bbox."""
+    return image_px * layout.source_meters_per_px >= layout.bbox.side_m
 
 
 def _layout_for_actual_size(layout: BasemapLayout, actual_size_px: int) -> BasemapLayout:
@@ -648,6 +673,7 @@ def render_artifact_package(
     settings: Settings,
     *,
     dpi: int = MAP_DPI,
+    map_size_mm: float = MAP_SIZE_MM,
     basemap: StaticMapImage | None = None,
 ) -> ArtifactPackage:
     """Render player map, staff map and control cards for one course revision.
@@ -656,17 +682,39 @@ def render_artifact_package(
     image; otherwise the basemap is fetched once from AMap and shared by both
     maps.
     """
-    layout = plan_basemap(snapshot, dpi=dpi)
+    layout = plan_basemap(snapshot, dpi=dpi, map_size_mm=map_size_mm)
     image = basemap
     if image is None:
         with AmapStaticMapClient(settings.amap_web_service_key) as amap:
-            image = amap.fetch(
-                layout.bbox.center_lng,
-                layout.bbox.center_lat,
-                zoom=layout.zoom,
-                scale=layout.scale,
-                size=BASEMAP_LOGICAL_SIZE_PX,
-            )
+            for attempt in range(1, BASEMAP_FETCH_ATTEMPTS + 1):
+                image = amap.fetch(
+                    layout.bbox.center_lng,
+                    layout.bbox.center_lat,
+                    zoom=layout.zoom,
+                    scale=layout.scale,
+                    size=BASEMAP_LOGICAL_SIZE_PX,
+                )
+                if image.image.width != image.image.height:
+                    raise ValueError(
+                        "static map must be square, "
+                        f"got {image.image.width}x{image.image.height}"
+                    )
+                if _covers_bbox(layout, image.width_px):
+                    break
+                if attempt == BASEMAP_FETCH_ATTEMPTS:
+                    raise NoZoomCoversBbox(
+                        f"AMap returned {image.width_px}px tiles that cannot cover "
+                        f"{layout.bbox.side_m:.0f} m at zoom <= {BASEMAP_MAX_ZOOM}"
+                    )
+                # The service returned a smaller grid than requested: re-plan the
+                # zoom against the real pixel count before giving up.
+                layout = _plan_with_viewport(
+                    snapshot,
+                    viewport_px=image.width_px,
+                    scale=layout.scale,
+                    dpi=dpi,
+                    map_size_mm=map_size_mm,
+                )
     if image.image.width != image.image.height:
         raise ValueError(
             f"static map must be square, got {image.image.width}x{image.image.height}"

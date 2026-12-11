@@ -18,6 +18,9 @@ from __future__ import annotations
 
 import io
 import itertools
+import threading
+import time
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -37,6 +40,7 @@ from app.services.amap_client import (
     AmapStaticMapClient,
     QpsRateLimiter,
     StaticMapImage,
+    shared_rate_limiter,
 )
 from app.services.qr import (
     JOIN_CODE_ALPHABET,
@@ -70,7 +74,13 @@ def _admin_headers(client) -> dict[str, str]:
     return {"Authorization": f"Bearer {login.json()['token']}"}
 
 
-def _create_event(client, headers: dict[str, str], *, name: str = "Artifact Meet", controls: int = 2) -> int:
+def _create_event(
+    client,
+    headers: dict[str, str],
+    *,
+    name: str = "Artifact Meet",
+    controls: int = 2,
+) -> int:
     created = client.post(
         "/api/v1/admin/events",
         headers=headers,
@@ -146,6 +156,62 @@ def _bump_course_revision(db_engine: Engine, event_id: int) -> None:
         session.commit()
     finally:
         session.close()
+
+
+def _snapshot(*, controls: int = 2, event_id: int = 1) -> CourseSnapshot:
+    return CourseSnapshot(
+        event_id=event_id,
+        name="并发测试赛",
+        course_revision=2,
+        controls=tuple(
+            ControlPoint(
+                seq=index + 1,
+                lng=116.3100 + 0.0012 * index,
+                lat=40.0000 + 0.0009 * index,
+                code=code,
+            )
+            for index, code in enumerate(("A7", "3K", "T4")[:controls])
+        ),
+        start=(116.3085, 39.9990),
+        finish=(116.3145, 40.0035),
+        total_distance_m=420.0,
+    )
+
+
+def _publish_with_concurrent_call(
+    client,
+    headers: dict[str, str],
+    event_id: int,
+    action,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    pause: float = 0.25,
+):
+    """Run ``action`` from inside the publish QR step to force an interleaving."""
+    real_render = admin_artifacts.render_join_qr_png
+    state: dict[str, object] = {}
+    fired = threading.Event()
+
+    def hook(payload: str) -> bytes:
+        if not fired.is_set():
+            fired.set()
+
+            def run() -> None:
+                state["result"] = action()
+
+            worker = threading.Thread(target=run)
+            state["thread"] = worker
+            worker.start()
+            time.sleep(pause)
+        return real_render(payload)
+
+    monkeypatch.setattr(admin_artifacts, "render_join_qr_png", hook)
+    response = client.post(f"/api/v1/admin/events/{event_id}/publish", headers=headers)
+    worker = state.get("thread")
+    if isinstance(worker, threading.Thread):
+        worker.join(timeout=15)
+        assert not worker.is_alive(), "concurrent request did not finish"
+    return response, state.get("result")
 
 
 # ---------------------------------------------------------------------------
@@ -290,7 +356,7 @@ def test_stale_render_is_rejected_and_leaves_no_registration_or_files(
     assert outdated.json()["code"] == "ARTIFACTS_OUTDATED"
 
 
-def test_partial_render_failure_registers_nothing(
+def test_incomplete_render_output_is_rejected_before_writing(
     client,
     db_session: Session,
     storage: LocalDiskStorage,
@@ -310,9 +376,60 @@ def test_partial_render_failure_registers_nothing(
 
     response = client.post(f"/api/v1/admin/events/{event_id}/render", headers=headers)
     assert response.status_code == 500
+    body = response.json()
+    assert body["code"] == "RENDER_OUTPUT_INVALID"
+    assert body["details"]["missing"] == [
+        "cards.pdf",
+        "map_player.pdf",
+        "map_staff.pdf",
+        "map_staff.png",
+    ]
+    assert body["details"]["unexpected"] == ["zzz_unknown.bin"]
+
     stored = _reload(db_session, event_id)
     assert stored.artifact_revision is None
-    # The file written before the failure is cleaned up again.
+    # Nothing is written or registered when the set is not exactly three artifacts.
+    assert _artifact_files(storage) == []
+
+
+def test_registration_failure_rolls_back_and_removes_written_files(
+    client,
+    db_session: Session,
+    storage: LocalDiskStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_renderer(monkeypatch)
+    headers = _admin_headers(client)
+    event_id = _create_event(client, headers, name="Rollback Meet")
+
+    def explode(*_args, **_kwargs):
+        raise RuntimeError("registration exploded")
+
+    monkeypatch.setattr(admin_artifacts, "_register_artifacts", explode)
+
+    with pytest.raises(RuntimeError):
+        client.post(f"/api/v1/admin/events/{event_id}/render", headers=headers)
+
+    assert _reload(db_session, event_id).artifact_revision is None
+    assert _artifact_files(storage) == []
+
+
+def test_render_reports_basemap_outage_as_503_without_registering(
+    client,
+    db_session: Session,
+    storage: LocalDiskStorage,
+) -> None:
+    # The test settings carry no AMap key, so the live client fails before any HTTP.
+    headers = _admin_headers(client)
+    event_id = _create_event(client, headers, name="No Key Meet")
+
+    response = client.post(f"/api/v1/admin/events/{event_id}/render", headers=headers)
+    assert response.status_code == 503
+    body = response.json()
+    assert body["code"] == "BASEMAP_UNAVAILABLE"
+    assert body["details"]["reason"] == "AMAP_KEY_MISSING"
+
+    assert _reload(db_session, event_id).artifact_revision is None
     assert _artifact_files(storage) == []
 
 
@@ -372,6 +489,78 @@ def test_publish_requires_complete_current_artifacts_and_is_idempotent(
     assert stored.status == "PUBLISHED"
     assert stored.join_code == body["join_code"]
     assert "join_qr.png" in (stored.artifacts_meta or {})
+
+
+def test_publish_cannot_register_a_stale_batch_onto_a_newer_revision(
+    client,
+    db_session: Session,
+    storage: LocalDiskStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_renderer(monkeypatch)
+    headers = _admin_headers(client)
+    event_id = _create_event(client, headers, name="Stale Publish")
+    assert client.post(f"/api/v1/admin/events/{event_id}/render", headers=headers).status_code == 200
+
+    def edit_and_rerender():
+        patched = client.patch(
+            f"/api/v1/admin/events/{event_id}",
+            headers=headers,
+            json={"name": "Edited While Publishing"},
+        )
+        rendered = client.post(f"/api/v1/admin/events/{event_id}/render", headers=headers)
+        return patched, rendered
+
+    published, concurrent = _publish_with_concurrent_call(
+        client, headers, event_id, edit_and_rerender, monkeypatch
+    )
+    assert published.status_code == 200, published.text
+    assert concurrent is not None
+    patched, rendered = concurrent
+    # The concurrent edit is blocked until the publish commits, then rejected.
+    assert patched.status_code == 409
+    assert patched.json()["code"] == "EVENT_NOT_DRAFT"
+    assert rendered.status_code == 409
+
+    stored = _reload(db_session, event_id)
+    assert stored.status == "PUBLISHED"
+    assert stored.course_revision == stored.artifact_revision == 2
+    assert (stored.artifacts_meta or {})["cards.pdf"]["revision"] == 2
+    assert len(_artifact_files(storage)) == 6  # five artifacts plus the join QR
+
+
+def test_concurrent_republish_keeps_the_winner_qr_readable(
+    client,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_renderer(monkeypatch)
+    headers = _admin_headers(client)
+    event_id = _create_event(client, headers, name="Republish Race")
+    assert client.post(f"/api/v1/admin/events/{event_id}/render", headers=headers).status_code == 200
+    first_publish = client.post(f"/api/v1/admin/events/{event_id}/publish", headers=headers)
+    assert first_publish.status_code == 200
+    join_code = first_publish.json()["join_code"]
+    assert (
+        client.post(f"/api/v1/admin/events/{event_id}/unpublish", headers=headers).status_code
+        == 200
+    )
+
+    def second_publish():
+        return client.post(f"/api/v1/admin/events/{event_id}/publish", headers=headers)
+
+    winner, losing = _publish_with_concurrent_call(
+        client, headers, event_id, second_publish, monkeypatch
+    )
+    assert winner.status_code == 200, winner.text
+    assert losing is not None and losing.status_code == 200
+    assert winner.json()["join_code"] == join_code
+    assert losing.json()["join_code"] == join_code
+    assert _reload(db_session, event_id).status == "PUBLISHED"
+
+    qr = client.get(f"/api/v1/admin/events/{event_id}/artifacts/join_qr.png", headers=headers)
+    assert qr.status_code == 200, "the winner's QR must not be deleted by the loser"
+    assert qr.content.startswith(PNG_MAGIC)
 
 
 def test_unpublish_only_reverts_published_events_without_runners(
@@ -496,13 +685,92 @@ def test_amap_client_backs_off_on_qps_rejection_then_succeeds() -> None:
     transport = httpx.MockTransport(handler)
     with httpx.Client(transport=transport) as http_client:
         amap = AmapStaticMapClient(
-            "test-key", client=http_client, clock=fake.clock, sleep=fake.sleep
+            "test-key",
+            client=http_client,
+            clock=fake.clock,
+            sleep=fake.sleep,
+            limiter=QpsRateLimiter(3.0, clock=fake.clock, sleep=fake.sleep),
         )
         result = amap.fetch(116.3, 40.0, zoom=16, scale=2)
 
     assert result.width_px == result.height_px == 32
     assert result.wm_zoom == 18
     assert fake.sleeps and fake.sleeps[0] == pytest.approx(0.5)
+
+
+def test_renders_share_one_rate_limiter_for_the_same_key(
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeTime()
+    key = "shared-qps-key"
+    shared_rate_limiter(key, qps=3.0, clock=fake.clock, sleep=fake.sleep)
+
+    starts: list[float] = []
+    png = _png_bytes(2048)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        starts.append(fake.now)
+        return httpx.Response(200, content=png, headers={"content-type": "image/png"})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+
+        def factory(amap_key: str) -> AmapStaticMapClient:
+            assert amap_key == key
+            return AmapStaticMapClient(
+                amap_key, client=http_client, clock=fake.clock, sleep=fake.sleep
+            )
+
+        monkeypatch.setattr(render_map, "AmapStaticMapClient", factory)
+        settings = replace(test_settings, amap_web_service_key=key)
+        snapshot = _snapshot()
+        for _ in range(4):
+            render_map.render_artifact_package(
+                snapshot, settings, dpi=36, map_size_mm=60.0
+            )
+
+    assert len(starts) == 4
+    for earlier, later in zip(starts, starts[1:]):
+        assert later - earlier == pytest.approx(1 / 3, abs=1e-9)
+    # Each render starts a new client, so sharing must come from the registry.
+    assert len([wait for wait in fake.sleeps if abs(wait - 1 / 3) < 1e-9]) == 3
+
+
+def test_small_basemap_grid_replans_to_a_lower_zoom(
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    zooms: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        zooms.append(int(request.url.params["zoom"]))
+        size = 256 if len(zooms) == 1 else 2048
+        return httpx.Response(
+            200, content=_png_bytes(size), headers={"content-type": "image/png"}
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+
+        def factory(amap_key: str) -> AmapStaticMapClient:
+            return AmapStaticMapClient(
+                amap_key,
+                client=http_client,
+                limiter=QpsRateLimiter(1000.0),
+            )
+
+        monkeypatch.setattr(render_map, "AmapStaticMapClient", factory)
+        snapshot = _snapshot()
+        package = render_map.render_artifact_package(
+            snapshot,
+            replace(test_settings, amap_web_service_key="replan-key"),
+            dpi=36,
+            map_size_mm=60.0,
+        )
+
+    # The first tile was too small to contain the bbox, so the plan dropped a zoom.
+    assert len(zooms) == 2
+    assert zooms[1] < zooms[0]
+    assert package.basemap_meta["width_px"] == package.basemap_meta["height_px"] == 2048
 
 
 def test_amap_client_reports_key_errors_and_rejections() -> None:

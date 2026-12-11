@@ -24,7 +24,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.admin_auth import ADMIN_ERROR_RESPONSES, require_admin
@@ -37,6 +38,7 @@ from app.schemas import (
     ArtifactDescriptor,
     ArtifactName,
     BasemapMeta,
+    ErrorResponse,
     EventStatus,
     PublishEventResponse,
     RenderArtifactsResponse,
@@ -219,11 +221,58 @@ def _cleanup(storage: LocalDiskStorage, keys: list[str]) -> None:
             continue
 
 
+_WRITE_LOCK_STATEMENT = text("UPDATE events SET id = id WHERE id = :event_id")
+
+
+def _lock_event_write(db: Session, event_id: int) -> None:
+    """Serialise a publish against concurrent edits and renders.
+
+    SQLite has no row locks and pysqlite runs plain reads in autocommit, so a
+    SELECT cannot be trusted between validation and the final UPDATE.  A no-op
+    UPDATE starts the write transaction immediately (``BEGIN IMMEDIATE``
+    semantics): competing writers wait until it ends, which makes the re-read
+    that follows authoritative.
+    """
+    db.execute(_WRITE_LOCK_STATEMENT, {"event_id": event_id})
+    db.expire_all()
+
+
+def _register_artifacts(
+    db: Session,
+    event_id: int,
+    revision: int,
+    descriptors: dict[str, dict[str, Any]],
+    basemap_meta: dict[str, Any],
+) -> bool:
+    """Atomically attach the rendered set to ``course_revision == revision``."""
+    result = db.execute(
+        update(Event)
+        .where(
+            Event.id == event_id,
+            Event.status == EventStatus.DRAFT.value,
+            Event.course_revision == revision,
+        )
+        .values(
+            artifact_revision=revision,
+            artifacts_meta=descriptors,
+            basemap_meta=basemap_meta,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
+
+
 @router.post(
     "/admin/events/{id}/render",
     response_model=RenderArtifactsResponse,
     operation_id="renderEventArtifacts",
     summary="Render player map, staff map, and control cards for current course revision",
+    responses={
+        503: {
+            "model": ErrorResponse,
+            "description": "AMap static-map service unavailable; nothing was registered",
+        },
+    },
 )
 def render_event_artifacts(
     id: int,
@@ -249,50 +298,68 @@ def render_event_artifacts(
     except NoZoomCoversBbox as exc:
         raise ApiError(422, "COURSE_TOO_LARGE", str(exc)) from exc
     except AmapError as exc:
-        raise ApiError(502, "BASEMAP_UNAVAILABLE", exc.message) from exc
+        raise ApiError(
+            503,
+            "BASEMAP_UNAVAILABLE",
+            exc.message,
+            details={"reason": exc.code},
+        ) from exc
+
+    produced = set(package.files)
+    missing = sorted(set(REQUIRED_ARTIFACTS) - produced)
+    unexpected = sorted(produced - set(REQUIRED_ARTIFACTS))
+    if missing or unexpected:
+        raise ApiError(
+            500,
+            "RENDER_OUTPUT_INVALID",
+            "The renderer did not produce exactly the three-artifact set",
+            details={"missing": missing, "unexpected": unexpected},
+        )
 
     render_id = uuid.uuid4().hex
     written: list[str] = []
     descriptors: dict[str, dict[str, Any]] = {}
-    try:
-        for name in sorted(package.files):
-            if name not in ARTIFACT_FILENAMES:
-                raise ApiError(500, "RENDER_OUTPUT_INVALID", f"Unexpected artifact {name}")
-            payload = package.files[name]
-            key = artifact_object_key(id, revision, render_id, name)
+    for name in sorted(package.files):
+        if name not in ARTIFACT_FILENAMES:
+            raise ApiError(500, "RENDER_OUTPUT_INVALID", f"Unexpected artifact {name}")
+        payload = package.files[name]
+        key = artifact_object_key(id, revision, render_id, name)
+        try:
             committed, sha256 = storage.put_bytes_atomic(key, payload, overwrite=False)
-            written.append(committed)
-            descriptors[name] = _descriptor(
-                event_id=id,
-                name=name,
-                revision=revision,
-                key=committed,
-                sha256=sha256,
-                size_bytes=len(payload),
-            )
+        except Exception:
+            _cleanup(storage, written)
+            raise
+        written.append(committed)
+        descriptors[name] = _descriptor(
+            event_id=id,
+            name=name,
+            revision=revision,
+            key=committed,
+            sha256=sha256,
+            size_bytes=len(payload),
+        )
+
+    try:
+        registered = _register_artifacts(
+            db, id, revision, descriptors, package.basemap_meta
+        )
+        if registered:
+            db.commit()
     except Exception:
+        db.rollback()
         _cleanup(storage, written)
         raise
 
-    # Register the whole set only for the revision it was rendered from.
-    result = db.execute(
-        update(Event)
-        .where(
-            Event.id == id,
-            Event.status == EventStatus.DRAFT.value,
-            Event.course_revision == revision,
-        )
-        .values(
-            artifact_revision=revision,
-            artifacts_meta=descriptors,
-            basemap_meta=package.basemap_meta,
-        )
-        .execution_options(synchronize_session=False)
-    )
-    if result.rowcount == 0:
+    if not registered:
         db.rollback()
         _cleanup(storage, written)
         current = _get_event(db, id)
+        if current.status != EventStatus.DRAFT:
+            raise ApiError(
+                409,
+                "EVENT_NOT_DRAFT",
+                f"Event is {current.status}; the render was not registered",
+            )
         raise ApiError(
             409,
             "ARTIFACT_REVISION_CONFLICT",
@@ -303,7 +370,6 @@ def render_event_artifacts(
                 "current_revision": current.course_revision,
             },
         )
-    db.commit()
 
     return RenderArtifactsResponse(
         event_id=id,
@@ -329,13 +395,23 @@ def publish_event(
     db: Session = Depends(get_db),
 ) -> PublishEventResponse:
     require_admin(request)
-    event = _get_event(db, id)
+    _get_event(db, id)  # 404 fast path before taking the write lock
     settings: Settings = request.app.state.settings
+
+    # Validate and write in one write transaction: a concurrent edit/render is
+    # either visible to this re-read or blocked until the publish commits, so a
+    # batch validated for revision N can never be registered onto revision N+1.
+    _lock_event_write(db, id)
+    event = _get_event(db, id)
+    revision = event.course_revision
 
     if event.status == EventStatus.PUBLISHED:
         # Retrying the same published revision must return the original result.
-        if event.join_code and event.artifact_revision == event.course_revision:
-            return _publish_response(event, settings)
+        if event.join_code and event.artifact_revision == revision:
+            response = _publish_response(event, settings)
+            db.rollback()
+            return response
+        db.rollback()
         raise ApiError(
             409,
             "EVENT_ALREADY_PUBLISHED",
@@ -343,13 +419,13 @@ def publish_event(
         )
     _require_status(event, EventStatus.DRAFT, "EVENT_NOT_DRAFT")
 
-    if event.artifact_revision != event.course_revision:
+    if event.artifact_revision != revision:
         raise ApiError(
             409,
             "ARTIFACTS_OUTDATED",
             "Render the current course revision before publishing",
             details={
-                "course_revision": event.course_revision,
+                "course_revision": revision,
                 "artifact_revision": event.artifact_revision,
             },
         )
@@ -385,41 +461,48 @@ def publish_event(
     published_meta["join_qr.png"] = _descriptor(
         event_id=id,
         name="join_qr.png",
-        revision=event.course_revision,
+        revision=revision,
         key=qr_key,
         sha256=qr_sha256,
         size_bytes=len(qr_bytes),
     )
 
-    result = db.execute(
-        update(Event)
-        .where(
-            Event.id == id,
-            Event.status == EventStatus.DRAFT.value,
-            Event.artifact_revision == Event.course_revision,
+    # A failed attempt keeps the QR file: its path is derived from the join code,
+    # may still be referenced by an earlier publish, and the next publish
+    # overwrites it, so no request ever deletes a file it does not own.
+    try:
+        result = db.execute(
+            update(Event)
+            .where(
+                Event.id == id,
+                Event.status == EventStatus.DRAFT.value,
+                Event.course_revision == revision,
+                Event.artifact_revision == revision,
+            )
+            .values(
+                status=EventStatus.PUBLISHED.value,
+                join_code=join_code,
+                published_at=published_at,
+                artifacts_meta=published_meta,
+            )
+            .execution_options(synchronize_session=False)
         )
-        .values(
-            status=EventStatus.PUBLISHED.value,
-            join_code=join_code,
-            published_at=published_at,
-            artifacts_meta=published_meta,
-        )
-        .execution_options(synchronize_session=False)
-    )
-    if result.rowcount == 0:
+        if result.rowcount == 0:
+            raise ApiError(
+                409,
+                "EVENT_PUBLISH_CONFLICT",
+                "Event changed while publishing; refresh and retry",
+            )
+        db.commit()
+    except IntegrityError as exc:
         db.rollback()
-        storage.delete(qr_key)
-        _get_event(db, id)
         raise ApiError(
             409,
-            "EVENT_PUBLISH_CONFLICT",
-            "Event changed while publishing; refresh and retry",
-        )
-    try:
-        db.commit()
+            "JOIN_CODE_CONFLICT",
+            "Join code allocation collided with another event; retry the publish",
+        ) from exc
     except Exception:
         db.rollback()
-        storage.delete(qr_key)
         raise
 
     # The conditional UPDATE bypassed the ORM, so drop the stale identity-map row.

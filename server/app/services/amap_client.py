@@ -1,11 +1,11 @@
 """AMap static-map client with personal-key pacing and rate-limit backoff (M2-2).
 
 The AMap Web-Service personal key is limited to 3 QPS (TECH_PLAN section 4.2),
-so every request first waits for a free slot in a module-level pacer, and a
-rejected request is retried with exponential backoff instead of failing the
-whole render.  Request/response shapes follow the M0-3 calibration spike
-(``server/scripts/spike_amap.py``): ``size`` is the logical size and
-``scale=2`` doubles the returned pixel grid.
+so every request first waits for a free slot in the process-wide pacer shared by
+all clients of the same key, and a rejected request is retried with exponential
+backoff instead of failing the whole render.  Request/response shapes follow the
+M0-3 calibration spike (``server/scripts/spike_amap.py``): ``size`` is the
+logical size and ``scale=2`` doubles the returned pixel grid.
 
 The client never writes files and never touches the database; M2-2 commits the
 returned image through ``services.storage``.
@@ -129,6 +129,36 @@ def _amap_json_error(response: httpx.Response) -> tuple[str, str] | None:
     return str(payload.get("info", "")), str(payload.get("infocode", ""))
 
 
+_SHARED_LIMITERS: dict[str, QpsRateLimiter] = {}
+_SHARED_LIMITERS_LOCK = threading.Lock()
+
+
+def shared_rate_limiter(
+    key: str,
+    *,
+    qps: float = PERSONAL_KEY_QPS,
+    clock: Callable[[], float] | None = None,
+    sleep: Callable[[float], None] | None = None,
+) -> QpsRateLimiter:
+    """Process-wide limiter for ``key`` so *all* renders share the 3 QPS budget.
+
+    One render builds one client, so a per-client limiter would let every new
+    render take its first slot immediately.  The registry is keyed by the AMap
+    key and created on first use; ``clock``/``sleep`` only seed a new entry so
+    tests can install a fake timeline before the first client is built.
+    """
+    with _SHARED_LIMITERS_LOCK:
+        limiter = _SHARED_LIMITERS.get(key)
+        if limiter is None:
+            limiter = QpsRateLimiter(
+                qps,
+                clock=clock or time.monotonic,
+                sleep=sleep or time.sleep,
+            )
+            _SHARED_LIMITERS[key] = limiter
+        return limiter
+
+
 class AmapStaticMapClient:
     """Fetch one static-map image per call with 3 QPS pacing and backoff."""
 
@@ -146,11 +176,12 @@ class AmapStaticMapClient:
     ) -> None:
         self._key = (key or "").strip()
         self._max_attempts = max(1, max_attempts)
+
         self._clock = clock
         self._sleep = sleep
         self._owns_client = client is None
         self._client = client or httpx.Client(timeout=timeout)
-        self._limiter = limiter or QpsRateLimiter(qps, clock=clock, sleep=sleep)
+        self._limiter = limiter or shared_rate_limiter(self._key, qps=qps)
 
     def __enter__(self) -> "AmapStaticMapClient":
         return self
