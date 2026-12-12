@@ -1,70 +1,59 @@
-# M3-GATE3-CAMERA / R1 独立检验
+# M3-GATE3-CAMERA / R2 独立检验
 
-结论：**NEEDS_FIX：0 严重 / 1 一般**。本会话为直接指定的采纳报告作者，与开发会话独立；实际执行者 Codex，Trailer 使用检验角色 Codex(Astra)。
+结论：**PASS（0 严重 / 0 一般 / 0 新增建议）**。R1 G1 已闭环。实际执行者为本独立 Codex 会话，Trailer 使用 Codex(Astra) 检验角色；本轮未参与实现，仅提交本报告。
 
-## 对象与范围
+## 固定对象、规范与路径
 
 - 基准：873d3db10bc05718a534753f5416a40b5bff2f54。
-- 固定开发：d91207eef948c655c0318d6fbd83d56f29416c56；前轮报告无。
-- feat/M3-gate3-camera，开始时 HEAD 精确一致，暂存、未暂存、未跟踪均为空。
-- 已读取 master 最新 AGENTS.md、TASKS.csv、PLAYBOOK.md；依据指定分支 PRD 拍照流程、TECH_PLAN §4.5 和 §6.3。
-- git log/show/diff 核对全部提交：基准后仅一个开发提交，修改 cameraRecovery.ts、cameraRecovery.test.ts、capture.test.ts 三个授权文件。routes.tsx 仅只读核对，capture.ts 无改动，无依赖、Android、共享契约或任务表变更。PendingCaptureLike 是本地恢复接口，可选 photoFile 与现有类型兼容。
+- 固定开发：41bc64d9a299f2b6a0a1400693fb0a7496331e1c。
+- 前轮采纳报告：6aff75c77121c3e7a4c31b7094bdefa9c8adaef0（G1 一般，NEEDS_FIX）。
+- worktree：C:/Users/Administrator/.codex/worktrees/m3-gate3-camera/Orienteering；分支 feat/M3-gate3-camera。
+- 检验开始 HEAD 精确等于固定开发，暂存、未暂存、未跟踪均为空；落盘报告前再次核对 clean。
+- 读取 master 最新已提交 AGENTS.md、docs/TASKS.csv、docs/PLAYBOOK.md；按指定分支 PRD §3.2、TECH_PLAN §4.5 及 §6.3 核验。master 任务表仍登记开发中，本会话不据此改写状态。
+- git log/show/diff 核对基准以来全部 4 个提交：d91207e 为 R1 开发；b0ba66f、6aff75c 为 R1 报告及补记；41bc64d 为 R2 修复。R1 业务差异与报告对应，R2 仅修改 client/src/mobile/race/capture.ts 和 client/tests/unit/race/capture.test.ts，均为授权路径。
+- R2 相对前轮报告：cameraRecovery.ts、cameraRecovery.test.ts、routes.tsx、共享契约、依赖、锁文件及 Android 均无变化。注意 cameraRecovery.ts 在“基准至最终开发”的累计差异中包含已核验的 R1 改动，不能误称整个任务从未修改此文件。
 
-## G1 一般：旧恢复事件晚到可污染新拍摄
+## G1 闭环与并发证据
 
-位置：client/src/mobile/native/cameraRecovery.ts:86–96、108；关联既有 capture.ts 中 installRaceCameraRecovery 的 getPendingCapture 与 reconcileDanglingPendingCapture。
-
-根因：事件到达时读取当前 pending，仅通过 photoFile 判断陈旧/重复。启动自愈清除旧 pending 后，新拍摄在等待相机返回期间同样没有 photoFile，旧事件因而被当作新拍摄结果。恢复事件没有 attemptId，也没有启动恢复资格或代际约束。
-
-隔离复现：在开发新增的 cold-start describe 内使用其辅助函数追加以下用例：
-
-```ts
-const restarted = await restartedWithDanglingPending();
-const persistSpy = mockPersistedPhoto();
-const recovery = await installRaceCameraRecovery({
-  store: restarted.store, flush: restarted.flush, ready: restarted.ready,
-});
-await recovery.reconcileDangling(); // 旧 attempt-2 被清除
-const fresh = restarted.store.getState().reserveCapture(1, clock(1500));
-await restarted.flush(); // 新 attempt-r1，等待新相机结果
-for (const listener of appMock.listeners) listener({
-  pluginId: 'Camera', methodName: 'getPhoto', success: true,
-  data: { path: 'file:///cache/old.jpg', format: 'jpeg' },
-} as AppRestoredResult);
-await recovery.whenSettled();
-expect(persistSpy).not.toHaveBeenCalled(); // 失败
-```
-
-实测 persistCheckpointPhoto 收到 old.jpg 和新 attempt-r1，调用一次。旧照片会按新尝试落盘并进入 confirm；同理旧取消事件会走 onDiscarded 清掉新 pending。重复事件跨越原 pending 确认及下一次拍摄，也有相同边界。现有晚到测试先发旧事件、再 beginCapture，未覆盖这一交错。
-
-影响：后续拍摄可能被旧照片或旧取消事件污染。根因在既有事件时读取当前 pending 设计，本轮新增防护未闭环，属于本轮明确要求核查的晚到/重复边界，阻断合入。
-
-修复方向（待审批，仅建议）：限制冷启动恢复可处理的原 pending 身份/资格，明确 reconcile 完成后的旧事件策略，禁止将旧事件绑定到后来 reserve 的 pending；补充旧成功/取消/重复事件与新拍摄交错用例。若须保留晚到照片，需明确归属与保存策略；扩权或共享契约变更须另行授权。
-
-## 屏障源码证据与六类结果
-
-本地依赖源码：@capacitor/android 6.2.4、@capacitor/core 6.2.4、@capacitor/app 6.0.3。
-
-Bridge.java:815–854 将插件调用依序 post 到同一 taskHandler（CapacitorPlugins HandlerThread）。Plugin.java:732 addListener 为 RETURN_NONE，addEventListener 同步执行 sendRetainedArgumentsForEvent，逐个 resolve 保留事件；AppPlugin.java:103 getState 同步 resolve。MessageHandler.java:101–144 中两者使用相同回复通道：现代通道依序 postMessage，legacy 通道在同一 WebView 队列 post evaluateJavascript。故 addListener 执行时已保留的重放事件，先于 getState 回复到 JS 并 enqueue，reconcile 随后进入同一串行链；链会等待照片异步落盘，不要求 install 本身等待落盘完成。
-
-此屏障保证已保留事件的重放顺序，不保证未来才产生的事件先到；getState 失败被吞掉，不能视作所有恢复事件均已完成。
-
-| 情况 | 核查结果 |
+| 检查位置（固定开发行号） | 核验结论 |
 | --- | --- |
-| 成功 | 保留重放先入链，原 attempt 落盘并恢复 confirm；不新增尝试、不提前解锁，确认后才完成尝试 |
-| 取消 | 清除原 pending，保持当前点，可再拍；晚到取消污染新 pending 见 G1 |
-| 晚到 | 当前无 pending 时忽略、不收录照片；新 pending 已建立时发生 G1，不能宣称所有晚到都安全或不丢照片 |
-| 无事件 | reconcile 清除无照片 pending，可继续拍摄；已落盘 pending 保留 |
-| 重复 | 同一已 staged pending 的重复被忽略，仅落盘一次；跨新 pending 边界见 G1 |
-| 落盘失败 | persistPhoto 失败时丢弃 pending、可重拍；既有 stageRecoveredCapture 在记录 flush 失败时清理照片。失败策略为丢弃本次拍摄，不是保存照片重试保证 |
+| capture.ts:240–249 | ready 成功后、安装监听前固定启动 pending，只有对应运行的 pending 才获得资格。后续 reserve 不会替换 recoveryTarget |
+| capture.ts:252–261 | 资格已关闭或当前 attemptId 不匹配时返回 null；当前运行还必须匹配 pending.runId。结合 raceStore 新尝试生成新 ID 的约束，恢复处理不会跟随新拍摄 |
+| capture.ts:267–286 | 成功恢复和丢弃回调在恢复事件串行任务内执行，finally 关闭资格；照片落盘或记录 flush 失败也进入关闭路径，不让失败重放重新作用于新 pending |
+| capture.ts:292–304 | reconcile 由外层 runSerialized 入队，其 finally 在同一任务中关闭资格；资格关闭先于链中后续事件执行 |
+| capture.ts:295–300、314 起 | 内部选择 initialRecoverySettled: Promise.resolve()，不再嵌套 runSerialized，也不等待包含自身的 whenSettled；外层已确保等待前置恢复，故无自等死锁 |
+| cameraRecovery.ts:147–173（沿用 R1） | 监听回调先 enqueue；App.getState 往返屏障保留，已保留重放仍先于调用方 reconcile 入链。资格固定不影响屏障与排队语义 |
 
-## 独立验证
+前轮复现步骤为：启动 reconcile 清掉旧 pending → 新拍摄 reserve 且等待相机 → 旧成功事件晚到。R2 新增测试以真实 beginCapture 和可控相机 Promise 重现该交错，旧事件不触发 persistCheckpointPhoto，新 pending 保持原身份且无照片，新相机释放后正常进入待确认页。旧取消和跨确认后的重复事件亦有对应通过用例。启动无 pending、reconcile 前首个成功终态后的重复事件均验证忽略。
 
-登记用途：固定开发提交相机恢复轻量验证。隔离路径 %TEMP%/orienteering-camera-r1-review，由 git archive 导出固定提交 client/fixtures，仅复用依赖；内存 storage，不连接数据库、不启服务、无端口、无真实照片。补充用例仅在副本。
+本轮未发现未解决的严重或一般问题；无需新增修复复现项。
 
-- 一次 pnpm vitest run tests/unit/race/：原有 **59/59 通过**，补充 G1 **1/1 失败**，总计 59 passed / 1 failed；精确观察 old.jpg 被传给 attempt-r1。
-- pnpm exec tsc --noEmit：首次副本漏 fixtures 导致 geo_cases.json 缺失；补齐固定提交 fixtures 后退出码 0。未重复运行单测。
-- git diff --check 873d3db d91207e 通过；报告 git diff --check 通过。
-- 无界面变更，无截图；未跑重型、APK 构建或真机。GATE-3 真机复验仍待人工执行。
+## 六类结果与产品语义
 
-仅提交本报告，未改业务或任务表，不授权修复或合入。验证副本清理命令被自动审批以 blocked by policy 拒绝，未删除；副本暂留上述临时目录，不运行服务。
+| 类型 | 核查结果 |
+| --- | --- |
+| 恢复成功 | 原启动 pending 按尝试 ID 落盘并恢复 confirm；不新增尝试、不自动解锁，确认后才完成尝试 |
+| 取消 | 丢弃原 pending，停留当前点，资格关闭，可重新拍摄；晚到取消无法清除新 pending |
+| 晚到 | 无恢复资格或不匹配原目标时忽略，不落盘、不更改新拍摄；沿用已明确的无归属忽略策略 |
+| 无事件 | reconcile 清理无照片 pending 并关闭资格，后续可拍；已有照片 pending 保留，不因自愈丢失 |
+| 重复 | 同一已 staged pending 受 photoFile 防护；首个终态和 reconcile 关闭资格后，跨新拍摄的重复亦忽略，不重复落盘或创建尝试 |
+| 落盘失败 | 保留原失败语义：丢弃本次 pending、当前点可重拍；记录 flush 失败沿用清理与错误处理。资格关闭不阻塞后续拍摄 |
+
+无归属晚到事件和落盘失败不提供照片找回保证；这是本轮明确沿用的策略，不能把 PASS 理解为新增照片保留机制。正常保留重放恢复路径和原有落盘照片保留未回退。
+
+## 一次隔离轻量验证
+
+用途：固定 41bc64d 相机恢复、G1 交错与相关 race 回归。临时隔离副本由 git archive 导出固定提交 client 和 fixtures：
+
+`%TEMP%/orienteering-camera-r2-review-3c130e68eb0b4cc1b14a5460092fa889`
+
+仅依赖目录用 junction 复用；测试状态使用内存 storage，无数据库连接、真实照片、监听端口或运行服务，测试缓存位于副本。实际执行本地 CLI（与 pnpm 对应命令等价）：
+
+- node node_modules/vitest/vitest.mjs run tests/unit/race/：**5 文件、64/64 通过**，退出码 0。包括屏障重放、异步落盘串行化、成功/取消/晚到/无事件/重复/落盘失败及新增 5 个 G1 边界用例。
+- node node_modules/typescript/bin/tsc --noEmit：退出码 0。
+- git diff --check 873d3db 41bc64d：通过；报告提交前 git diff --check 通过。
+- 验证后检查临时绝对路径处于 TEMP 下及依赖为 junction，先移除 junction，再删除副本；确认 CLEANED=True。未触碰复用依赖内容。
+
+未重复运行单测，未执行重型、APK 构建或真机验证；无界面改动，无截图。GATE-3 相机回收真机复验仍须人工完成。本报告仅给出 R2 独立检验结论，不修改任务表，不代表批准合入。
+
+R1 历史结论保留于 b0ba66f / 6aff75c，不改写历史。
