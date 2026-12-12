@@ -1,0 +1,174 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Navigate, useNavigate, useParams } from 'react-router-dom';
+import { ListOrdered, RefreshCw, ShieldAlert, Trophy } from 'lucide-react';
+import { Badge, Button, Card } from '../../../shared/ui';
+import type { components } from '../../../shared/api/schema';
+import { MOBILE_ROUTES } from '../../routes';
+import { AdminShell } from './AdminShell';
+import { describeAdminError, fetchLeaderboard } from './api';
+import { CLOCK_REVIEW_LABELS, formatDateTime, formatDurationMs } from './format';
+import { parseEventIdParam } from './paths';
+import { useAdminSession } from './useAdminSession';
+
+type Leaderboard = components['schemas']['LeaderboardResponse'];
+type Entry = components['schemas']['LeaderboardEntry'];
+
+export default function AdminLeaderboardPage() {
+  const params = useParams();
+  const navigate = useNavigate();
+  const eventId = parseEventIdParam(params.eventId);
+  const sessionState = useAdminSession(eventId);
+  const [board, setBoard] = useState<Leaderboard | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (sessionState.status !== 'ready' || eventId === null) return;
+    setLoading(true);
+    try {
+      const response = await fetchLeaderboard(eventId, sessionState.session.adminToken);
+      setBoard(response);
+      setError(null);
+    } catch (loadError) {
+      setError(describeAdminError(loadError));
+    } finally {
+      setLoading(false);
+    }
+  }, [eventId, sessionState]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (eventId === null) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 px-4">
+        <p role="alert" className="text-base font-bold text-[#A22D25]">
+          赛事 ID 无效，无法读取排行榜。
+        </p>
+        <Button onClick={() => navigate(MOBILE_ROUTES.ADMIN_LOGIN, { replace: true })}>
+          返回管理员登录
+        </Button>
+      </main>
+    );
+  }
+
+  if (sessionState.status === 'loading') {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
+        <p className="text-base text-[#465F59]">正在读取管理员会话…</p>
+      </main>
+    );
+  }
+
+  if (sessionState.status === 'missing') {
+    return <Navigate to={MOBILE_ROUTES.ADMIN_LOGIN} replace />;
+  }
+
+  const entries: Entry[] = board?.entries ?? [];
+
+  return (
+    <AdminShell
+      session={sessionState.session}
+      active="leaderboard"
+      title="赛事排行榜"
+      description="仅纳入成绩有效且核时为无需核时或已核准的记录，按核准用时或比赛用时升序；同用时并列。"
+      actions={
+        <Button
+          variant="secondary"
+          className="h-12 shrink-0"
+          onClick={() => void load()}
+          disabled={loading}
+          aria-label="刷新排行榜"
+        >
+          <RefreshCw
+            size={18}
+            className={loading ? 'animate-spin motion-reduce:animate-none' : undefined}
+            aria-hidden="true"
+          />
+          刷新
+        </Button>
+      }
+    >
+      {error ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-sm leading-5 text-[#8B251E]"
+        >
+          <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <p>{error}</p>
+        </div>
+      ) : null}
+
+      {loading && !board ? (
+        <Card className="p-4">
+          <p className="text-sm text-[#465F59]">正在读取排行榜…</p>
+        </Card>
+      ) : board ? (
+        <>
+          <Card className="p-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Trophy size={20} className="text-[#185B48]" aria-hidden="true" />
+                <h2 className="text-lg font-bold">{board.event_name}</h2>
+              </div>
+              <Badge tone={board.locked ? 'neutral' : 'success'}>
+                {board.locked ? '已锁定' : '进行中'}
+              </Badge>
+            </div>
+            <p className="mt-2 text-sm text-[#465F59]">
+              {board.ended_at
+                ? `关赛时间 ${formatDateTime(board.ended_at)}`
+                : '赛事结束后榜单锁定，不再变动。'}
+            </p>
+            {entries.length === 0 ? (
+              <p className="mt-3 rounded-lg bg-[#F4F6EF] p-3 text-base leading-6 text-[#465F59]">
+                暂无可计入榜单的成绩。无效、弃权、未完赛与待核时记录不会进入榜单。
+              </p>
+            ) : (
+              <ol className="mt-3 grid gap-2">
+                {entries.map((entry) => (
+                  <li
+                    key={entry.run_id}
+                    className="flex items-center justify-between gap-3 rounded-lg bg-[#F4F6EF] p-3"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="w-8 text-center text-lg font-bold tabular-nums">
+                        {entry.rank}
+                      </span>
+                      <div>
+                        <p className="font-bold leading-tight">
+                          {entry.player_name} · {entry.bib}
+                        </p>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-[#465F59]">
+                          {entry.tied ? <Badge tone="warning">并列</Badge> : null}
+                          <span>
+                            核时：{CLOCK_REVIEW_LABELS[entry.clock_review_state]}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+                    <p className="text-lg font-bold tabular-nums">
+                      {formatDurationMs(entry.effective_duration_ms)}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Card>
+
+          {!board.locked ? (
+            <Button
+              variant="secondary"
+              className="w-full"
+              onClick={() => navigate(MOBILE_ROUTES.ADMIN_END_EVENT.replace(':eventId', String(eventId)))}
+            >
+              <ListOrdered size={18} aria-hidden="true" />
+              前往关赛
+            </Button>
+          ) : null}
+        </>
+      ) : null}
+    </AdminShell>
+  );
+}

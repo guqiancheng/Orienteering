@@ -10,6 +10,13 @@ import RacePage from './pages/RacePage';
 import ResultPage from './pages/ResultPage';
 import SettingsPage from './pages/SettingsPage';
 import UploadPage from './pages/UploadPage';
+import AdminAppealsPage from './pages/admin/AdminAppealsPage';
+import AdminClockReviewsPage from './pages/admin/AdminClockReviewsPage';
+import AdminEndEventPage from './pages/admin/AdminEndEventPage';
+import AdminLeaderboardPage from './pages/admin/AdminLeaderboardPage';
+import AdminLoginPage from './pages/admin/AdminLoginPage';
+import AdminMonitorPage from './pages/admin/AdminMonitorPage';
+import AdminRunReviewPage from './pages/admin/AdminRunReviewPage';
 import {
   createRaceApi,
   createUploadQueue,
@@ -310,6 +317,13 @@ export function MobileRoutes({ elements = {} }: { elements?: MobileRouteElements
     upload: <UploadPage store={runtime.store} queue={runtime.queue ?? undefined} />,
     result: <ResultPage />,
     settings: <SettingsPage />,
+    adminLogin: <AdminLoginPage />,
+    adminMonitor: <AdminMonitorPage />,
+    adminClockReviews: <AdminClockReviewsPage />,
+    adminAppeals: <AdminAppealsPage />,
+    adminRunReview: <AdminRunReviewPage />,
+    adminEndEvent: <AdminEndEventPage />,
+    adminLeaderboard: <AdminLeaderboardPage />,
     ...elements,
   };
 
