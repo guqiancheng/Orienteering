@@ -15,7 +15,7 @@
 | 坐标系 | 管理员点位按高德 **GCJ-02** 存储；手机原始 **WGS-84** 原样存储，**只在后端**转换为 GCJ-02 后再算距离 |
 | 打印地图 | 后端调用高德**静态地图 API**，选手图与布点图共用同一次底图响应（见 §4.2），Pillow 在 300 dpi 画布上叠加矢量图层 |
 | 顺序判定 | 保留所有拍照尝试（UI 表现为“覆盖”），后端用按 `attempt_seq` 推进的贪心链判定严格顺序，防止“先跑后补拍”作弊 |
-| 部署 | 演示使用家庭宽带 PC 和 LAN 调试包。正式赛使用独立公网 HTTPS 和正式签名 APK |
+| 部署 | 私人使用可采用可信 LAN 和调试包。公网访问使用可信 HTTPS，release 签名构建按实际分发需要启用 |
 
 ---
 
@@ -90,7 +90,7 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 | `ADMIN_PASSWORD` | 网页管理端登录口令（本地演示用单管理员） |
 | `APP_SECRET_KEY` | 签名与派生密钥。本地演示可自动生成并持久化开发默认值，正式部署必须配置强随机值，供同一部署的重启或进程复用 |
 | `REVIEW_WINDOW_SECONDS` | 查看与申诉窗口，正整数，默认 120 秒 |
-| `PUBLIC_BASE_URL` | 手机可访问的服务器地址，例如 `http://192.168.1.23:8000`，写进赛事二维码。仅 LAN 调试允许留空自动探测局域网 IP，正式环境必须配置固定可信 HTTPS 地址 |
+| `PUBLIC_BASE_URL` | 手机可访问的服务器地址，例如 `http://192.168.1.23:8000`，写进赛事二维码。使用赛事二维码时显式配置。公网部署使用固定可信 HTTPS 地址 |
 | `DATA_DIR` | 数据库、照片、产物的存储目录，默认 `server/data` |
 
 ### 1.4 本地运行形态
@@ -98,7 +98,7 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 - 开发：`vite dev`（Web，5173）+ `uvicorn --host 0.0.0.0 --port 8000`。
 - 演示：`vite build --mode web` 输出到 `client/dist-web`，由 FastAPI 在 `/` 托管，单端口 8000；LAN 调试包的服务器地址取自二维码，设置页可修改。
 - 演示数据：`scripts/seed_demo.py` 向显式隔离的 `DATA_DIR`/`DATABASE_URL` 写入可重复的【演示】赛事（拒绝仓库默认 `server/data`，只触碰演示前缀行，幂等，`--reset` 仅清演示数据）。用法与安全约定见 [README.md](../README.md)。
-- 正式赛使用独立公网 HTTPS 服务与持久化存储，正式签名 APK 只使用固定可信 HTTPS 服务地址。
+- 私人部署可复用局域网 PC，数据目录使用持久化存储。公网访问使用可信 HTTPS，release 包只访问固定可信 HTTPS 服务。
 
 ---
 
@@ -408,7 +408,7 @@ stateDiagram-v2
 | D3–4 | Gate 1 后并行推进 M2 制图和 M3 核心切片，跑通三点真机纵向最小闭环，完成首份正式双图与卡片和 Gate 2 出图发布打印核对。 |
 | D5–6 | 完成重拍、杀进程恢复至待确认页、断网续传与停表防 DNF，覆盖弃权、申诉和核时。 |
 | D7–8 | 3–5 机实地走点，验证管理员流程和收件中关赛并发行为，执行 50 人仿真压测。 |
-| D9–10 | 执行重型并发回归，关闭制图 PC 后用正式签名 APK 经 HTTPS 完成四人全场景赛，巡检文档并通过 Gate 5。 |
+| D9–10 | 复用 M5-1 重型回归及 50 人压测证据，在实际私人部署完成小规模真机赛，巡检文档及源码发布快照并验收 Gate 5。 |
 
 Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围见 [TASKS.csv](TASKS.csv)。
 
@@ -463,9 +463,9 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 | --- | --- |
 | 真实调用高德出图（需 Key 和网络）、实拍点标正负例回归（覆盖倒置、斜拍、阴影） | `uv run pytest -m heavy` |
 | API 端到端：建赛、发布、选手报名、停表回执和续传、按需 OCR、申诉、仲裁、核时、关赛与排行榜 | `uv run pytest tests/heavy/test_e2e_flow.py` |
-| 网页端到端（Playwright）：登录 → 选点 → 出图 → 下载 | `pnpm test:e2e` |
+| 网页端到端（Playwright）：登录 → 选点 → 出图 → 下载 | `pnpm test:e2e --config tests/e2e/playwright.config.ts` |
 | 并发回归及 50 人仿真压测 | 验证 finish-intent / end、confirm / appeal、重复上传、后台核验和关赛竞争 |
-| Android 双包及真机清单 | `assembleDebug`、`assembleRelease` 与 Gate 5 正式赛人工验收 |
+| Android 双包及真机清单 | `assembleDebug` 与 Gate 5 私用真机赛；分发 release 包时另验 `assembleRelease` |
 
 **明确不写的测试**：按钮文案、DTO 字段赋值、纯样式渲染、对第三方库行为的重复验证。
 
@@ -478,11 +478,11 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 | 阶段 | 构建与网络 |
 | --- | --- |
 | 家庭宽带 PC 室内演示 | `assembleDebug` 生成 LAN 调试包。允许局域网明文 HTTP、`server.androidScheme: 'http'`、`cleartext`、调试 CORS 及模拟 GPS。Windows 演示步骤包含端口 8000 的入站放行。 |
-| 正式比赛 | `assembleRelease` 生成正式签名包。只允许固定可信 HTTPS，禁用明文 HTTP、混合内容与模拟 GPS。M5-1 覆盖现有 Android 主构建的明文网络设置，并验证 release 合并后的 Manifest 与网络安全配置。高德 JS 安全密钥经生产代理。独立公网服务与持久化存储在关闭制图 PC 后正常运行。 |
+| 可选 release 构建 | `assembleRelease` 生成正式签名包。只允许固定可信 HTTPS，禁用明文 HTTP、混合内容与模拟 GPS。M5-1 覆盖现有 Android 主构建的明文网络设置，并验证 release 合并后的 Manifest 与网络安全配置。高德 JS 安全密钥经生产代理。采用独立公网部署时，核对手机联通和数据持久化。 |
 
-两包均使用原生 `LocationManager` 和纯 JS 扫码，覆盖无 GMS 设备。相机回收、拒权与磁盘写入故障遵循 §4.5，定位缺失由 OCR 补判。媒体鉴权、清理与令牌接管见 §5。正式比赛验收须关闭制图 PC，用签名 APK 经 HTTPS 完成四人全场景赛。
+两包均使用原生 `LocationManager` 和纯 JS 扫码，覆盖无 GMS 设备。相机回收、拒权与磁盘写入故障遵循 §4.5，定位缺失由 OCR 补判。媒体鉴权、清理与令牌接管见 §5。源码发布验收按实际私人部署完成小规模真机赛。
 
-部署、HTTPS、隐私清理与关闭制图 PC 后独立运行的执行步骤见 [README.md](../README.md)；release 签名与网络安全配置以 M5-1 实际交付为准（撰写时 M5-1 在途，待核实）。
+私人部署、可选公网 HTTPS、release 签名和隐私清理见 [README.md](../README.md)。
 
 ### 7.2 地图与识别
 

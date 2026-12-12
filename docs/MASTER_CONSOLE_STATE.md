@@ -6,15 +6,21 @@
 
 - 2026-12-12（UTC+8）负责人在 Codex 会话 `01a26986-2f54-7d72-88b5-eae54ede0c01` 下达「现在你是主控台」，该会话接替 Trae（DeepSeek-V4.1-Flash），标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
 - 2026-12-12（UTC+8），负责人批准主控台本地接管治理及会话标题规范，描述允许必要英文，合计不超过25字符。以后明确说“你现在是主控台”的会话更新本节持有人，无需二次确认。
-- 当前重点：GATE-4 等待含 UX 补丁的新调试包和新赛事真机复验；GATE-5 待签名 APK、HTTPS 实赛与文档收口。已批准的入口工作树残留清理待按 §C 重新预检。
+- 当前重点：GATE-4 等待含 UX 补丁的新调试包和新赛事真机复验；GATE-5 按负责人裁决采用 GitHub 源码发布与私人部署口径，待小规模真机赛、许可证及公开文件检查。已批准的入口工作树残留清理待按 §C 重新预检。
 
 ## 在途执行者与协作注意
+
+- `M4-GATE4-SCAN/R2` 已合入（merge `d47054f`，采纳 PASS `f0259e1`，报告清理 `2f9f356`）。报告称小米 12 Ultra 已恢复验收地址 18340；隔离真机已验证识别，GATE4C/410 双机领用与旧凭证失效仍待复验。合入后工作树清理预检通过，执行遇 Win32=32；物理目录、注册及分支均仍存在，待解除占用后按 §C 重做预检。
+
+- `M5-USER-GUIDES/R1`：已准备工作树并生成正式指令，推荐 Codex(Sol) 开发，接收者及会话标识待确认。稳定流程初稿可独立编写；最终截图与定稿待扫码、状态反馈和文案治理合入。
+
+- `M4-UI-FEEDBACK/R1`：已准备工作树并给出正式指令，推荐 Codex(Terra) 开发；实际接收者和会话标识待负责人转发后补记。管理员手动刷新已提交 6561db5；扫码修复已合入，可按原指令核对差异后接手 SettingsPage 的地址反馈。隔离运行资源见 TASKS.csv。
 
 - `M4-GATE4-SCAN/R1`：负责人指定 Codex(Sol) 开发；执行会话标识待执行者接收后提供。worktree、基准、端口与授权见 TASKS.csv。交付前保留双机和 GATE4C/410 供后续真机复验。
 
 - `ENG-WT-CLEANUP`：已闭环。开发 `65dd025` + 采纳报告 `e043f6d`（Qoder，PASS）随 merge `2df9756` 合入，报告清理 `7ac525d`，任务表登记 `0c4fe00`；worktree 与分支已按新 skill §C 用清理脚本预检/执行/复核，物理目录、注册、分支均为 Absent。报告移交的 5 个开发侧回归残留目录仍在 `C:/Users/Administrator/.codex/tmp/eng-wt-cleanup-runtime/`，属已注销/临时副本场景，需负责人对目标明确批准并提供证据后才可用脚本清理。
-- `M5-1`：已闭环。R1 开发 `d8a9307`/`b2eb8ad`/`b63f051`、R1 报告 `db0e69f`（NEEDS_FIX）、R2 修复 `6f3c126`、R2 采纳 PASS 报告 `2274fd7` 随 merge `84b33e3` 合入；报告清理 `a4fc8f7`，任务表登记 `acae28b`。合入前主控台在任务工作树补跑 `pytest tests/heavy -m heavy -q` 9 passed（50人压测50/50有效、回执p95 444.6ms、上传p95 1711.1ms）及 `playwright --list` 1 用例。本机缺签名材料，GATE-5 正式签名包与真实高德 Key 场景仍待补验。
-- `M5-2`：已闭环。R1 开发 `c6f91d3`、R1 报告 `e7c9ca5`（NEEDS_FIX）、R2 修复 `5b2b03c`、R2 采纳 PASS 报告 `51e0c02` 随 merge `9b73e3b` 合入；报告清理 `3ebd5f1`，任务表登记 `e44e9cd`。README/TECH_PLAN 仍标注 M5-1 在途、`pnpm test:e2e` 口径与 `PUBLIC_BASE_URL` 自动探测说明待后续文档收口，属 GATE-5 文档巡检范围。
+- `M5-1`：已闭环。R1 开发 `d8a9307`/`b2eb8ad`/`b63f051`、R1 报告 `db0e69f`（NEEDS_FIX）、R2 修复 `6f3c126`、R2 采纳 PASS 报告 `2274fd7` 随 merge `84b33e3` 合入；报告清理 `a4fc8f7`，任务表登记 `acae28b`。合入前主控台在任务工作树补跑 `pytest tests/heavy -m heavy -q` 9 passed（50人压测50/50有效、回执p95 444.6ms、上传p95 1711.1ms）及 `playwright --list` 1 用例。源码发布验收保留以上证据。签名构建按分发需要，真实高德按实际私用范围补验。
+- `M5-2`：已闭环。R1 开发 `c6f91d3`、R1 报告 `e7c9ca5`（NEEDS_FIX）、R2 修复 `5b2b03c`、R2 采纳 PASS 报告 `51e0c02` 随 merge `9b73e3b` 合入；报告清理 `3ebd5f1`，任务表登记 `e44e9cd`。GATE-5 文档巡检已修正 README/TECH_PLAN 中的 M5-1 在途说明、Playwright 配置路径和 `PUBLIC_BASE_URL` 配置说明。
 - 接管时核对 Git 与任务表，无在途执行者或活跃开发 worktree。M4-GATE4-UX（merge `c3ae99a`）及 ENG-WT-CLEANUP-PERF（merge `f07dd8f`）的采纳报告与开发提交均已进入 master。
 - 本轮治理修改 AGENTS.md、PLAYBOOK.md 和本记录时未改写 `.trae/skills/orienteering-master-console/SKILL.md`；ENG-WT-CLEANUP 合入时会带入该 skill 的清理流程接入（§C），合入预检须保留现有状态机、模板与标题规则不被覆盖。
 - `M4-GATE4-ENTRY`：R1 已闭环，开发 `a8945b4`、采纳报告 `6605088`（Qoder，PASS）随 merge `32f80f4` 合入 master；临时报告已清理；任务分支与 worktree 已注销。入口补丁已随571d60b调试包覆盖安装，待真机复验。

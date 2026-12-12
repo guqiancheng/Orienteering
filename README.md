@@ -87,27 +87,17 @@ uv run --project server python scripts/seed_demo.py ... --reset
 5. 手机安装 LAN 调试包（`assembleDebug`），与 PC 同一 Wi-Fi；扫赛事二维码或手输赛事码加入。调试包允许明文 HTTP 与室内模拟 GPS。
 6. 管理员在 App 内用赛事 PIN 进入管理模式；网页端用 `ADMIN_PASSWORD` 登录制图与历史页面。
 
-## 正式部署（公网 HTTPS）
+## 私人部署与源码发布验收
 
-正式比赛阶段要求（见 TECH_PLAN §7.1）：**独立公网 HTTPS 服务 + 持久化存储 + 正式签名 APK**，关闭制图 PC 后仍可独立办赛。正式包只允许固定可信 HTTPS，禁用明文 HTTP、混合内容与模拟 GPS；高德 JS 安全密钥经生产代理。
+在可信局域网内私人使用，可用上面的 LAN 调试包和实际承载服务的 PC。真机实赛前关闭模拟 GPS。用少量选手完成一场小规模赛事，核对加入、起表、打卡、停表回执、上传、出分、关赛和锁定榜单。测项以实际部署为准。
 
-> **待核实（M5-1 在途）**：release 签名配置、`network_security_config`、release Manifest 合并验证与正式包构建命令以 M5-1 实际交付为准。本文撰写时 M5-1 尚未交付，以下内容仅为通用部署指引，不代表最终配置已完成。
+发布源码前确认项目许可证及第三方素材的授权与声明。检查将要公开的文件，排除真实配置、密钥、签名材料、赛事库、照片、定位、验收截图和内部协作记录。已通过的 M5-1 重型回归与 50 人压测保留为验证证据。真实高德流程按私人部署是否使用高德决定是否补验。
 
-通用部署要点（参考架构，非最终交付配置）：
+### 可选公网 HTTPS 部署
 
-1. **独立主机**：服务部署在常开的独立主机（云主机或校内服务器），`DATA_DIR` 落在持久化磁盘并纳入备份；制图 PC 只负责制图与印发，不承担比赛服务。
-2. **环境变量**：`APP_SECRET_KEY` 必须配置强随机值并持久保存（重启/多进程复用同一值，否则选手令牌失效）；`ADMIN_PASSWORD` 改为强口令；`PUBLIC_BASE_URL` 配置固定可信 HTTPS 地址（如 `https://race.example.edu.cn`）。
-3. **HTTPS 终结**：由反向代理（如 Nginx/Caddy）终结 TLS 并转发到 uvicorn 监听的本机端口；证书与续期由代理管理。uvicorn 只绑定 `127.0.0.1`，不对公网直接暴露。
-4. **迁移与启动**：`uv run alembic upgrade head` 后启动服务；重启后核验历史赛事、令牌续传与后台核验恢复。
-5. **正式包**：使用 M5-1 交付的 release 签名构建（待核实），安装前核对签名与网络安全配置。
+如需从公网访问，由反向代理终结 TLS，将请求转发到仅监听本机端口的 uvicorn。配置固定可信的 HTTPS `PUBLIC_BASE_URL`、持久化的 `DATA_DIR` 与 `APP_SECRET_KEY`，并设置自己的 `ADMIN_PASSWORD`。用手机验证 HTTPS 联通、赛事二维码地址及实际使用的高德功能。
 
-**关闭制图 PC 后独立运行的验证方式**（Gate 5 人工验收口径）：
-
-- [ ] 服务与数据完全位于独立主机，制图 PC 关机后服务进程不受影响。
-- [ ] 手机断开与制图 PC 的局域网关联，仅经公网 HTTPS 访问 `PUBLIC_BASE_URL`。
-- [ ] 用正式签名 APK 完成四人全场景赛：扫码报名 → 起表 → 顺序打卡 → 停表回执 → 补图上传 → 出分 → 确认/申诉/核时 → 关赛与锁定榜单。
-- [ ] 重启独立主机服务后，已报名选手令牌仍可续传，历史榜单不变。
-- [ ] 确认正式包无模拟 GPS 开关、拒绝明文 HTTP。
+M5-1 已提供 Android release 配置，可在提供签名材料后用 `assembleRelease` 构建。签名材料可从仓库外的 `KEYSTORE_PROPERTIES` 或 `KEYSTORE_FILE`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD` 读取。release 包限制明文 HTTP、混合内容和模拟 GPS。源码发布验收无需构建或分发 release APK。
 
 ## 隐私清理（赛后默认 7 天内）
 
@@ -138,11 +128,11 @@ pnpm typecheck
 
 # 重型（大批调整后或合入前统一执行）
 cd server && uv run pytest -m heavy
-cd client && pnpm test:e2e      # Playwright
+cd client && pnpm test:e2e --config tests/e2e/playwright.config.ts  # Playwright
 ```
 
 ## 已知限制与待办
 
-- `PUBLIC_BASE_URL` 留空自动探测局域网 IP 的目标行为（TECH_PLAN §1.3）**尚未实现**，当前必须显式配置；是否补齐由负责人裁决。
-- 正式签名包构建、HTTPS 网络配置与相关验证以 **M5-1** 实际交付为准（在途，待核实）。
+- 赛事二维码需要显式配置手机可访问的 `PUBLIC_BASE_URL`。
+- Playwright 的真实选点与出图用例缺少高德配置时会跳过。
 - 隐私清理为人工步骤，暂无一键清理接口。
