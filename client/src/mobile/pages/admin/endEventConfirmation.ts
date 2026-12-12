@@ -61,10 +61,12 @@ export function needsFromSnapshot(snapshot: PreviewSnapshot): ConfirmationNeeds 
 
 /** 校验强制关赛确认是否齐全，返回错误文案或 null（通过）。 */
 export function validateForceConfirmations(
-  preview: EndPreview,
+  preview: EndPreview | PreviewSnapshot,
   confirmations: ForceConfirmations,
 ): string | null {
-  const needs = needsForPreview(preview);
+  const needs = 'state_version' in preview && 'dnf' in preview
+    ? needsFromSnapshot(preview)
+    : needsForPreview(preview);
   if (
     (needs.dnf && !confirmations.dnf) ||
     (needs.incomplete && !confirmations.incomplete) ||

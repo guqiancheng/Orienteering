@@ -100,10 +100,15 @@ export default function AdminEndEventPage() {
 
   // load 请求令牌：晚到的旧响应不得覆盖较新的预览。
   const loadTokenRef = useRef(0);
+  const loadingRef = useRef(true);
+  const staleRef = useRef(false);
+  const previewRef = useRef<EndPreview | null>(null);
+  const confirmationRef = useRef<PreviewSnapshot | null>(null);
   // 重复提交硬闸门，避免按钮禁用前的连点触发多次请求。
   const submittingRef = useRef(false);
 
   const closeAndClearConfirmation = useCallback((notice?: string) => {
+    confirmationRef.current = null;
     setDialogMode(null);
     setDialogSnapshot(null);
     setConfirmations(EMPTY_CONFIRMATIONS);
@@ -114,22 +119,30 @@ export default function AdminEndEventPage() {
   const load = useCallback(async () => {
     if (sessionState.status !== 'ready' || eventId === null) return;
     const requestToken = ++loadTokenRef.current;
+    loadingRef.current = true;
+    closeAndClearConfirmation();
     setLoading(true);
     try {
       const response = await fetchEndEventPreview(eventId, sessionState.session.adminToken);
       // 过期响应直接丢弃，禁止覆盖较新的预览。
       if (loadTokenRef.current !== requestToken) return;
+      previewRef.current = response;
+      staleRef.current = false;
       setPreview(response);
       setError(null);
       setPreviewStale(false);
     } catch (loadError) {
       if (loadTokenRef.current !== requestToken) return;
       setError(describeAdminError(loadError));
+      staleRef.current = true;
       setPreviewStale(true);
       // 刷新失败：当前 preview 不可信，作废已打开的确认。
       closeAndClearConfirmation('关赛预览刷新失败，已作废当前确认，请刷新成功后重新核对名单。');
     } finally {
-      if (loadTokenRef.current === requestToken) setLoading(false);
+      if (loadTokenRef.current === requestToken) {
+        loadingRef.current = false;
+        setLoading(false);
+      }
     }
   }, [eventId, sessionState, closeAndClearConfirmation]);
 
@@ -178,11 +191,13 @@ export default function AdminEndEventPage() {
   const dialogNeeds = dialogSnapshot ? needsFromSnapshot(dialogSnapshot) : needs;
 
   const openDialog = (mode: EndMode) => {
-    if (!preview || previewStale) return;
+    if (!preview || loadingRef.current || staleRef.current || submittingRef.current) return;
     setDialogError(null);
     setMessage(null);
     setConfirmations(EMPTY_CONFIRMATIONS);
-    setDialogSnapshot(snapshotOf(preview));
+    const snapshot = snapshotOf(preview);
+    confirmationRef.current = snapshot;
+    setDialogSnapshot(snapshot);
     setDialogMode(mode);
   };
 
@@ -190,10 +205,15 @@ export default function AdminEndEventPage() {
     if (!canSubmit({ submitting: submittingRef.current, snapshot: dialogSnapshot, mode: dialogMode })) {
       return;
     }
-    if (!preview || !dialogSnapshot || !dialogMode) return;
-    // 校验基于绑定快照所对应的预览；live preview 可能已变化但提交体仍取快照。
+    if (loadingRef.current || staleRef.current || !previewRef.current || !dialogSnapshot || !dialogMode) return;
+    if (confirmationRef.current !== dialogSnapshot ||
+        !sameSnapshot(dialogSnapshot, snapshotOf(previewRef.current))) {
+      closeAndClearConfirmation('关赛预览已更新，请核对新名单后重新打开确认。');
+      return;
+    }
+    // 确认校验与提交体统一使用已复查有效的绑定快照。
     const validationError =
-      dialogMode === 'FORCE' ? validateForceConfirmations(preview, confirmations) : null;
+      dialogMode === 'FORCE' ? validateForceConfirmations(dialogSnapshot, confirmations) : null;
     if (validationError) {
       setDialogError(validationError);
       return;
@@ -363,7 +383,7 @@ export default function AdminEndEventPage() {
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <Button
                 onClick={() => openDialog('NORMAL')}
-                disabled={!preview.can_normal_end || verificationPending || previewStale}
+                disabled={loading || submitting || !preview.can_normal_end || verificationPending || previewStale}
               >
                 <CheckCircle2 size={18} aria-hidden="true" />
                 正常关赛
@@ -371,7 +391,7 @@ export default function AdminEndEventPage() {
               <Button
                 variant="danger"
                 onClick={() => openDialog('FORCE')}
-                disabled={!preview.can_force_end || previewStale}
+                disabled={loading || submitting || !preview.can_force_end || previewStale}
               >
                 <Siren size={18} aria-hidden="true" />
                 强制关赛
@@ -409,7 +429,7 @@ export default function AdminEndEventPage() {
           <Button
             variant={dialogMode === 'FORCE' ? 'danger' : 'primary'}
             onClick={() => void submit()}
-            disabled={submitting}
+            disabled={submitting || loading || previewStale}
           >
             {submitting ? '提交中…' : dialogMode === 'FORCE' ? '确认强制关赛' : '确认关闭赛事'}
           </Button>
