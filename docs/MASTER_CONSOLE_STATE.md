@@ -35,6 +35,7 @@ $env:PUBLIC_BASE_URL='http://127.0.0.1:18340'
 - 2026-12-12 核时操作：G401已批准65000ms；G402和G405均被最终驳回，服务日志显示分别收到run 2与run 5的POST，用户不确定是否额外操作。未改写原裁决；按用户要求在独立GATE-4数据库新建G407、G408复测样例及G409关赛保留样例，清单 `C:/Users/Administrator/.codex/gate4-evidence/clock-retest-fixtures.json`。下一步先仅驳回G407，逐项核对G408/G409未变，再继续下一条。
 - G407/G408已分别手动驳回并核对：各仅出现对应run 7/run 8一次POST、均CLOSED/INVALID/REJECTED，原因分别为GATE-4复测甲/乙；G409仍PENDING。负责人说明G405误操作可能源于处理后列表自动上移，未注意下一条顶到原位置；建议保留已处理折叠摘要、突出姓名及参赛号，待负责人决定是否立项。下一步继续G403申诉原图及OCR，保留G409用于强制关赛。
 - GATE-4进展：G401核时APPROVED 65000ms并入榜；G402最终驳回CLOSED/INVALID/REJECTED；G407/G408逐条复测驳回，G409仍待核时。G403手机查看样例原图并补跑OCR：202后DONE、A3匹配；手机裁决ACCEPTED/VALID，榜单63000ms。G404手机签发二维码及6位码成功，主控台使用隔离模拟新设备经真实API领用200、旧令牌401、新令牌200、重复领用409；二维码实际扫码和第二台真机领用未覆盖。证据 `C:/Users/Administrator/.codex/gate4-evidence/takeover-verification.json`。下一步补跑/核验未完成时拒关测试及G409强制关赛确认；GATE-4仍待人工确认。
+- GATE-4关赛：隔离pytest test_force_end_checks_verification_before_version_and_applies_dispositions通过，核验中及OCR待完成两种状态下NORMAL/FORCE均返回VERIFICATION_IN_PROGRESS；未覆盖手机禁用表现。手机未勾选G409时前端拦截；随后强制关赛成功，服务端ENDED/state_version12，G404为DNF，G409为CLOSED/INVALID/REJECTED，榜单锁定G403/G401/G406。真机同时显示EVENT_NOT_PUBLISHED及预览刷新失败：AdminEndEventPage.tsx提交成功后仍await load()，end-preview对ENDED返回错误，成功页残留误导性失败提示。需按任务体系修复；不得将GATE-4判通过。
 - 已有预检证据：同目录 `preflight.json`。真实管理员接口及照片访问正常；待核时确认返409 CLOCK_REVIEW_PENDING。尚未完成手机管理员操作验收，也未完成关赛/补跑并发及接管实测。
 - 下一步：入口补丁已合入（merge 32f80f4），重建并安装调试包后，用户从可见入口进入管理员登录，再逐项验收核时批准/驳回、仲裁与补跑、接管与旧令牌失效、核验或补跑时拒关，以及强制关赛显式待核时处置。每步保存证据并更新停点；Gate最终通过仍须负责人明确确认。
 
