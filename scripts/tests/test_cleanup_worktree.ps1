@@ -132,6 +132,30 @@ function New-Evidence {
     return $path
 }
 
+function New-SyntheticEvidence {
+    param(
+        [hashtable]$Repo,
+        [string]$Target,
+        [object[]]$Entries,
+        [string]$Name,
+        [string]$Kind = 'temporary-copy',
+        [string[]]$Inputs = @()
+    )
+    $document = [ordered]@{
+        schema = 'orienteering.cleanup-evidence.v1'
+        kind = $Kind
+        repositoryCommonDir = $Repo.CommonDir
+        targetPath = [IO.Path]::GetFullPath($Target)
+        expectedHead = $null
+        inputs = @($Inputs)
+        entries = @($Entries)
+    }
+    $path = Join-Path $Repo.Evidence ($Name + '.json')
+    $json = ConvertTo-Json -InputObject $document -Depth 6
+    [IO.File]::WriteAllText($path, $json, (New-Object Text.UTF8Encoding($true)))
+    return $path
+}
+
 function Invoke-Case {
     param([string]$Name, [scriptblock]$Body)
     $script:CaseNumber++
@@ -352,6 +376,86 @@ Invoke-Case '部分失败分项报告及解除分支锁后复核恢复' {
     $retry = Invoke-Cleanup $cleanupArgs
     Assert-True $retry.Success "部分失败解除后重试失败：$($retry.Errors -join '; ')"
     Assert-True ($retry.PhysicalStatus -eq 'Absent' -and $retry.RegistrationStatus -eq 'Absent' -and $retry.BranchStatus -eq 'Absent') '重试后的最终状态不正确。'
+}
+
+# 大清单回归：10500 个文件 + 20 个目录的合成证据，覆盖通过、缺条目、哈希不符、
+# 重复路径与证据外内容，并防止证据比对回退为逐条线性查找。
+$largeRepo = New-Repo 'large-manifest'
+$largeTarget = Join-Path $largeRepo.Targets 'large-copy'
+[void](New-Item -ItemType Directory -Path $largeTarget -Force)
+$largeDirectoryCount = 20
+$largeFileCount = 10500
+$largeEntries = New-Object Collections.Generic.List[object]
+for ($d = 1; $d -le $largeDirectoryCount; $d++) {
+    $dirName = 'group-{0:d2}' -f $d
+    [void](New-Item -ItemType Directory -Path (Join-Path $largeTarget $dirName) -Force)
+    $largeEntries.Add([pscustomobject]@{ path = $dirName; type = 'directory' })
+}
+$largeSha = [Security.Cryptography.SHA256]::Create()
+try {
+    for ($i = 1; $i -le $largeFileCount; $i++) {
+        $dirName = 'group-{0:d2}' -f ((($i - 1) % $largeDirectoryCount) + 1)
+        $relative = '{0}/file-{1:d5}.txt' -f $dirName, $i
+        $bytes = [Text.Encoding]::ASCII.GetBytes(('synthetic-evidence-entry-' + $i.ToString('d5')))
+        [IO.File]::WriteAllBytes((Join-Path $largeTarget ($relative.Replace('/', '\'))), $bytes)
+        $hash = ([BitConverter]::ToString($largeSha.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant()
+        $largeEntries.Add([pscustomobject]@{ path = $relative; type = 'file'; sha256 = $hash })
+    }
+}
+finally { $largeSha.Dispose() }
+$largeOkEvidence = New-SyntheticEvidence -Repo $largeRepo -Target $largeTarget -Entries $largeEntries.ToArray() -Name 'large-ok' -Inputs @($largeRepo.Base)
+$largeArgs = @{ RepositoryPath = $largeRepo.Root; TemporaryCopyPath = $largeTarget; AllowedRoot = $largeRepo.Targets }
+$largeTimer = [Diagnostics.Stopwatch]::StartNew()
+
+Invoke-Case '大清单证据完整通过（10500 文件 + 20 目录）' {
+    $result = Invoke-Cleanup ($largeArgs + @{ EvidencePath = $largeOkEvidence })
+    Assert-True $result.Success "大清单预检失败：$($result.Errors -join '; ')"
+    Assert-True (Test-Path -LiteralPath $largeTarget) '大清单预检不得删除目录。'
+}
+
+Invoke-Case '大清单证据缺条目被拒绝' {
+    $entries = @($largeEntries.ToArray())
+    $entries += [pscustomobject]@{ path = 'group-01/absent-file.txt'; type = 'file'; sha256 = ('a' * 64) }
+    $evidence = New-SyntheticEvidence -Repo $largeRepo -Target $largeTarget -Entries $entries -Name 'large-missing' -Inputs @($largeRepo.Base)
+    $result = Invoke-Cleanup ($largeArgs + @{ EvidencePath = $evidence })
+    Assert-True (-not $result.Success) '证据缺条目被错误接受。'
+    Assert-True (($result.Errors -join '; ') -match '目标缺少证据条目') "未报告缺条目：$($result.Errors -join '; ')"
+    Assert-True (Test-Path -LiteralPath $largeTarget) '缺条目校验失败后目录被删除。'
+}
+
+Invoke-Case '大清单哈希不符被拒绝' {
+    $entries = $largeEntries.ToArray()
+    $entries[$largeDirectoryCount] = [pscustomobject]@{ path = $entries[$largeDirectoryCount].path; type = 'file'; sha256 = ('0' * 64) }
+    $evidence = New-SyntheticEvidence -Repo $largeRepo -Target $largeTarget -Entries $entries -Name 'large-hash' -Inputs @($largeRepo.Base)
+    $result = Invoke-Cleanup ($largeArgs + @{ EvidencePath = $evidence })
+    Assert-True (-not $result.Success) '哈希不符被错误接受。'
+    Assert-True (($result.Errors -join '; ') -match '文件内容与证据不一致') "未报告哈希不符：$($result.Errors -join '; ')"
+}
+
+Invoke-Case '大清单重复路径被拒绝' {
+    $entries = @($largeEntries.ToArray())
+    $entries += $entries[$largeDirectoryCount]
+    $evidence = New-SyntheticEvidence -Repo $largeRepo -Target $largeTarget -Entries $entries -Name 'large-duplicate' -Inputs @($largeRepo.Base)
+    $result = Invoke-Cleanup ($largeArgs + @{ EvidencePath = $evidence })
+    Assert-True (-not $result.Success) '重复路径被错误接受。'
+    Assert-True (($result.Errors -join '; ') -match '证据路径重复') "未报告重复路径：$($result.Errors -join '; ')"
+}
+
+Invoke-Case '大清单证据外内容被拒绝' {
+    $extra = Join-Path $largeTarget 'group-01/extra-file.txt'
+    [IO.File]::WriteAllText($extra, 'outside-evidence', [Text.Encoding]::ASCII)
+    try {
+        $result = Invoke-Cleanup ($largeArgs + @{ EvidencePath = $largeOkEvidence })
+        Assert-True (-not $result.Success) '证据外内容被错误接受。'
+        Assert-True (($result.Errors -join '; ') -match '目标存在证据外内容') "未报告证据外内容：$($result.Errors -join '; ')"
+        Assert-True (Test-Path -LiteralPath $extra) '证据外内容被删除。'
+    }
+    finally { Remove-Item -LiteralPath $extra -Force }
+}
+$largeTimer.Stop()
+
+Invoke-Case '大清单比对耗时不随条目数平方增长' {
+    Assert-True ($largeTimer.Elapsed.TotalSeconds -lt 300) ('大清单五次预检耗时过长：{0:N1}s' -f $largeTimer.Elapsed.TotalSeconds)
 }
 
 $passed = @($script:Results | Where-Object { $_.Result -eq 'PASS' }).Count

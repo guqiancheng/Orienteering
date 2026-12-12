@@ -566,27 +566,31 @@ function Read-Evidence {
 function Assert-EvidenceContent {
     param([Parameter(Mandatory = $true)][hashtable]$Evidence, [Parameter(Mandatory = $true)][string]$Target)
     $expected = @($Evidence.Data.entries)
-    $seen = @{}
+    # 证据与实际清单只建立一次索引后比对，避免上万条目时逐条线性查找（O(n^2)）。
+    # 校验内容与失败报告语义保持原样，缺条目按证据原顺序报告。
+    $expectedIndex = @{}
+    $expectedOrder = New-Object Collections.Generic.List[string]
     foreach ($entry in $expected) {
         $relative = Normalize-RelativePath ([string]$entry.path)
         if ([string]$entry.path -cne $relative) { throw "证据路径必须使用规范 '/' 相对路径：$($entry.path)" }
-        if ($seen.ContainsKey($relative)) { throw "证据路径重复：$relative" }
-        $seen[$relative] = $true
+        if ($expectedIndex.ContainsKey($relative)) { throw "证据路径重复：$relative" }
         if ($entry.type -notin @('file', 'directory', 'link')) { throw "证据条目类型无效：$relative" }
         if ($entry.type -eq 'file' -and [string]$entry.sha256 -notmatch '^[0-9a-fA-F]{64}$') { throw "文件证据缺少 SHA-256：$relative" }
         if ($entry.type -eq 'link' -and ([string]::IsNullOrWhiteSpace([string]$entry.target) -or [string]::IsNullOrWhiteSpace([string]$entry.linkType))) {
             throw "链接证据缺少类型或目标：$relative"
         }
+        $expectedIndex[$relative] = $entry
+        $expectedOrder.Add($relative)
     }
     $actual = @(Get-ContentManifest -Root $Target)
-    $actualMap = @{}
-    foreach ($entry in $actual) { $actualMap[$entry.path] = $entry }
-    foreach ($relative in $seen.Keys) {
-        if (-not $actualMap.ContainsKey($relative)) { throw "目标缺少证据条目：$relative" }
+    $actualIndex = @{}
+    foreach ($entry in $actual) { $actualIndex[$entry.path] = $entry }
+    foreach ($relative in $expectedOrder) {
+        if (-not $actualIndex.ContainsKey($relative)) { throw "目标缺少证据条目：$relative" }
     }
     foreach ($entry in $actual) {
-        if (-not $seen.ContainsKey($entry.path)) { throw "目标存在证据外内容：$($entry.path)" }
-        $wanted = @($expected | Where-Object { $_.path -eq $entry.path })[0]
+        $wanted = $expectedIndex[$entry.path]
+        if ($null -eq $wanted) { throw "目标存在证据外内容：$($entry.path)" }
         if ([string]$wanted.type -ne [string]$entry.type) { throw "条目类型与证据不一致：$($entry.path)" }
         if ($entry.type -eq 'file' -and -not [string]::Equals([string]$wanted.sha256, [string]$entry.sha256, [StringComparison]::OrdinalIgnoreCase)) {
             throw "文件内容与证据不一致：$($entry.path)"
