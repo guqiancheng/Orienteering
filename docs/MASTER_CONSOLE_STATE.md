@@ -68,6 +68,8 @@ $env:PUBLIC_BASE_URL='http://127.0.0.1:18340'
 
 ## 构建与旧证据
 
+- 桌面 Web 预览：从 master `744a881` 重建 `pnpm build:web`，本机 `http://127.0.0.1:18500/login`，隔离根 `C:/Users/Administrator/.codex/gate4-evidence/web-preview`，内含 `app.db` 和本地演示登录配置 `preview-login.txt`。恢复时从 server 设置 DATA_DIR 为该根、DATABASE_URL 指向该 SQLite、PUBLIC_BASE_URL 为本机 18500、ADMIN_PASSWORD 从演示配置读入，然后运行 uvicorn 仅监听 127.0.0.1:18500。演示库含一场发布、一场已结束和一场草稿，地图照片均为合成占位内容。
+
 - JDK：`C:/Users/Administrator/.jdks/ms-21.0.10`；ANDROID_HOME：`C:/Users/Administrator/AppData/Local/Android/Sdk`。在 `client` 设置上述环境后运行 `pnpm run build:mobile`、`pnpm exec cap sync android`，在 `client/android` 运行 `gradlew.bat assembleDebug`。包位于 `client/android/app/build/outputs/apk/debug/app-debug.apk`；安装前确认手机未进行拍摄或上传，是否保留数据按当前验收需求判断并说明，禁止默认清空所有轮次数据。
 - GATE-3 已通过，证据目录：`C:/Users/Administrator/.codex/gate3-evidence/g303-camera-r2/`，核心文件 `receipt-photo-time-verification.json`。该设备旧数据已由用户清除，服务器与文件证据保留。
 - 历史残留：`C:/Users/Administrator/.codex/worktrees/m3-gate3-camera/Orienteering` 为清理任务回归样本；分支及worktree注册已注销。暂不清理原样本，按该任务授权只读盘点并先在副本验证。
