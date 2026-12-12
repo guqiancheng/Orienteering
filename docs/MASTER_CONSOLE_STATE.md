@@ -4,14 +4,14 @@
 
 ## 当前持有人与切换依据
 
-- 负责人于2026-12-12（UTC+8）再次以“你现在是主控台”指定 Qoder 会话接管，实际维护者 Qoder（本会话，主目录 local）；此前 Codex 主控台会话停止主控台写入。
+- 2026-12-12（UTC+8）负责人直接向本会话下达 M5-1/R2 合入指令，本会话（Trae，模型 DeepSeek-V4.1-Flash，主目录 local）据此接管主控台写入；Qoder 会话此后写入前须先读取本记录，已被接替则停止主控台写入。会话标识未暴露。
 - 2026-12-12（UTC+8），负责人批准主控台本地接管治理及会话标题规范，描述允许必要英文，合计不超过25字符。以后明确说“你现在是主控台”的会话更新本节持有人，无需二次确认。
-- 当前重点：ENG-WT-CLEANUP 已合入并清理；M5-1 R1 采纳报告 NEEDS_FIX（db0e69f）待负责人批准修复；M5-2 待独立检验；M4-GATE4-UX 开发中；GATE-4 真机验收处于暂停（管理员入口已可达，停在核时流程后续项）。无已获批待合入决定。
+- 当前重点：M5-1/R2 已合入（merge 84b33e3）；M5-2 待独立检验；M4-GATE4-UX 开发中；GATE-4 真机验收暂停于核时流程后续项。无已获批待合入决定。
 
 ## 在途执行者与协作注意
 
 - `ENG-WT-CLEANUP`：已闭环。开发 `65dd025` + 采纳报告 `e043f6d`（Qoder，PASS）随 merge `2df9756` 合入，报告清理 `7ac525d`，任务表登记 `0c4fe00`；worktree 与分支已按新 skill §C 用清理脚本预检/执行/复核，物理目录、注册、分支均为 Absent。报告移交的 5 个开发侧回归残留目录仍在 `C:/Users/Administrator/.codex/tmp/eng-wt-cleanup-runtime/`，属已注销/临时副本场景，需负责人对目标明确批准并提供证据后才可用脚本清理。
-- `M5-1`：R1 采纳报告 `db0e69f`（Qoder，NEEDS_FIX，0严重/1一般/6建议），Target-Commit `b63f051`；分支 `feat/M5-heavy-e2e` 现 HEAD 为报告提交，worktree clean；任务表已登记待修复（`df068c8`），待负责人批准修复。本机缺签名材料，未产出正式签名包。
+- `M5-1`：已闭环。R1 开发 `d8a9307`/`b2eb8ad`/`b63f051`、R1 报告 `db0e69f`（NEEDS_FIX）、R2 修复 `6f3c126`、R2 采纳 PASS 报告 `2274fd7` 随 merge `84b33e3` 合入；报告清理 `a4fc8f7`，任务表登记 `acae28b`。合入前主控台在任务工作树补跑 `pytest tests/heavy -m heavy -q` 9 passed（50人压测50/50有效、回执p95 444.6ms、上传p95 1711.1ms）及 `playwright --list` 1 用例。本机缺签名材料，GATE-5 正式签名包与真实高德 Key 场景仍待补验。
 - `M5-2`：开发 `c6f91d3`，仅改授权路径，worktree clean，已登记待检验，尚无采纳报告；不重复派发开发。
 - `M4-GATE4-UX`：开发中，worktree `C:/Users/Administrator/.codex/worktrees/m4-gate4-ux/Orienteering` HEAD 仍为基准 `d9408a7`、clean、无开发提交；不重复派发。
 - 本轮治理修改 AGENTS.md、PLAYBOOK.md 和本记录时未改写 `.trae/skills/orienteering-master-console/SKILL.md`；ENG-WT-CLEANUP 合入时会带入该 skill 的清理流程接入（§C），合入预检须保留现有状态机、模板与标题规则不被覆盖。
