@@ -564,4 +564,182 @@ describe('cold-start restore ordering (G302 regression)', () => {
       persistSpy.mockRestore();
     }
   });
+
+  async function freshCaptureInFlight(handle: RaceStoreHandle) {
+    let releaseCamera!: (photo: { photoFile: string; mimeType: string }) => void;
+    const cameraResult = new Promise<{ photoFile: string; mimeType: string }>((resolve) => {
+      releaseCamera = resolve;
+    });
+    const capturing = beginCapture(1, {
+      store: handle.store,
+      readClock: async () => clock(1_500),
+      capturePhoto: () => cameraResult,
+      flush: handle.flush,
+    });
+    // beginCapture reserves only after the async clock read; wait for the camera await.
+    await vi.waitFor(() => {
+      if (!handle.store.getState().pendingCapture) {
+        throw new Error('pending not reserved yet');
+      }
+    });
+    const pending = handle.store.getState().pendingCapture;
+    if (!pending) {
+      throw new Error('expected a fresh pending capture');
+    }
+    return { capturing, pending, releaseCamera };
+  }
+
+  function fireRestoredEvent(overrides: Partial<AppRestoredResult> = {}): void {
+    for (const listener of appMock.listeners) {
+      listener({
+        pluginId: 'Camera',
+        methodName: 'getPhoto',
+        success: true,
+        data: { path: 'file:///cache/old.jpg', format: 'jpeg' },
+        ...overrides,
+      } as AppRestoredResult);
+    }
+  }
+
+  it('does not bind a stale success restore to a new capture reserved after reconcile', async () => {
+    const restarted = await restartedWithDanglingPending();
+    const persistSpy = mockPersistedPhoto();
+    try {
+      const recovery = await installRaceCameraRecovery({
+        store: restarted.store,
+        flush: restarted.flush,
+        ready: restarted.ready,
+      });
+      await recovery.reconcileDangling();
+      const fresh = await freshCaptureInFlight(restarted);
+
+      fireRestoredEvent();
+      await recovery.whenSettled();
+
+      expect(persistSpy).not.toHaveBeenCalled();
+      expect(restarted.store.getState().pendingCapture?.attemptId).toBe(fresh.pending.attemptId);
+      expect(restarted.store.getState().pendingCapture?.photoFile).toBeNull();
+
+      fresh.releaseCamera({ photoFile: 'photos/new.jpg', mimeType: 'image/jpeg' });
+      const staged = await fresh.capturing;
+      expect(staged.photoFile).toBe('photos/new.jpg');
+      expect(restarted.store.getState().view).toBe('confirm');
+      await recovery();
+    } finally {
+      persistSpy.mockRestore();
+    }
+  });
+
+  it('does not let a stale cancel restore discard a new capture reserved after reconcile', async () => {
+    const restarted = await restartedWithDanglingPending();
+    const recovery = await installRaceCameraRecovery({
+      store: restarted.store,
+      flush: restarted.flush,
+      ready: restarted.ready,
+    });
+    await recovery.reconcileDangling();
+    const fresh = await freshCaptureInFlight(restarted);
+
+    fireRestoredEvent({ success: false, data: null, error: { message: 'User cancelled' } });
+    await recovery.whenSettled();
+
+    expect(restarted.store.getState().pendingCapture?.attemptId).toBe(fresh.pending.attemptId);
+    expect(restarted.store.getState().view).toBe('confirm');
+
+    fresh.releaseCamera({ photoFile: 'photos/new.jpg', mimeType: 'image/jpeg' });
+    const staged = await fresh.capturing;
+    expect(staged.photoFile).toBe('photos/new.jpg');
+    await recovery();
+  });
+
+  it('ignores a duplicate restore after the original was confirmed and a new capture started', async () => {
+    const restarted = await restartedWithDanglingPending();
+    retainCameraEvent();
+    const persistSpy = mockPersistedPhoto();
+    try {
+      const recovery = await installRaceCameraRecovery({
+        store: restarted.store,
+        flush: restarted.flush,
+        ready: restarted.ready,
+      });
+      await recovery.reconcileDangling();
+      await recovery.whenSettled();
+      expect(persistSpy).toHaveBeenCalledTimes(1);
+
+      await confirmPendingCapture({
+        store: restarted.store,
+        readClock: async () => clock(1_800),
+        readGps: async () => null,
+        flush: restarted.flush,
+      });
+      const fresh = await freshCaptureInFlight(restarted);
+
+      fireRestoredEvent();
+      await recovery.whenSettled();
+
+      expect(persistSpy).toHaveBeenCalledTimes(1);
+      expect(restarted.store.getState().pendingCapture?.attemptId).toBe(fresh.pending.attemptId);
+      expect(restarted.store.getState().pendingCapture?.photoFile).toBeNull();
+
+      fresh.releaseCamera({ photoFile: 'photos/new.jpg', mimeType: 'image/jpeg' });
+      const staged = await fresh.capturing;
+      expect(staged.photoFile).toBe('photos/new.jpg');
+      expect(restarted.store.getState().attempts).toHaveLength(1);
+      await recovery();
+    } finally {
+      persistSpy.mockRestore();
+    }
+  });
+
+  it('ignores restored events when no pending capture existed at startup', async () => {
+    const handle = await startedRun();
+    const persistSpy = vi.spyOn(cameraModule, 'persistCheckpointPhoto');
+    try {
+      const recovery = await installRaceCameraRecovery({
+        store: handle.store,
+        flush: handle.flush,
+        ready: handle.ready,
+      });
+      await recovery.reconcileDangling();
+
+      fireRestoredEvent();
+      await recovery.whenSettled();
+
+      expect(persistSpy).not.toHaveBeenCalled();
+      expect(handle.store.getState().pendingCapture).toBeNull();
+      expect(handle.store.getState().view).toBe('race');
+
+      const staged = await beginCapture(1, retakeDeps(handle));
+      expect(staged.photoFile).toBe('photos/attempt-2.jpg');
+      await recovery();
+    } finally {
+      persistSpy.mockRestore();
+    }
+  });
+
+  it('closes the recovery window after the first terminal event even before reconcile', async () => {
+    const restarted = await restartedWithDanglingPending();
+    retainCameraEvent();
+    const persistSpy = mockPersistedPhoto();
+    try {
+      const recovery = await installRaceCameraRecovery({
+        store: restarted.store,
+        flush: restarted.flush,
+        ready: restarted.ready,
+      });
+      await recovery.whenSettled();
+      expect(persistSpy).toHaveBeenCalledTimes(1);
+
+      fireRestoredEvent();
+      await recovery.whenSettled();
+      expect(persistSpy).toHaveBeenCalledTimes(1);
+
+      const reconciled = await recovery.reconcileDangling();
+      expect(reconciled).toEqual({ cleared: false, discardedAttemptId: null, seq: null });
+      expect(restarted.store.getState().pendingCapture?.photoFile).toBe('photos/attempt-2.jpg');
+      await recovery();
+    } finally {
+      persistSpy.mockRestore();
+    }
+  });
 });
