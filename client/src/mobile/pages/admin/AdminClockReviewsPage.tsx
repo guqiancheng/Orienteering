@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -28,6 +28,16 @@ import { useAdminSession } from './useAdminSession';
 type ClockReviewItem = components['schemas']['ClockReviewItem'];
 type Decision = components['schemas']['ClockReviewDecision'];
 
+interface ProcessedReview {
+  decision: Decision;
+  resultText: string;
+}
+
+interface ReviewEntry {
+  run: ClockReviewItem;
+  processed: ProcessedReview | null;
+}
+
 interface DecisionDraft {
   run: ClockReviewItem;
   decision: Decision;
@@ -37,23 +47,69 @@ interface DecisionDraft {
   submitting: boolean;
 }
 
+// 已处理记录留在原位，其余记录不因列表缩短而上移到原记录的位置。
+function mergeEntries(previous: ReviewEntry[], fresh: ClockReviewItem[]): ReviewEntry[] {
+  const latest = new Map(fresh.map((run) => [run.run_id, run]));
+  const merged: ReviewEntry[] = [];
+  for (const entry of previous) {
+    if (entry.processed) {
+      merged.push(entry);
+      continue;
+    }
+    const run = latest.get(entry.run_id);
+    if (run) merged.push({ run, processed: null });
+  }
+  const shown = new Set(merged.map((entry) => entry.run.run_id));
+  for (const run of fresh) {
+    if (!shown.has(run.run_id)) merged.push({ run, processed: null });
+  }
+  return merged;
+}
+
+function ProcessedReviewRow({ entry }: { entry: ReviewEntry }) {
+  const approved = entry.processed?.decision === 'APPROVED';
+  return (
+    <Card
+      className={`flex items-start gap-3 border-l-4 p-3 ${
+        approved ? 'border-l-[#185B48]' : 'border-l-[#A22D25]'
+      }`}
+    >
+      {approved ? (
+        <CheckCircle2 size={20} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
+      ) : (
+        <XCircle size={20} className="mt-0.5 shrink-0 text-[#A22D25]" aria-hidden="true" />
+      )}
+      <div className="min-w-0 flex-1">
+        <p className="text-xs font-semibold tracking-wide text-[#465F59]">已处理</p>
+        <p className="mt-0.5 break-words text-lg font-bold leading-tight">
+          {entry.run.player_name} · {entry.run.bib}
+        </p>
+        <p className="mt-0.5 text-sm leading-5 text-[#465F59]">{entry.processed?.resultText}</p>
+      </div>
+    </Card>
+  );
+}
+
 export default function AdminClockReviewsPage() {
   const params = useParams();
   const navigate = useNavigate();
   const eventId = parseEventIdParam(params.eventId);
   const sessionState = useAdminSession(eventId);
-  const [items, setItems] = useState<ClockReviewItem[]>([]);
+  const [entries, setEntries] = useState<ReviewEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [draft, setDraft] = useState<DecisionDraft | null>(null);
+  // 提交始终绑定打开对话框时的那条记录；异步回调按 run_id 回写，不改到其他记录。
+  const draftRunRef = useRef<number | null>(null);
+  const inFlightRef = useRef(new Set<number>());
 
   const load = useCallback(async () => {
     if (sessionState.status !== 'ready' || eventId === null) return;
     setLoading(true);
     try {
       const response = await fetchClockReviews(eventId, sessionState.session.adminToken);
-      setItems(response.items ?? []);
+      setEntries((previous) => mergeEntries(previous, response.items ?? []));
       setError(null);
     } catch (loadError) {
       setError(describeAdminError(loadError));
@@ -93,8 +149,14 @@ export default function AdminClockReviewsPage() {
 
   const token = sessionState.session.adminToken;
 
+  const closeDraft = () => {
+    draftRunRef.current = null;
+    setDraft(null);
+  };
+
   const openDraft = (run: ClockReviewItem, decision: Decision) => {
     setMessage(null);
+    draftRunRef.current = run.run_id;
     setDraft({
       run,
       decision,
@@ -106,53 +168,72 @@ export default function AdminClockReviewsPage() {
   };
 
   const submit = async () => {
-    if (!draft || eventId === null) return;
+    if (!draft || eventId === null || inFlightRef.current.has(draft.run.run_id)) return;
+    const runId = draft.run.run_id;
+    const who = `${draft.run.player_name}（${draft.run.bib}）`;
+    let payload: components['schemas']['ClockReviewDecisionRequest'];
+    let resultText: string;
+    let doneMessage: string;
     if (draft.decision === 'APPROVED') {
       const approvedMs = parseDurationSecondsToMs(draft.durationInput);
       if (approvedMs === null) {
         setDraft({ ...draft, error: '请输入大于 0 的核准用时（秒，可保留 1 位小数）。' });
         return;
       }
-      setDraft({ ...draft, submitting: true, error: null });
-      try {
-        await submitClockReview(draft.run.run_id, token, {
-          decision: 'APPROVED',
-          approved_duration_ms: approvedMs,
-          clock_review_note: draft.note.trim() || null,
-          reviewed_by: 'App 现场管理员',
-        });
-        setDraft(null);
-        setMessage(`已核准 ${draft.run.player_name} 的用时 ${formatDurationMs(approvedMs)}。`);
-        await load();
-      } catch (submitError) {
-        setDraft({
-          ...draft,
-          submitting: false,
-          error: describeAdminError(submitError),
-        });
+      payload = {
+        decision: 'APPROVED',
+        approved_duration_ms: approvedMs,
+        clock_review_note: draft.note.trim() || null,
+        reviewed_by: 'App 现场管理员',
+      };
+      resultText = `已核准，用时 ${formatDurationMs(approvedMs)}`;
+      doneMessage = `已核准 ${who} 的用时 ${formatDurationMs(approvedMs)}。`;
+    } else {
+      const note = draft.note.trim();
+      if (!note) {
+        setDraft({ ...draft, error: '核时驳回必须填写原因。' });
+        return;
       }
-      return;
-    }
-
-    const note = draft.note.trim();
-    if (!note) {
-      setDraft({ ...draft, error: '核时驳回必须填写原因。' });
-      return;
-    }
-    setDraft({ ...draft, submitting: true, error: null });
-    try {
-      await submitClockReview(draft.run.run_id, token, {
+      payload = {
         decision: 'REJECTED',
         clock_review_note: note,
         reviewed_by: 'App 现场管理员',
-      });
-      setDraft(null);
-      setMessage(`已驳回 ${draft.run.player_name} 的核时记录，成绩标记无效并移出榜单。`);
+      };
+      resultText = '已驳回，成绩标记无效并移出榜单';
+      doneMessage = `已驳回 ${who} 的核时记录，成绩标记无效并移出榜单。`;
+    }
+    inFlightRef.current.add(runId);
+    setDraft({ ...draft, submitting: true, error: null });
+    try {
+      await submitClockReview(runId, token, payload);
+      if (draftRunRef.current === runId) closeDraft();
+      setMessage(doneMessage);
+      setEntries((current) =>
+        current.map((entry) =>
+          entry.run.run_id === runId
+            ? { run: entry.run, processed: { decision: payload.decision, resultText } }
+            : entry,
+        ),
+      );
       await load();
     } catch (submitError) {
-      setDraft({ ...draft, submitting: false, error: describeAdminError(submitError) });
+      const failure = describeAdminError(submitError);
+      if (draftRunRef.current === runId) {
+        setDraft((current) =>
+          current && current.run.run_id === runId
+            ? { ...current, submitting: false, error: failure }
+            : current,
+        );
+      } else {
+        setError(failure);
+      }
+    } finally {
+      inFlightRef.current.delete(runId);
     }
   };
+
+  const pending = entries.filter((entry) => entry.processed === null);
+  const processedCount = entries.length - pending.length;
 
   return (
     <AdminShell
@@ -197,11 +278,11 @@ export default function AdminClockReviewsPage() {
         </div>
       ) : null}
 
-      {loading && items.length === 0 ? (
+      {loading && entries.length === 0 ? (
         <Card className="p-4">
           <p className="text-sm text-[#465F59]">正在读取待核时记录…</p>
         </Card>
-      ) : items.length === 0 ? (
+      ) : entries.length === 0 ? (
         <Card className="p-4">
           <h2 className="text-lg font-bold">暂无待核时记录</h2>
           <p className="mt-2 text-base leading-6 text-[#465F59]">
@@ -209,80 +290,109 @@ export default function AdminClockReviewsPage() {
           </p>
         </Card>
       ) : (
-        items.map((run) => (
-          <Card key={run.run_id} className="p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold tracking-wide text-[#465F59]">
-                  #{run.run_id}
-                </p>
-                <p className="mt-0.5 text-lg font-bold leading-tight">
-                  {run.player_name} · {run.bib}
-                </p>
-              </div>
-              <Badge tone="warning">{CLOCK_REVIEW_LABELS[run.clock_review_state]}</Badge>
-            </div>
-
-            <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-[#F4F6EF] p-3 text-sm">
-              <div>
-                <dt className="text-[#465F59]">比赛用时</dt>
-                <dd className="mt-0.5 text-lg font-bold tabular-nums">
-                  {formatDurationMs(run.duration_ms)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[#465F59]">时钟异常</dt>
-                <dd className="mt-0.5 font-bold">{run.clock_anomaly ? '是' : '否'}</dd>
-              </div>
-              <div>
-                <dt className="text-[#465F59]">起表（设备）</dt>
-                <dd className="mt-0.5 font-bold">{formatTime(run.started_at_device)}</dd>
-              </div>
-              <div>
-                <dt className="text-[#465F59]">停表（设备）</dt>
-                <dd className="mt-0.5 font-bold">{formatTime(run.finished_at_device)}</dd>
-              </div>
-              <div>
-                <dt className="text-[#465F59]">起表开机标识</dt>
-                <dd className="mt-0.5 font-bold">{shortenBootId(run.started_boot_id)}</dd>
-              </div>
-              <div>
-                <dt className="text-[#465F59]">停表开机标识</dt>
-                <dd className="mt-0.5 font-bold">{shortenBootId(run.finished_boot_id)}</dd>
-              </div>
-              <div>
-                <dt className="text-[#465F59]">服务器起表</dt>
-                <dd className="mt-0.5 font-bold">{formatDateTime(run.server_started_at)}</dd>
-              </div>
-              <div>
-                <dt className="text-[#465F59]">停表回执</dt>
-                <dd className="mt-0.5 font-bold">{formatDateTime(run.finish_received_at)}</dd>
-              </div>
-            </dl>
-
-            <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-[#744400]">
-              <Timer size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-              跨开机周期或单调时间异常时不得直接用墙钟排名，请结合实际用时核准或驳回。
+        <>
+        {processedCount > 0 ? (
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-bold leading-5 text-[#465F59]">
+              已处理 {processedCount} 条，摘要保留在原位置，未处理记录不会上移。
             </p>
+            <Button
+              variant="secondary"
+              className="h-12 shrink-0 px-3 text-sm"
+              onClick={() => setEntries((current) => current.filter((entry) => !entry.processed))}
+            >
+              清除摘要
+            </Button>
+          </div>
+        ) : null}
+        {entries.map((entry) =>
+          entry.processed ? (
+            <ProcessedReviewRow key={entry.run.run_id} entry={entry} />
+          ) : (
+          <Card key={entry.run.run_id} className="p-4">
+            <Card key={entry.run.run_id} className="p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold tracking-wide text-[#465F59]">
+                    #{entry.run.run_id}
+                  </p>
+                  <p className="mt-0.5 text-lg font-bold leading-tight">
+                    {entry.run.player_name} · {entry.run.bib}
+                  </p>
+                </div>
+                <Badge tone="warning">{CLOCK_REVIEW_LABELS[entry.run.clock_review_state]}</Badge>
+              </div>
 
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              <Button onClick={() => openDraft(run, 'APPROVED')}>
-                <CheckCircle2 size={18} aria-hidden="true" />
-                批准核时
-              </Button>
-              <Button variant="danger" onClick={() => openDraft(run, 'REJECTED')}>
-                <XCircle size={18} aria-hidden="true" />
-                驳回并判无效
-              </Button>
-            </div>
+              <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-[#F4F6EF] p-3 text-sm">
+                <div>
+                  <dt className="text-[#465F59]">比赛用时</dt>
+                  <dd className="mt-0.5 text-lg font-bold tabular-nums">
+                    {formatDurationMs(entry.run.duration_ms)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[#465F59]">时钟异常</dt>
+                  <dd className="mt-0.5 font-bold">{entry.run.clock_anomaly ? '是' : '否'}</dd>
+                </div>
+                <div>
+                  <dt className="text-[#465F59]">起表（设备）</dt>
+                  <dd className="mt-0.5 font-bold">{formatTime(entry.run.started_at_device)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[#465F59]">停表（设备）</dt>
+                  <dd className="mt-0.5 font-bold">{formatTime(entry.run.finished_at_device)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[#465F59]">起表开机标识</dt>
+                  <dd className="mt-0.5 font-bold">{shortenBootId(entry.run.started_boot_id)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[#465F59]">停表开机标识</dt>
+                  <dd className="mt-0.5 font-bold">{shortenBootId(entry.run.finished_boot_id)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[#465F59]">服务器起表</dt>
+                  <dd className="mt-0.5 font-bold">{formatDateTime(entry.run.server_started_at)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[#465F59]">停表回执</dt>
+                  <dd className="mt-0.5 font-bold">{formatDateTime(entry.run.finish_received_at)}</dd>
+                </div>
+              </dl>
+
+              <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-[#744400]">
+                <Timer size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                跨开机周期或单调时间异常时不得直接用墙钟排名，请结合实际用时核准或驳回。
+              </p>
+
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <Button onClick={() => openDraft(run, 'APPROVED')}>
+                  <CheckCircle2 size={18} aria-hidden="true" />
+                  批准核时
+                </Button>
+                <Button variant="danger" onClick={() => openDraft(run, 'REJECTED')}>
+                  <XCircle size={18} aria-hidden="true" />
+                  驳回并判无效
+                </Button>
+              </div>
           </Card>
-        ))
+          ),
+        )}
+        {pending.length === 0 ? (
+          <Card className="p-4">
+            <h2 className="text-lg font-bold">暂无待核时记录</h2>
+            <p className="mt-2 text-base leading-6 text-[#465F59]">
+              时钟异常记录出分后会进入本列表。核时完成前选手无法确认成绩，也不展示排名用时。
+            </p>
+          </Card>
+        ) : null}
+        </>
       )}
 
       <Dialog
         open={draft !== null}
         onOpenChange={(open) => {
-          if (!open) setDraft(null);
+          if (!open) closeDraft();
         }}
         title={
           draft?.decision === 'APPROVED'
@@ -315,6 +425,15 @@ export default function AdminClockReviewsPage() {
       >
         {draft ? (
           <div className="grid gap-3">
+            <div className="rounded-xl border-2 border-[#172E2A] bg-[#F4F6EF] p-3">
+              <p className="text-xs font-semibold tracking-wide text-[#465F59]">
+                本次处理的参赛者
+              </p>
+              <p className="mt-1 break-words text-2xl font-bold leading-tight">
+                {draft.run.player_name}
+              </p>
+              <p className="mt-1 text-lg font-bold leading-tight">参赛号 {draft.run.bib}</p>
+            </div>
             {draft.decision === 'APPROVED' ? (
               <Field
                 id="clock-approve-duration"
