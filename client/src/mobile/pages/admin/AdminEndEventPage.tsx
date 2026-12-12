@@ -18,6 +18,7 @@ import {
   CLOCK_REVIEW_LABELS,
   UPLOAD_STATE_LABELS,
   formatDateTime,
+  formatTime,
   outcomeText,
 } from './format';
 import {
@@ -97,6 +98,11 @@ export default function AdminEndEventPage() {
   const [submitting, setSubmitting] = useState(false);
   // 最近一次刷新失败：当前 preview 可能已过期，禁止继续关赛，必须刷新成功后再操作。
   const [previewStale, setPreviewStale] = useState(false);
+  // 手动刷新反馈：完成与失败都要留下可见文字，便于现场确认数据是否更新。
+  const [refreshState, setRefreshState] = useState<'idle' | 'refreshing' | 'done' | 'failed'>('idle');
+  const [refreshedAt, setRefreshedAt] = useState<number | null>(null);
+  // 连点会并发多次刷新，只有最后一次尝试的结果可以决定状态条。
+  const refreshTokenRef = useRef(0);
 
   // load 请求令牌：晚到的旧响应不得覆盖较新的预览。
   const loadTokenRef = useRef(0);
@@ -119,9 +125,9 @@ export default function AdminEndEventPage() {
   }, []);
 
   const load = useCallback(async () => {
-    if (sessionState.status !== 'ready' || eventId === null) return;
+    if (sessionState.status !== 'ready' || eventId === null) return false;
     // 已成功关赛：赛事为 ENDED，预览接口不可用，避免误报失败。
-    if (endedRef.current) return;
+    if (endedRef.current) return false;
     const requestToken = ++loadTokenRef.current;
     loadingRef.current = true;
     closeAndClearConfirmation();
@@ -129,19 +135,21 @@ export default function AdminEndEventPage() {
     try {
       const response = await fetchEndEventPreview(eventId, sessionState.session.adminToken);
       // 过期响应直接丢弃；已成功关赛后晚到的响应同样丢弃，避免误报或快照重现。
-      if (loadTokenRef.current !== requestToken || endedRef.current) return;
+      if (loadTokenRef.current !== requestToken || endedRef.current) return false;
       previewRef.current = response;
       staleRef.current = false;
       setPreview(response);
       setError(null);
       setPreviewStale(false);
+      return true;
     } catch (loadError) {
-      if (loadTokenRef.current !== requestToken || endedRef.current) return;
+      if (loadTokenRef.current !== requestToken || endedRef.current) return false;
       setError(describeAdminError(loadError));
       staleRef.current = true;
       setPreviewStale(true);
       // 刷新失败：当前 preview 不可信，作废已打开的确认。
       closeAndClearConfirmation('关赛预览刷新失败，已作废当前确认，请刷新成功后重新核对名单。');
+      return false;
     } finally {
       if (loadTokenRef.current === requestToken) {
         loadingRef.current = false;
@@ -149,6 +157,22 @@ export default function AdminEndEventPage() {
       }
     }
   }, [eventId, sessionState, closeAndClearConfirmation]);
+
+  // 手动刷新：按钮文案、状态条与错误提示共同反馈进行中、完成与失败。
+  const manualRefresh = async () => {
+    if (endedRef.current) return;
+    const token = ++refreshTokenRef.current;
+    setRefreshState('refreshing');
+    const ok = await load();
+    // 已被更新的刷新取代，或关赛在途/已完成时不再声称刷新失败，结果由已结束卡片说明。
+    if (refreshTokenRef.current !== token) return;
+    if (endedRef.current) {
+      setRefreshState('idle');
+      return;
+    }
+    setRefreshState(ok ? 'done' : 'failed');
+    setRefreshedAt(Date.now());
+  };
 
   useEffect(() => {
     void load();
@@ -263,7 +287,7 @@ export default function AdminEndEventPage() {
         <Button
           variant="secondary"
           className="h-12 shrink-0"
-          onClick={() => void load()}
+          onClick={() => void manualRefresh()}
           disabled={loading || result !== null}
           aria-label="刷新关赛预览"
         >
@@ -272,10 +296,33 @@ export default function AdminEndEventPage() {
             className={loading ? 'animate-spin motion-reduce:animate-none' : undefined}
             aria-hidden="true"
           />
-          刷新
+          {refreshState === 'refreshing' ? '刷新中…' : '刷新'}
         </Button>
       }
     >
+      <div role="status" aria-live="polite" className="contents">
+        {refreshState === 'refreshing' ? (
+          <p className="flex items-center gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-sm font-bold text-[#172E2A]">
+            <RefreshCw
+              size={18}
+              className="shrink-0 animate-spin motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+            正在刷新关赛预览…
+          </p>
+        ) : refreshState === 'done' && refreshedAt !== null ? (
+          <p className="flex items-center gap-2 rounded-xl border border-[#B7D8C6] bg-[#D9EEE3] p-3 text-sm font-bold text-[#14513C]">
+            <CheckCircle2 size={18} className="shrink-0" aria-hidden="true" />
+            关赛预览刷新完成 · {formatTime(refreshedAt)}
+          </p>
+        ) : refreshState === 'failed' && refreshedAt !== null ? (
+          <p className="flex items-center gap-2 rounded-xl border border-[#E5C26A] bg-[#FFF0CB] p-3 text-sm font-bold text-[#744400]">
+            <TriangleAlert size={18} className="shrink-0" aria-hidden="true" />
+            刷新失败 · {formatTime(refreshedAt)} · 当前显示内容未更新
+          </p>
+        ) : null}
+      </div>
+
       {message ? (
         <p
           role="status"

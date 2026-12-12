@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
-import { ListOrdered, RefreshCw, ShieldAlert, Trophy } from 'lucide-react';
+import { CheckCircle2, ListOrdered, RefreshCw, ShieldAlert, TriangleAlert, Trophy } from 'lucide-react';
 import { Badge, Button, Card } from '../../../shared/ui';
 import type { components } from '../../../shared/api/schema';
 import { MOBILE_ROUTES } from '../../routes';
 import { AdminShell } from './AdminShell';
 import { describeAdminError, fetchLeaderboard } from './api';
-import { CLOCK_REVIEW_LABELS, formatDateTime, formatDurationMs } from './format';
+import { CLOCK_REVIEW_LABELS, formatDateTime, formatDurationMs, formatTime } from './format';
 import { parseEventIdParam } from './paths';
 import { useAdminSession } from './useAdminSession';
 
@@ -21,20 +21,36 @@ export default function AdminLeaderboardPage() {
   const [board, setBoard] = useState<Leaderboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // 手动刷新反馈：进行中、完成与失败都给出可见文字。
+  const [refreshState, setRefreshState] = useState<'idle' | 'refreshing' | 'done' | 'failed'>('idle');
+  const [refreshedAt, setRefreshedAt] = useState<number | null>(null);
+  // 连点会并发多次刷新，只有最后一次尝试的结果可以决定状态条。
+  const refreshTokenRef = useRef(0);
 
   const load = useCallback(async () => {
-    if (sessionState.status !== 'ready' || eventId === null) return;
+    if (sessionState.status !== 'ready' || eventId === null) return false;
     setLoading(true);
     try {
       const response = await fetchLeaderboard(eventId, sessionState.session.adminToken);
       setBoard(response);
       setError(null);
+      return true;
     } catch (loadError) {
       setError(describeAdminError(loadError));
+      return false;
     } finally {
       setLoading(false);
     }
   }, [eventId, sessionState]);
+
+  const manualRefresh = async () => {
+    const token = ++refreshTokenRef.current;
+    setRefreshState('refreshing');
+    const ok = await load();
+    if (refreshTokenRef.current !== token) return;
+    setRefreshState(ok ? 'done' : 'failed');
+    setRefreshedAt(Date.now());
+  };
 
   useEffect(() => {
     void load();
@@ -77,7 +93,7 @@ export default function AdminLeaderboardPage() {
         <Button
           variant="secondary"
           className="h-12 shrink-0"
-          onClick={() => void load()}
+          onClick={() => void manualRefresh()}
           disabled={loading}
           aria-label="刷新排行榜"
         >
@@ -86,10 +102,33 @@ export default function AdminLeaderboardPage() {
             className={loading ? 'animate-spin motion-reduce:animate-none' : undefined}
             aria-hidden="true"
           />
-          刷新
+          {refreshState === 'refreshing' ? '刷新中…' : '刷新'}
         </Button>
       }
     >
+      <div role="status" aria-live="polite" className="contents">
+        {refreshState === 'refreshing' ? (
+          <p className="flex items-center gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-sm font-bold text-[#172E2A]">
+            <RefreshCw
+              size={18}
+              className="shrink-0 animate-spin motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+            正在刷新排行榜…
+          </p>
+        ) : refreshState === 'done' && refreshedAt !== null ? (
+          <p className="flex items-center gap-2 rounded-xl border border-[#B7D8C6] bg-[#D9EEE3] p-3 text-sm font-bold text-[#14513C]">
+            <CheckCircle2 size={18} className="shrink-0" aria-hidden="true" />
+            排行榜刷新完成 · {formatTime(refreshedAt)}
+          </p>
+        ) : refreshState === 'failed' && refreshedAt !== null ? (
+          <p className="flex items-center gap-2 rounded-xl border border-[#E5C26A] bg-[#FFF0CB] p-3 text-sm font-bold text-[#744400]">
+            <TriangleAlert size={18} className="shrink-0" aria-hidden="true" />
+            刷新失败 · {formatTime(refreshedAt)} · 当前显示内容未更新
+          </p>
+        ) : null}
+      </div>
+
       {error ? (
         <div
           role="alert"

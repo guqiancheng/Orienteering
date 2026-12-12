@@ -65,6 +65,11 @@ export default function AdminMonitorPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  // 仅手动刷新写入反馈；5 秒自动刷新保持静默，不插状态条。
+  const [refreshState, setRefreshState] = useState<'idle' | 'refreshing' | 'done' | 'failed'>('idle');
+  const [refreshedAt, setRefreshedAt] = useState<number | null>(null);
+  // 连点会并发多次刷新，只有最后一次尝试的结果可以决定状态条。
+  const refreshTokenRef = useRef(0);
   const [takeover, setTakeover] = useState<{
     run: MonitorRunner;
     requestId: string;
@@ -83,19 +88,21 @@ export default function AdminMonitorPage() {
 
   const load = useCallback(
     async (mode: 'initial' | 'refresh') => {
-      if (sessionState.status !== 'ready') return;
+      if (sessionState.status !== 'ready') return false;
       const token = sessionState.session.adminToken;
       if (mode === 'initial') setLoading(true);
       else setRefreshing(true);
       try {
         const response = await fetchEventMonitor(eventId as number, token);
-        if (!mounted.current) return;
+        if (!mounted.current) return false;
         setMonitor(response);
         setUpdatedAt(Date.now());
         setError(null);
+        return true;
       } catch (loadError) {
-        if (!mounted.current) return;
+        if (!mounted.current) return false;
         setError(describeAdminError(loadError));
+        return false;
       } finally {
         if (!mounted.current) return;
         setLoading(false);
@@ -104,6 +111,15 @@ export default function AdminMonitorPage() {
     },
     [eventId, sessionState],
   );
+
+  const manualRefresh = async () => {
+    const token = ++refreshTokenRef.current;
+    setRefreshState('refreshing');
+    const ok = await load('refresh');
+    if (!mounted.current || refreshTokenRef.current !== token) return;
+    setRefreshState(ok ? 'done' : 'failed');
+    setRefreshedAt(Date.now());
+  };
 
   useEffect(() => {
     if (sessionState.status !== 'ready' || eventId === null) return;
@@ -180,7 +196,7 @@ export default function AdminMonitorPage() {
         <Button
           variant="secondary"
           className="h-12 shrink-0"
-          onClick={() => void load('refresh')}
+          onClick={() => void manualRefresh()}
           disabled={refreshing || loading}
           aria-label="立即刷新现场看板"
         >
@@ -189,10 +205,33 @@ export default function AdminMonitorPage() {
             className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined}
             aria-hidden="true"
           />
-          刷新
+          {refreshState === 'refreshing' ? '刷新中…' : '刷新'}
         </Button>
       }
     >
+      <div role="status" aria-live="polite" className="contents">
+        {refreshState === 'refreshing' ? (
+          <p className="flex items-center gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-sm font-bold text-[#172E2A]">
+            <RefreshCw
+              size={18}
+              className="shrink-0 animate-spin motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+            正在刷新现场看板…
+          </p>
+        ) : refreshState === 'done' && refreshedAt !== null ? (
+          <p className="flex items-center gap-2 rounded-xl border border-[#B7D8C6] bg-[#D9EEE3] p-3 text-sm font-bold text-[#14513C]">
+            <CheckCircle2 size={18} className="shrink-0" aria-hidden="true" />
+            现场看板刷新完成 · {formatTime(refreshedAt)}
+          </p>
+        ) : refreshState === 'failed' && refreshedAt !== null ? (
+          <p className="flex items-center gap-2 rounded-xl border border-[#E5C26A] bg-[#FFF0CB] p-3 text-sm font-bold text-[#744400]">
+            <TriangleAlert size={18} className="shrink-0" aria-hidden="true" />
+            刷新失败 · {formatTime(refreshedAt)} · 当前显示内容未更新
+          </p>
+        ) : null}
+      </div>
+
       {error ? (
         <div
           role="alert"
