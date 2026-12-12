@@ -24,7 +24,9 @@
 ```text
 Orienteering/
 ├─ AGENTS.md
-├─ docs/                      PRD.md / TECH_PLAN.md / PLAYBOOK.md / TASKS.csv / DESIGN.md（M1-3）
+├─ README.md                 快速开始 / 演示数据 / 部署 / 隐私清理说明（M5-2）
+├─ docs/                      PRD.md / TECH_PLAN.md / PLAYBOOK.md / TASKS.csv / DESIGN.md（M1-3）/ MASTER_CONSOLE_STATE.md
+├─ scripts/                   sync_tasks_xlsx.py（任务表视图）/ seed_demo.py（隔离演示数据，M5-2）
 ├─ fixtures/
 │  └─ geo_cases.json          TS 与 Python 共用的测距/坐标转换测试向量
 ├─ client/                    共享前端（Web 管理端 + Android App）
@@ -61,6 +63,7 @@ Orienteering/
    │  ├─ services/            amap_client.py、render_map.py、render_cards.py、qr.py、ocr.py、storage.py
    │  └─ assets/fonts/        打包字体（如 DejaVu Sans Bold），不依赖系统字体路径
    ├─ data/                   gitignore：app.db、media/、artifacts/
+   ├─ scripts/                spike_amap.py / spike_ocr.py（Gate 0 探针）
    └─ tests/                  unit/、heavy/、fixtures/（实拍点标照片样本）
 ```
 
@@ -94,6 +97,7 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 
 - 开发：`vite dev`（Web，5173）+ `uvicorn --host 0.0.0.0 --port 8000`。
 - 演示：`vite build --mode web` 输出到 `client/dist-web`，由 FastAPI 在 `/` 托管，单端口 8000；LAN 调试包的服务器地址取自二维码，设置页可修改。
+- 演示数据：`scripts/seed_demo.py` 向显式隔离的 `DATA_DIR`/`DATABASE_URL` 写入可重复的【演示】赛事（拒绝仓库默认 `server/data`，只触碰演示前缀行，幂等，`--reset` 仅清演示数据）。用法与安全约定见 [README.md](../README.md)。
 - 正式赛使用独立公网 HTTPS 服务与持久化存储，正式签名 APK 只使用固定可信 HTTPS 服务地址。
 
 ---
@@ -477,6 +481,8 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 | 正式比赛 | `assembleRelease` 生成正式签名包。只允许固定可信 HTTPS，禁用明文 HTTP、混合内容与模拟 GPS。M5-1 覆盖现有 Android 主构建的明文网络设置，并验证 release 合并后的 Manifest 与网络安全配置。高德 JS 安全密钥经生产代理。独立公网服务与持久化存储在关闭制图 PC 后正常运行。 |
 
 两包均使用原生 `LocationManager` 和纯 JS 扫码，覆盖无 GMS 设备。相机回收、拒权与磁盘写入故障遵循 §4.5，定位缺失由 OCR 补判。媒体鉴权、清理与令牌接管见 §5。正式比赛验收须关闭制图 PC，用签名 APK 经 HTTPS 完成四人全场景赛。
+
+部署、HTTPS、隐私清理与关闭制图 PC 后独立运行的执行步骤见 [README.md](../README.md)；release 签名与网络安全配置以 M5-1 实际交付为准（撰写时 M5-1 在途，待核实）。
 
 ### 7.2 地图与识别
 
