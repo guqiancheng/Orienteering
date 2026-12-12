@@ -294,7 +294,7 @@ export default function AdminClockReviewsPage() {
         {processedCount > 0 ? (
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm font-bold leading-5 text-[#465F59]">
-              已处理 {processedCount} 条，摘要保留在原位置，未处理记录不会上移。
+              已处理 {processedCount} 条，摘要保留在原位置；处理前请在确认框核对姓名与参赛号。
             </p>
             <Button
               variant="secondary"

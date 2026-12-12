@@ -128,15 +128,15 @@ export default function AdminEndEventPage() {
     setLoading(true);
     try {
       const response = await fetchEndEventPreview(eventId, sessionState.session.adminToken);
-      // 过期响应直接丢弃，禁止覆盖较新的预览。
-      if (loadTokenRef.current !== requestToken) return;
+      // 过期响应直接丢弃；已成功关赛后晚到的响应同样丢弃，避免误报或快照重现。
+      if (loadTokenRef.current !== requestToken || endedRef.current) return;
       previewRef.current = response;
       staleRef.current = false;
       setPreview(response);
       setError(null);
       setPreviewStale(false);
     } catch (loadError) {
-      if (loadTokenRef.current !== requestToken) return;
+      if (loadTokenRef.current !== requestToken || endedRef.current) return;
       setError(describeAdminError(loadError));
       staleRef.current = true;
       setPreviewStale(true);
