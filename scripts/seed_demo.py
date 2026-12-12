@@ -3,10 +3,13 @@
 
 安全约定：
 - 必须显式传入 --data-dir 与 --database-url；SQLite 文件必须位于 --data-dir
-  之内，且拒绝使用仓库默认 server/data，避免污染真实数据。
+  之内。--data-dir 与数据库文件沿路径逐级向上检查：只要自身或任一上级是
+  检出仓库，或是检出仓库的 server/data（含主目录与各 worktree）即拒绝，
+  避免污染真实数据。
 - 只创建/删除名称以【演示】开头的赛事及其照片、产物文件；其余赛事与文件
   一律不读不写。
 - 已存在演示赛事时默认直接跳过（幂等）；--reset 仅清除演示赛事后重建。
+- 写入中途异常时回滚数据库，并清理本次运行已写出的文件，可直接重跑。
 
 运行（在仓库根目录，使用 server 的 uv 环境）：
     uv run --project server python scripts/seed_demo.py \
@@ -84,22 +87,76 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _is_repo_checkout(path: Path) -> bool:
+    """含 server/app/main.py 的目录视为检出仓库根（含主目录与其他 worktree）。"""
+    return (path / "server" / "app" / "main.py").is_file()
+
+
+def _is_repo_data_dir(path: Path) -> bool:
+    """检出仓库的数据目录：目录名为 data 且同级 server 含 app/main.py。"""
+    return path.name == "data" and (path.parent / "app" / "main.py").is_file()
+
+
+def _path_chain(path: Path) -> list[Path]:
+    """自身及全部上级目录，用于逐级防绕过检查。"""
+    return [path, *path.parents]
+
+
 def validate_isolation(data_dir: Path, database_url: str) -> None:
     default_dir = (REPO_ROOT / "server" / "data").resolve()
     if data_dir == default_dir:
         raise SystemExit("拒绝使用仓库默认 server/data，请显式指定独立隔离目录")
-    # 任何检出仓库（含主目录与其他 worktree）的 server/data 都拒绝，
-    # 以 server/app/main.py 的存在识别仓库数据目录。
-    if data_dir.name == "data" and (data_dir.parent / "app" / "main.py").is_file():
-        raise SystemExit(f"拒绝使用仓库数据目录 {data_dir}，请指定任务隔离目录")
+    # 逐级检查 --data-dir 自身及其所有上级，堵住“改传上级目录”的绕过路径。
+    for candidate in _path_chain(data_dir):
+        if _is_repo_data_dir(candidate):
+            raise SystemExit(f"拒绝使用仓库数据目录 {candidate}，请指定任务隔离目录")
+        if _is_repo_checkout(candidate):
+            raise SystemExit(f"拒绝在检出仓库 {candidate} 内写入演示数据，请指定仓库外的隔离目录")
     url = make_url(database_url)
     if url.get_backend_name() != "sqlite":
         raise SystemExit("演示脚本仅支持 sqlite:/// 数据库 URL")
     if not url.database or url.database == ":memory:":
         raise SystemExit("演示脚本需要持久化 SQLite 文件，不接受内存库")
     db_path = Path(url.database).resolve()
+    # 数据库文件单独设防：其自身及所有上级都不得是检出仓库的 server/data。
+    for candidate in _path_chain(db_path):
+        if _is_repo_data_dir(candidate):
+            raise SystemExit(
+                f"数据库文件 {db_path} 位于检出仓库数据目录 {candidate} 内，请改用隔离目录"
+            )
     if not db_path.is_relative_to(data_dir):
         raise SystemExit(f"数据库文件必须位于 --data-dir 之内：{db_path} 不在 {data_dir}")
+
+
+class RecordingStorage(LocalDiskStorage):
+    """记录本次运行写出的对象键，失败回滚后可据此清理残留文件。"""
+
+    def __init__(self, root_dir: Path) -> None:
+        super().__init__(root_dir)
+        self.written_keys: list[str] = []
+
+    def put_bytes_atomic(
+        self,
+        object_key: str,
+        data: bytes,
+        *,
+        overwrite: bool = True,
+    ) -> tuple[str, str]:
+        committed_key, sha256 = super().put_bytes_atomic(object_key, data, overwrite=overwrite)
+        self.written_keys.append(committed_key)
+        return committed_key, sha256
+
+
+def cleanup_written(storage: LocalDiskStorage, keys: list[str]) -> int:
+    """删除本次运行已写出的对象文件（失败回滚后调用），返回实际删除数。"""
+    removed = 0
+    for key in dict.fromkeys(keys):
+        try:
+            if storage.delete(key):
+                removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def build_settings(data_dir: Path, database_url: str):
@@ -416,10 +473,12 @@ def add_attempt(
     raw_lng, raw_lat = gcj02_to_wgs84(jitter_lng, jitter_lat)
     distance = distance_wgs84_to_gcj02_m((raw_lng, raw_lat), control)
     gps_pass = distance <= event.gps_radius_m and not gps_fail
+    # 演示照片内容由赛事/记录/尝试标识决定，属确定性合成产物：允许覆盖，
+    # 以便上次中途失败留下的同名文件不会阻断重跑（失败路径由 main 清理）。
     key, sha256 = storage.put_bytes_atomic(
         attempt_photo_object_key(event.id, run.id, client_attempt_id),
         render_demo_photo(code),
-        overwrite=False,
+        overwrite=True,
     )
     attempt = PunchAttempt(
         run_id=run.id,
@@ -644,7 +703,7 @@ def main() -> None:
     validate_isolation(data_dir, args.database_url)
     data_dir.mkdir(parents=True, exist_ok=True)
     settings = build_settings(data_dir, args.database_url)
-    storage = LocalDiskStorage(data_dir)
+    storage = RecordingStorage(data_dir)
     engine = create_db_engine(args.database_url)
     Base.metadata.create_all(engine)
     session_factory = create_session_factory(engine)
@@ -712,6 +771,19 @@ def main() -> None:
         print("\n".join(summary))
         print(f"演示赛事 App 管理员 PIN：{args.admin_pin}（网页登录口令由 ADMIN_PASSWORD 环境变量配置）")
         print("所有演示照片与地图均为本地合成占位内容，地图不调用高德、不产生真实底图。")
+    except BaseException:
+        # 提交前失败：库内事务回滚，同时删除本次已写出的文件，避免残留阻断重跑。
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001 - 回滚失败也必须继续清理文件
+            pass
+        removed = cleanup_written(storage, storage.written_keys)
+        print(
+            f"写入失败：数据库已回滚，并清理本次写出的 {removed} 个文件；"
+            "可直接用原参数重跑，或加 --reset 重建。",
+            file=sys.stderr,
+        )
+        raise
     finally:
         db.close()
         engine.dispose()

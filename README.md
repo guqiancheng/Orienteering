@@ -45,7 +45,8 @@ pnpm dev:web
 **安全保证**：
 
 - 必须显式传入 `--data-dir` 与 `--database-url`；SQLite 文件必须位于 `--data-dir` 之内。
-- 拒绝使用任何检出仓库的 `server/data`（含主目录与各 worktree），避免覆盖真实赛事。
+- 拒绝在任何检出仓库内运行（含主目录与各 worktree）：`--data-dir` 与数据库文件沿路径逐级向上检查，只要自身或任一上级是检出仓库（含 `server/app/main.py`）或检出仓库的 `server/data` 即拒绝，避免演示赛事写入真实库。
+- 写入中途异常时回滚数据库并清理本次已写出的文件，修正后可原参数重跑，无需删除整个目录。
 - 只创建/删除名称以 `【演示】` 开头的赛事及其照片、产物文件；其他赛事与文件一律不触碰。
 - 幂等：已存在演示赛事时直接跳过；`--reset` 仅清除演示赛事后重建。
 - 全部照片与地图为本地合成占位内容（明显标注"演示占位"），不调用高德、不产生真实底图、无网络依赖。
@@ -72,6 +73,7 @@ uv run --project server python scripts/seed_demo.py ... --reset
 - 演示赛事 App 管理员 PIN 默认 `246810`（`--admin-pin` 可改）；网页登录口令由 `ADMIN_PASSWORD` 环境变量配置。
 - `--public-base-url` 会写入参赛二维码，必须填手机实际可达的地址。
 - 启动服务时把 `DATA_DIR`、`DATABASE_URL` 指向同一隔离目录即可读取演示数据；多任务并行时每个 worktree 使用独立目录与端口。
+- 演示库由脚本直接建表（`Base.metadata.create_all`），**没有 `alembic_version`**，属一次性库：请勿对其执行 `uv run alembic upgrade head`（会因表已存在报错）；需要重建时删除整个隔离目录即可。
 
 ## LAN 演示运行（家庭宽带 PC 室内阶段）
 
@@ -122,7 +124,7 @@ uv run --project server python scripts/seed_demo.py ... --reset
    ```
 4. 删除工作人员与管理员本地留存的含照片/定位的导出副本（仲裁导出、下载的原片等）。比赛地图与点标卡片只含公开点位信息，可继续保留。
 5. 通知选手与工作人员清理本机赛事照片、缓存、下载及分享副本，并逐一核实。
-6. 演示环境的演示数据可直接用 `seed_demo.py --reset` 清除（只删演示赛事）。
+6. 演示环境的演示数据：`seed_demo.py --reset` 是“删除演示赛事后立即重建”，并非单纯清除；如只需彻底清除，直接删除 `--data-dir` 指向的整个隔离目录（含数据库、媒体与产物文件）即可。
 
 ## 测试
 
