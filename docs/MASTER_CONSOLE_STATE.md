@@ -14,6 +14,7 @@
 - `M5-1`：已闭环。R1 开发 `d8a9307`/`b2eb8ad`/`b63f051`、R1 报告 `db0e69f`（NEEDS_FIX）、R2 修复 `6f3c126`、R2 采纳 PASS 报告 `2274fd7` 随 merge `84b33e3` 合入；报告清理 `a4fc8f7`，任务表登记 `acae28b`。合入前主控台在任务工作树补跑 `pytest tests/heavy -m heavy -q` 9 passed（50人压测50/50有效、回执p95 444.6ms、上传p95 1711.1ms）及 `playwright --list` 1 用例。本机缺签名材料，GATE-5 正式签名包与真实高德 Key 场景仍待补验。
 - `M5-2`：已闭环。R1 开发 `c6f91d3`、R1 报告 `e7c9ca5`（NEEDS_FIX）、R2 修复 `5b2b03c`、R2 采纳 PASS 报告 `51e0c02` 随 merge `9b73e3b` 合入；报告清理 `3ebd5f1`，任务表登记 `e44e9cd`。README/TECH_PLAN 仍标注 M5-1 在途、`pnpm test:e2e` 口径与 `PUBLIC_BASE_URL` 自动探测说明待后续文档收口，属 GATE-5 文档巡检范围。
 - `M4-GATE4-UX`：开发中，worktree `C:/Users/Administrator/.codex/worktrees/m4-gate4-ux/Orienteering` HEAD 仍为基准 `d9408a7`、clean、无开发提交；不重复派发。
+- `ENG-WT-CLEANUP-PERF`：R1 已派发 Codex(Sol)，worktree `C:/Users/Administrator/.codex/worktrees/eng-wt-perf/Orienteering`、分支 `codex/eng-wt-perf`、基准 `09e8811`，创建时 clean；仅授权 `scripts/cleanup_worktree.ps1` 与 `scripts/tests/test_cleanup_worktree.ps1`；证据 `C:/Users/Administrator/.codex/tmp/m4-entry-cleanup/evidence.json` 只读复用；本任务不执行 m4-gate4-entry 实际清理，合入验收后由主控台按 §C 执行；不重复派发开发。
 - 本轮治理修改 AGENTS.md、PLAYBOOK.md 和本记录时未改写 `.trae/skills/orienteering-master-console/SKILL.md`；ENG-WT-CLEANUP 合入时会带入该 skill 的清理流程接入（§C），合入预检须保留现有状态机、模板与标题规则不被覆盖。
 - `M4-GATE4-ENTRY`：R1 已闭环，开发 `a8945b4`、采纳报告 `6605088`（Qoder，PASS）随 merge `32f80f4` 合入 master；临时报告已清理；任务分支与 worktree 已注销。入口补丁已随571d60b调试包覆盖安装，待真机复验。
 
