@@ -95,6 +95,17 @@ export function refreshFeedbackReducer(
   }
 }
 
+// 数据采用判定：手动响应仅在仍为最后一次尝试时才写入名单/更新时间/错误与快照序号，
+// 较早手动响应在数据与反馈两处一起丢弃，避免旧名单覆盖较新失败条造成数据与提示矛盾。
+// 自动与初始加载始终采用，保持轮询静默恢复与 R1 两种请求顺序不变。
+export function shouldApplyLoadResponse(
+  mode: 'initial' | 'manual' | 'auto',
+  attempt: number | undefined,
+  latestAttempt: number,
+): boolean {
+  return mode !== 'manual' || attempt === latestAttempt;
+}
+
 function isActiveRun(run: MonitorRunner): boolean {
   return run.phase === 'REGISTERED' || run.phase === 'RUNNING' || run.phase === 'FINISHING';
 }
@@ -143,7 +154,7 @@ export default function AdminMonitorPage() {
   }, []);
 
   const load = useCallback(
-    async (mode: 'initial' | 'manual' | 'auto') => {
+    async (mode: 'initial' | 'manual' | 'auto', attempt?: number) => {
       if (sessionState.status !== 'ready') return false;
       const token = sessionState.session.adminToken;
       if (mode === 'initial') setLoading(true);
@@ -151,6 +162,8 @@ export default function AdminMonitorPage() {
       try {
         const response = await fetchEventMonitor(eventId as number, token);
         if (!mounted.current) return false;
+        // 较早手动响应已被更新的尝试取代：数据不采用，快照序号不递增。
+        if (!shouldApplyLoadResponse(mode, attempt, refreshTokenRef.current)) return false;
         setMonitor(response);
         setUpdatedAt(Date.now());
         setError(null);
@@ -159,6 +172,8 @@ export default function AdminMonitorPage() {
         return true;
       } catch (loadError) {
         if (!mounted.current) return false;
+        // 较早手动失败同样丢弃，不覆盖较新尝试已应用的错误横幅与反馈。
+        if (!shouldApplyLoadResponse(mode, attempt, refreshTokenRef.current)) return false;
         setError(describeAdminError(loadError));
         return false;
       } finally {
@@ -174,7 +189,7 @@ export default function AdminMonitorPage() {
     const attempt = ++refreshTokenRef.current;
     const seqAtStart = snapshotSeqRef.current;
     dispatchFeedback({ type: 'manualStart', attempt });
-    const ok = (await load('manual')) === true;
+    const ok = (await load('manual', attempt)) === true;
     if (!mounted.current) return;
     dispatchFeedback({
       type: 'manualResult',
