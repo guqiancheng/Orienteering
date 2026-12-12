@@ -93,8 +93,8 @@ export default function SettingsPage({
   const [session, setSession] = useState<PlayerSession | null>(initialSession ?? null);
   const [serverUrl, setServerUrl] = useState(initialServerUrl ?? '');
   const [urlError, setUrlError] = useState<string | null>(null);
-  const [urlMessage, setUrlMessage] = useState<string | null>(null);
-  const [savingUrl, setSavingUrl] = useState(false);
+  const [urlNotice, setUrlNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const [urlPending, setUrlPending] = useState<'save' | 'reset' | null>(null);
   const [takeoverCode, setTakeoverCode] = useState('');
   const [redeeming, setRedeeming] = useState(false);
   const [redeemError, setRedeemError] = useState<string | null>(null);
@@ -168,36 +168,39 @@ export default function SettingsPage({
 
   const handleSaveUrl = async () => {
     setUrlError(null);
-    setUrlMessage(null);
+    setUrlNotice(null);
     const normalized = normalizeServerUrl(serverUrl);
     if (!isValidServerUrl(normalized)) {
       setUrlError('请输入以 http:// 或 https:// 开头的有效地址；留空表示恢复默认。');
       return;
     }
-    setSavingUrl(true);
+    setUrlPending('save');
     try {
       const saved = await saveServerUrl(normalized);
       setServerUrl(saved);
-      setUrlMessage(saved ? '服务器地址已保存。' : '已恢复为默认地址。');
+      setUrlNotice({
+        tone: 'success',
+        text: saved ? '服务器地址已保存，后续请求将使用该地址。' : '已恢复为默认地址。',
+      });
     } catch {
-      setUrlError('保存失败，请检查本机存储权限。');
+      setUrlNotice({ tone: 'error', text: '保存失败：无法写入本机存储，请检查存储权限后重试。' });
     } finally {
-      setSavingUrl(false);
+      setUrlPending(null);
     }
   };
 
   const handleResetUrl = async () => {
     setUrlError(null);
-    setUrlMessage(null);
-    setSavingUrl(true);
+    setUrlNotice(null);
+    setUrlPending('reset');
     try {
       await saveServerUrl('');
       setServerUrl('');
-      setUrlMessage('已恢复为默认地址。');
+      setUrlNotice({ tone: 'success', text: '已恢复为默认地址，后续请求将使用默认地址。' });
     } catch {
-      setUrlError('恢复默认地址失败，请检查本机存储权限。');
+      setUrlNotice({ tone: 'error', text: '恢复默认地址失败：无法写入本机存储，请检查存储权限后重试。' });
     } finally {
-      setSavingUrl(false);
+      setUrlPending(null);
     }
   };
 
@@ -383,7 +386,7 @@ export default function SettingsPage({
             onChange={(event) => {
               setServerUrl(event.target.value);
               setUrlError(null);
-              setUrlMessage(null);
+              setUrlNotice(null);
             }}
             hint={`留空表示使用默认地址。当前生效：${effectiveBaseUrl}`}
             error={urlError ?? undefined}
@@ -393,17 +396,34 @@ export default function SettingsPage({
             placeholder="http://192.168.1.23:8000"
           />
           <div className="grid gap-2 sm:grid-cols-2">
-            <Button onClick={() => void handleSaveUrl()} disabled={savingUrl}>
-              {savingUrl ? '保存中…' : '保存地址'}
+            <Button onClick={() => void handleSaveUrl()} disabled={urlPending !== null}>
+              {urlPending === 'save' ? '保存中…' : '保存地址'}
             </Button>
-            <Button variant="secondary" onClick={() => void handleResetUrl()} disabled={savingUrl}>
-              恢复默认
+            <Button
+              variant="secondary"
+              onClick={() => void handleResetUrl()}
+              disabled={urlPending !== null}
+            >
+              {urlPending === 'reset' ? '恢复中…' : '恢复默认'}
             </Button>
           </div>
-          {urlMessage ? (
-            <p role="status" className="text-sm font-bold text-[#14513C]">
-              {urlMessage}
-            </p>
+          {urlNotice ? (
+            <div
+              role={urlNotice.tone === 'error' ? 'alert' : 'status'}
+              aria-live={urlNotice.tone === 'error' ? 'assertive' : 'polite'}
+              className={
+                urlNotice.tone === 'error'
+                  ? 'flex items-start gap-2 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base font-bold leading-6 text-[#8B251E]'
+                  : 'flex items-start gap-2 rounded-xl border border-[#B7D8C6] bg-[#D9EEE3] p-3 text-base font-bold leading-6 text-[#14513C]'
+              }
+            >
+              {urlNotice.tone === 'error' ? (
+                <ShieldAlert size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>{urlNotice.text}</span>
+            </div>
           ) : null}
         </div>
       </Card>

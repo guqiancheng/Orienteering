@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowRightLeft,
@@ -40,6 +40,72 @@ type TakeoverCodeResponse = components['schemas']['IssueTakeoverCodeResponse'];
 
 const AUTO_REFRESH_MS = 5000;
 
+// 手动刷新反馈状态机：仅手动操作写入状态条；自动轮询保持静默，
+// 成功时只清除已被更新快照推翻的失败条。快照序号由 load 成功时递增。
+export type RefreshFeedback = {
+  state: 'idle' | 'refreshing' | 'done' | 'failed';
+  at: number | null;
+  /** 失败时，自该次尝试发起后显示内容是否确实未更新。 */
+  contentStale: boolean;
+  attempt: number;
+};
+
+export const INITIAL_REFRESH_FEEDBACK: RefreshFeedback = {
+  state: 'idle',
+  at: null,
+  contentStale: false,
+  attempt: 0,
+};
+
+export type RefreshFeedbackEvent =
+  | { type: 'manualStart'; attempt: number }
+  | {
+      type: 'manualResult';
+      attempt: number;
+      ok: boolean;
+      at: number;
+      seqAtStart: number;
+      seqNow: number;
+    }
+  | { type: 'autoSuccess' };
+
+export function refreshFeedbackReducer(
+  feedback: RefreshFeedback,
+  event: RefreshFeedbackEvent,
+): RefreshFeedback {
+  switch (event.type) {
+    case 'manualStart':
+      return { state: 'refreshing', at: null, contentStale: false, attempt: event.attempt };
+    case 'manualResult':
+      // 连点会并发多次刷新，只有最后一次尝试的结果可以决定状态条。
+      if (event.attempt !== feedback.attempt) return feedback;
+      if (event.ok) return { ...feedback, state: 'done', at: event.at, contentStale: false };
+      // 请求期间已有更新快照到达（自动轮询或先前请求）时，不能再声称内容未更新。
+      return {
+        ...feedback,
+        state: 'failed',
+        at: event.at,
+        contentStale: event.seqNow === event.seqAtStart,
+      };
+    case 'autoSuccess':
+      // 自动成功说明显示内容已更新：清除残留失败条，但不插入新状态条。
+      return feedback.state === 'failed'
+        ? { ...feedback, state: 'idle', at: null, contentStale: false }
+        : feedback;
+  }
+}
+
+// 数据采用判定：手动响应仅在仍为最后一次尝试时才写入名单/更新时间/错误与快照序号，
+// 较早手动响应在数据与反馈两处一起丢弃，避免旧名单覆盖较新失败条造成数据与提示矛盾。
+// 自动与初始加载始终采用，保持轮询静默恢复与 R1 两种请求顺序不变。
+export function shouldApplyLoadResponse(
+  mode: 'initial' | 'manual' | 'auto',
+  attempt: number | undefined,
+  latestAttempt: number,
+): boolean {
+  return mode !== 'manual' || attempt === latestAttempt;
+}
+
 function isActiveRun(run: MonitorRunner): boolean {
   return run.phase === 'REGISTERED' || run.phase === 'RUNNING' || run.phase === 'FINISHING';
 }
@@ -65,6 +131,12 @@ export default function AdminMonitorPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  // 仅手动刷新写入反馈；5 秒自动刷新保持静默，成功时只清除陈旧失败条。
+  const [feedback, dispatchFeedback] = useReducer(refreshFeedbackReducer, INITIAL_REFRESH_FEEDBACK);
+  // 连点会并发多次刷新，只有最后一次尝试的结果可以决定状态条。
+  const refreshTokenRef = useRef(0);
+  // 数据快照序号：每次 load 成功递增，用于判断显示内容是否已更新。
+  const snapshotSeqRef = useRef(0);
   const [takeover, setTakeover] = useState<{
     run: MonitorRunner;
     requestId: string;
@@ -82,20 +154,28 @@ export default function AdminMonitorPage() {
   }, []);
 
   const load = useCallback(
-    async (mode: 'initial' | 'refresh') => {
-      if (sessionState.status !== 'ready') return;
+    async (mode: 'initial' | 'manual' | 'auto', attempt?: number) => {
+      if (sessionState.status !== 'ready') return false;
       const token = sessionState.session.adminToken;
       if (mode === 'initial') setLoading(true);
       else setRefreshing(true);
       try {
         const response = await fetchEventMonitor(eventId as number, token);
-        if (!mounted.current) return;
+        if (!mounted.current) return false;
+        // 较早手动响应已被更新的尝试取代：数据不采用，快照序号不递增。
+        if (!shouldApplyLoadResponse(mode, attempt, refreshTokenRef.current)) return false;
         setMonitor(response);
         setUpdatedAt(Date.now());
         setError(null);
+        snapshotSeqRef.current += 1;
+        if (mode === 'auto') dispatchFeedback({ type: 'autoSuccess' });
+        return true;
       } catch (loadError) {
-        if (!mounted.current) return;
+        if (!mounted.current) return false;
+        // 较早手动失败同样丢弃，不覆盖较新尝试已应用的错误横幅与反馈。
+        if (!shouldApplyLoadResponse(mode, attempt, refreshTokenRef.current)) return false;
         setError(describeAdminError(loadError));
+        return false;
       } finally {
         if (!mounted.current) return;
         setLoading(false);
@@ -105,11 +185,27 @@ export default function AdminMonitorPage() {
     [eventId, sessionState],
   );
 
+  const manualRefresh = async () => {
+    const attempt = ++refreshTokenRef.current;
+    const seqAtStart = snapshotSeqRef.current;
+    dispatchFeedback({ type: 'manualStart', attempt });
+    const ok = (await load('manual', attempt)) === true;
+    if (!mounted.current) return;
+    dispatchFeedback({
+      type: 'manualResult',
+      attempt,
+      ok,
+      at: Date.now(),
+      seqAtStart,
+      seqNow: snapshotSeqRef.current,
+    });
+  };
+
   useEffect(() => {
     if (sessionState.status !== 'ready' || eventId === null) return;
     void load('initial');
     const timer = window.setInterval(() => {
-      void load('refresh');
+      void load('auto');
     }, AUTO_REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [eventId, load, sessionState.status]);
@@ -180,7 +276,7 @@ export default function AdminMonitorPage() {
         <Button
           variant="secondary"
           className="h-12 shrink-0"
-          onClick={() => void load('refresh')}
+          onClick={() => void manualRefresh()}
           disabled={refreshing || loading}
           aria-label="立即刷新现场看板"
         >
@@ -189,10 +285,34 @@ export default function AdminMonitorPage() {
             className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined}
             aria-hidden="true"
           />
-          刷新
+          {feedback.state === 'refreshing' ? '刷新中…' : '刷新'}
         </Button>
       }
     >
+      <div role="status" aria-live="polite" className="contents">
+        {feedback.state === 'refreshing' ? (
+          <p className="flex items-center gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-sm font-bold text-[#172E2A]">
+            <RefreshCw
+              size={18}
+              className="shrink-0 animate-spin motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+            正在刷新现场看板…
+          </p>
+        ) : feedback.state === 'done' && feedback.at !== null ? (
+          <p className="flex items-center gap-2 rounded-xl border border-[#B7D8C6] bg-[#D9EEE3] p-3 text-sm font-bold text-[#14513C]">
+            <CheckCircle2 size={18} className="shrink-0" aria-hidden="true" />
+            现场看板刷新完成 · {formatTime(feedback.at)}
+          </p>
+        ) : feedback.state === 'failed' && feedback.at !== null ? (
+          <p className="flex items-center gap-2 rounded-xl border border-[#E5C26A] bg-[#FFF0CB] p-3 text-sm font-bold text-[#744400]">
+            <TriangleAlert size={18} className="shrink-0" aria-hidden="true" />
+            刷新失败 · {formatTime(feedback.at)} ·{' '}
+            {feedback.contentStale ? '当前显示内容未更新' : '显示内容已更新'}
+          </p>
+        ) : null}
+      </div>
+
       {error ? (
         <div
           role="alert"
