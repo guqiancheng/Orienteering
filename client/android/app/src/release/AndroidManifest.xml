@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Release profile: trusted HTTPS only, no cleartext and no mixed content.
+         The debug (main) profile keeps LAN cleartext debugging. -->
+    <application
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:usesCleartextTraffic="false"
+        tools:replace="android:usesCleartextTraffic,android:networkSecurityConfig" />
+</manifest>
