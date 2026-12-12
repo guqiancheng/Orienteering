@@ -21,7 +21,7 @@
 
 ## GATE-4 真机现场
 
-- 待补跑 OCR 手机拒关：独立运行根 `C:/Users/Administrator/.codex/gate4-evidence/ocr-phone-fixture`、SQLite `app.db`、端口 18341；赛事 `GATE4E`（ID 1）、425 的合成记录已就绪且一条 OCR 为 PENDING。从 server 目录以该 DATA_DIR、DATABASE_URL 与 PUBLIC_BASE_URL 启动 `.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 18341 --lifespan off`；仅此独立环境关闭后台消费以稳定复现。真实预览确认 pending_reruns=1、verifying=[]、两种关赛均不可用。小米 17 Ultra 已建立 18341 reverse，18340 映射仍在。停点：手机将地址临时改为 18341，管理员登录 GATE4E 后查看关赛页，再恢复 18340。
+- 待补跑 OCR 手机拒关：独立运行根 `C:/Users/Administrator/.codex/gate4-evidence/ocr-phone-fixture`、SQLite `app.db`、端口 18341；赛事 `GATE4E`（ID 1）、425 的合成记录已就绪且一条 OCR 为 PENDING。从 server 目录以该 DATA_DIR、DATABASE_URL 与 PUBLIC_BASE_URL 启动 `.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 18341 --lifespan off`；仅此独立环境关闭后台消费以稳定复现。真实预览确认 pending_reruns=1、verifying=[]、两种关赛均不可用。小米 17 Ultra 已建立 18341 reverse，18340 映射仍在。小米 17 Ultra 截图 36978.jpg 显示待补跑 OCR 为 1、拒关提示及正常和强制关赛按钮均不可用，单独待补跑 OCR 真机拒关通过。临时服务与 18341 映射已关闭，18340 后端健康且映射保留；待手机设置恢复 18340。
 
 - GATE4D 强制关赛复验通过：截图 `36975.jpg` 显示未勾选待核时处置时有拦截提示，后台仍 PUBLISHED/v7；勾选后截图 `36976.jpg` 显示已结束、榜单已锁定、无预览刷新失败提示。隔离数据库核实 ENDED/v8，423 CLOSED/INVALID/REJECTED，424 CLOSED/INCOMPLETE_UPLOAD 且保留停表回执及缺件原因；真实锁定榜单仅 421，采用核准用时 65.0 秒。剩余双机扫码和单独待补跑 OCR 真机验证，GATE-4 仍待负责人确认。
 
