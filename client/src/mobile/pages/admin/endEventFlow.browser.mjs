@@ -5,10 +5,11 @@ try {
  const page = await browser.newPage({viewport:{width:390,height:844}});
  await page.addInitScript(() => localStorage.setItem('CapacitorStorage.orienteering.event_admin.session.v1', JSON.stringify({eventId:1,adminToken:'isolated',expiresAt:Date.now()+3600000})));
  const preview = (v=1) => ({event_id:1,status:'PUBLISHED',state_version:v,pending_reruns:0,can_normal_end:false,can_force_end:true,review_window_seconds:120,not_finished:[],incomplete_upload:[],verifying:[],pending_appeals:[],in_review_window:[],pending_clock_reviews:[{run_id:v,player_name:`选手${v}`,bib:String(v),phase:'SUBMITTED',upload_state:'READY',outcome:'VALID',appeal_state:'NONE',clock_review_state:'PENDING',uploaded_count:3,expected_count:3}]});
- let hold=false, current=preview(), posts=0, body, releasePost;
+ let hold=false, current=preview(), posts=0, body, releasePost, ended=false, succeed=false, previewCalls=0;
  const pending=[];
- await page.route('**/api/v1/events/1/end-preview',async route => {if(hold) pending.push(route); else await route.fulfill({json:current});});
- await page.route('**/api/v1/events/1/end',async route => {posts++; body=route.request().postDataJSON(); await new Promise(r=>{releasePost=r;}); await route.fulfill({status:409,json:{code:'STATE_VERSION_CONFLICT',message:'版本变化'}});});
+ // 关赛后真实服务端预览接口返回 EVENT_NOT_PUBLISHED；ended 复现该边界。
+ await page.route('**/api/v1/events/1/end-preview',async route => {previewCalls++; if(ended) return route.fulfill({status:409,json:{code:'EVENT_NOT_PUBLISHED',message:'Event is not published'}}); if(hold) pending.push(route); else await route.fulfill({json:current});});
+ await page.route('**/api/v1/events/1/end',async route => {posts++; body=route.request().postDataJSON(); if(succeed){ended=true; return route.fulfill({json:{event_id:1,status:'ENDED',ended_at:1710000000000,state_version:4,dnf_count:0,incomplete_upload_count:0,rejected_clock_review_count:1,auto_locked_count:0}});} await new Promise(r=>{releasePost=r;}); await route.fulfill({status:409,json:{code:'STATE_VERSION_CONFLICT',message:'版本变化'}});});
  await page.goto(process.env.REVIEW_URL ?? 'http://127.0.0.1:5186/admin/events/1/end');
  const force=page.getByRole('button',{name:'强制关赛',exact:true}), dialog=page.getByRole('dialog');
  const wait=async f=>{for(let i=0;i<150;i++){if(await f())return;await new Promise(r=>setTimeout(r,20));}throw Error('状态等待超时');};
@@ -38,5 +39,13 @@ try {
  assert.equal(body.expected_state_version,3);assert.equal(body.reject_pending_clock_reviews,true);
  current=preview(4);hold=false;releasePost();await wait(async()=>await dialog.count()===0 && await force.isEnabled());assert.equal(posts,1);
  await open();assert.equal(await dialog.getByRole('checkbox').isChecked(),false);assert.equal(await dialog.getByRole('textbox').inputValue(),'');
- console.log('PASS: 刷新挂起、相同快照清空、刷新失败、旧响应晚到、快照请求、重复提交、409换名单');
+ // 成功关赛回归：成功后不得再刷新预览，避免 EVENT_NOT_PUBLISHED 与成功提示同屏。
+ await fill();succeed=true;current=preview(4);
+ const beforePreview=previewCalls;
+ await dialog.getByRole('button',{name:'确认强制关赛',exact:true}).click();
+ await page.getByText('赛事已结束，排行榜已锁定。').waitFor();
+ await page.getByRole('heading',{name:'已结束'}).waitFor();
+ assert.equal(previewCalls,beforePreview);assert.equal(await page.getByRole('alert').count(),0);
+ assert.equal(await force.count(),0);assert.equal(posts,2);
+ console.log('PASS: 刷新挂起、相同快照清空、刷新失败、旧响应晚到、快照请求、重复提交、409换名单、成功后无误报');
 } finally {await browser.close();}

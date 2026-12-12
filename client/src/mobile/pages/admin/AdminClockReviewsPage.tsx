@@ -56,7 +56,7 @@ function mergeEntries(previous: ReviewEntry[], fresh: ClockReviewItem[]): Review
       merged.push(entry);
       continue;
     }
-    const run = latest.get(entry.run_id);
+    const run = latest.get(entry.run.run_id);
     if (run) merged.push({ run, processed: null });
   }
   const shown = new Set(merged.map((entry) => entry.run.run_id));
@@ -309,7 +309,6 @@ export default function AdminClockReviewsPage() {
           entry.processed ? (
             <ProcessedReviewRow key={entry.run.run_id} entry={entry} />
           ) : (
-          <Card key={entry.run.run_id} className="p-4">
             <Card key={entry.run.run_id} className="p-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -366,16 +365,16 @@ export default function AdminClockReviewsPage() {
               </p>
 
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                <Button onClick={() => openDraft(run, 'APPROVED')}>
+                <Button onClick={() => openDraft(entry.run, 'APPROVED')}>
                   <CheckCircle2 size={18} aria-hidden="true" />
                   批准核时
                 </Button>
-                <Button variant="danger" onClick={() => openDraft(run, 'REJECTED')}>
+                <Button variant="danger" onClick={() => openDraft(entry.run, 'REJECTED')}>
                   <XCircle size={18} aria-hidden="true" />
                   驳回并判无效
                 </Button>
               </div>
-          </Card>
+            </Card>
           ),
         )}
         {pending.length === 0 ? (
