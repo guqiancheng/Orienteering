@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -20,6 +20,18 @@ import {
   formatDateTime,
   outcomeText,
 } from './format';
+import {
+  EMPTY_CONFIRMATIONS,
+  buildEndEventRequest,
+  canSubmit,
+  needsForPreview,
+  needsFromSnapshot,
+  sameSnapshot,
+  snapshotOf,
+  validateForceConfirmations,
+  type ForceConfirmations,
+  type PreviewSnapshot,
+} from './endEventConfirmation';
 import { adminPath, parseEventIdParam } from './paths';
 import { useAdminSession } from './useAdminSession';
 
@@ -27,28 +39,6 @@ type EndPreview = components['schemas']['EndEventPreviewResponse'];
 type EndPreviewRunner = components['schemas']['EndPreviewRunner'];
 type EndResult = components['schemas']['EndEventResponse'];
 type EndMode = components['schemas']['EndEventMode'];
-
-interface ForceConfirmations {
-  dnf: boolean;
-  incomplete: boolean;
-  appeals: boolean;
-  reviewWindow: boolean;
-  rejectClock: boolean;
-  rejectNote: string;
-}
-
-const EMPTY_CONFIRMATIONS: ForceConfirmations = {
-  dnf: false,
-  incomplete: false,
-  appeals: false,
-  reviewWindow: false,
-  rejectClock: false,
-  rejectNote: '',
-};
-
-function idsOf(items: EndPreviewRunner[] | undefined): number[] {
-  return (items ?? []).map((item) => item.run_id);
-}
 
 function RunnerList({ items }: { items: EndPreviewRunner[] | undefined }) {
   if (!items || items.length === 0) {
@@ -100,27 +90,60 @@ export default function AdminEndEventPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [result, setResult] = useState<EndResult | null>(null);
   const [dialogMode, setDialogMode] = useState<EndMode | null>(null);
+  // 对话框绑定的预览快照：提交体与校验都基于此快照，不随 live preview 漂移。
+  const [dialogSnapshot, setDialogSnapshot] = useState<PreviewSnapshot | null>(null);
   const [confirmations, setConfirmations] = useState<ForceConfirmations>(EMPTY_CONFIRMATIONS);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // 最近一次刷新失败：当前 preview 可能已过期，禁止继续关赛，必须刷新成功后再操作。
+  const [previewStale, setPreviewStale] = useState(false);
+
+  // load 请求令牌：晚到的旧响应不得覆盖较新的预览。
+  const loadTokenRef = useRef(0);
+  // 重复提交硬闸门，避免按钮禁用前的连点触发多次请求。
+  const submittingRef = useRef(false);
+
+  const closeAndClearConfirmation = useCallback((notice?: string) => {
+    setDialogMode(null);
+    setDialogSnapshot(null);
+    setConfirmations(EMPTY_CONFIRMATIONS);
+    setDialogError(null);
+    if (notice) setMessage(notice);
+  }, []);
 
   const load = useCallback(async () => {
     if (sessionState.status !== 'ready' || eventId === null) return;
+    const requestToken = ++loadTokenRef.current;
     setLoading(true);
     try {
       const response = await fetchEndEventPreview(eventId, sessionState.session.adminToken);
+      // 过期响应直接丢弃，禁止覆盖较新的预览。
+      if (loadTokenRef.current !== requestToken) return;
       setPreview(response);
       setError(null);
+      setPreviewStale(false);
     } catch (loadError) {
+      if (loadTokenRef.current !== requestToken) return;
       setError(describeAdminError(loadError));
+      setPreviewStale(true);
+      // 刷新失败：当前 preview 不可信，作废已打开的确认。
+      closeAndClearConfirmation('关赛预览刷新失败，已作废当前确认，请刷新成功后重新核对名单。');
     } finally {
-      setLoading(false);
+      if (loadTokenRef.current === requestToken) setLoading(false);
     }
-  }, [eventId, sessionState]);
+  }, [eventId, sessionState, closeAndClearConfirmation]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 对话框打开期间，若 live 预览快照与绑定时不一致（刷新或冲突后更新），立即作废确认。
+  useEffect(() => {
+    if (!preview || !dialogSnapshot) return;
+    if (!sameSnapshot(dialogSnapshot, snapshotOf(preview))) {
+      closeAndClearConfirmation('关赛预览已更新，请核对新名单后重新打开确认。');
+    }
+  }, [preview, dialogSnapshot, closeAndClearConfirmation]);
 
   if (eventId === null) {
     return (
@@ -150,65 +173,51 @@ export default function AdminEndEventPage() {
   const token = sessionState.session.adminToken;
   const verificationPending =
     (preview?.verifying?.length ?? 0) > 0 || (preview?.pending_reruns ?? 0) > 0;
-  const needs = {
-    dnf: (preview?.not_finished?.length ?? 0) > 0,
-    incomplete: (preview?.incomplete_upload?.length ?? 0) > 0,
-    appeals: (preview?.pending_appeals?.length ?? 0) > 0,
-    reviewWindow: (preview?.in_review_window?.length ?? 0) > 0,
-    rejectClock: (preview?.pending_clock_reviews?.length ?? 0) > 0,
-  };
+  const needs = preview ? needsForPreview(preview) : null;
+  // 对话框内的名单计数与“是否需要确认”一律取绑定快照，防止显示新名单却提交旧勾选。
+  const dialogNeeds = dialogSnapshot ? needsFromSnapshot(dialogSnapshot) : needs;
 
   const openDialog = (mode: EndMode) => {
+    if (!preview || previewStale) return;
     setDialogError(null);
+    setMessage(null);
     setConfirmations(EMPTY_CONFIRMATIONS);
+    setDialogSnapshot(snapshotOf(preview));
     setDialogMode(mode);
   };
 
   const submit = async () => {
-    if (!preview || !dialogMode) return;
-    if (
-      dialogMode === 'FORCE' &&
-      ((needs.dnf && !confirmations.dnf) ||
-        (needs.incomplete && !confirmations.incomplete) ||
-        (needs.appeals && !confirmations.appeals) ||
-        (needs.reviewWindow && !confirmations.reviewWindow) ||
-        (needs.rejectClock && !confirmations.rejectClock))
-    ) {
-      setDialogError('请逐项确认受影响名单的处置后再提交强制关赛。');
+    if (!canSubmit({ submitting: submittingRef.current, snapshot: dialogSnapshot, mode: dialogMode })) {
       return;
     }
-    if (dialogMode === 'FORCE' && needs.rejectClock && !confirmations.rejectNote.trim()) {
-      setDialogError('统一驳回待核时名单必须填写驳回说明。');
+    if (!preview || !dialogSnapshot || !dialogMode) return;
+    // 校验基于绑定快照所对应的预览；live preview 可能已变化但提交体仍取快照。
+    const validationError =
+      dialogMode === 'FORCE' ? validateForceConfirmations(preview, confirmations) : null;
+    if (validationError) {
+      setDialogError(validationError);
       return;
     }
+    submittingRef.current = true;
     setSubmitting(true);
     setDialogError(null);
     try {
-      const response = await endEvent(eventId, token, {
-        expected_state_version: preview.state_version,
-        mode: dialogMode,
-        confirm_dnf_run_ids: dialogMode === 'FORCE' ? idsOf(preview.not_finished) : undefined,
-        confirm_incomplete_upload_run_ids:
-          dialogMode === 'FORCE' ? idsOf(preview.incomplete_upload) : undefined,
-        confirm_keep_appealed_run_ids:
-          dialogMode === 'FORCE' ? idsOf(preview.pending_appeals) : undefined,
-        confirm_in_review_window_run_ids:
-          dialogMode === 'FORCE' ? idsOf(preview.in_review_window) : undefined,
-        reject_pending_clock_reviews:
-          dialogMode === 'FORCE' ? confirmations.rejectClock : false,
-        reject_clock_review_note:
-          dialogMode === 'FORCE' && confirmations.rejectClock
-            ? confirmations.rejectNote.trim()
-            : null,
-      });
+      const response = await endEvent(
+        eventId,
+        token,
+        buildEndEventRequest({ snapshot: dialogSnapshot, mode: dialogMode, confirmations }),
+      );
       setResult(response);
       setMessage('赛事已结束，排行榜已锁定。');
-      setDialogMode(null);
+      closeAndClearConfirmation();
       await load();
     } catch (submitError) {
-      setDialogError(describeAdminError(submitError));
+      // 提交失败（含 409 版本冲突）：关闭对话框并清空确认，刷新后要求重新核对。
+      setError(describeAdminError(submitError));
+      closeAndClearConfirmation();
       await load();
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -253,6 +262,16 @@ export default function AdminEndEventPage() {
         >
           <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           <p>{error}</p>
+        </div>
+      ) : null}
+
+      {previewStale && preview ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-[#E5C26A] bg-[#FFF0CB] p-3 text-sm leading-6 text-[#744400]"
+        >
+          <TriangleAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <p>关赛预览刷新失败，当前展示的名单可能已过期。请先点“刷新”成功后再进行关赛操作。</p>
         </div>
       ) : null}
 
@@ -344,7 +363,7 @@ export default function AdminEndEventPage() {
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <Button
                 onClick={() => openDialog('NORMAL')}
-                disabled={!preview.can_normal_end || verificationPending}
+                disabled={!preview.can_normal_end || verificationPending || previewStale}
               >
                 <CheckCircle2 size={18} aria-hidden="true" />
                 正常关赛
@@ -352,7 +371,7 @@ export default function AdminEndEventPage() {
               <Button
                 variant="danger"
                 onClick={() => openDialog('FORCE')}
-                disabled={!preview.can_force_end}
+                disabled={!preview.can_force_end || previewStale}
               >
                 <Siren size={18} aria-hidden="true" />
                 强制关赛
@@ -377,12 +396,12 @@ export default function AdminEndEventPage() {
       <Dialog
         open={dialogMode !== null}
         onOpenChange={(open) => {
-          if (!open) setDialogMode(null);
+          if (!open) closeAndClearConfirmation();
         }}
         title={dialogMode === 'FORCE' ? '强制关赛确认' : '正常关赛确认'}
         description={
           dialogMode === 'FORCE'
-            ? '强制关赛会按下列处置写回记录并锁定榜单，请逐项核对受影响名单。'
+            ? '强制关赛会按下列处置写回记录并锁定榜单，请逐项核对受影响名单。预览刷新后会自动关闭本对话框，需重新核对名单。'
             : '正常关赛会在同一事务复查缺件、待核时、待申诉与查看申诉窗口，任一未清零即拒绝。'
         }
         cancelLabel="取消"
@@ -397,82 +416,87 @@ export default function AdminEndEventPage() {
         }
       >
         <div className="grid gap-3">
-          {preview && dialogMode === 'FORCE' ? (
+          {preview && dialogMode === 'FORCE' && dialogNeeds ? (
             <>
-              {needs.dnf ? (
+              {dialogNeeds.dnf ? (
                 <label className="flex items-start gap-2 text-sm leading-5">
                   <input
                     type="checkbox"
                     className="mt-1 h-5 w-5"
                     checked={confirmations.dnf}
+                    disabled={submitting}
                     onChange={(event) =>
                       setConfirmations({ ...confirmations, dnf: event.target.checked })
                     }
                   />
                   <span>
-                    未上报停表的 {preview.not_finished?.length ?? 0} 名记录标记为 DNF。
+                    未上报停表的 {dialogSnapshot?.dnf.length ?? 0} 名记录标记为 DNF。
                   </span>
                 </label>
               ) : null}
-              {needs.incomplete ? (
+              {dialogNeeds.incomplete ? (
                 <label className="flex items-start gap-2 text-sm leading-5">
                   <input
                     type="checkbox"
                     className="mt-1 h-5 w-5"
                     checked={confirmations.incomplete}
+                    disabled={submitting}
                     onChange={(event) =>
                       setConfirmations({ ...confirmations, incomplete: event.target.checked })
                     }
                   />
                   <span>
-                    停表缺件的 {preview.incomplete_upload?.length ?? 0} 名记录记为
+                    停表缺件的 {dialogSnapshot?.incomplete.length ?? 0} 名记录记为
                     INCOMPLETE_UPLOAD，保留回执与原因。
                   </span>
                 </label>
               ) : null}
-              {needs.appeals ? (
+              {dialogNeeds.appeals ? (
                 <label className="flex items-start gap-2 text-sm leading-5">
                   <input
                     type="checkbox"
                     className="mt-1 h-5 w-5"
                     checked={confirmations.appeals}
+                    disabled={submitting}
                     onChange={(event) =>
                       setConfirmations({ ...confirmations, appeals: event.target.checked })
                     }
                   />
                   <span>
-                    待处理申诉 {preview.pending_appeals?.length ?? 0} 条按维持原判处置。
+                    待处理申诉 {dialogSnapshot?.appeals.length ?? 0} 条按维持原判处置。
                   </span>
                 </label>
               ) : null}
-              {needs.reviewWindow ? (
+              {dialogNeeds.reviewWindow ? (
                 <label className="flex items-start gap-2 text-sm leading-5">
                   <input
                     type="checkbox"
                     className="mt-1 h-5 w-5"
                     checked={confirmations.reviewWindow}
+                    disabled={submitting}
                     onChange={(event) =>
                       setConfirmations({ ...confirmations, reviewWindow: event.target.checked })
                     }
                   />
                   <span>
-                    查看申诉窗口内的 {preview.in_review_window?.length ?? 0} 名记录提前锁定。
+                    查看申诉窗口内的 {dialogSnapshot?.reviewWindow.length ?? 0} 名记录提前锁定。
                   </span>
                 </label>
               ) : null}
-              {needs.rejectClock ? (
+              {dialogNeeds.rejectClock ? (
                 <>
                   <label className="flex items-start gap-2 text-sm leading-5">
                     <input
                       type="checkbox"
                       className="mt-1 h-5 w-5"
                       checked={confirmations.rejectClock}
+                      disabled={submitting}
                       onChange={(event) =>
                         setConfirmations({ ...confirmations, rejectClock: event.target.checked })
                       }
                     />
                     <span>
-                      统一驳回待核时名单 {preview.pending_clock_reviews?.length ?? 0} 条，标记无效并移出榜单。
+                      统一驳回待核时名单 {dialogSnapshot?.rejectClock.length ?? 0} 条，标记无效并移出榜单。
                     </span>
                   </label>
                   <div className="grid gap-2">
@@ -482,24 +506,25 @@ export default function AdminEndEventPage() {
                     <textarea
                       id="reject-clock-note"
                       value={confirmations.rejectNote}
+                      disabled={submitting}
                       onChange={(event) =>
                         setConfirmations({
                           ...confirmations,
                           rejectNote: event.target.value,
                         })
                       }
-                      className="min-h-16 w-full rounded-lg border border-[#71867C] bg-white p-3 text-sm text-[#172E2A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#AD5B00]"
+                      className="min-h-16 w-full rounded-lg border border-[#71867C] bg-white p-3 text-sm text-[#172E2A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#AD5B00] disabled:opacity-60"
                       maxLength={500}
                       placeholder="例如：赛事结束前无法完成核时，统一驳回并移出榜单。"
                     />
                   </div>
                 </>
               ) : null}
-              {!needs.dnf &&
-              !needs.incomplete &&
-              !needs.appeals &&
-              !needs.reviewWindow &&
-              !needs.rejectClock ? (
+              {!dialogNeeds.dnf &&
+              !dialogNeeds.incomplete &&
+              !dialogNeeds.appeals &&
+              !dialogNeeds.reviewWindow &&
+              !dialogNeeds.rejectClock ? (
                 <p className="flex items-start gap-2 text-sm leading-5 text-[#744400]">
                   <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
                   当前没有受影响名单；仍可用强制关赛提前结束并锁定剩余记录。
