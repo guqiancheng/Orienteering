@@ -4,6 +4,7 @@ import { EventCoursePage } from './pages/EventCoursePage';
 import { EventDetailPage } from './pages/EventDetailPage';
 import { EventListPage } from './pages/EventListPage';
 import { EventNewPage } from './pages/EventNewPage';
+import { HistoryDetailPage, HistoryPage } from './pages/HistoryPage';
 import { LoginPage } from './pages/LoginPage';
 
 /**
@@ -39,31 +40,6 @@ export function eventDetailPath(eventId: number): string {
 
 export function eventCoursePath(eventId: number): string {
   return WEB_ROUTES.EVENT_COURSE.replace(':eventId', String(eventId));
-}
-
-function WebRoutePlaceholder({
-  title,
-  route,
-  owner,
-}: {
-  title: string;
-  route: string;
-  owner: string;
-}) {
-  return (
-    <main
-      data-route={route}
-      className="mx-auto flex min-h-screen max-w-3xl flex-col justify-center px-6 py-12"
-    >
-      <p className="text-xs font-semibold uppercase tracking-widest text-slate-500">
-        Orienteering Web Admin · {owner}
-      </p>
-      <h1 className="mt-2 text-2xl font-bold text-slate-900">{title}</h1>
-      <p className="mt-2 text-sm text-slate-600">
-        当前路由已由 M1-1 冻结（<code>{route}</code>），页面实现将在 {owner} 接入。
-      </p>
-    </main>
-  );
 }
 
 function JoinFallbackNotice() {
@@ -104,23 +80,11 @@ export function WebRoutes({ elements = {} }: { elements?: WebRouteElements }) {
       />
       <Route
         path={WEB_ROUTES.HISTORY}
-        element={
-          elements.history ?? (
-            <WebRoutePlaceholder title="历史赛事列表" route={WEB_ROUTES.HISTORY} owner="M4-2" />
-          )
-        }
+        element={elements.history ?? <HistoryPage />}
       />
       <Route
         path={WEB_ROUTES.HISTORY_DETAIL}
-        element={
-          elements.historyDetail ?? (
-            <WebRoutePlaceholder
-              title="历史赛事榜单摘要"
-              route={WEB_ROUTES.HISTORY_DETAIL}
-              owner="M4-2"
-            />
-          )
-        }
+        element={elements.historyDetail ?? <HistoryDetailPage />}
       />
       <Route
         path={WEB_ROUTES.JOIN_FALLBACK}

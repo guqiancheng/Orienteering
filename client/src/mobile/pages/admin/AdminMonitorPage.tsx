@@ -1,0 +1,455 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Navigate, useNavigate, useParams } from 'react-router-dom';
+import {
+  ArrowRightLeft,
+  CheckCircle2,
+  Gauge,
+  ListOrdered,
+  RefreshCw,
+  ShieldAlert,
+  Timer,
+  TriangleAlert,
+  XCircle,
+} from 'lucide-react';
+import { Badge, Button, Card, Dialog } from '../../../shared/ui';
+import type { components } from '../../../shared/api/schema';
+import { MOBILE_ROUTES } from '../../routes';
+import { AdminShell } from './AdminShell';
+import {
+  describeAdminError,
+  fetchEventMonitor,
+  issueTakeoverCode,
+} from './api';
+import {
+  CLOCK_REVIEW_LABELS,
+  PHASE_LABELS,
+  UPLOAD_STATE_LABELS,
+  formatDateTime,
+  formatTime,
+  outcomeText,
+  outcomeTone,
+} from './format';
+import { adminPath, parseEventIdParam } from './paths';
+import { createRequestId } from './session';
+import { useAdminSession } from './useAdminSession';
+import { QrCodeView } from './QrCodeView';
+
+type MonitorResponse = components['schemas']['EventMonitorResponse'];
+type MonitorRunner = components['schemas']['MonitorRunnerItem'];
+type TakeoverCodeResponse = components['schemas']['IssueTakeoverCodeResponse'];
+
+const AUTO_REFRESH_MS = 5000;
+
+function isActiveRun(run: MonitorRunner): boolean {
+  return run.phase === 'REGISTERED' || run.phase === 'RUNNING' || run.phase === 'FINISHING';
+}
+
+function CountTile({ label, value, tone }: { label: string; value: number; tone?: 'warning' | 'danger' }) {
+  const color =
+    tone === 'danger' ? 'text-[#8B251E]' : tone === 'warning' ? 'text-[#744400]' : 'text-[#172E2A]';
+  return (
+    <div className="rounded-lg bg-[#F4F6EF] p-3">
+      <p className="text-xs text-[#465F59]">{label}</p>
+      <p className={`mt-1 text-xl font-bold tabular-nums ${color}`}>{value}</p>
+    </div>
+  );
+}
+
+export default function AdminMonitorPage() {
+  const params = useParams();
+  const navigate = useNavigate();
+  const eventId = parseEventIdParam(params.eventId);
+  const sessionState = useAdminSession(eventId);
+  const [monitor, setMonitor] = useState<MonitorResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [takeover, setTakeover] = useState<{
+    run: MonitorRunner;
+    requestId: string;
+    data: TakeoverCodeResponse | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const load = useCallback(
+    async (mode: 'initial' | 'refresh') => {
+      if (sessionState.status !== 'ready') return;
+      const token = sessionState.session.adminToken;
+      if (mode === 'initial') setLoading(true);
+      else setRefreshing(true);
+      try {
+        const response = await fetchEventMonitor(eventId as number, token);
+        if (!mounted.current) return;
+        setMonitor(response);
+        setUpdatedAt(Date.now());
+        setError(null);
+      } catch (loadError) {
+        if (!mounted.current) return;
+        setError(describeAdminError(loadError));
+      } finally {
+        if (!mounted.current) return;
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [eventId, sessionState],
+  );
+
+  useEffect(() => {
+    if (sessionState.status !== 'ready' || eventId === null) return;
+    void load('initial');
+    const timer = window.setInterval(() => {
+      void load('refresh');
+    }, AUTO_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [eventId, load, sessionState.status]);
+
+  const openTakeover = (run: MonitorRunner) => {
+    setTakeover({ run, requestId: createRequestId(), data: null, loading: false, error: null });
+  };
+
+  const submitTakeover = async (requestId: string) => {
+    if (!takeover || sessionState.status !== 'ready' || eventId === null) return;
+    setTakeover((current) =>
+      current ? { ...current, requestId, loading: true, error: null } : current,
+    );
+    try {
+      const data = await issueTakeoverCode(
+        eventId,
+        takeover.run.run_id,
+        sessionState.session.adminToken,
+        requestId,
+      );
+      if (!mounted.current) return;
+      setTakeover((current) => (current ? { ...current, data, loading: false } : current));
+    } catch (takeoverError) {
+      if (!mounted.current) return;
+      setTakeover((current) =>
+        current
+          ? { ...current, loading: false, error: describeAdminError(takeoverError) }
+          : current,
+      );
+    }
+  };
+
+  if (eventId === null) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 px-4">
+        <p role="alert" className="text-base font-bold text-[#A22D25]">
+          赛事 ID 无效，无法进入现场看板。
+        </p>
+        <Button onClick={() => navigate(MOBILE_ROUTES.ADMIN_LOGIN, { replace: true })}>
+          返回管理员登录
+        </Button>
+      </main>
+    );
+  }
+
+  if (sessionState.status === 'loading') {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
+        <p className="text-base text-[#465F59]">正在读取管理员会话…</p>
+      </main>
+    );
+  }
+
+  if (sessionState.status === 'missing') {
+    return <Navigate to={MOBILE_ROUTES.ADMIN_LOGIN} replace />;
+  }
+
+  const counts = monitor?.counts;
+  const runners = monitor?.runners ?? [];
+
+  return (
+    <AdminShell
+      session={sessionState.session}
+      active="monitor"
+      title="现场看板"
+      description="仅展示可证实的报名、起表、停表收件、核验与出分状态，每 5 秒自动刷新。"
+      actions={
+        <Button
+          variant="secondary"
+          className="h-12 shrink-0"
+          onClick={() => void load('refresh')}
+          disabled={refreshing || loading}
+          aria-label="立即刷新现场看板"
+        >
+          <RefreshCw
+            size={18}
+            className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined}
+            aria-hidden="true"
+          />
+          刷新
+        </Button>
+      }
+    >
+      {error ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-sm leading-5 text-[#8B251E]"
+        >
+          <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <p>{error}</p>
+        </div>
+      ) : null}
+
+      {loading && !monitor ? (
+        <Card className="p-4">
+          <p className="text-sm text-[#465F59]">正在读取现场状态…</p>
+        </Card>
+      ) : monitor ? (
+        <>
+          <Card className="p-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Gauge size={20} className="text-[#185B48]" aria-hidden="true" />
+                <h2 className="text-lg font-bold">赛事进度</h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <Badge tone={monitor.status === 'PUBLISHED' ? 'success' : 'warning'}>
+                  {monitor.status === 'PUBLISHED'
+                    ? '进行中'
+                    : monitor.status === 'ENDED'
+                      ? '已结束'
+                      : '草稿'}
+                </Badge>
+                <span className="text-xs text-[#465F59]">
+                  {updatedAt ? `更新 ${formatTime(updatedAt)}` : '—'}
+                </span>
+              </div>
+            </div>
+            {counts ? (
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <CountTile label="已报名" value={counts.registered} />
+                <CountTile label="已上报开始" value={counts.started_reported} />
+                <CountTile label="停表待补图" value={counts.finishing_missing} tone="warning" />
+                <CountTile label="核验中" value={counts.verifying} tone="warning" />
+                <CountTile label="已出结果" value={counts.ready} />
+                <CountTile
+                  label="待核时"
+                  value={counts.pending_clock_reviews}
+                  tone={counts.pending_clock_reviews > 0 ? 'warning' : undefined}
+                />
+                <CountTile
+                  label="待申诉"
+                  value={counts.pending_appeals}
+                  tone={counts.pending_appeals > 0 ? 'danger' : undefined}
+                />
+                <CountTile label="状态版本" value={monitor.state_version} />
+              </div>
+            ) : null}
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  navigate(adminPath(MOBILE_ROUTES.ADMIN_CLOCK_REVIEWS, { eventId }))
+                }
+              >
+                <Timer size={18} aria-hidden="true" />
+                待核时{counts ? `（${counts.pending_clock_reviews}）` : ''}
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => navigate(adminPath(MOBILE_ROUTES.ADMIN_APPEALS, { eventId }))}
+              >
+                <TriangleAlert size={18} aria-hidden="true" />
+                待申诉{counts ? `（${counts.pending_appeals}）` : ''}
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => navigate(adminPath(MOBILE_ROUTES.ADMIN_END_EVENT, { eventId }))}
+              >
+                <ShieldAlert size={18} aria-hidden="true" />
+                结束比赛
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  navigate(adminPath(MOBILE_ROUTES.ADMIN_LEADERBOARD, { eventId }))
+                }
+              >
+                <ListOrdered size={18} aria-hidden="true" />
+                查看排行榜
+              </Button>
+            </div>
+          </Card>
+
+          <section className="grid gap-3" aria-labelledby="runner-list-heading">
+            <div className="flex items-end justify-between gap-2">
+              <h2 id="runner-list-heading" className="text-lg font-bold">
+                参赛记录
+              </h2>
+              <p className="text-sm text-[#465F59]">共 {runners.length} 条</p>
+            </div>
+
+            {runners.length === 0 ? (
+              <Card className="p-4">
+                <p className="text-base leading-6 text-[#465F59]">
+                  当前赛事还没有报名记录。请确认赛事已发布并已发放赛事码。
+                </p>
+              </Card>
+            ) : (
+              runners.map((run) => (
+                <Card key={run.run_id} className="p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-semibold tracking-wide text-[#465F59]">
+                        #{run.run_id}
+                      </p>
+                      <p className="mt-0.5 text-lg font-bold leading-tight">
+                        {run.player_name} · {run.bib}
+                      </p>
+                    </div>
+                    <div className="flex flex-col items-end gap-1">
+                      <Badge tone={run.phase === 'CLOSED' ? 'neutral' : 'success'}>
+                        {PHASE_LABELS[run.phase]}
+                      </Badge>
+                      <Badge tone={outcomeTone(run.outcome)}>{outcomeText(run.outcome)}</Badge>
+                    </div>
+                  </div>
+
+                  <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-[#F4F6EF] p-3 text-sm">
+                    <div>
+                      <dt className="text-[#465F59]">收件状态</dt>
+                      <dd className="mt-0.5 font-bold">{UPLOAD_STATE_LABELS[run.upload_state]}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#465F59]">已上传</dt>
+                      <dd className="mt-0.5 font-bold">
+                        {run.uploaded_count} / {run.expected_count}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#465F59]">最近联系</dt>
+                      <dd className="mt-0.5 font-bold">{formatTime(run.last_contact_at)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#465F59]">核时状态</dt>
+                      <dd className="mt-0.5 font-bold">
+                        {CLOCK_REVIEW_LABELS[run.clock_review_state]}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {run.clock_anomaly ? (
+                    <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-[#744400]">
+                      <Timer size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                      检测到时钟异常；如需人工核时，请前往待核时列表处理。
+                    </p>
+                  ) : null}
+
+                  {run.appeal_state === 'APPEALED' ? (
+                    <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-[#8B251E]">
+                      <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                      选手已提交申诉，等待仲裁。
+                    </p>
+                  ) : null}
+
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    <Button
+                      variant="secondary"
+                      onClick={() =>
+                        navigate(
+                          adminPath(MOBILE_ROUTES.ADMIN_RUN_REVIEW, {
+                            eventId,
+                            runId: run.run_id,
+                          }),
+                        )
+                      }
+                    >
+                      <CheckCircle2 size={18} aria-hidden="true" />
+                      查看与仲裁
+                    </Button>
+                    {isActiveRun(run) ? (
+                      <Button variant="secondary" onClick={() => openTakeover(run)}>
+                        <ArrowRightLeft size={18} aria-hidden="true" />
+                        签发接管码
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        disabled
+                        aria-label="该记录已停表，不能签发接管码"
+                      >
+                        <XCircle size={18} aria-hidden="true" />
+                        不可签发接管码
+                      </Button>
+                    )}
+                  </div>
+                </Card>
+              ))
+            )}
+          </section>
+
+          <p className="text-xs leading-5 text-[#465F59]">
+            看板只显示服务器可证实的记录；上传耗时不计入比赛用时，核验完成后才会出分。
+          </p>
+        </>
+      ) : null}
+
+      <Dialog
+        open={takeover !== null}
+        onOpenChange={(open) => {
+          if (!open) setTakeover(null);
+        }}
+        title={takeover ? `接管码 · ${takeover.run.player_name}` : '接管码'}
+        description="让选手在新手机上扫描二维码，或手动输入 6 位取回码。领用后旧令牌立即失效；旧手机未上传的照片无法取回。"
+        cancelLabel="关闭"
+        actions={
+          takeover ? (
+            <Button
+              onClick={() => void submitTakeover(createRequestId())}
+              disabled={takeover.loading}
+            >
+              {takeover.loading ? '签发中…' : takeover.data ? '重新签发' : '签发接管码'}
+            </Button>
+          ) : undefined
+        }
+      >
+        {takeover ? (
+          <div className="grid gap-3">
+            {takeover.error ? (
+              <p role="alert" className="text-sm font-bold text-[#A22D25]">
+                {takeover.error}
+              </p>
+            ) : null}
+            {takeover.data ? (
+              <>
+                <QrCodeView
+                  value={takeover.data.qr_payload}
+                  label={`${takeover.run.player_name} 的接管二维码`}
+                />
+                <div className="rounded-lg border border-[#C9D4CB] bg-[#F4F6EF] p-3 text-center">
+                  <p className="text-xs font-semibold text-[#465F59]">6 位取回码</p>
+                  <p className="mt-1 text-3xl font-bold tracking-[0.35em] tabular-nums">
+                    {takeover.data.code}
+                  </p>
+                  <p className="mt-1 text-xs text-[#465F59]">
+                    过期时间 {formatDateTime(takeover.data.expires_at)}（单次有效）
+                  </p>
+                </div>
+                <p className="text-sm leading-6 text-[#744400]">
+                  请当面让选手完成领用；不要通过聊天转发。签发后旧手机继续上传的照片无法归属到新设备。
+                </p>
+              </>
+            ) : (
+              <p className="text-base leading-6 text-[#465F59]">
+                接管码单次有效、短时过期。签发前请核对选手姓名与参赛号，避免发错记录。
+              </p>
+            )}
+          </div>
+        ) : null}
+      </Dialog>
+    </AdminShell>
+  );
+}
