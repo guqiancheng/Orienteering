@@ -6,7 +6,7 @@
 
 - 2026-12-12（UTC+8）负责人在 Codex 会话 `01a26986-2f54-7d72-88b5-eae54ede0c01` 下达「现在你是主控台」，该会话接替 Trae（DeepSeek-V4.1-Flash），标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
 - 2026-12-12（UTC+8），负责人批准主控台本地接管治理及会话标题规范，描述允许必要英文，合计不超过25字符。以后明确说“你现在是主控台”的会话更新本节持有人，无需二次确认。
-- 当前重点：GATE-4 等待含 UX 补丁的新调试包和新赛事真机复验；GATE-5 按负责人裁决采用 GitHub 源码发布与私人部署口径，待小规模真机赛、许可证及公开文件检查。已批准的入口工作树残留清理待按 §C 重新预检。
+- 当前重点：GATE-4 已于 2026-12-12 21:55（UTC+8）完成人工确认与任务表登记（108f40a）；GATE-5 按负责人裁决采用 GitHub 源码发布与私人部署口径，待小规模真机赛、许可证及公开文件检查。已批准的入口工作树残留清理待按 §C 重新预检。
 
 ## 在途执行者与协作注意
 
@@ -28,6 +28,8 @@
 - `M4-GATE4-ENTRY`：R1 已闭环，开发 `a8945b4`、采纳报告 `6605088`（Qoder，PASS）随 merge `32f80f4` 合入 master；临时报告已清理；任务分支与 worktree 已注销。入口补丁已随571d60b调试包覆盖安装，待真机复验。
 
 ## GATE-4 真机现场
+
+- 最终补验已完成：GATE4C/410 双机扫码接管，权限申请、预览、识别填入、领用与新旧凭证复核均通过。两机安装包基准 59f2a06、哈希一致；证据 `C:/Users/Administrator/.codex/gate4-evidence/takeover-two-device-verification.json`。以下保留各阶段现场历史。
 
 - 待补跑 OCR 手机拒关：独立运行根 `C:/Users/Administrator/.codex/gate4-evidence/ocr-phone-fixture`、SQLite `app.db`、端口 18341；赛事 `GATE4E`（ID 1）、425 的合成记录已就绪且一条 OCR 为 PENDING。从 server 目录以该 DATA_DIR、DATABASE_URL 与 PUBLIC_BASE_URL 启动 `.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 18341 --lifespan off`；仅此独立环境关闭后台消费以稳定复现。真实预览确认 pending_reruns=1、verifying=[]、两种关赛均不可用。小米 17 Ultra 已建立 18341 reverse，18340 映射仍在。小米 17 Ultra 截图 36978.jpg 显示待补跑 OCR 为 1、拒关提示及正常和强制关赛按钮均不可用，单独待补跑 OCR 真机拒关通过。临时服务与 18341 映射已关闭，18340 后端健康且映射保留；待手机设置恢复 18340。
 
