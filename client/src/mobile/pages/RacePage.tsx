@@ -249,7 +249,7 @@ export default function RacePage({
             请先扫描赛事二维码或输入赛事码报名，再开始比赛。
           </p>
           <div className="mt-4 grid gap-2">
-            <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>前往加入比赛</Button>
+            <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>去报名</Button>
             <Button variant="secondary" onClick={() => navigate(MOBILE_ROUTES.LOBBY)}>
               返回候赛
             </Button>
@@ -265,7 +265,7 @@ export default function RacePage({
         <Button
           variant="secondary"
           className="h-12 px-3"
-          aria-label="上一个点位"
+          aria-label="上一个打卡点"
           disabled={!canGoPrev || busy}
           onClick={() => handleNavigate(seq - 1)}
         >
@@ -281,7 +281,7 @@ export default function RacePage({
         <Button
           variant="secondary"
           className="h-12 px-3"
-          aria-label="下一个点位"
+          aria-label="下一个打卡点"
           disabled={!canGoNext || busy}
           onClick={() => handleNavigate(seq + 1)}
         >
@@ -338,12 +338,12 @@ export default function RacePage({
             <p className="mt-3 rounded-lg bg-[#F4F6EF] p-3 text-base leading-6 text-[#465F59]">
               {pending.photoFile
                 ? '照片已保存到本机，正在生成预览。'
-                : '照片尚未落盘，相机被系统回收时可能仍在恢复。可取消后重新拍摄。'}
+                : '照片还未保存到本机。请稍等，若仍无预览，可取消后重拍。'}
             </p>
           )}
 
           <p className="mt-3 text-sm leading-6 text-[#465F59]">
-            点击确认时采集当前定位；照片与记录都保存成功后才解锁下一点。没有有效定位时留空，由服务器按点标符号核验。
+            确认打卡时会获取当前位置。照片和记录保存后才能解锁下一点。若定位无效，系统会识别照片中的点标符号。
           </p>
 
           <div className="mt-4 grid gap-2">
@@ -353,7 +353,7 @@ export default function RacePage({
               disabled={busy || !pending.photoFile}
             >
               <CheckCircle2 size={18} aria-hidden="true" />
-              {busy ? '处理中…' : '确认并保存'}
+              {busy ? '处理中…' : '确认打卡'}
             </Button>
             <div className="grid grid-cols-2 gap-2">
               <Button variant="secondary" onClick={handleRetake} disabled={busy}>
@@ -396,7 +396,7 @@ export default function RacePage({
             {busy ? '处理中…' : attemptsHere.length > 0 ? '重拍本点' : '拍照打卡'}
           </Button>
           <p className="mt-3 text-sm leading-6 text-[#465F59]">
-            重拍会追加一次尝试，本机保留全部尝试记录。相机取消、权限被拒或存储不足时停留在当前点位。
+            重拍会保留之前的打卡记录。若拍照失败，请检查相机权限和存储空间，再拍一次。
           </p>
         </Card>
       )}
@@ -435,7 +435,7 @@ export default function RacePage({
       <Card className="p-4">
         <h2 className="text-lg font-bold">停表与弃权</h2>
         <p className="mt-2 text-base leading-6 text-[#465F59]">
-          每个点位至少拍一次后才能停表。停表后不能再打卡，照片上传耗时不计入比赛用时。
+          每个点至少确认一张照片才能正常停表。停表后不能重拍，上传时间不计入用时。长按弃权会直接停表，无法撤销。
         </p>
         <div className="mt-4 grid gap-2">
           <Button
@@ -444,7 +444,7 @@ export default function RacePage({
             disabled={busy || inConfirm || !canFinish}
           >
             <Flag size={18} aria-hidden="true" />
-            比赛完成（停表）
+            完成打卡并停表
           </Button>
           <HoldButton
             variant="danger"
@@ -453,7 +453,7 @@ export default function RacePage({
             disabled={busy || inConfirm}
             onComplete={() => handleStop('ABANDONED')}
           >
-            长按放弃比赛
+            长按立即弃权
           </HoldButton>
           <Button
             variant="secondary"
@@ -461,7 +461,7 @@ export default function RacePage({
             onClick={() => setAbandonOpen(true)}
             disabled={busy || inConfirm}
           >
-            放弃比赛…
+            弃权并停表…
           </Button>
         </div>
         {inConfirm ? (
@@ -474,8 +474,8 @@ export default function RacePage({
       <Dialog
         open={finishOpen}
         onOpenChange={setFinishOpen}
-        title="确认停表？"
-        description="停表后不能再打卡或重拍，本机立即冻结停表时间并开始上传照片。"
+        title={`确认停表 · ${run.playerName || '未命名选手'} · 参赛号 ${run.bib || '—'}`}
+        description="确认后立即停止计时并开始上传，不能再打卡或重拍。请先检查各点照片。"
         cancelLabel="再检查一下"
         actions={
           <Button
@@ -490,15 +490,15 @@ export default function RacePage({
         }
       >
         <p className="text-base leading-6 text-[#465F59]">
-          停表后若照片未上传完成，可以离开上传页，稍后回到本页继续上传。
+          上传时间不计入比赛用时。请保留本机照片，联网后可继续上传。
         </p>
       </Dialog>
 
       <Dialog
         open={abandonOpen}
         onOpenChange={setAbandonOpen}
-        title="确认放弃比赛？"
-        description="弃权后本机立即停表，成绩按弃权处理，且不能再打卡或重拍。"
+        title={`确认弃权 · ${run.playerName || '未命名选手'} · 参赛号 ${run.bib || '—'}`}
+        description="确认弃权后立即停表，不能继续打卡或重拍。弃权无法撤销，不计入排名。"
         cancelLabel="继续比赛"
         actions={
           <Button
@@ -514,7 +514,7 @@ export default function RacePage({
         }
       >
         <p className="text-base leading-6 text-[#465F59]">
-          已拍的照片仍会上传，用于工作人员核对；弃权记录不会自动恢复为完赛。
+          已确认的照片仍会上传，供工作人员核对。
         </p>
       </Dialog>
     </main>

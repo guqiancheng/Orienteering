@@ -51,22 +51,22 @@ function formatTime(ms: number | null | undefined): string {
 function describeFailure(error: unknown): string {
   if (isApiClientError(error)) {
     if (error.status === 409) {
-      return `服务器返回状态冲突（409）：${error.message || '请停止重试并联系工作人员核对'}。`;
+      return `上传记录不一致，请联系现场管理员核对。详情：${error.message || '请停止重试并联系工作人员核对'}。`;
     }
     if (error.status === 503) {
-      return `服务器暂时不可用（503）：${error.message || '稍后自动重试'}。`;
+      return `服务器暂时不可用，请稍后重试。详情：${error.message || '稍后自动重试'}。`;
     }
-    return error.message ? `${error.message}（错误码 ${error.code}）` : `请求失败（错误码 ${error.code}）。`;
+    return error.message ? `上传失败，请联系现场管理员。详情：${error.message}` : `上传失败，请联系现场管理员核对参赛记录。`;
   }
   if (error instanceof Error && error.message) {
-    return error.message;
+    return `上传失败，请检查网络后重试。详情：${error.message}`;
   }
   return '网络异常，请检查连接后重试。';
 }
 
 function uploadStateText(state: UploadState): string {
-  if (state === 'NONE') return '尚未停表';
-  if (state === 'FINISHING') return '已收停表回执';
+  if (state === 'NONE') return '未收到停表回执';
+  if (state === 'FINISHING') return '已收到停表回执';
   if (state === 'UPLOADING') return '照片上传中';
   if (state === 'VERIFYING') return '核验中';
   return '已出分';
@@ -87,16 +87,16 @@ function queueStatusText(status: UploadStatus): {
         badge: '待重试',
       };
     case 'complete':
-      return { text: '全部照片已上传，等待服务器核验。', tone: 'success', badge: '已收齐' };
+      return { text: '上传完成。点“查看成绩”可查看核验进度或成绩。', tone: 'success', badge: '已收齐' };
     case 'event_ended':
       return {
-        text: '赛事已结束，已停止上传。本机照片与参赛凭据已保留。',
+        text: '赛事已结束，已停止上传。本机照片与参赛凭证已保留。',
         tone: 'warning',
         badge: '已停止',
       };
     case 'conflict':
       return {
-        text: '服务器返回状态冲突（409），已停止自动重试。本机照片已保留，请联系工作人员核对。',
+        text: '上传记录不一致，已停止自动重试。本机照片已保留，请联系工作人员核对。',
         tone: 'danger',
         badge: '已停止',
       };
@@ -107,9 +107,9 @@ function queueStatusText(status: UploadStatus): {
         badge: '已停止',
       };
     case 'rejected':
-      return { text: '服务器拒绝了本次请求，已停止自动重试。', tone: 'danger', badge: '已停止' };
+      return { text: '上传未成功，已停止自动重试。请联系现场管理员核对。', tone: 'danger', badge: '已停止' };
     default:
-      return { text: '队列空闲，可点击“立即重试”继续上传。', tone: 'neutral', badge: '待上传' };
+      return { text: '上传尚未完成，请联网后点“重试上传”。', tone: 'neutral', badge: '待上传' };
   }
 }
 
@@ -188,7 +188,7 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
             请先扫描赛事二维码或输入赛事码报名，再开始比赛。
           </p>
           <Button className="mt-4 w-full" onClick={() => navigate(MOBILE_ROUTES.JOIN)}>
-            前往加入比赛
+            去报名
           </Button>
         </Card>
       </main>
@@ -200,11 +200,11 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
       <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
         <div>
           <p className="text-sm font-semibold text-[#185B48]">选手端 · 上传</p>
-          <h1 className="mt-1 text-2xl font-bold leading-tight">本机尚未停表</h1>
+          <h1 className="mt-1 text-2xl font-bold leading-tight">本机未收到停表回执</h1>
         </div>
         <Card className="p-4">
           <p className="text-base leading-6 text-[#465F59]">
-            停表或弃权后才会冻结停表时间并开始集中上传。
+            请返回打卡页。停表或弃权后，本机会记录停表时间并开始上传。
           </p>
           <Button className="mt-4 w-full" onClick={() => navigate(MOBILE_ROUTES.RACE)}>
             返回打卡页
@@ -232,17 +232,17 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
           </div>
         </div>
         <Badge tone={receipt ? 'success' : 'warning'} className="shrink-0 whitespace-nowrap">
-          {receipt ? '服务器已收件' : '本机已停表'}
+          {receipt ? '已收到停表回执' : '本机已停表'}
         </Badge>
       </header>
 
       <div>
-        <p className="text-sm font-semibold text-[#185B48]">选手端 · 停表回执与集中上传</p>
+        <p className="text-sm font-semibold text-[#185B48]">选手端 · 停表与上传</p>
         <h1 className="mt-1 text-2xl font-bold leading-tight">
           {race.finishType === 'ABANDONED' ? '已弃权' : '已停表'}
         </h1>
         <p className="mt-2 text-base leading-6 text-[#465F59]">
-          上传耗时不计入比赛用时。可以离开本页，稍后回来继续上传。
+          上传耗时不计入比赛用时。请尽快联网，确保关赛前上传完成。
         </p>
       </div>
 
@@ -251,11 +251,11 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
           <div>
             <p className="text-xs font-semibold tracking-wide text-[#465F59]">停表状态</p>
             <h2 className="mt-1 text-xl font-bold leading-tight">
-              {receipt ? '服务器已收件' : '本机已停表'}
+              {receipt ? '已收到停表回执' : '本机已停表'}
             </h2>
           </div>
           <Badge tone={receipt ? 'success' : 'warning'}>
-            {race.finishType === 'ABANDONED' ? '弃权' : '完赛'}
+            {race.finishType === 'ABANDONED' ? '弃权' : '正常停表'}
           </Badge>
         </div>
         <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-[#F4F6EF] p-3 text-sm">
@@ -264,23 +264,23 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
             <dd className="mt-0.5 text-lg font-bold">{formatTime(race.finishSnapshot?.wallClockMs)}</dd>
           </div>
           <div>
-            <dt className="text-[#465F59]">服务器收件时间</dt>
+            <dt className="text-[#465F59]">回执接收时间</dt>
             <dd className="mt-0.5 text-lg font-bold">
               {receipt ? formatTime(receipt.finishReceivedAt) : '—'}
             </dd>
           </div>
           <div>
-            <dt className="text-[#465F59]">服务器收件状态</dt>
-            <dd className="mt-0.5 font-bold">{receipt ? uploadStateText(receipt.uploadState) : '待提交'}</dd>
+            <dt className="text-[#465F59]">服务器记录</dt>
+            <dd className="mt-0.5 font-bold">{receipt ? uploadStateText(receipt.uploadState) : '待确认'}</dd>
           </div>
           <div>
-            <dt className="text-[#465F59]">服务器缺件</dt>
-            <dd className="mt-0.5 font-bold">{receipt ? `${missing.length} 件` : '—'}</dd>
+            <dt className="text-[#465F59]">待补传照片</dt>
+            <dd className="mt-0.5 font-bold">{receipt ? `${missing.length} 张` : '—'}</dd>
           </div>
         </dl>
         {!receipt ? (
           <p className="mt-3 text-sm leading-6 text-[#465F59]">
-            正在向服务器提交停表回执；离线时会按退避间隔自动重试，本机停表时间不会改变。
+            尚未收到服务器确认。请检查网络和下方上传状态。重试不会改变本机停表时间。
           </p>
         ) : null}
       </Card>
@@ -300,7 +300,7 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
 
         {race.upload.lastError ? (
           <p className="mt-2 text-sm leading-6 text-[#465F59]">
-            最近一次失败：{race.upload.lastError}
+            上次失败详情（供管理员核对）：{race.upload.lastError}
           </p>
         ) : null}
         {conflicts.length > 0 ? (
@@ -330,7 +330,7 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
           {race.upload.status === 'idle' || race.upload.status === 'waiting' ? (
             <Button className="w-full" onClick={handleRetry}>
               <RefreshCw size={18} aria-hidden="true" />
-              立即重试
+              重试上传
             </Button>
           ) : null}
           <Button variant="secondary" className="w-full" onClick={() => navigate(MOBILE_ROUTES.RESULT)}>
@@ -347,7 +347,7 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
           <CloudUpload size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
         )}
         <p>
-          停表后本机保留全部照片与参赛凭据。请勿清除应用数据或卸载 App，直到成绩核对完成。
+          停表后本机保留全部照片与参赛凭证。请勿清除应用数据或卸载 App，直到成绩核对完成。
         </p>
       </div>
 

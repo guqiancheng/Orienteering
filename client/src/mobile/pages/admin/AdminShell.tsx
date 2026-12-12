@@ -109,7 +109,7 @@ export function AdminShell({
         <div className="flex items-start gap-2 rounded-xl border border-[#E5C26A] bg-[#FFF0CB] p-3 text-sm leading-5 text-[#744400]">
           <TriangleAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           <p>
-            演示数据：后端 M4-1 尚未合入，本页由前端 mock 按冻结契约提供，不能代表真实赛事状态，也不作为端到端联调通过依据。
+            当前为演示模式，显示的是模拟数据。操作不会影响真实赛事。
           </p>
         </div>
       ) : null}
@@ -127,8 +127,8 @@ export function AdminShell({
       {children}
 
       <div className="flex items-center justify-center gap-2 text-xs text-[#465F59]">
-        <Badge tone="neutral">现场操作即时生效</Badge>
-        <span>高风险操作需在对话框内二次确认</span>
+        <Badge tone="neutral">现场操作</Badge>
+        <span>提交前请核对赛事和选手信息</span>
       </div>
     </main>
   );

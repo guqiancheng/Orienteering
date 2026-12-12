@@ -62,7 +62,7 @@ function describeTakeoverError(error: unknown): string {
       return '取回码已过期，请联系管理员重新签发。';
     }
     if (error.status === 409) {
-      return error.message || '取回码已使用或当前状态冲突，请联系管理员重新签发。';
+      return '无法领用。请让管理员核对参赛记录，确认取回码是否已使用。';
     }
     if (error.status === 429) {
       return '尝试过于频繁，请稍后再试。';
@@ -71,9 +71,9 @@ function describeTakeoverError(error: unknown): string {
       return '取回码无效，请核对后重试。';
     }
     if (error.status === 401 || error.status === 403) {
-      return '目标设备或赛事状态不允许领用，请联系管理员。';
+      return '暂时无法在本机领用，请联系管理员核对设备和赛事状态。';
     }
-    return error.message || '领用失败，请稍后重试。';
+    return '领用失败，请稍后重试。';
   }
   return '网络异常，请检查连接后重试。';
 }
@@ -143,7 +143,7 @@ export default function SettingsPage({
       },
       () => {
         if (!cancelled) {
-          setScanError('相机不可用。请检查相机权限，或关闭后手动输入 6 位取回码。');
+          setScanError('无法打开相机。请在系统设置中允许使用相机，或关闭扫码窗口，手动输入 6 位取回码。');
         }
       },
     )
@@ -156,7 +156,7 @@ export default function SettingsPage({
       })
       .catch(() => {
         if (!cancelled) {
-          setScanError('相机不可用。请检查相机权限，或关闭后手动输入 6 位取回码。');
+          setScanError('无法打开相机。请在系统设置中允许使用相机，或关闭扫码窗口，手动输入 6 位取回码。');
         }
       });
 
@@ -242,7 +242,7 @@ export default function SettingsPage({
     }
   };
 
-  const effectiveBaseUrl = apiClient.getBaseUrl() || '与页面同源';
+  const effectiveBaseUrl = apiClient.getBaseUrl() || '当前页面地址';
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
@@ -264,9 +264,9 @@ export default function SettingsPage({
 
       <div>
         <p className="text-sm font-semibold text-[#185B48]">选手端 · 设置</p>
-        <h1 className="mt-1 text-2xl font-bold leading-tight">本机与换机</h1>
+        <h1 className="mt-1 text-2xl font-bold leading-tight">参赛设置</h1>
         <p className="mt-2 text-base leading-6 text-[#465F59]">
-          管理本机参赛凭证、服务器地址，以及换机时使用管理员签发的取回码。
+          可在这里查看参赛记录、换机领用或更改服务器地址。
         </p>
       </div>
 
@@ -289,7 +289,7 @@ export default function SettingsPage({
             )}
           </div>
           <Badge tone={session ? (session.started ? 'success' : 'neutral') : 'neutral'}>
-            {session ? (session.started ? '比赛进行中' : '候赛中') : '未报名'}
+            {session ? (session.started ? '已起表' : '候赛中') : '未报名'}
           </Badge>
         </div>
         <div className="mt-4 grid gap-2 sm:grid-cols-2">
@@ -301,7 +301,7 @@ export default function SettingsPage({
               </Button>
             </>
           ) : (
-            <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>前往加入比赛</Button>
+            <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>去报名</Button>
           )}
         </div>
       </Card>
@@ -312,11 +312,11 @@ export default function SettingsPage({
           <h2 className="text-lg font-bold">换机领用</h2>
         </div>
         <p className="mt-2 text-base leading-6 text-[#465F59]">
-          由赛事管理员签发一次性 6 位取回码或接管二维码。领用后旧手机上的参赛令牌立即失效。
+          请与管理员核对姓名和参赛号，再用新手机扫描接管二维码，或输入 6 位取回码。
         </p>
         <div className="mt-3 flex items-start gap-2 rounded-lg bg-[#FFF0CB] p-3 text-base leading-6 text-[#744400]">
           <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
-          <p>旧手机未上传的照片无法随令牌取回；换机前请确认旧手机已完成上传。</p>
+          <p>领用后，旧手机的参赛凭证立即失效。旧手机未上传的照片无法转移。</p>
         </div>
         <div className="mt-3 grid gap-3">
           <Field
@@ -327,7 +327,7 @@ export default function SettingsPage({
               setTakeoverCode(event.target.value.replace(/\D/g, '').slice(0, 6));
               setRedeemError(null);
             }}
-            hint="保留前导零；单次有效，过期后需重新签发。"
+            hint="开头的 0 也要输入。取回码只能用一次，过期请联系管理员重新签发。"
             inputMode="numeric"
             pattern="[0-9]*"
             autoComplete="one-time-code"
@@ -359,7 +359,7 @@ export default function SettingsPage({
               <div className="flex items-start gap-2">
                 <CheckCircle2 size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
                 <p>
-                  领用成功，旧手机上的参赛令牌已失效。旧手机未上传的照片无法恢复。
+                  本机已接管参赛记录。旧手机的参赛凭证已失效，未上传的照片不会转移。
                 </p>
               </div>
               <Button className="mt-3 w-full" onClick={() => navigate(MOBILE_ROUTES.LOBBY)}>
@@ -376,7 +376,7 @@ export default function SettingsPage({
           <h2 className="text-lg font-bold">服务器地址</h2>
         </div>
         <p className="mt-2 text-base leading-6 text-[#465F59]">
-          扫码加入时会自动填入赛事二维码中的地址。正式比赛必须使用固定可信 HTTPS 地址。
+          扫码时若二维码含有地址，应用会切换到该地址。正式比赛请使用管理员提供的固定 HTTPS 地址。
         </p>
         <div className="mt-3 grid gap-3">
           <Field
@@ -404,7 +404,7 @@ export default function SettingsPage({
               onClick={() => void handleResetUrl()}
               disabled={urlPending !== null}
             >
-              {urlPending === 'reset' ? '恢复中…' : '恢复默认'}
+              {urlPending === 'reset' ? '恢复中…' : '恢复默认地址'}
             </Button>
           </div>
           {urlNotice ? (

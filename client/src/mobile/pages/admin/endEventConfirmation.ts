@@ -74,10 +74,10 @@ export function validateForceConfirmations(
     (needs.reviewWindow && !confirmations.reviewWindow) ||
     (needs.rejectClock && !confirmations.rejectClock)
   ) {
-    return '请逐项确认受影响名单的处置后再提交强制关赛。';
+    return '请核对受影响的选手，逐项勾选确认后再强制关赛。';
   }
   if (needs.rejectClock && !confirmations.rejectNote.trim()) {
-    return '统一驳回待核时名单必须填写驳回说明。';
+    return '请填写统一驳回待核时记录的原因。';
   }
   return null;
 }

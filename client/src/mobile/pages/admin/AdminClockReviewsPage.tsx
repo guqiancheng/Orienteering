@@ -154,7 +154,7 @@ export default function AdminClockReviewsPage() {
   if (sessionState.status === 'loading') {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
-        <p className="text-base text-[#465F59]">正在读取管理员会话…</p>
+        <p className="text-base text-[#465F59]">正在检查管理员登录状态…</p>
       </main>
     );
   }
@@ -256,7 +256,7 @@ export default function AdminClockReviewsPage() {
       session={sessionState.session}
       active="clock"
       title="待核时"
-      description="VALID 且存在时钟异常的记录会直接进入本列表；核时驳回为最终裁决，不再进入普通申诉。"
+      description="成绩有效但设备计时异常时，请核对比赛用时。核时驳回后成绩无效，选手不能再申诉。"
       actions={
         <Button
           variant="secondary"
@@ -325,7 +325,7 @@ export default function AdminClockReviewsPage() {
         <Card className="p-4">
           <h2 className="text-lg font-bold">暂无待核时记录</h2>
           <p className="mt-2 text-base leading-6 text-[#465F59]">
-            时钟异常记录出分后会进入本列表。核时完成前选手无法确认成绩，也不展示排名用时。
+            成绩有效且需要核对用时的记录会显示在这里。核时完成前暂不排名，选手不能确认成绩。
           </p>
         </Card>
       ) : (
@@ -340,7 +340,7 @@ export default function AdminClockReviewsPage() {
               className="h-12 shrink-0 px-3 text-sm"
               onClick={() => setEntries((current) => current.filter((entry) => !entry.processed))}
             >
-              清除摘要
+              清除已处理摘要
             </Button>
           </div>
         ) : null}
@@ -400,7 +400,7 @@ export default function AdminClockReviewsPage() {
 
               <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-[#744400]">
                 <Timer size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-                跨开机周期或单调时间异常时不得直接用墙钟排名，请结合实际用时核准或驳回。
+                手机重启或计时异常时，不能直接用起止时刻之差排名。请核对现场计时后再决定是否核准。
               </p>
 
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -420,7 +420,7 @@ export default function AdminClockReviewsPage() {
           <Card className="p-4">
             <h2 className="text-lg font-bold">暂无待核时记录</h2>
             <p className="mt-2 text-base leading-6 text-[#465F59]">
-              时钟异常记录出分后会进入本列表。核时完成前选手无法确认成绩，也不展示排名用时。
+              成绩有效且需要核对用时的记录会显示在这里。核时完成前暂不排名，选手不能确认成绩。
             </p>
           </Card>
         ) : null}
@@ -441,8 +441,8 @@ export default function AdminClockReviewsPage() {
         }
         description={
           draft?.decision === 'APPROVED'
-            ? '核准后保留 VALID 并采用该用时参与排名；选手仍可主动确认成绩。'
-            : '驳回为最终裁决：成绩标记无效、关闭记录并移出榜单，不再进入普通申诉。请写明原因。'
+            ? '成绩保持有效，按核准用时排名。请核对选手和用时，提交后不能在此修改。'
+            : '驳回后成绩无效，记录关闭并移出排行榜。此裁决不可撤销，选手不能再申诉。请填写原因。'
         }
         cancelLabel="取消"
         actions={

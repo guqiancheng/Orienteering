@@ -77,7 +77,7 @@ export default function AdminAppealsPage() {
   if (sessionState.status === 'loading') {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
-        <p className="text-base text-[#465F59]">正在读取管理员会话…</p>
+        <p className="text-base text-[#465F59]">正在检查管理员登录状态…</p>
       </main>
     );
   }
@@ -91,7 +91,7 @@ export default function AdminAppealsPage() {
       session={sessionState.session}
       active="appeals"
       title="待处理申诉"
-      description="仅普通 GPS/OCR 判分无效可申诉；核时驳回为最终裁决。打开仲裁页可查看原图、定位偏差与符号对照。"
+      description="只有打卡判分无效时可申诉。请核对原图、定位和点标符号后作出裁决。核时驳回不接受申诉。"
       actions={
         <Button
           variant="secondary"
@@ -150,7 +150,7 @@ export default function AdminAppealsPage() {
         <Card className="p-4">
           <h2 className="text-lg font-bold">暂无待处理申诉</h2>
           <p className="mt-2 text-base leading-6 text-[#465F59]">
-            选手提交申诉后会出现在本列表。强制关赛前必须逐条确认维持原判或完成仲裁。
+            选手提交的申诉会显示在这里。点“刷新”查看最新记录。
           </p>
         </Card>
       ) : (
@@ -159,10 +159,10 @@ export default function AdminAppealsPage() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold tracking-wide text-[#465F59]">
-                  #{item.run_id}
+                  记录编号 {item.run_id}
                 </p>
                 <p className="mt-0.5 text-lg font-bold leading-tight">
-                  {item.player_name} · {item.bib}
+                  {item.player_name} · 参赛号 {item.bib}
                 </p>
               </div>
               <div className="flex flex-col items-end gap-1">
@@ -205,7 +205,7 @@ export default function AdminAppealsPage() {
               }
             >
               <ArrowRight size={18} aria-hidden="true" />
-              打开同屏仲裁
+              处理申诉
             </Button>
           </Card>
         ))

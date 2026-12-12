@@ -217,7 +217,7 @@ function describeLookupError(error: unknown): string {
     if (error.status === 410 || error.code === 'EVENT_ENDED') {
       return '赛事已结束，无法再查询或报名。';
     }
-    return error.message || '查询赛事失败，请稍后重试。';
+    return '查询赛事失败，请稍后重试。';
   }
   return '网络异常，请检查连接后重试。';
 }
@@ -225,13 +225,13 @@ function describeLookupError(error: unknown): string {
 function describeJoinError(error: unknown): string {
   if (isApiClientError(error)) {
     if (error.code === 'TOKEN_REISSUED') {
-      return '该报名已换发到新设备。请让管理员签发取回码，在设置页完成领用。';
+      return '参赛记录已由其他手机接管。如需换回本机，请向管理员申请取回码，在“设置”中领用。';
     }
     if (error.status === 410 || error.code === 'EVENT_ENDED') {
       return '赛事已结束，无法报名。';
     }
     if (error.status === 409) {
-      return error.message || '报名冲突：参赛号可能已被占用，或本机已有进行中的记录。';
+      return '无法报名。请核对参赛号，或查看本机是否已有参赛记录。';
     }
     if (error.status === 404) {
       return '赛事不存在或已被删除，请重新查询赛事码。';
@@ -239,7 +239,7 @@ function describeJoinError(error: unknown): string {
     if (error.status === 422) {
       return '姓名或参赛号不符合要求，请检查后重试。';
     }
-    return error.message || '报名失败，请稍后重试。';
+    return '报名失败，请稍后重试。';
   }
   return '网络异常，请检查连接后重试。';
 }
@@ -363,7 +363,7 @@ export default function JoinPage({
       },
       () => {
         if (!cancelled) {
-          setScanError('相机不可用。请检查相机权限，或关闭后手动输入赛事码。');
+          setScanError('无法打开相机。请在系统设置中允许使用相机，或关闭扫码窗口，手动输入赛事码。');
         }
       },
     )
@@ -376,7 +376,7 @@ export default function JoinPage({
       })
       .catch(() => {
         if (!cancelled) {
-          setScanError('相机不可用。请检查相机权限，或关闭后手动输入赛事码。');
+          setScanError('无法打开相机。请在系统设置中允许使用相机，或关闭扫码窗口，手动输入赛事码。');
         }
       });
 
@@ -483,7 +483,7 @@ export default function JoinPage({
         <p className="text-sm font-semibold text-[#185B48]">选手端 · 加入比赛</p>
         <h1 className="mt-1 text-2xl font-bold leading-tight">扫码或输入赛事码</h1>
         <p className="mt-2 text-base leading-6 text-[#465F59]">
-          免注册参赛。扫描赛事二维码会自动填入服务器地址与赛事码，也可手动输入后查询。
+          扫码后自动查询赛事。如果二维码包含服务器地址，应用会切换到该地址。也可手动输入赛事码查询。
         </p>
       </div>
 
@@ -501,7 +501,7 @@ export default function JoinPage({
               </p>
             </div>
             <Badge tone={session.started ? 'success' : 'neutral'}>
-              {session.started ? '比赛进行中' : '候赛中'}
+              {session.started ? '已起表' : '候赛中'}
             </Badge>
           </div>
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
@@ -514,7 +514,7 @@ export default function JoinPage({
             </Button>
           </div>
           <p className="mt-3 text-xs leading-5 text-[#465F59]">
-            同一赛事不能重复报名。换机或换人请让管理员签发取回码，在设置页领用。
+            同一赛事不能重复报名。换手机请向管理员申请取回码，在新手机的“设置”中领用。
           </p>
         </Card>
       ) : null}
@@ -543,7 +543,7 @@ export default function JoinPage({
             </Button>
             <Button variant="secondary" onClick={() => setScanOpen(true)}>
               <QrCode size={18} aria-hidden="true" />
-              扫描二维码
+              扫描赛事二维码
             </Button>
           </div>
         </form>
@@ -559,7 +559,7 @@ export default function JoinPage({
         <Card className="p-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold tracking-wide text-[#465F59]">赛事已找到</p>
+              <p className="text-xs font-semibold tracking-wide text-[#465F59]">请核对赛事信息</p>
               <h2 className="mt-1 text-xl font-bold leading-tight">{lookup.event.name}</h2>
               <p className="mt-1 text-sm text-[#465F59]">
                 {lookup.event.control_count} 个打卡点
@@ -623,7 +623,7 @@ export default function JoinPage({
       <div className="flex items-start gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-xs leading-5 text-[#465F59]">
         <ShieldCheck size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
         <p>
-          照片与定位仅用于本人成绩核对和本赛事仲裁；赛后由管理员按清理时限删除服务器原片与逐点定位。
+          照片和定位用于判分、核对成绩和处理申诉。赛后管理员会按规定期限删除服务器上的原图和各点定位。
         </p>
       </div>
 
