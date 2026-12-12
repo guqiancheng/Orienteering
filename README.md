@@ -4,8 +4,7 @@
 
 - 产品需求：[docs/PRD.md](docs/PRD.md)
 - 技术方案与接口契约：[docs/TECH_PLAN.md](docs/TECH_PLAN.md)
-- 验收闸门与协作流程：[docs/PLAYBOOK.md](docs/PLAYBOOK.md)、[docs/TASKS.csv](docs/TASKS.csv)
-- 多模型协作规范：[AGENTS.md](AGENTS.md)
+- 授权：[MIT 许可证](LICENSE)与[第三方资源说明](THIRD_PARTY_NOTICES.md)
 
 ## 环境要求
 
