@@ -1,29 +1,37 @@
-# M4-UI-FEEDBACK / R1 独立检验
+# M4-UI-FEEDBACK / R2 独立检验
 
 - 结论：**NEEDS_FIX**。严重 0，一般 1。
-- 分支：`codex/m4-ui-feedback`
-- 基准：`96132ab2eef24dca9552954ab170ec57b663dd55`
-- 开发：`b7839d24ac76c4c81b1fe23058b9bce1b8f90cd2`
-- 前轮报告：无。固定开发提交检验开始与落盘前均 clean。
-- 开发提交记录为 Trae(DeepSeek)，本次独立检验按任务表的 Codex(Astra) 检验角色登记。
+- 分支：codex/m4-ui-feedback。检验开始及写入报告前工作树均 clean。
+- 基准：96132ab2eef24dca9552954ab170ec57b663dd55
+- R2 开发：32d31f1af33229bfad0e74ea851c1971848ced08
+- R1 报告：ade42c660f2e5d355db6faf22760ec3d91060333。该报告是 R2 开发提交的直接父，目标为 b7839d24ac76c4c81b1fe23058b9bce1b8f90cd2。
+- R2 开发记录为 Qoder，本会话按指定独立检验。
+
+## 前轮结论复核
+
+G1 原报告的两种顺序均已修复。手动失败后自动成功会清除失败条；自动先成功时递增快照序号，随后到达的手动失败提示写明内容已更新。自动成功在空闲、完成或手动在途时不新增状态条。定位：AdminMonitorPage.tsx:78、:90、:154、:175、:296。
 
 ## 一般问题
 
-### G1 现场看板自动恢复后仍提示当前内容未更新
+### G1 延伸：较早手动请求在较新手动失败之后回写名单，失败条仍称内容未更新
 
-位置：`client/src/mobile/pages/admin/AdminMonitorPage.tsx:96`、`:115`、`:127`、`:227`。
+位置：client/src/mobile/pages/admin/AdminMonitorPage.tsx:81、:154、:167、:265、:296。
 
-源代码复现顺序：进入有数据的现场看板，点击手动刷新，使该次监控请求失败，再让下一次 5 秒自动轮询成功并返回变化后的名单。自动请求走 `load('refresh')`，成功后更新名单和更新时间并清除原错误。只有 `manualRefresh` 会写入 `refreshState`，因此手动失败条会继续显示“刷新失败 · … · 当前显示内容未更新”。轮询可与手动请求重叠，先发出的手动请求也可能在自动请求已更新屏幕后才失败，从而首次写入相同的误导提示。
+按源码可达的请求顺序复现：
 
-实际影响：管理员看到已经更新的数据和“当前显示内容未更新”同屏，错误状态可持续到下次手动点击或离开页面，直接影响本任务要求的刷新结果判断。修复时应保留自动轮询静默及手动操作反馈，使失败提示准确描述该次操作，或在得到更新快照时解除对当前内容的陈旧判断。定向验证应覆盖手动失败后自动成功及自动成功先于手动失败的顺序。
+1. 现场看板已有名单，点击手动刷新 A，让请求挂起。
+2. 5 秒自动轮询发出后令其失败。轮询的 finally 将共享 refreshing 置为 false，尽管 A 仍在途，按钮会重新可点。
+3. 点击手动刷新 B，令 B 先失败。在 B 期间没有成功快照，状态条显示「当前显示内容未更新」。
+4. 让 A 成功并返回不同的名单。A 更新名单和更新时间、清除原错误并递增快照序号。由于 A 是手动请求，成功路径不发出 autoSuccess；随后 A 的 manualResult 被新的尝试序号过滤，状态条仍称内容未更新。
 
-## 范围与契约
+预期：最新操作的失败应与页面实际应用的快照一致，或者较早的响应应在数据和反馈两处一起丢弃。影响：旧请求的成功会更新页面，让管理员再次看到数据与提示相矛盾。后续成功轮询才会解除该提示。现有测试覆盖较早尝试结果被忽略，未覆盖较早请求的快照仍被应用。本项按页面源码和 reducer 事件顺序复核，未运行浏览器或真机复现。
 
-- 用 `git show`、`git log` 与 `git diff` 核对基准范围和父提交。任务提交 `6561db5` 仅改五个管理员页手动刷新，`b7839d2` 仅改 SettingsPage 地址反馈。同步合并 `f517fe5` 第二父为 master `2642f7e`，含已合入的扫码 `d47054f`。与第二父相比，合并结果仅增加五个管理员页的原提交内容；任务最终相对 master 共六个授权页面，扫码与地址反馈无重叠。
-- 对照任务表与 PRD 关赛规则、TECH_PLAN 预览/关赛接口和 §6.3。无共享 API、schema、路由、任务表或持久化契约差异。关赛版本、确认清理及旧快照拒绝仍沿用原逻辑；设置沿用 Preferences 写入/删除成功后切换 API 地址的顺序。
-- 并发核查覆盖轮询与手动操作、关赛快照请求令牌、地址保存和恢复默认共用按钮禁用状态。G1 为反馈状态与数据状态脱节；独立复现依据源码请求顺序。
+## 路径与契约
+
+- 逐提交核对：6561db5 为五个管理员页；f517fe5 第二父为 master 2642f7e，继承已合入扫码及主控登记；b7839d2 仅地址反馈；ade42c6 仅 R1 报告；32d31f1 仅现场看板及回归文件 adminMonitorRefresh.test.ts。R2 提交说明将测试文件标为补充批准路径，master 任务表仍保留 R1 授权路径，当前检验可见记录未提供该项原始书面批准。
+- 对照 PRD 关赛规则与 TECH_PLAN 预览快照接口、§6.3 验证分层。R2 差异未触及关赛、接管、扫码、地址持久化、共享 API/schema 或任务表。并发风险集中在看板名单更新与反馈采用不同的响应判定。
 
 ## 验证
 
-- 在固定提交的任务工作树运行 `pnpm test src/mobile/pages/admin/endEventConfirmation.test.ts src/mobile/native/scanner.test.ts tests/unit/admin-entry/adminEntry.test.tsx`，3 文件 23 项通过。仅执行单元测试，未连接数据库、启动端口或使用实机数据。G1 未执行浏览器或真机复现，现有测试不覆盖该请求顺序。
-- `git diff --check master...b7839d2` 通过。
+- 固定提交任务工作树执行：pnpm test src/mobile/pages/admin/adminMonitorRefresh.test.ts src/mobile/pages/admin/endEventConfirmation.test.ts src/mobile/native/scanner.test.ts tests/unit/admin-entry/adminEntry.test.tsx。4 文件 29 项通过，含新增看板状态机 6 项。单元测试未启服务、连接数据库或使用实机数据。
+- git diff --check master...32d31f1 与 git diff --check ade42c6 32d31f1 均通过。
