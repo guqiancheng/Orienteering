@@ -4,21 +4,22 @@
 
 ## 当前持有人与切换依据
 
-- 2026-12-12（UTC+8）负责人直接向本会话下达 M5-1/R2 合入指令，本会话（Trae，模型 DeepSeek-V4.1-Flash，主目录 local）据此接管主控台写入；Qoder 会话此后写入前须先读取本记录，已被接替则停止主控台写入。会话标识未暴露。
+- 2026-12-12（UTC+8）负责人在 Codex 会话 `01a26986-2f54-7d72-88b5-eae54ede0c01` 下达「现在你是主控台」，该会话接替 Trae（DeepSeek-V4.1-Flash），标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
 - 2026-12-12（UTC+8），负责人批准主控台本地接管治理及会话标题规范，描述允许必要英文，合计不超过25字符。以后明确说“你现在是主控台”的会话更新本节持有人，无需二次确认。
-- 当前重点：M5-1/R2（merge 84b33e3）与 M5-2/R2（merge 9b73e3b）均已合入；M4-GATE4-UX 开发中；GATE-4 真机验收暂停于核时流程后续项；GATE-5 待签名材料、HTTPS 部署与文档收口；已登记 ENG-WT-CLEANUP-PERF（待开发），等待负责人指定执行者后清理 m4-gate4-entry 残留。
+- 当前重点：GATE-4 等待含 UX 补丁的新调试包和新赛事真机复验；GATE-5 待签名 APK、HTTPS 实赛与文档收口。已批准的入口工作树残留清理待按 §C 重新预检。
 
 ## 在途执行者与协作注意
 
 - `ENG-WT-CLEANUP`：已闭环。开发 `65dd025` + 采纳报告 `e043f6d`（Qoder，PASS）随 merge `2df9756` 合入，报告清理 `7ac525d`，任务表登记 `0c4fe00`；worktree 与分支已按新 skill §C 用清理脚本预检/执行/复核，物理目录、注册、分支均为 Absent。报告移交的 5 个开发侧回归残留目录仍在 `C:/Users/Administrator/.codex/tmp/eng-wt-cleanup-runtime/`，属已注销/临时副本场景，需负责人对目标明确批准并提供证据后才可用脚本清理。
 - `M5-1`：已闭环。R1 开发 `d8a9307`/`b2eb8ad`/`b63f051`、R1 报告 `db0e69f`（NEEDS_FIX）、R2 修复 `6f3c126`、R2 采纳 PASS 报告 `2274fd7` 随 merge `84b33e3` 合入；报告清理 `a4fc8f7`，任务表登记 `acae28b`。合入前主控台在任务工作树补跑 `pytest tests/heavy -m heavy -q` 9 passed（50人压测50/50有效、回执p95 444.6ms、上传p95 1711.1ms）及 `playwright --list` 1 用例。本机缺签名材料，GATE-5 正式签名包与真实高德 Key 场景仍待补验。
 - `M5-2`：已闭环。R1 开发 `c6f91d3`、R1 报告 `e7c9ca5`（NEEDS_FIX）、R2 修复 `5b2b03c`、R2 采纳 PASS 报告 `51e0c02` 随 merge `9b73e3b` 合入；报告清理 `3ebd5f1`，任务表登记 `e44e9cd`。README/TECH_PLAN 仍标注 M5-1 在途、`pnpm test:e2e` 口径与 `PUBLIC_BASE_URL` 自动探测说明待后续文档收口，属 GATE-5 文档巡检范围。
-- `M4-GATE4-UX`：开发中，worktree `C:/Users/Administrator/.codex/worktrees/m4-gate4-ux/Orienteering` HEAD 仍为基准 `d9408a7`、clean、无开发提交；不重复派发。
-- `ENG-WT-CLEANUP-PERF`：R1 已派发 Codex(Sol)，worktree `C:/Users/Administrator/.codex/worktrees/eng-wt-perf/Orienteering`、分支 `codex/eng-wt-perf`、基准 `09e8811`，创建时 clean；仅授权 `scripts/cleanup_worktree.ps1` 与 `scripts/tests/test_cleanup_worktree.ps1`；证据 `C:/Users/Administrator/.codex/tmp/m4-entry-cleanup/evidence.json` 只读复用；本任务不执行 m4-gate4-entry 实际清理，合入验收后由主控台按 §C 执行；不重复派发开发。
+- 接管时核对 Git 与任务表，无在途执行者或活跃开发 worktree。M4-GATE4-UX（merge `c3ae99a`）及 ENG-WT-CLEANUP-PERF（merge `f07dd8f`）的采纳报告与开发提交均已进入 master。
 - 本轮治理修改 AGENTS.md、PLAYBOOK.md 和本记录时未改写 `.trae/skills/orienteering-master-console/SKILL.md`；ENG-WT-CLEANUP 合入时会带入该 skill 的清理流程接入（§C），合入预检须保留现有状态机、模板与标题规则不被覆盖。
 - `M4-GATE4-ENTRY`：R1 已闭环，开发 `a8945b4`、采纳报告 `6605088`（Qoder，PASS）随 merge `32f80f4` 合入 master；临时报告已清理；任务分支与 worktree 已注销。入口补丁已随571d60b调试包覆盖安装，待真机复验。
 
-## GATE-4 真机现场（暂停于管理员入口）
+## GATE-4 真机现场
+
+- 接管复核：127.0.0.1:18340/health 返回 ok，本地 SQLite 文件存在，ADB 真机在线，db reverse --list 未见映射。已记录的最后安装包基准为 571d60b，手机当前包哈希未重新核验。GATE4A 已关赛，UX 修复需重新构建并安装调试包、恢复反向映射，并使用新赛事复验。
 
 - 手机 ADB 序列号：`8ef364e5`，设备型号 `25128PNA1C`。SDK ADB：`C:/Users/Administrator/AppData/Local/Android/Sdk/platform-tools/adb.exe`。
 - 2026-12-12 13:48:45（UTC+8）已覆盖安装最新调试包，构建基准 master `571d60b`（含管理员入口补丁），SHA256 `1673BFDD5E13FD965665629CEB5A51CF8CBC66C8D6528C8FDBA7B0E405ABB370`。assembleDebug通过，覆盖安装保留应用数据；GATE-4赛事查询及18340服务正常。待用户打开App验证入口及登录。
@@ -41,14 +42,14 @@ $env:PUBLIC_BASE_URL='http://127.0.0.1:18340'
 - GATE-4进展：G401核时APPROVED 65000ms并入榜；G402最终驳回CLOSED/INVALID/REJECTED；G407/G408逐条复测驳回，G409仍待核时。G403手机查看样例原图并补跑OCR：202后DONE、A3匹配；手机裁决ACCEPTED/VALID，榜单63000ms。G404手机签发二维码及6位码成功，主控台使用隔离模拟新设备经真实API领用200、旧令牌401、新令牌200、重复领用409；二维码实际扫码和第二台真机领用未覆盖。证据 `C:/Users/Administrator/.codex/gate4-evidence/takeover-verification.json`。下一步补跑/核验未完成时拒关测试及G409强制关赛确认；GATE-4仍待人工确认。
 - GATE-4关赛：隔离pytest test_force_end_checks_verification_before_version_and_applies_dispositions通过，核验中及OCR待完成两种状态下NORMAL/FORCE均返回VERIFICATION_IN_PROGRESS；未覆盖手机禁用表现。手机未勾选G409时前端拦截；随后强制关赛成功，服务端ENDED/state_version12，G404为DNF，G409为CLOSED/INVALID/REJECTED，榜单锁定G403/G401/G406。真机同时显示EVENT_NOT_PUBLISHED及预览刷新失败：AdminEndEventPage.tsx提交成功后仍await load()，end-preview对ENDED返回错误，成功页残留误导性失败提示。需按任务体系修复；不得将GATE-4判通过。
 - 已有预检证据：同目录 `preflight.json`。真实管理员接口及照片访问正常；待核时确认返409 CLOCK_REVIEW_PENDING。尚未完成手机管理员操作验收，也未完成关赛/补跑并发及接管实测。
-- 下一步：入口补丁已合入（merge 32f80f4），重建并安装调试包后，用户从可见入口进入管理员登录，再逐项验收核时批准/驳回、仲裁与补跑、接管与旧令牌失效、核验或补跑时拒关，以及强制关赛显式待核时处置。每步保存证据并更新停点；Gate最终通过仍须负责人明确确认。
+- 下一步：新调试包和新赛事就绪后，验证核时处理后已处理项保留及下一项身份提示、关赛成功后无误报；补齐第二台真机扫码领用和核验或补跑未完成时的手机拒关表现。Gate 最终通过须负责人明确确认。
 
 ## 构建与旧证据
 
 - JDK：`C:/Users/Administrator/.jdks/ms-21.0.10`；ANDROID_HOME：`C:/Users/Administrator/AppData/Local/Android/Sdk`。在 `client` 设置上述环境后运行 `pnpm run build:mobile`、`pnpm exec cap sync android`，在 `client/android` 运行 `gradlew.bat assembleDebug`。包位于 `client/android/app/build/outputs/apk/debug/app-debug.apk`；安装前确认手机未进行拍摄或上传，是否保留数据按当前验收需求判断并说明，禁止默认清空所有轮次数据。
 - GATE-3 已通过，证据目录：`C:/Users/Administrator/.codex/gate3-evidence/g303-camera-r2/`，核心文件 `receipt-photo-time-verification.json`。该设备旧数据已由用户清除，服务器与文件证据保留。
 - 历史残留：`C:/Users/Administrator/.codex/worktrees/m3-gate3-camera/Orienteering` 为清理任务回归样本；分支及worktree注册已注销。暂不清理原样本，按该任务授权只读盘点并先在副本验证。
-- 2026-12-12 合入后清理 `C:/Users/Administrator/.codex/worktrees/m4-gate4-entry/Orienteering`：worktree注册与分支 `codex/m4-gate4-entry` 已注销，物理目录因 Windows 长路径未能删除，已无 `.git` 元数据；不占用开发名额。负责人已批准对该目标执行清理；按 skill §C 生成 17,893 条证据（`C:/Users/Administrator/.codex/tmp/m4-entry-cleanup/evidence.json`，生成器同目录）后预检运行 17.6 分钟仍未完成，脚本证据校验为逐条线性查找，预计数小时，已停止预检并保留现场。负责人裁决先修正脚本性能：已登记 `ENG-WT-CLEANUP-PERF` 待开发，验收后再用同一证据清理；禁止改用其他删除命令绕过。
+- 2026-12-12 合入后清理 `C:/Users/Administrator/.codex/worktrees/m4-gate4-entry/Orienteering`：worktree注册与分支 `codex/m4-gate4-entry` 已注销，物理目录因 Windows 长路径未能删除，已无 `.git` 元数据；不占用开发名额。负责人已批准对该目标执行清理；按 skill §C 生成 17,893 条证据（`C:/Users/Administrator/.codex/tmp/m4-entry-cleanup/evidence.json`，生成器同目录）后预检运行 17.6 分钟仍未完成，脚本证据校验为逐条线性查找，预计数小时，已停止预检并保留现场。负责人裁决先修正脚本性能：`ENG-WT-CLEANUP-PERF` 已合入。接管复核确认残留目录与证据文件均存在，待用同一证据重新预检；禁止改用其他删除命令绕过。
 - 2026-12-12 清理 `C:/Users/Administrator/.codex/worktrees/m5-2/Orienteering`：脚本预检 Ready，执行时因文件占用（Win32=32）中止并留下空目录与可修剪注册；已用 `git worktree prune` 注销失效注册、核对残留条目为 0 后删除空目录，并删除已合并分支 `feat/M5-polish-docs`。内容均已在合入提交中，无未核实内容被删除；下次清理遇占用时应先排查占用进程再重试脚本。
 - 用户上传附件 `.codex-attachments/` 为未跟踪内容，不属于业务开发遗留；保留，不暂存或清理。
 - 远程WebView调试曾对19222/19223端口尝试转发，HTTP连接超时，未能进入管理员页。后续不要把调试绕过入口当作产品可达性通过证据；如需清理旧转发先检查归属。
