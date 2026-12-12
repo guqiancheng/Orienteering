@@ -10,6 +10,8 @@
 
 ## 在途执行者与协作注意
 
+- `M4-UI-FEEDBACK/R1`：已准备工作树并给出正式指令，推荐 Codex(Terra) 开发；实际接收者和会话标识待负责人转发后补记。先做管理员手动刷新，SettingsPage 须待 M4-GATE4-SCAN 合入后核对差异再接手。隔离运行资源见 TASKS.csv。
+
 - `M4-GATE4-SCAN/R1`：负责人指定 Codex(Sol) 开发；执行会话标识待执行者接收后提供。worktree、基准、端口与授权见 TASKS.csv。交付前保留双机和 GATE4C/410 供后续真机复验。
 
 - `ENG-WT-CLEANUP`：已闭环。开发 `65dd025` + 采纳报告 `e043f6d`（Qoder，PASS）随 merge `2df9756` 合入，报告清理 `7ac525d`，任务表登记 `0c4fe00`；worktree 与分支已按新 skill §C 用清理脚本预检/执行/复核，物理目录、注册、分支均为 Absent。报告移交的 5 个开发侧回归残留目录仍在 `C:/Users/Administrator/.codex/tmp/eng-wt-cleanup-runtime/`，属已注销/临时副本场景，需负责人对目标明确批准并提供证据后才可用脚本清理。
