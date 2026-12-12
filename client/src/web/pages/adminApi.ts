@@ -92,11 +92,19 @@ export function createAdminEvent(body: CreateEventBody): Promise<AdminEventDetai
   return apiClient.request('post', '/api/v1/admin/events', { body });
 }
 
+/**
+ * The artifact stand-in is opt-in only, and never exists in a production build.
+ * Normal development, preview and tests use the real persisted backend state.
+ */
+export function isArtifactMockEnabled(): boolean {
+  return import.meta.env.DEV === true && import.meta.env.VITE_ENABLE_ARTIFACT_MOCK === '1';
+}
+
 export async function getAdminEvent(eventId: number): Promise<AdminEventDetail> {
   const detail = await apiClient.request('get', '/api/v1/admin/events/{id}', {
     pathParams: { id: eventId },
   });
-  return applyArtifactMockOverlay(detail);
+  return isArtifactMockEnabled() ? applyArtifactMockOverlay(detail) : detail;
 }
 
 export function updateAdminEvent(eventId: number, body: UpdateEventBody): Promise<AdminEventDetail> {
@@ -123,24 +131,40 @@ export function updateEventCourse(
 export async function renderEventArtifacts(
   event: AdminEventDetail,
 ): Promise<components['schemas']['RenderArtifactsResponse']> {
-  return mockRenderArtifacts(event);
+  if (isArtifactMockEnabled()) return mockRenderArtifacts(event);
+  return apiClient.request('post', '/api/v1/admin/events/{id}/render', {
+    pathParams: { id: event.id },
+  });
 }
 
 export async function publishEvent(
   event: AdminEventDetail,
 ): Promise<components['schemas']['PublishEventResponse']> {
-  return mockPublishEvent(event);
+  if (isArtifactMockEnabled()) return mockPublishEvent(event);
+  return apiClient.request('post', '/api/v1/admin/events/{id}/publish', {
+    pathParams: { id: event.id },
+  });
 }
 
 export async function unpublishEvent(
   event: AdminEventDetail,
 ): Promise<components['schemas']['UnpublishEventResponse']> {
-  return mockUnpublishEvent(event);
+  if (isArtifactMockEnabled()) return mockUnpublishEvent(event);
+  return apiClient.request('post', '/api/v1/admin/events/{id}/unpublish', {
+    pathParams: { id: event.id },
+  });
 }
 
-export function downloadEventArtifact(
+export async function downloadEventArtifact(
   eventId: number,
   name: ArtifactName,
+  downloadUrl?: string,
 ): Promise<{ blob: Blob; filename: string }> {
-  return mockDownloadArtifact(eventId, name);
+  if (isArtifactMockEnabled()) return mockDownloadArtifact(eventId, name);
+  const path =
+    downloadUrl?.trim() || '/api/v1/admin/events/{id}/artifacts/{name}';
+  const blob = await apiClient.fetchBinary(path, {
+    pathParams: { id: eventId, name },
+  });
+  return { blob, filename: name };
 }

@@ -1,15 +1,13 @@
 /**
- * M5-1 web-admin end-to-end: login → create event → AMap point picking →
- * save course → render / publish / artifact download.
+ * Web-admin end-to-end: login → create event → AMap point picking → save course
+ * → real render / artifact downloads / publish / reload / unpublish.
  *
- * The UI covers login, creation and real AMap map-click course editing against
- * the live backend. Render / publish / download are exercised through the same
- * vite proxy via the API request context: the detail-page artifact buttons are
- * still wired to artifactMock (registered pending decision, outside this
- * task's authorized paths), so the bytes are verified against the real backend
- * instead of the mock. See the delivery report for the wiring gap.
+ * Every artifact action is driven through the actual detail-page buttons and
+ * the same authenticated vite proxy used by the browser. Two intercepted
+ * failures verify that request errors never produce a success state.
  */
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 
 const ADMIN_PASSWORD = 'e2e-admin-password';
@@ -19,7 +17,10 @@ const ARTIFACT_NAMES = ['map_player.png', 'map_player.pdf', 'map_staff.png', 'ma
 // the backend renders the artifacts through the web-service key.
 const REQUIRED_AMAP_ENV = ['AMAP_WEB_SERVICE_KEY', 'VITE_AMAP_JS_KEY', 'VITE_AMAP_SECURITY_CODE'];
 
-test('admin login, map course editing, render and artifact download', async ({ page, request }) => {
+test('admin renders, downloads, publishes, reloads and unpublishes real artifacts', async ({
+  page,
+  request,
+}) => {
   const missing = REQUIRED_AMAP_ENV.filter((name) => !process.env[name]?.trim());
   test.skip(missing.length > 0, `缺少高德 Key，无法运行真实底图流程：${missing.join('、')}`);
 
@@ -83,36 +84,201 @@ test('admin login, map course editing, render and artifact download', async ({ p
   await page.getByRole('button', { name: '保存路线' }).click();
   await expect(page.getByRole('status').filter({ hasText: '已保存路线' })).toBeVisible();
 
-  // --- render / publish / download over the same proxy, real backend ----------
-  const api = request;
-  const login = await api.post(`${API}/admin/login`, { data: { password: ADMIN_PASSWORD } });
+  // --- API observer: independently verify persisted state and downloaded bytes.
+  const login = await request.post(`${API}/admin/login`, {
+    data: { password: ADMIN_PASSWORD },
+  });
   expect(login.status()).toBe(200);
   const auth = { Authorization: `Bearer ${(await login.json()).token}` };
+  const getDetail = async () => {
+    const response = await request.get(`${API}/admin/events/${eventId}`, { headers: auth });
+    expect(response.status()).toBe(200);
+    return response.json();
+  };
 
-  const detail = await api.get(`${API}/admin/events/${eventId}`, { headers: auth });
-  expect(detail.status()).toBe(200);
-  const checkpoints = (await detail.json()).checkpoints as Array<{ kind: string }>;
-  expect(checkpoints.filter((point) => point.kind === 'CONTROL')).toHaveLength(3);
+  await page.getByRole('button', { name: '返回赛事详情' }).click();
+  await expect(page).toHaveURL(new RegExp(`/events/${eventId}$`));
+  const panel = page.getByRole('region', { name: '产物与发布' });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByTestId('artifact-mock-warning')).toHaveCount(0);
 
-  const render = await api.post(`${API}/admin/events/${eventId}/render`, { headers: auth });
-  expect(render.status()).toBe(200);
-  const renderBody = await render.json();
-  expect(Object.keys(renderBody.artifacts).sort()).toEqual([...ARTIFACT_NAMES].sort());
-  for (const [name, descriptor] of Object.entries<any>(renderBody.artifacts)) {
-    expect(descriptor.status).toBe('READY');
-    const download = await api.get(descriptor.download_url, { headers: auth });
-    expect(download.status(), name).toBe(200);
-    const bytes = await download.body();
-    const magic = name.endsWith('.pdf') ? '%PDF-' : '\x89PNG\r\n\x1a\n';
-    expect(bytes.subarray(0, magic.length).toString('latin1'), name).toBe(magic);
-    expect(createHash('sha256').update(bytes).digest('hex'), name).toBe(descriptor.sha256);
+  // A failed render stays on the draft page, shows the real server error, and
+  // must not claim that an artifact revision was generated.
+  let failNextRender = true;
+  await page.route(`**${API}/admin/events/${eventId}/render`, async (route) => {
+    if (!failNextRender) return route.continue();
+    failNextRender = false;
+    await route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        code: 'BASEMAP_UNAVAILABLE',
+        message: '测试注入：底图服务不可用',
+        details: {},
+      }),
+    });
+  });
+  await panel.getByRole('button', { name: '生成整套产物' }).click();
+  await expect(panel.getByTestId('artifact-action-error')).toContainText(
+    '测试注入：底图服务不可用',
+  );
+  await expect(panel.getByTestId('artifact-action-notice')).toHaveCount(0);
+  expect((await getDetail()).artifact_revision).toBeNull();
+
+  // The retry performs the real render and refreshes persisted descriptors.
+  await panel.getByRole('button', { name: '生成整套产物' }).click();
+  await expect(panel.getByTestId('artifact-action-notice')).toContainText(
+    '已按路线版本 2 生成整套产物',
+  );
+  const rendered = await getDetail();
+  expect(rendered.artifact_revision).toBe(rendered.course_revision);
+  for (const name of ARTIFACT_NAMES) {
+    expect(rendered.artifacts[name].status).toBe('READY');
   }
 
-  const publish = await api.post(`${API}/admin/events/${eventId}/publish`, { headers: auth });
-  expect(publish.status()).toBe(200);
-  const publishBody = await publish.json();
-  expect(publishBody.join_code).toMatch(/^[A-Z0-9]{6}$/);
-  const qr = await api.get(publishBody.join_qr_url, { headers: auth });
-  expect(qr.status()).toBe(200);
-  expect((await qr.body()).subarray(0, 8).toString('latin1')).toBe('\x89PNG\r\n\x1a\n');
+  // A failed download shows the server error and cannot be reported as saved.
+  let failNextDownload = true;
+  await page.route(`**${API}/admin/events/${eventId}/artifacts/map_player.pdf`, async (route) => {
+    if (!failNextDownload) return route.continue();
+    failNextDownload = false;
+    await route.fulfill({
+      status: 404,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        code: 'ARTIFACT_NOT_FOUND',
+        message: '测试注入：产物文件缺失',
+        details: {},
+      }),
+    });
+  });
+  const failedDownloadRow = panel.getByRole('listitem').filter({ hasText: 'map_player.pdf' });
+  await failedDownloadRow.getByRole('button', { name: '下载' }).click();
+  await expect(panel.getByTestId('artifact-action-error')).toContainText(
+    '测试注入：产物文件缺失',
+  );
+  await expect(panel.getByTestId('artifact-action-notice')).toHaveCount(0);
+
+  // Click every real download and validate the saved file against the SHA-256
+  // recorded by the backend, not merely against a successful HTTP status.
+  for (const name of ARTIFACT_NAMES) {
+    const row = panel.getByRole('listitem').filter({ hasText: name });
+    const downloadPromise = page.waitForEvent('download');
+    await row.getByRole('button', { name: '下载' }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe(name);
+    const path = await download.path();
+    expect(path).not.toBeNull();
+    const bytes = await readFile(path!);
+    const magic = name.endsWith('.pdf') ? '%PDF-' : '\x89PNG\r\n\x1a\n';
+    expect(bytes.subarray(0, magic.length).toString('latin1'), name).toBe(magic);
+    expect(createHash('sha256').update(bytes).digest('hex'), name).toBe(
+      rendered.artifacts[name].sha256,
+    );
+  }
+
+  // A failed publish must not show a code, QR or success notice.
+  let failNextPublish = true;
+  await page.route(`**${API}/admin/events/${eventId}/publish`, async (route) => {
+    if (!failNextPublish) return route.continue();
+    failNextPublish = false;
+    await route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        code: 'ARTIFACTS_OUTDATED',
+        message: '测试注入：产物版本不一致',
+        details: {},
+      }),
+    });
+  });
+  await panel.getByRole('button', { name: '发布赛事' }).click();
+  const publishDialog = page.getByRole('dialog', { name: '确认发布赛事？' });
+  await publishDialog.getByRole('button', { name: '确认发布' }).click();
+  await expect(panel.getByTestId('artifact-action-error')).toContainText(
+    '测试注入：产物版本不一致',
+  );
+  await expect(panel.getByTestId('published-entry')).toHaveCount(0);
+  expect((await getDetail()).status).toBe('DRAFT');
+
+  // Real publish: code and QR come from the backend, and the public player
+  // lookup can find exactly this event by that code.
+  await panel.getByRole('button', { name: '发布赛事' }).click();
+  await publishDialog.getByRole('button', { name: '确认发布' }).click();
+  await expect(panel.getByTestId('artifact-action-notice')).toContainText('赛事已发布，赛事码');
+  await expect(panel.getByTestId('published-entry')).toBeVisible();
+  await expect(panel.getByTestId('join-qr-image')).toBeVisible();
+  await expect
+    .poll(() => panel.getByTestId('join-qr-image').evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+  const published = await getDetail();
+  expect(published.status).toBe('PUBLISHED');
+  const joinCode = published.join_code as string;
+  expect(joinCode).toMatch(/^[A-Z0-9]{6}$/);
+  await expect(panel.getByTestId('join-code')).toHaveText(joinCode);
+  const publicLookup = await request.get(`${API}/events/by-code/${joinCode}`);
+  expect(publicLookup.status()).toBe(200);
+  expect((await publicLookup.json()).event_id).toBe(eventId);
+
+  // A full browser reload must recover the same persisted publish state and QR.
+  await page.reload();
+  const reloadedPanel = page.getByRole('region', { name: '产物与发布' });
+  await expect(reloadedPanel.getByTestId('join-code')).toHaveText(joinCode);
+  await expect(reloadedPanel.getByRole('button', { name: '撤回发布' })).toBeVisible();
+  await expect(reloadedPanel.getByTestId('join-qr-image')).toBeVisible();
+  await expect
+    .poll(() =>
+      reloadedPanel.getByTestId('join-qr-image').evaluate((img: HTMLImageElement) => img.naturalWidth),
+    )
+    .toBeGreaterThan(0);
+  const qrResponse = await request.get(
+    `${API}/admin/events/${eventId}/artifacts/join_qr.png`,
+    { headers: auth },
+  );
+  expect(qrResponse.status()).toBe(200);
+  expect((await qrResponse.body()).subarray(0, 8).toString('latin1')).toBe(
+    '\x89PNG\r\n\x1a\n',
+  );
+
+  // A failed unpublish keeps the published entry visible and shows the error.
+  let failNextUnpublish = true;
+  await page.route(`**${API}/admin/events/${eventId}/unpublish`, async (route) => {
+    if (!failNextUnpublish) return route.continue();
+    failNextUnpublish = false;
+    await route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        code: 'EVENT_HAS_RUNNERS',
+        message: '测试注入：已有选手报名，不能撤回',
+        details: {},
+      }),
+    });
+  });
+  await reloadedPanel.getByRole('button', { name: '撤回发布' }).click();
+  const failedUnpublishDialog = page.getByRole('dialog', { name: '确认撤回发布？' });
+  await failedUnpublishDialog.getByRole('button', { name: '确认撤回' }).click();
+  await expect(reloadedPanel.getByTestId('artifact-action-error')).toContainText(
+    '测试注入：已有选手报名，不能撤回',
+  );
+  await expect(reloadedPanel.getByTestId('published-entry')).toBeVisible();
+  expect((await getDetail()).status).toBe('PUBLISHED');
+
+  // With zero registrations the real unpublish succeeds, returns to DRAFT and
+  // removes the active entry UI. Reload verifies that this too is persisted.
+  await reloadedPanel.getByRole('button', { name: '撤回发布' }).click();
+  const unpublishDialog = page.getByRole('dialog', { name: '确认撤回发布？' });
+  await unpublishDialog.getByRole('button', { name: '确认撤回' }).click();
+  await expect(reloadedPanel.getByTestId('artifact-action-notice')).toContainText('已撤回发布');
+  await expect(reloadedPanel.getByRole('button', { name: '发布赛事' })).toBeVisible();
+  await expect(reloadedPanel.getByTestId('published-entry')).toHaveCount(0);
+  await expect(reloadedPanel.getByTestId('unpublished-code')).toContainText(joinCode);
+  const unpublished = await getDetail();
+  expect(unpublished.status).toBe('DRAFT');
+  expect(unpublished.join_code).toBe(joinCode);
+
+  await page.reload();
+  const afterReload = page.getByRole('region', { name: '产物与发布' });
+  await expect(afterReload.getByRole('button', { name: '发布赛事' })).toBeVisible();
+  await expect(afterReload.getByTestId('published-entry')).toHaveCount(0);
+  await expect(afterReload.getByTestId('unpublished-code')).toContainText(joinCode);
 });

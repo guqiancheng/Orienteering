@@ -1,7 +1,66 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiClientError } from '../../shared/api';
-import { describeApiError, isUnauthorized } from './adminApi';
+import { ApiClientError, apiClient } from '../../shared/api';
+import type { components } from '../../shared/api/schema';
+import {
+  describeApiError,
+  downloadEventArtifact,
+  getAdminEvent,
+  isArtifactMockEnabled,
+  isUnauthorized,
+  publishEvent,
+  renderEventArtifacts,
+  unpublishEvent,
+} from './adminApi';
+
+type AdminEventDetail = components['schemas']['EventDetailResponse'];
+
+const event: AdminEventDetail = {
+  id: 7,
+  name: '真实接口测试赛',
+  status: 'DRAFT',
+  gps_radius_m: 25,
+  map_mode: 'ONLINE',
+  course_revision: 3,
+  artifact_revision: 3,
+  artifacts: {
+    'map_player.png': {
+      name: 'map_player.png',
+      download_url: '/api/v1/admin/events/7/artifacts/map_player.png',
+      status: 'READY',
+      revision: 3,
+    },
+  },
+  state_version: 0,
+  max_runners: 50,
+  registered_count: 0,
+  created_at: 1_700_000_000_000,
+  checkpoints: [],
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function fetchMock(): ReturnType<typeof vi.fn> {
+  const mock = vi.fn<typeof fetch>();
+  vi.stubGlobal('fetch', mock);
+  return mock;
+}
+
+beforeEach(() => {
+  vi.stubEnv('VITE_ENABLE_ARTIFACT_MOCK', '0');
+  apiClient.setTokenProvider(() => 'unit-test-token');
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  apiClient.setTokenProvider(undefined);
+});
 
 describe('describeApiError', () => {
   it('shows the server code and message with a generic conflict hint', () => {
@@ -26,6 +85,99 @@ describe('describeApiError', () => {
   it('falls back for non-API failures', () => {
     expect(describeApiError(new Error('网络中断'))).toBe('网络中断');
     expect(describeApiError('boom')).toBe('请求失败，请稍后重试。');
+  });
+});
+
+describe('real artifact endpoints', () => {
+  it('keeps the explicit mock disabled by default and enabled only by its switch', () => {
+    vi.stubEnv('VITE_ENABLE_ARTIFACT_MOCK', '0');
+    expect(isArtifactMockEnabled()).toBe(false);
+    vi.stubEnv('VITE_ENABLE_ARTIFACT_MOCK', '1');
+    expect(isArtifactMockEnabled()).toBe(true);
+  });
+
+  it('loads persisted event detail without applying local artifact state', async () => {
+    const detail = { ...event, status: 'PUBLISHED', join_code: 'A73K4X', published_at: 1234 };
+    const fetchImpl = fetchMock().mockResolvedValue(jsonResponse(detail));
+
+    await expect(getAdminEvent(event.id)).resolves.toMatchObject({
+      status: 'PUBLISHED',
+      join_code: 'A73K4X',
+      artifact_revision: 3,
+    });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe('/api/v1/admin/events/7');
+    expect(init?.method).toBe('GET');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer unit-test-token');
+  });
+
+  it('posts render, publish and unpublish to the real backend', async () => {
+    const fetchImpl = fetchMock()
+      .mockResolvedValueOnce(
+        jsonResponse({ event_id: 7, course_revision: 3, artifact_revision: 3, artifacts: {} }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          event_id: 7,
+          status: 'PUBLISHED',
+          join_code: 'A73K4X',
+          join_url: '/join?code=A73K4X',
+          join_qr_url: '/api/v1/admin/events/7/artifacts/join_qr.png',
+          published_at: 1234,
+          artifact_revision: 3,
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ event_id: 7, status: 'DRAFT' }));
+
+    await expect(renderEventArtifacts(event)).resolves.toMatchObject({ artifact_revision: 3 });
+    await expect(publishEvent(event)).resolves.toMatchObject({ join_code: 'A73K4X' });
+    await expect(unpublishEvent(event)).resolves.toEqual({ event_id: 7, status: 'DRAFT' });
+
+    expect(fetchImpl.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      ['/api/v1/admin/events/7/render', 'POST'],
+      ['/api/v1/admin/events/7/publish', 'POST'],
+      ['/api/v1/admin/events/7/unpublish', 'POST'],
+    ]);
+  });
+
+  it('downloads authenticated binary content using the backend descriptor URL', async () => {
+    const bytes = new Uint8Array([137, 80, 78, 71]);
+    const fetchImpl = fetchMock().mockResolvedValue(
+      new Response(bytes, { headers: { 'Content-Type': 'image/png' } }),
+    );
+
+    const result = await downloadEventArtifact(
+      event.id,
+      'map_player.png',
+      '/api/v1/admin/events/7/artifacts/map_player.png',
+    );
+    expect(result.filename).toBe('map_player.png');
+    expect(await result.blob.arrayBuffer()).toEqual(bytes.buffer);
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe('/api/v1/admin/events/7/artifacts/map_player.png');
+    expect(init?.method).toBe('GET');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer unit-test-token');
+  });
+
+  it('rejects with the real server error instead of returning a mock success', async () => {
+    fetchMock().mockResolvedValue(
+      jsonResponse(
+        {
+          code: 'BASEMAP_UNAVAILABLE',
+          message: '高德底图暂时不可用',
+          details: { reason: 'QUOTA' },
+        },
+        503,
+      ),
+    );
+
+    await expect(renderEventArtifacts(event)).rejects.toMatchObject({
+      status: 503,
+      code: 'BASEMAP_UNAVAILABLE',
+      message: '高德底图暂时不可用',
+    });
+    await expect(publishEvent(event)).rejects.toMatchObject({ status: 503 });
   });
 });
 
