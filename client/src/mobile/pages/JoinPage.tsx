@@ -287,7 +287,7 @@ export default function JoinPage({
   const [joining, setJoining] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [scanVideo, setScanVideo] = useState<HTMLVideoElement | null>(null);
 
   const lookupEvent = useCallback(async (rawCode: string) => {
     const normalized = normalizeJoinCode(rawCode);
@@ -332,9 +332,8 @@ export default function JoinPage({
   }, [initialEvent, lookupEvent, queryCode, sessionLoadSkipped]);
 
   useEffect(() => {
-    if (!scanOpen) return;
-    const video = videoRef.current;
-    if (!video) return;
+    if (!scanOpen || !scanVideo) return;
+    const video = scanVideo;
     let handle: QrScanHandle | null = null;
     let cancelled = false;
     setScanError(null);
@@ -385,7 +384,7 @@ export default function JoinPage({
       cancelled = true;
       handle?.stop();
     };
-  }, [lookupEvent, scanOpen]);
+  }, [lookupEvent, scanOpen, scanVideo]);
 
   const handleCodeSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -637,7 +636,7 @@ export default function JoinPage({
       >
         <div className="grid gap-3">
           <video
-            ref={videoRef}
+            ref={setScanVideo}
             className="aspect-[4/3] w-full rounded-lg bg-black object-cover"
             muted
             playsInline

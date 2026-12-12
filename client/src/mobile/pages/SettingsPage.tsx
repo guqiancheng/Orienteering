@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -101,7 +101,7 @@ export default function SettingsPage({
   const [redeemedSession, setRedeemedSession] = useState<PlayerSession | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [scanVideo, setScanVideo] = useState<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,9 +120,8 @@ export default function SettingsPage({
   }, [initialSession, initialServerUrl]);
 
   useEffect(() => {
-    if (!scanOpen) return;
-    const video = videoRef.current;
-    if (!video) return;
+    if (!scanOpen || !scanVideo) return;
+    const video = scanVideo;
     let handle: QrScanHandle | null = null;
     let cancelled = false;
     setScanError(null);
@@ -165,7 +164,7 @@ export default function SettingsPage({
       cancelled = true;
       handle?.stop();
     };
-  }, [scanOpen]);
+  }, [scanOpen, scanVideo]);
 
   const handleSaveUrl = async () => {
     setUrlError(null);
@@ -435,7 +434,7 @@ export default function SettingsPage({
       >
         <div className="grid gap-3">
           <video
-            ref={videoRef}
+            ref={setScanVideo}
             className="aspect-[4/3] w-full rounded-lg bg-black object-cover"
             muted
             playsInline
