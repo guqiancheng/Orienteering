@@ -1,3 +1,4 @@
+import { ChecksumException, FormatException, NotFoundException } from '@zxing/library';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -112,7 +113,9 @@ describe('QR camera permission and scan lifecycle', () => {
   });
 
   it('continues scanning after ordinary per-frame decode misses', async () => {
-    let frameCallback: ((result: null, error: { name: string }) => void) | undefined;
+    let frameCallback:
+      | ((result: null, error: unknown) => void)
+      | undefined;
     mocks.decodeFromConstraints.mockImplementation(async (_constraints, _element, callback) => {
       frameCallback = callback;
       return mocks.controls;
@@ -120,9 +123,37 @@ describe('QR camera permission and scan lifecycle', () => {
     const onError = vi.fn();
 
     await startQrVideoScan(video, onDecoded, onError);
-    frameCallback?.(null, { name: 'FormatException' });
+    frameCallback?.(null, NotFoundException.getNotFoundInstance());
+    frameCallback?.(null, ChecksumException.getChecksumInstance());
+    frameCallback?.(null, FormatException.getFormatInstance());
+    frameCallback?.(null, { name: 'NotFoundException' });
 
     expect(onError).not.toHaveBeenCalled();
+    expect(onDecoded).not.toHaveBeenCalled();
+  });
+
+  it('reports a terminal frame error once after startup succeeds', async () => {
+    let frameCallback:
+      | ((result: null, error: unknown) => void)
+      | undefined;
+    mocks.decodeFromConstraints.mockImplementation(async (_constraints, _element, callback) => {
+      frameCallback = callback;
+      return mocks.controls;
+    });
+    const onError = vi.fn();
+    const failure = new DOMException('注入的帧读取失败', 'InvalidStateError');
+
+    const handle = await startQrVideoScan(video, onDecoded, onError);
+    frameCallback?.(null, failure);
+    frameCallback?.(null, failure);
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(failure);
+    expect(onDecoded).not.toHaveBeenCalled();
+    expect(mocks.controls.stop).not.toHaveBeenCalled();
+
+    handle.stop();
+    expect(mocks.controls.stop).not.toHaveBeenCalled();
   });
 
   it('reports camera stream startup failures through both error channels', async () => {

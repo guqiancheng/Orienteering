@@ -59,6 +59,37 @@ const close = async (page) => {
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
 };
 
+// 解码循环每帧都把视频画到 canvas；让绘制抛错，模拟启动成功后的终止型帧错误。
+const injectFrameFailure = (page) =>
+  page.evaluate(() => {
+    const original = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage = () => {
+      throw new DOMException('注入的帧读取失败', 'InvalidStateError');
+    };
+    window.__restoreDrawImage = () => {
+      CanvasRenderingContext2D.prototype.drawImage = original;
+    };
+  });
+
+const frameFailureRecovery = async (page, path, buttonName) => {
+  await open(page, path, buttonName);
+  await livePreview(page);
+  await markTrack(page);
+  await injectFrameFailure(page);
+  await page.getByRole('alert').filter({ hasText: '相机不可用' }).waitFor();
+  assert.equal(await page.getByText('正在扫描').count(), 0, '帧错误后不应继续显示正在扫描');
+  await wait(
+    () => page.evaluate(() => window.__scanTrack.readyState === 'ended'),
+    '帧错误后视频轨结束',
+  );
+  await page.evaluate(() => window.__restoreDrawImage());
+  await close(page);
+  await page.getByRole('button', { name: buttonName }).click();
+  await livePreview(page);
+  assert.equal(await page.getByRole('alert').count(), 0, '重开后取景正常不应保留错误提示');
+  await close(page);
+};
+
 const run = async (name, fn) => {
   await fn();
   console.log(`PASS ${name}`);
@@ -95,6 +126,10 @@ try {
     await close(page);
   });
 
+  await run('报名扫码：启动后帧错误提示相机不可用，关闭重开恢复预览', async () => {
+    await frameFailureRecovery(page, '/join', '扫描二维码');
+  });
+
   await run('报名手输赛事码：仍发起赛事查询', async () => {
     const request = captureRequest(page, '**/api/v1/events/by-code/A7C3K4', '赛事查询');
     await page.route('**/api/v1/events/by-code/**', (route) =>
@@ -110,6 +145,10 @@ try {
     await livePreview(page);
     assert.equal(await page.getByRole('alert').count(), 0);
     await close(page);
+  });
+
+  await run('接管扫码：启动后帧错误提示相机不可用，关闭重开恢复预览', async () => {
+    await frameFailureRecovery(page, '/settings', '扫描接管二维码');
   });
 
   await run('接管手输取回码：仍发起领用请求', async () => {

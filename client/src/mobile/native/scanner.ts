@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { BrowserQRCodeReader, type IScannerControls } from '@zxing/browser';
+import { ChecksumException, FormatException, NotFoundException } from '@zxing/library';
 
 export interface JoinQrPayload {
   serverUrl: string | null;
@@ -81,6 +82,30 @@ async function requestNativeCameraPermission(): Promise<boolean> {
   }
 }
 
+// 解码循环对这三类错误会进入下一帧；其余异常会终止解码并释放视频流。
+// 同时按名称判断，避免依赖解析出两份库时 instanceof 失配而把普通未命中误判为终止。
+const RETRYABLE_DECODE_ERROR_NAMES = [
+  NotFoundException.kind,
+  ChecksumException.kind,
+  FormatException.kind,
+];
+
+function isRetryableDecodeError(error: unknown): boolean {
+  if (
+    error instanceof NotFoundException ||
+    error instanceof ChecksumException ||
+    error instanceof FormatException
+  ) {
+    return true;
+  }
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    RETRYABLE_DECODE_ERROR_NAMES.includes((error as { name: unknown }).name as string)
+  );
+}
+
 export async function startQrVideoScan(
   videoElement: HTMLVideoElement,
   onDecoded: (rawText: string, parsed: JoinQrPayload | null) => void,
@@ -100,10 +125,18 @@ export async function startQrVideoScan(
   };
 
   try {
-    controls = await reader.decodeFromConstraints(constraints, videoElement, (result) => {
-      if (stopped || !result) return;
-      const rawText = result.getText();
-      onDecoded(rawText, parseJoinQrPayload(rawText));
+    controls = await reader.decodeFromConstraints(constraints, videoElement, (result, err) => {
+      if (stopped) return;
+      if (result) {
+        const rawText = result.getText();
+        onDecoded(rawText, parseJoinQrPayload(rawText));
+        return;
+      }
+      if (err && !isRetryableDecodeError(err)) {
+        // 终止型帧错误：解码循环已停止并释放视频流，这里只让页面显示失败并允许重开。
+        stopped = true;
+        onError?.(err);
+      }
     });
   } catch (error) {
     onError?.(error);
