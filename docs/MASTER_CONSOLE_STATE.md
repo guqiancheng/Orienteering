@@ -12,12 +12,12 @@
 
 - `ENG-WT-CLEANUP`：R1 开发已提交 `65dd025`（Trailer 自记 Kimi-K3.1-Pro），worktree clean，仅改授权路径；已登记待检验，尚无采纳报告；不重复派发开发。
 - 本轮治理仅修改 AGENTS.md、PLAYBOOK.md 和本记录，不并行改写 `.trae/skills/orienteering-master-console/SKILL.md`。清理任务按原授权完成；其合入时核对最新 AGENTS.md，保留本轮入口和标题规则，不用旧 skill 长口令覆盖本轮规则。
-- `M4-GATE4-ENTRY`：R1 已闭环，开发 `a8945b4`、采纳报告 `6605088`（Qoder，PASS）随 merge `32f80f4` 合入 master；临时报告已清理；任务分支与 worktree 已注销。代码已含入口补丁，但手机仍装旧包含 98a49f9，须重建后复验。
+- `M4-GATE4-ENTRY`：R1 已闭环，开发 `a8945b4`、采纳报告 `6605088`（Qoder，PASS）随 merge `32f80f4` 合入 master；临时报告已清理；任务分支与 worktree 已注销。入口补丁已随571d60b调试包覆盖安装，待真机复验。
 
 ## GATE-4 真机现场（暂停于管理员入口）
 
 - 手机 ADB 序列号：`8ef364e5`，设备型号 `25128PNA1C`。SDK ADB：`C:/Users/Administrator/AppData/Local/Android/Sdk/platform-tools/adb.exe`。
-- 已安装包代码来自 `98a49f9`，包 SHA256 为 `F5DEC770CEC027FED4DDE815660670743DED7C8B13C291038348C84C202C5147`；13:05:36安装。尚不含后续管理员入口补丁。重建调试包后须更新本节，不用版本名1.0判断是否为新包。
+- 2026-12-12 13:48:45（UTC+8）已覆盖安装最新调试包，构建基准 master `571d60b`（含管理员入口补丁），SHA256 `1673BFDD5E13FD965665629CEB5A51CF8CBC66C8D6528C8FDBA7B0E405ABB370`。assembleDebug通过，覆盖安装保留应用数据；GATE-4赛事查询及18340服务正常。待用户打开App验证入口及登录。
 - 用户已经按要求自行清除旧应用数据并设置服务器；最后截图停在选手报名页，已查询到 GATE4A，尚未指导其报名。不要让用户为进入管理员页创建选手记录。
 - 独立后端：`http://127.0.0.1:18340`；手机服务器设置同地址，通过 ADB reverse 连接。最近健康检查正常；启动进程由当前会话终端维持，终端会话ID不是跨平台恢复依据。
 - 数据根：`C:/Users/Administrator/.codex/gate4-evidence/runtime/data`；SQLite：该目录下 `app.db`。应用签名密钥由该目录 `.app_secret_key` 保存，勿打印或提交。运行时若丢失该文件，不得悄悄生成新密钥导致旧令牌失效。
