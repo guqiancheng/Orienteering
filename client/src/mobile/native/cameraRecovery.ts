@@ -10,6 +10,7 @@ export interface PendingCaptureLike {
   seq: number;
   attemptId: string;
   attemptSeq: number;
+  photoFile?: string | null;
 }
 
 export interface RestoredPhotoInput {
@@ -86,6 +87,10 @@ export async function handleAppRestoredResult<P extends PendingCaptureLike>(
   if (!pending) {
     return 'ignored';
   }
+  // A staged photo means no camera is in flight; this restore is a duplicate or stale.
+  if (pending.photoFile) {
+    return 'ignored';
+  }
 
   if (event.success === false) {
     await deps.onDiscarded?.(pending, 'cancelled');
@@ -154,6 +159,10 @@ export async function installCameraRecovery<P extends PendingCaptureLike>(
       deps.onError?.(error);
     });
   });
+
+  // Round-trip barrier: native replays retained restores only after processing
+  // addListener, so this guarantees delivery before callers reconcile dangling state.
+  await App.getState().catch(() => undefined);
 
   const uninstall = async (): Promise<void> => {
     await listener.remove();

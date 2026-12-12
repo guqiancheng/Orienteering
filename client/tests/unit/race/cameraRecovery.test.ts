@@ -3,18 +3,30 @@ import type { AppRestoredResult } from '@capacitor/app';
 
 const appMock = vi.hoisted(() => {
   const listeners: ((event: AppRestoredResult) => void)[] = [];
+  // Events fired natively before any listener exists; Capacitor retains them
+  // and replays after addListener is processed, delivered as a later macrotask.
+  const retained: AppRestoredResult[] = [];
   return {
     listeners,
+    retained,
     addListener: vi.fn(async (_eventName: string, cb: (event: AppRestoredResult) => void) => {
       listeners.push(cb);
+      const replay = retained.splice(0);
+      if (replay.length > 0) {
+        setTimeout(() => replay.forEach((event) => cb(event)), 0);
+      }
       return { remove: vi.fn(async () => undefined) };
     }),
+    getState: vi.fn(
+      () => new Promise<{ isActive: boolean }>((resolve) => setTimeout(() => resolve({ isActive: true }), 0)),
+    ),
   };
 });
 
 vi.mock('@capacitor/app', () => ({
   App: {
     addListener: appMock.addListener,
+    getState: appMock.getState,
   },
 }));
 
@@ -149,6 +161,22 @@ describe('handleAppRestoredResult', () => {
     expect(reasons).toEqual(['cancelled', 'restore_failed', 'persist_failed', 'persist_failed']);
   });
 
+  it('ignores duplicate or stale restores once a photo is already staged', async () => {
+    let persisted = 0;
+    const result = await handleAppRestoredResult(cameraEvent(), {
+      getPendingCapture: () => ({ ...PENDING, photoFile: 'photos/attempt-7.jpg' }),
+      persistPhoto: async () => {
+        persisted += 1;
+        return { photoFile: 'photos/attempt-7.jpg', mimeType: 'image/jpeg' };
+      },
+      onRecovered: () => {
+        throw new Error('must not recover twice');
+      },
+    });
+    expect(result).toBe('ignored');
+    expect(persisted).toBe(0);
+  });
+
   it('surfaces hydration errors from getPendingCapture via onError instead of swallowing them silently', async () => {
     appMock.listeners.length = 0;
     const errors: unknown[] = [];
@@ -211,5 +239,26 @@ describe('handleAppRestoredResult', () => {
     await recovery();
 
     expect(order).toEqual(['persisted', 'recovered', 'serialized']);
+  });
+
+  it('resolves install only after a retained replay has been delivered to the listener', async () => {
+    appMock.listeners.length = 0;
+    appMock.retained.length = 0;
+    appMock.retained.push(cameraEvent() as AppRestoredResult);
+
+    const recovered: string[] = [];
+    const recovery = await installCameraRecovery({
+      getPendingCapture: () => PENDING,
+      persistPhoto: async () => ({ photoFile: 'photos/attempt-7.jpg', mimeType: 'image/jpeg' }),
+      onRecovered: ({ pending }) => {
+        recovered.push(pending.attemptId);
+      },
+    });
+
+    // Without the native round-trip barrier install resolves in microtasks,
+    // before the retained replay macrotask, and whenSettled sees an empty chain.
+    await recovery.whenSettled();
+    expect(recovered).toEqual(['attempt-7']);
+    await recovery();
   });
 });

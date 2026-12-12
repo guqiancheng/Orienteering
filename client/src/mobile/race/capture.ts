@@ -222,6 +222,11 @@ export type ReconcilePendingCaptureDeps = {
  * Production wiring for `App.addListener('appRestoredResult', ...)`. Register it
  * during app bootstrap, before the router renders, because Capacitor may replay
  * a saved camera result as soon as the listener exists.
+ *
+ * Cold-start recovery is pinned to the pending capture that survived process
+ * death. The eligibility window closes on the first terminal restore event or
+ * when startup reconciliation finishes, so stale success/cancel/duplicate
+ * events can never bind to a later capture.
  */
 export async function installRaceCameraRecovery(deps: {
   store: RaceStore;
@@ -232,14 +237,25 @@ export async function installRaceCameraRecovery(deps: {
 }): Promise<RaceCameraRecoveryHandle> {
   const { store } = deps;
 
+  if (deps.ready) {
+    await deps.ready;
+  }
+  const bootstrapState = store.getState();
+  const bootstrapPending = bootstrapState.pendingCapture;
+  const recoveryTarget: PendingCapture | null =
+    bootstrapPending && bootstrapState.run && bootstrapState.run.runId === bootstrapPending.runId
+      ? bootstrapPending
+      : null;
+  let recoveryOpen = recoveryTarget !== null;
+
   const baseHandle = await installCameraRecovery<PendingCapture>({
-    getPendingCapture: async () => {
-      if (deps.ready) {
-        await deps.ready;
+    getPendingCapture: () => {
+      if (!recoveryOpen || !recoveryTarget) {
+        return null;
       }
       const state = store.getState();
       const pending = state.pendingCapture;
-      if (!pending) {
+      if (!pending || pending.attemptId !== recoveryTarget.attemptId) {
         return null;
       }
       return state.run && state.run.runId === pending.runId ? pending : null;
@@ -249,28 +265,42 @@ export async function installRaceCameraRecovery(deps: {
       return { photoFile: persisted.photoFile, mimeType: persisted.mimeType };
     },
     onRecovered: async ({ pending, photo }) => {
-      await stageRecoveredCapture({
-        store,
-        pending,
-        photo,
-        flush: deps.flush,
-        deletePhoto: deps.deletePhoto,
-      });
+      try {
+        await stageRecoveredCapture({
+          store,
+          pending,
+          photo,
+          flush: deps.flush,
+          deletePhoto: deps.deletePhoto,
+        });
+      } finally {
+        recoveryOpen = false;
+      }
     },
     onDiscarded: async (pending, reason) => {
-      store.getState().discardPendingCapture(pending.attemptId, reason);
-      await deps.flush().catch(() => undefined);
+      try {
+        store.getState().discardPendingCapture(pending.attemptId, reason);
+        await deps.flush().catch(() => undefined);
+      } finally {
+        recoveryOpen = false;
+      }
     },
     onError: deps.onError,
   });
 
   const handle = baseHandle as RaceCameraRecoveryHandle;
   handle.reconcileDangling = () =>
-    reconcileDanglingPendingCapture({
-      store,
-      flush: deps.flush,
-      ready: deps.ready,
-      runSerialized: baseHandle.runSerialized,
+    baseHandle.runSerialized(async () => {
+      try {
+        return await reconcileDanglingPendingCapture({
+          store,
+          flush: deps.flush,
+          ready: deps.ready,
+          initialRecoverySettled: Promise.resolve(),
+        });
+      } finally {
+        recoveryOpen = false;
+      }
     });
   return handle;
 }
