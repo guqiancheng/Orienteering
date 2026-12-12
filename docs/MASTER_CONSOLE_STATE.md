@@ -70,7 +70,7 @@ $env:PUBLIC_BASE_URL='http://127.0.0.1:18340'
 
 ## 构建与旧证据
 
-- GATE-5 局域网双机实赛准备：主机小米 17 Ultra（ADB 8ef364e5）、副机小米 12 Ultra（ADB ca3b0b06），均核对现装 59f2a06 调试包哈希与 GATE-4 证据一致。独立运行根 `C:/Users/Administrator/.codex/gate5-evidence/lan/runtime`，SQLite 已迁移；后端监听 `192.168.31.121:18510`，PUBLIC_BASE_URL 同地址；电脑 Web Vite `127.0.0.1:18511` 代理后端并从根 .env 读取高德 Web 配置。后端登录和签名材料来自运行根 `admin-login.txt` 与 `.app_secret_key`，仅存本地。已建草稿赛事 ID 1「GATE-5 局域网双机验收」，限两人；待选两点、出图和发布，确认两机连家庭 Wi-Fi 并可在拔 USB 后请求 18510。
+- GATE-5 局域网双机实赛准备：主机小米 17 Ultra（ADB 8ef364e5）、副机小米 12 Ultra（ADB ca3b0b06），均核对现装 59f2a06 调试包哈希与 GATE-4 证据一致。独立运行根 `C:/Users/Administrator/.codex/gate5-evidence/lan/runtime`，SQLite 已迁移；后端监听 `192.168.31.121:18510`，PUBLIC_BASE_URL 同地址；电脑 Web Vite `127.0.0.1:18511` 代理后端并从根 .env 读取高德 Web 配置。后端登录和签名材料来自运行根 `admin-login.txt` 与 `.app_secret_key`，仅存本地。已建草稿赛事 ID 1「GATE-5 局域网双机验收」，限两人；两机已确认 Wi-Fi 连通；赛事路线版本 3 含 U3、V7 两点。Web 产物面板仍接 artifactMock，点击生成仅模拟，后台仍草稿；主控台通过真实 API 生成版本 3 产物并发布，赛事码 A3G37P，真实点标卡 C:/Users/Administrator/.codex/gate5-evidence/lan/cards.pdf。待主机报名并进行在线赛。
 
 - 桌面 Web 预览：从 master `744a881` 重建 `pnpm build:web`，本机 `http://127.0.0.1:18500/login`，隔离根 `C:/Users/Administrator/.codex/gate4-evidence/web-preview`，内含 `app.db` 和本地演示登录配置 `preview-login.txt`。恢复时从 server 设置 DATA_DIR 为该根、DATABASE_URL 指向该 SQLite、PUBLIC_BASE_URL 为本机 18500、ADMIN_PASSWORD 从演示配置读入，然后运行 uvicorn 仅监听 127.0.0.1:18500。演示库含一场发布、一场已结束和一场草稿，已生成地图与照片均为合成占位内容。地图编辑另启本机 Vite 开发预览 `http://127.0.0.1:18501/login`，代理 18500；恢复时将仓库根 .env 的 `VITE_AMAP_JS_KEY`、`VITE_AMAP_SECURITY_CODE` 注入启动环境，从 client 运行 `pnpm dev:web --host 127.0.0.1 --port 18501 --strictPort`，并设置 `VITE_API_PROXY_TARGET=http://127.0.0.1:18500`。后端 Web 服务 Key 从根 .env 读取。已核对前端配置和代理，地图供应商实际显示待用户浏览器确认。
 
