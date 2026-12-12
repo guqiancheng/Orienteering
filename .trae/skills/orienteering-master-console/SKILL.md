@@ -130,8 +130,50 @@ python scripts/sync_tasks_xlsx.py
 ```
 
 4. 报告删除与任务表登记分别独立提交。只暂存预期文件，不夹带 Excel 或其他本地文件。
-5. 确认提交已合入且对应 worktree 无未提交改动后，清理 worktree 和已合并分支。遇到锁、非 clean、长路径或清理失败时停止相关清理并报告，不强删未核实内容。
+5. 确认提交已合入且对应 worktree 无未提交改动后，按本 skill 的“worktree 清理：预检 / 执行 / 复核”流程清理 worktree 和已合并分支。遇到锁、非 clean、长路径或清理失败时停止相关清理并报告，不强删未核实内容。
 6. 最后重新核对任务表、`git worktree list`、`git branch --no-merged master` 和主目录状态，输出《全局进度看板》。不自动附带下一任务模板 1。
+
+### C. worktree 清理：预检 / 执行 / 复核
+
+清理是获批 `merge` 的收口步骤，不替代用户批准合入、采纳 PASS 报告、完整差异核查或任务表登记。`status`、`scan`、`dispatch` 不得调用执行模式。单独清理历史残留或临时副本时，必须有负责人对该目标和清理动作的明确批准；脚本不得自动修改任务状态、Excel、业务文件或共享契约。
+
+1. **预检（默认只读，不删除目标）**。在主目录固定仓库、目标、分支和允许根目录，不得以整个磁盘或任务根目录本身作为清理目标：
+
+```powershell
+$cleanup = @{
+    RepositoryPath = 'D:/Learning _projects/Orienteering'
+    WorktreePath = '<已合并工作树的绝对路径>'
+    Branch = '<已合并分支>'
+    AllowedRoot = '<明确允许清理的父目录>'
+}
+$plan = & scripts/cleanup_worktree.ps1 @cleanup
+$plan | Format-List
+if (-not $plan.Success) { throw ($plan.Errors -join [Environment]::NewLine) }
+```
+
+已注册工作树由 Git 核对注册、HEAD、分支、祖先关系和工作区状态。忽略内容默认同样阻断；只有逐项盘点确认归属后，才可加入 `ApprovedIgnoredPath = @('<精确相对路径>')`，不得用通配符笼统放行。已注销但仍存在的物理目录须另附 `ExpectedHead = '<完整合并commit>'` 与 `EvidencePath = '<目标外证据JSON>'`；临时副本使用 `TemporaryCopyPath` 和 `EvidencePath`，不得把注册工作树伪装成临时副本。证据格式见脚本头部注释，必须绑定 common git dir、目标路径、完整固定输入 commit 和逐项内容哈希（含空目录及链接身份）；内容漂移、证据外文件或归属不明均停止。
+
+2. **执行（仅限已获批准且预检通过的目标）**。确认预检结果仍对应当前 HEAD、目标和分支后，才显式加入执行开关：
+
+```powershell
+$cleanup.Execute = $true
+$run = & scripts/cleanup_worktree.ps1 @cleanup
+$run | Format-List
+```
+
+`Success = $false` 时立即停止，分别保留并报告 `PhysicalStatus`、`RegistrationStatus`、`BranchStatus`、错误和残留现场。不得改用其他删除命令、扩大 ACL、强杀进程或移除保护来绕过失败；解除明确的自有锁或占用后，可用相同参数重新预检和执行。
+
+3. **复核（回到只读）**。使用相同固定参数移除 `Execute` 后再运行一次，并交叉核对 Git：
+
+```powershell
+$cleanup.Execute = $false
+$review = & scripts/cleanup_worktree.ps1 @cleanup
+$review | Format-List
+git worktree list
+git branch --list '<已合并分支>'
+```
+
+只有脚本复核成功且物理目录、worktree 注册、分支均报告 `Absent`（未请求的项目为 `NotRequested`），才可记录清理完成。部分失败必须按实际分项状态报告，不得伪报全部成功；清理复核不触发任务状态转移。
 
 任一步骤失败都不得继续伪装完成；明确已完成步骤、当前 HEAD、残留现场和需要负责人决定的事项。
 
