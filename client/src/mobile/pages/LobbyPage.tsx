@@ -29,15 +29,15 @@ function describeStartError(error: unknown): string {
       return '赛事已结束，无法开始比赛。仍可在结果页查看本机已有成绩。';
     }
     if (error.status === 401 || error.status === 403) {
-      return '参赛凭证无效或已失效。请重新报名，或在设置页使用管理员签发的取回码。';
+      return '参赛凭证已失效。请联系现场管理员，换机后需在“设置”中领用取回码。';
     }
     if (error.status === 404) {
       return '未找到本机参赛记录，请返回加入页重新报名。';
     }
     if (error.status === 409) {
-      return '起表状态冲突。若已起表，可进入比赛页继续；否则请稍后重试或联系工作人员。';
+      return '起表记录不一致。请点“核对起表状态”，仍无法继续时请联系现场管理员。';
     }
-    return error.message || '起表失败，请稍后重试。';
+    return '起表失败，请稍后重试。';
   }
   return '网络异常，请检查连接后重试。';
 }
@@ -105,7 +105,7 @@ export default function LobbyPage({
         }
         return;
       }
-      setStartError('服务器尚未记录本机起表，请重试“开始比赛”。');
+      setStartError('服务器还没有起表记录。若本机已起表，请检查网络后重新核对。');
     } catch (error) {
       if (isApiClientError(error) && (error.status === 410 || error.code === 'EVENT_ENDED')) {
         setEventEnded(true);
@@ -128,7 +128,7 @@ export default function LobbyPage({
         await savePlayerSession(nextSession);
       } catch {
         setStartOpen(false);
-        setStartError('起表成功，但本机保存参赛状态失败。请点击“我已在服务器起表，继续”。');
+        setStartError('本机已起表，但参赛状态未保存。请联网后点“核对起表状态”。');
         setConflict(true);
         return;
       }
@@ -176,7 +176,7 @@ export default function LobbyPage({
         <p className="text-sm font-semibold text-[#185B48]">选手端 · 候赛</p>
         <h1 className="mt-1 text-2xl font-bold leading-tight">等候出发</h1>
         <p className="mt-2 text-base leading-6 text-[#465F59]">
-          确认参赛信息后，听从工作人员指引点击“开始比赛”起表。
+          请核对姓名和参赛号。听到出发指令后，点“开始比赛”，确认起表后立即计时。
         </p>
       </div>
 
@@ -187,7 +187,7 @@ export default function LobbyPage({
             请先扫描赛事二维码或输入赛事码报名。若已换机，请使用管理员签发的 6 位取回码在设置页领用。
           </p>
           <div className="mt-4 grid gap-2">
-            <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>前往加入比赛</Button>
+            <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>去报名</Button>
             <Button variant="secondary" onClick={() => navigate(MOBILE_ROUTES.SETTINGS)}>
               打开设置
             </Button>
@@ -205,7 +205,7 @@ export default function LobbyPage({
                 </p>
               </div>
               <Badge tone={session.started ? 'success' : 'neutral'}>
-                {session.started ? '比赛进行中' : '候赛中'}
+                {session.started ? '已起表' : '候赛中'}
               </Badge>
             </div>
             <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-[#F4F6EF] p-3 text-sm">
@@ -229,7 +229,7 @@ export default function LobbyPage({
                   className="mt-0.5 shrink-0 text-[#185B48]"
                   aria-hidden="true"
                 />
-                <span>手机定位与相机权限已允许，电量与存储空间充足。</span>
+                <span>请允许应用使用定位和相机，并检查电量和存储空间。</span>
               </li>
               <li className="flex items-start gap-2">
                 <ListOrdered
@@ -253,7 +253,7 @@ export default function LobbyPage({
                   className="mt-0.5 shrink-0 text-[#185B48]"
                   aria-hidden="true"
                 />
-                <span>开始后请勿强制关闭 App；相机被系统回收时可返回待确认页继续。</span>
+                <span>起表后请勿强制关闭应用。拍照中断时，返回打卡页检查待确认的照片。</span>
               </li>
             </ul>
           </Card>
@@ -274,7 +274,7 @@ export default function LobbyPage({
                   onClick={() => void continueAfterConflict()}
                   disabled={starting}
                 >
-                  我已在服务器起表，继续
+                  核对起表状态
                 </Button>
               ) : null}
             </div>
@@ -308,7 +308,7 @@ export default function LobbyPage({
                 onClick={() => void continueAfterConflict()}
                 disabled={starting}
               >
-                我已起表，继续比赛
+                核对起表状态
               </Button>
             ) : null}
             <Button variant="secondary" onClick={() => navigate(MOBILE_ROUTES.RESULT)}>
@@ -318,7 +318,7 @@ export default function LobbyPage({
           </div>
 
           <p className="text-xs leading-5 text-[#465F59]">
-            本机参赛凭证仅保存在此设备。换机请联系管理员签发取回码；旧手机未上传的照片无法随令牌取回。
+            换机前请联系管理员。新手机领用取回码后，旧手机的参赛凭证立即失效，未上传的照片无法转移。
           </p>
         </>
       )}
@@ -326,20 +326,20 @@ export default function LobbyPage({
       <Dialog
         open={startOpen}
         onOpenChange={setStartOpen}
-        title="确认开始比赛？"
-        description="点击确认后立即起表并开始计时。请确认已就位，并听从工作人员指引出发。"
+        title={`确认起表 · ${session?.playerName || '未命名选手'} · 参赛号 ${session?.bib || '—'}`}
+        description="确认起表后，本机立即开始计时。请在起点等候出发指令。"
         actions={
           <Button
             onClick={() => void handleStart()}
             disabled={!startRun || starting || eventEnded}
           >
-            {eventEnded ? '赛事已结束' : starting ? '正在起表…' : '确认开始'}
+            {eventEnded ? '赛事已结束' : starting ? '正在起表…' : '确认起表'}
           </Button>
         }
         cancelLabel="再等等"
       >
         <p className="text-base leading-6 text-[#465F59]">
-          起表后请按顺序前往各打卡点；中途放弃需在打卡页长按确认弃权。
+          起表后请按顺序打卡。中途弃权会立即停表，无法继续比赛。
         </p>
       </Dialog>
     </main>

@@ -68,15 +68,15 @@ export function shortenBootId(bootId: string | null | undefined): string {
 
 export const PHASE_LABELS: Record<RunPhase, string> = {
   REGISTERED: '已报名',
-  RUNNING: '比赛中',
-  FINISHING: '停表收件中',
+  RUNNING: '已起表',
+  FINISHING: '已停表',
   SUBMITTED: '已提交',
   CLOSED: '已关闭',
 };
 
 export const UPLOAD_STATE_LABELS: Record<UploadState, string> = {
-  NONE: '未停表',
-  FINISHING: '已收停表回执',
+  NONE: '未收到停表回执',
+  FINISHING: '已收到停表回执',
   UPLOADING: '照片上传中',
   VERIFYING: '核验中',
   READY: '已出分',
@@ -87,7 +87,7 @@ export function outcomeText(outcome: RunOutcome | null | undefined): string {
   if (outcome === 'INVALID') return '成绩无效';
   if (outcome === 'ABANDONED') return '已弃权';
   if (outcome === 'DNF') return '未完赛';
-  if (outcome === 'INCOMPLETE_UPLOAD') return '缺件未完成';
+  if (outcome === 'INCOMPLETE_UPLOAD') return '照片未传齐';
   return '未出分';
 }
 
@@ -103,12 +103,12 @@ export function outcomeTone(
 }
 
 export const APPEAL_STATE_LABELS: Record<AppealState, string> = {
-  NONE: '未表态',
+  NONE: '未确认、未申诉',
   CONFIRMED: '已确认',
   APPEALED: '待仲裁',
   ACCEPTED: '申诉成立',
   REJECTED: '已驳回',
-  AUTO_LOCKED: '超时锁定',
+  AUTO_LOCKED: '关赛已锁定',
 };
 
 export const CLOCK_REVIEW_LABELS: Record<ClockReviewState, string> = {
@@ -120,8 +120,8 @@ export const CLOCK_REVIEW_LABELS: Record<ClockReviewState, string> = {
 
 export function describeFailure(reason: components['schemas']['ControlFailureReason'] | null | undefined): string {
   if (reason === 'MISSING') return '漏点：未收到该点照片';
-  if (reason === 'NOT_PASSED') return '未通过：GPS 与 OCR 均未通过';
-  if (reason === 'OUT_OF_ORDER') return '错序：该点尝试晚于后续点位';
+  if (reason === 'NOT_PASSED') return '定位和点标符号均未通过核验';
+  if (reason === 'OUT_OF_ORDER') return '打卡顺序有误，无法按顺序匹配各点记录';
   return '未通过';
 }
 
@@ -144,7 +144,7 @@ export function describeOcr(attempt: {
 }): string {
   if (attempt.ocr_status === 'SKIPPED_GPS_PASS') return 'GPS 已通过，未执行 OCR';
   if (attempt.ocr_status === 'PENDING') return 'OCR 识别中（含补跑）';
-  if (attempt.ocr_status === 'FAILED') return 'OCR 执行失败';
+  if (attempt.ocr_status === 'FAILED') return '点标符号识别失败';
   if (attempt.ocr_status === 'DONE') {
     if (attempt.ocr_pass) {
       return attempt.ocr_code ? `识别通过（${attempt.ocr_code}）` : '识别通过';

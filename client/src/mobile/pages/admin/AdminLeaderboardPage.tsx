@@ -72,7 +72,7 @@ export default function AdminLeaderboardPage() {
   if (sessionState.status === 'loading') {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
-        <p className="text-base text-[#465F59]">正在读取管理员会话…</p>
+        <p className="text-base text-[#465F59]">正在检查管理员登录状态…</p>
       </main>
     );
   }
@@ -88,7 +88,7 @@ export default function AdminLeaderboardPage() {
       session={sessionState.session}
       active="leaderboard"
       title="赛事排行榜"
-      description="仅纳入成绩有效且核时为无需核时或已核准的记录，按核准用时或比赛用时升序；同用时并列。"
+      description="仅成绩有效且无需核时或已核准的选手上榜。用时短的排在前面，核时后按核准用时排名，用时相同则并列。"
       actions={
         <Button
           variant="secondary"
@@ -162,7 +162,7 @@ export default function AdminLeaderboardPage() {
             </p>
             {entries.length === 0 ? (
               <p className="mt-3 rounded-lg bg-[#F4F6EF] p-3 text-base leading-6 text-[#465F59]">
-                暂无可计入榜单的成绩。无效、弃权、未完赛与待核时记录不会进入榜单。
+                暂无上榜成绩。请到现场看板查看出分和核时进度。
               </p>
             ) : (
               <ol className="mt-3 grid gap-2">
@@ -177,7 +177,7 @@ export default function AdminLeaderboardPage() {
                       </span>
                       <div>
                         <p className="font-bold leading-tight">
-                          {entry.player_name} · {entry.bib}
+                          {entry.player_name} · 参赛号 {entry.bib}
                         </p>
                         <p className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-[#465F59]">
                           {entry.tied ? <Badge tone="warning">并列</Badge> : null}

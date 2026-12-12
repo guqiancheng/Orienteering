@@ -254,7 +254,7 @@ export default function AdminMonitorPage() {
   if (sessionState.status === 'loading') {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
-        <p className="text-base text-[#465F59]">正在读取管理员会话…</p>
+        <p className="text-base text-[#465F59]">正在检查管理员登录状态…</p>
       </main>
     );
   }
@@ -271,7 +271,7 @@ export default function AdminMonitorPage() {
       session={sessionState.session}
       active="monitor"
       title="现场看板"
-      description="仅展示可证实的报名、起表、停表收件、核验与出分状态，每 5 秒自动刷新。"
+      description="每 5 秒刷新一次。这里只显示服务器收到的记录，离线选手的起表或停表状态可能延迟更新。"
       actions={
         <Button
           variant="secondary"
@@ -351,17 +351,17 @@ export default function AdminMonitorPage() {
             {counts ? (
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <CountTile label="已报名" value={counts.registered} />
-                <CountTile label="已上报开始" value={counts.started_reported} />
-                <CountTile label="停表待补图" value={counts.finishing_missing} tone="warning" />
+                <CountTile label="已上报起表" value={counts.started_reported} />
+                <CountTile label="停表待补传" value={counts.finishing_missing} tone="warning" />
                 <CountTile label="核验中" value={counts.verifying} tone="warning" />
-                <CountTile label="已出结果" value={counts.ready} />
+                <CountTile label="已出分" value={counts.ready} />
                 <CountTile
                   label="待核时"
                   value={counts.pending_clock_reviews}
                   tone={counts.pending_clock_reviews > 0 ? 'warning' : undefined}
                 />
                 <CountTile
-                  label="待申诉"
+                  label="待处理申诉"
                   value={counts.pending_appeals}
                   tone={counts.pending_appeals > 0 ? 'danger' : undefined}
                 />
@@ -376,21 +376,21 @@ export default function AdminMonitorPage() {
                 }
               >
                 <Timer size={18} aria-hidden="true" />
-                待核时{counts ? `（${counts.pending_clock_reviews}）` : ''}
+                核对用时{counts ? `（${counts.pending_clock_reviews}）` : ''}
               </Button>
               <Button
                 variant="secondary"
                 onClick={() => navigate(adminPath(MOBILE_ROUTES.ADMIN_APPEALS, { eventId }))}
               >
                 <TriangleAlert size={18} aria-hidden="true" />
-                待申诉{counts ? `（${counts.pending_appeals}）` : ''}
+                处理申诉{counts ? `（${counts.pending_appeals}）` : ''}
               </Button>
               <Button
                 variant="secondary"
                 onClick={() => navigate(adminPath(MOBILE_ROUTES.ADMIN_END_EVENT, { eventId }))}
               >
                 <ShieldAlert size={18} aria-hidden="true" />
-                结束比赛
+                前往关赛
               </Button>
               <Button
                 variant="secondary"
@@ -424,10 +424,10 @@ export default function AdminMonitorPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="text-xs font-semibold tracking-wide text-[#465F59]">
-                        #{run.run_id}
+                        记录编号 {run.run_id}
                       </p>
                       <p className="mt-0.5 text-lg font-bold leading-tight">
-                        {run.player_name} · {run.bib}
+                        {run.player_name} · 参赛号 {run.bib}
                       </p>
                     </div>
                     <div className="flex flex-col items-end gap-1">
@@ -440,7 +440,7 @@ export default function AdminMonitorPage() {
 
                   <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-[#F4F6EF] p-3 text-sm">
                     <div>
-                      <dt className="text-[#465F59]">收件状态</dt>
+                      <dt className="text-[#465F59]">服务器记录</dt>
                       <dd className="mt-0.5 font-bold">{UPLOAD_STATE_LABELS[run.upload_state]}</dd>
                     </div>
                     <div>
@@ -464,7 +464,7 @@ export default function AdminMonitorPage() {
                   {run.clock_anomaly ? (
                     <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-[#744400]">
                       <Timer size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-                      检测到时钟异常；如需人工核时，请前往待核时列表处理。
+                      设备计时异常。若状态为“待核时”，请到“待核时”核对用时。
                     </p>
                   ) : null}
 
@@ -488,21 +488,21 @@ export default function AdminMonitorPage() {
                       }
                     >
                       <CheckCircle2 size={18} aria-hidden="true" />
-                      查看与仲裁
+                      查看成绩与仲裁
                     </Button>
                     {isActiveRun(run) ? (
                       <Button variant="secondary" onClick={() => openTakeover(run)}>
                         <ArrowRightLeft size={18} aria-hidden="true" />
-                        签发接管码
+                        签发取回码
                       </Button>
                     ) : (
                       <Button
                         variant="secondary"
                         disabled
-                        aria-label="该记录已停表，不能签发接管码"
+                        aria-label="这条记录已出分或关闭，不可签发取回码"
                       >
                         <XCircle size={18} aria-hidden="true" />
-                        不可签发接管码
+                        不可签发取回码
                       </Button>
                     )}
                   </div>
@@ -522,8 +522,8 @@ export default function AdminMonitorPage() {
         onOpenChange={(open) => {
           if (!open) setTakeover(null);
         }}
-        title={takeover ? `接管码 · ${takeover.run.player_name}` : '接管码'}
-        description="让选手在新手机上扫描二维码，或手动输入 6 位取回码。领用后旧令牌立即失效；旧手机未上传的照片无法取回。"
+        title={takeover ? `签发取回码 · ${takeover.run.player_name}（参赛号 ${takeover.run.bib}）` : '取回码'}
+        description="请先核对姓名和参赛号。选手在新手机上领用后，旧手机的参赛凭证立即失效，未上传的照片无法转移。"
         cancelLabel="关闭"
         actions={
           takeover ? (
@@ -531,7 +531,7 @@ export default function AdminMonitorPage() {
               onClick={() => void submitTakeover(createRequestId())}
               disabled={takeover.loading}
             >
-              {takeover.loading ? '签发中…' : takeover.data ? '重新签发' : '签发接管码'}
+              {takeover.loading ? '签发中…' : takeover.data ? '重新签发' : '签发取回码'}
             </Button>
           ) : undefined
         }
@@ -547,7 +547,7 @@ export default function AdminMonitorPage() {
               <>
                 <QrCodeView
                   value={takeover.data.qr_payload}
-                  label={`${takeover.run.player_name} 的接管二维码`}
+                  label={`${takeover.run.player_name}（参赛号 ${takeover.run.bib}）的接管二维码`}
                 />
                 <div className="rounded-lg border border-[#C9D4CB] bg-[#F4F6EF] p-3 text-center">
                   <p className="text-xs font-semibold text-[#465F59]">6 位取回码</p>
@@ -559,12 +559,12 @@ export default function AdminMonitorPage() {
                   </p>
                 </div>
                 <p className="text-sm leading-6 text-[#744400]">
-                  请当面让选手完成领用；不要通过聊天转发。签发后旧手机继续上传的照片无法归属到新设备。
+                  请让选手当面在新手机的“设置”中扫描接管二维码或输入取回码，再点“领用参赛记录”。请勿转发。
                 </p>
               </>
             ) : (
               <p className="text-base leading-6 text-[#465F59]">
-                接管码单次有效、短时过期。签发前请核对选手姓名与参赛号，避免发错记录。
+                取回码只能用一次。请等选手准备好新手机后再签发。
               </p>
             )}
           </div>

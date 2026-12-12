@@ -79,11 +79,11 @@ function MobileRoutePlaceholder({
       className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-5 py-10"
     >
       <p className="text-xs font-semibold uppercase tracking-widest text-slate-500">
-        Orienteering Mobile · {owner}
+        校园定向 · 现场管理
       </p>
       <h1 className="mt-2 text-2xl font-bold text-slate-900">{title}</h1>
       <p className="mt-2 text-sm text-slate-600">
-        当前移动端路由已由 M1-1 冻结（<code>{route}</code>），页面实现将在 {owner} 接入。
+        此页面暂不可用。请联系现场管理员，并提供页面路径（<code>{route}</code>）和编号 {owner}。
       </p>
     </main>
   );
@@ -281,7 +281,7 @@ function MobileBootScreen({ message, tone }: { message: string; tone: 'info' | '
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 px-5 py-10">
       <p className="text-xs font-semibold uppercase tracking-widest text-slate-500">
-        Orienteering Mobile
+        校园定向
       </p>
       <p
         role={tone === 'error' ? 'alert' : 'status'}
@@ -401,7 +401,7 @@ export function MobileRoutes({ elements = {} }: { elements?: MobileRouteElements
         element={
           wired.adminEndEvent ?? (
             <MobileRoutePlaceholder
-              title="结束比赛与受影响名单确认"
+              title="关赛与名单确认"
               route={MOBILE_ROUTES.ADMIN_END_EVENT}
               owner="M4-2"
             />

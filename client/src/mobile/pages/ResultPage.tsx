@@ -50,8 +50,8 @@ function outcomeText(outcome: Outcome | null | undefined): string {
   if (outcome === 'INVALID') return '成绩无效';
   if (outcome === 'ABANDONED') return '已弃权';
   if (outcome === 'DNF') return '未完赛';
-  if (outcome === 'INCOMPLETE_UPLOAD') return '缺件未完成';
-  return '核验中';
+  if (outcome === 'INCOMPLETE_UPLOAD') return '照片未传齐';
+  return '尚未出分';
 }
 
 function outcomeTone(
@@ -66,8 +66,8 @@ function outcomeTone(
 }
 
 function uploadStateText(state: RunResult['upload_state']): string {
-  if (state === 'NONE') return '尚未停表';
-  if (state === 'FINISHING') return '已收停表回执';
+  if (state === 'NONE') return '未收到停表回执';
+  if (state === 'FINISHING') return '已收到停表回执';
   if (state === 'UPLOADING') return '照片上传中';
   if (state === 'VERIFYING') return '核验中';
   return '已出分';
@@ -75,8 +75,8 @@ function uploadStateText(state: RunResult['upload_state']): string {
 
 function failureText(reason: ControlResult['failure_reason']): string {
   if (reason === 'MISSING') return '漏点：未收到该点照片';
-  if (reason === 'NOT_PASSED') return '未通过：GPS 与 OCR 均未通过';
-  if (reason === 'OUT_OF_ORDER') return '错序：该点尝试晚于后续点位';
+  if (reason === 'NOT_PASSED') return '定位和点标符号均未通过核验';
+  if (reason === 'OUT_OF_ORDER') return '打卡顺序有误，无法按顺序匹配各点记录';
   return '未通过';
 }
 
@@ -99,7 +99,7 @@ function describeOcr(attempt: AttemptSummary): string {
     return 'OCR 识别中';
   }
   if (attempt.ocr_status === 'FAILED') {
-    return 'OCR 执行失败';
+    return '点标符号识别失败';
   }
   if (attempt.ocr_status === 'DONE') {
     if (attempt.ocr_pass) {
@@ -112,19 +112,19 @@ function describeOcr(attempt: AttemptSummary): string {
 
 function primaryTime(result: RunResult): { value: string; label: string } {
   if (result.clock_review_state === 'PENDING') {
-    return { value: '等待核时', label: '管理员核时完成前不展示排名用时' };
+    return { value: '等待核时', label: '请等待管理员核对比赛用时' };
   }
   if (result.clock_review_state === 'REJECTED') {
     return { value: '最终驳回', label: '核时驳回，成绩无效并移出榜单' };
   }
   if (result.outcome === 'ABANDONED') {
-    return { value: '弃权', label: '未完成全部打卡' };
+    return { value: '弃权', label: '主动弃权，不计入排名' };
   }
   if (result.outcome === 'DNF') {
-    return { value: '未完赛', label: '未上报停表回执' };
+    return { value: '未完赛', label: '关赛前未收到停表回执' };
   }
   if (result.outcome === 'INCOMPLETE_UPLOAD') {
-    return { value: '缺件', label: '停表回执已保留，照片未收齐' };
+    return { value: '照片未传齐', label: '停表回执已保留，照片未收齐' };
   }
   if (result.clock_review_state === 'APPROVED') {
     return {
@@ -160,12 +160,12 @@ function describeResultError(error: unknown): string {
   if (isApiClientError(error)) {
     if (error.status === 404) return '未找到本机参赛记录，请返回加入页重新报名。';
     if (error.status === 401 || error.status === 403) {
-      return '参赛凭证无效或已失效，请重新报名或在设置页领用取回码。';
+      return '参赛凭证已失效。请联系现场管理员，换机后需在“设置”中领用取回码。';
     }
     if (error.status === 410 || error.code === 'EVENT_ENDED') {
       return '赛事已结束，无法读取最新成绩；如本机已有结果会继续显示。';
     }
-    return error.message || '读取成绩失败，请稍后重试。';
+    return '读取成绩失败，请稍后重试。';
   }
   return '网络异常，请检查连接后重试。';
 }
@@ -179,9 +179,9 @@ function describeActionError(error: unknown): string {
       return '赛事已结束，无法再修改成绩状态。';
     }
     if (error.status === 409) {
-      return error.message || '当前成绩状态不允许该操作，请刷新后重试。';
+      return '当前成绩状态不允许该操作，请刷新后重试。';
     }
-    return error.message || '操作失败，请稍后重试。';
+    return '操作失败，请稍后重试。';
   }
   return '网络异常，请检查连接后重试。';
 }
@@ -192,7 +192,7 @@ async function fetchPhotoBlob(url: string, token: string): Promise<Blob> {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!response.ok) {
-      throw new Error(`照片读取失败（HTTP ${response.status}）`);
+      throw new Error(`无法读取照片，请稍后重试。请求详情：HTTP ${response.status}`);
     }
     return response.blob();
   }
@@ -477,7 +477,7 @@ export default function ResultPage({
           {session?.eventName ?? '成绩对照'}
         </h1>
         <p className="mt-2 text-base leading-6 text-[#465F59]">
-          分别查看判分采用的尝试与最后一次重拍记录；GPS 通过时默认跳过 OCR。
+          请核对各点的判分记录和最近一次拍摄。定位（GPS）通过时，默认跳过点标符号识别（OCR）。
         </p>
       </div>
 
@@ -492,7 +492,7 @@ export default function ResultPage({
             请先加入比赛。若已换机，请在设置页使用管理员签发的 6 位取回码领用。
           </p>
           <div className="mt-4 grid gap-2">
-            <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>前往加入比赛</Button>
+            <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>去报名</Button>
             <Button variant="secondary" onClick={() => navigate(MOBILE_ROUTES.SETTINGS)}>
               打开设置
             </Button>
@@ -521,7 +521,7 @@ export default function ResultPage({
             onClick={() => void loadResult('initial')}
           >
             <RefreshCw size={18} aria-hidden="true" />
-            重试
+            重新读取成绩
           </Button>
         </Card>
       ) : result ? (
@@ -540,7 +540,7 @@ export default function ResultPage({
 
             <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-[#F4F6EF] p-3 text-sm">
               <div>
-                <dt className="text-[#465F59]">收件状态</dt>
+                <dt className="text-[#465F59]">服务器记录</dt>
                 <dd className="mt-0.5 font-bold">{uploadStateText(result.upload_state)}</dd>
               </div>
               <div>
@@ -568,7 +568,7 @@ export default function ResultPage({
             {pendingClock ? (
               <div className="mt-3 flex items-start gap-2 rounded-lg bg-[#FFF0CB] p-3 text-base leading-6 text-[#744400]">
                 <Timer size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
-                <p>等待管理员核时。核时完成前不展示未核准排名用时，也不能确认成绩。</p>
+                <p>等待管理员核时。核准用时前暂不排名，也不能确认成绩。</p>
               </div>
             ) : null}
 
@@ -593,7 +593,7 @@ export default function ResultPage({
 
             {result.incomplete_upload_reason ? (
               <p className="mt-3 text-base leading-6 text-[#465F59]">
-                缺件说明：{result.incomplete_upload_reason}
+                照片未传齐的原因：{result.incomplete_upload_reason}
               </p>
             ) : null}
           </Card>
@@ -609,10 +609,10 @@ export default function ResultPage({
 
           {!resultReady ? (
             <Card className="p-4">
-              <h2 className="text-lg font-bold">收件进度</h2>
+              <h2 className="text-lg font-bold">照片上传进度</h2>
               <p className="mt-3 text-base leading-6 text-[#465F59]">
                 已上传 {result.uploaded_count} / {result.expected_count} 张
-                {missingCount > 0 ? `，待补传 ${missingCount} 张。` : '，服务器正在核验。'}
+                {missingCount > 0 ? `，待补传 ${missingCount} 张。` : '，请查看上方服务器记录。'}
               </p>
               <p className="mt-1 text-xs leading-5 text-[#465F59]">
                 页面每 5 秒自动刷新。上传耗时不计入比赛用时。
@@ -646,7 +646,7 @@ export default function ResultPage({
             {controls.length === 0 ? (
               <Card className="p-4">
                 <p className="text-base leading-6 text-[#465F59]">
-                  暂无逐点对照。成绩出分后会显示每个点判分采用的尝试与最后一次重拍记录。
+                  暂无逐点记录。出分后可刷新成绩，查看各点判分情况。
                 </p>
               </Card>
             ) : (
@@ -710,12 +710,12 @@ export default function ResultPage({
             <h2 className="text-lg font-bold">成绩操作</h2>
             {pendingClock ? (
               <p className="mt-2 text-base leading-6 text-[#744400]">
-                等待管理员核时，完成后才能确认成绩。
+                核准后可确认成绩。若核时驳回，成绩无效且不能申诉。
               </p>
             ) : null}
             {appealNotice ? null : (
               <p className="mt-2 text-base leading-6 text-[#465F59]">
-                确认成绩不可撤销。申诉仅适用于普通 GPS/OCR 判分无效；核时驳回为最终裁决。
+                确认成绩后不能撤销或申诉。仅打卡判分无效时可申诉，核时驳回为最终裁决。
               </p>
             )}
             <div className="mt-3 grid gap-2">
@@ -740,7 +740,7 @@ export default function ResultPage({
               ) : null}
               {!canConfirm && !canAppeal && !pendingClock && !appealNotice ? (
                 <p className="text-base leading-6 text-[#465F59]">
-                  当前状态不可确认或申诉。
+                  暂时无法确认成绩或申诉，请刷新成绩查看最新状态。
                 </p>
               ) : null}
             </div>
@@ -748,15 +748,15 @@ export default function ResultPage({
         </>
       ) : (
         <Card className="p-4">
-          <p className="text-sm text-[#465F59]">暂无可展示的成绩。</p>
+          <p className="text-sm text-[#465F59]">暂无成绩，请稍后再查看。</p>
         </Card>
       )}
 
       <Dialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title="确认成绩？"
-        description="确认后参赛记录将关闭，且不可撤销。如对判分有异议，请先提交申诉。"
+        title={`确认成绩 · ${result?.player_name || '未命名选手'} · 参赛号 ${result?.bib || '—'}`}
+        description="确认后将关闭这条参赛记录，不能撤销或再提交申诉。"
         actions={
           <Button onClick={() => void handleConfirm()} disabled={submitting}>
             {submitting ? '提交中…' : '确认成绩'}
@@ -764,14 +764,14 @@ export default function ResultPage({
         }
         cancelLabel="取消"
       >
-        <p className="text-base leading-6 text-[#465F59]">确认前请核对逐点对照与用时。</p>
+        <p className="text-base leading-6 text-[#465F59]">请先核对各点判分和比赛用时。</p>
       </Dialog>
 
       <Dialog
         open={appealOpen}
         onOpenChange={setAppealOpen}
-        title="提交成绩申诉"
-        description="仅普通 GPS/OCR 判分无效可申诉；核时驳回为最终裁决。请说明判分有误的原因，便于管理员核对。"
+        title={`提交成绩申诉 · ${result?.player_name || '未命名选手'} · 参赛号 ${result?.bib || '—'}`}
+        description="仅打卡判分无效时可申诉。请写明有异议的打卡点和原因，供管理员核对。核时驳回后不能申诉。"
         actions={
           <Button onClick={() => void handleAppeal()} disabled={submitting}>
             {submitting ? '提交中…' : '提交申诉'}
@@ -797,7 +797,7 @@ export default function ResultPage({
             placeholder="例如：该点 GPS 漂移但照片中的点标符号清晰可见。"
           />
           <p id="appeal-reason-hint" className="text-xs leading-5 text-[#465F59]">
-            请勿填写与判分无关的信息。申诉提交后等待管理员处理。
+            提交后请等待管理员处理，刷新成绩可查看结果。
           </p>
           {appealError ? (
             <p id="appeal-reason-error" role="alert" className="text-sm font-bold text-[#A22D25]">

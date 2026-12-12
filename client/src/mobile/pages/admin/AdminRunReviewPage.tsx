@@ -47,7 +47,7 @@ type AppealDecision = components['schemas']['AppealDecision'];
 async function fetchPhotoBlob(url: string, token: string): Promise<Blob> {
   if (/^https?:\/\//i.test(url)) {
     const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    if (!response.ok) throw new Error(`照片读取失败（HTTP ${response.status}）`);
+    if (!response.ok) throw new Error(`无法读取照片，请稍后重试。请求详情：HTTP ${response.status}`);
     return response.blob();
   }
   return apiClient.fetchBinary(url, { token });
@@ -136,7 +136,7 @@ export default function AdminRunReviewPage() {
   if (sessionState.status === 'loading') {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
-        <p className="text-base text-[#465F59]">正在读取管理员会话…</p>
+        <p className="text-base text-[#465F59]">正在检查管理员登录状态…</p>
       </main>
     );
   }
@@ -203,7 +203,7 @@ export default function AdminRunReviewPage() {
       setResolveNote('');
       setMessage(
         resolveDraft === 'ACCEPT'
-          ? '申诉已判定有效，成绩按仲裁结果更新。'
+          ? '申诉成立，成绩已改为有效。请核对核时状态。'
           : '申诉已驳回，成绩维持无效。',
       );
       await load('refresh');
@@ -222,8 +222,8 @@ export default function AdminRunReviewPage() {
     <AdminShell
       session={sessionState.session}
       active="appeals"
-      title={review ? `${review.player_name} · ${review.bib}` : '成绩仲裁'}
-      description="同屏查看逐点对照、原图与定位偏差；需要时补跑 OCR，再对申诉作出最终裁决。"
+      title={review ? `${review.player_name} · 参赛号 ${review.bib}` : '成绩仲裁'}
+      description="请核对各点原图、定位（GPS）和点标符号识别（OCR）结果。需要重新识别时，点“补跑 OCR”，完成后刷新查看。"
       actions={
         <Button
           variant="secondary"
@@ -334,7 +334,7 @@ export default function AdminRunReviewPage() {
               <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-[#744400]">
                 <Timer size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
                 时钟异常：{shortenBootId(review.started_boot_id)} →{' '}
-                {shortenBootId(review.finished_boot_id)}。仲裁判有效后将转入待核时。
+                {shortenBootId(review.finished_boot_id)}。若申诉成立，请查看核时状态。
               </p>
             ) : null}
 
@@ -358,7 +358,7 @@ export default function AdminRunReviewPage() {
             </h2>
             {controls.length === 0 ? (
               <Card className="p-4">
-                <p className="text-base leading-6 text-[#465F59]">暂无逐点判定结果。</p>
+                <p className="text-base leading-6 text-[#465F59]">暂无逐点判分记录，请稍后刷新。</p>
               </Card>
             ) : (
               controls.map((control) => (
@@ -409,12 +409,12 @@ export default function AdminRunReviewPage() {
             {pendingOcr ? (
               <p className="flex items-start gap-2 rounded-lg bg-[#FFF0CB] p-3 text-sm leading-5 text-[#744400]">
                 <Timer size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-                存在待完成的补跑 OCR；完成前无法关赛，请稍后刷新。
+                点标符号仍在识别中，暂时无法关赛。请稍后刷新。
               </p>
             ) : null}
             {attempts.length === 0 ? (
               <Card className="p-4">
-                <p className="text-base leading-6 text-[#465F59]">暂无打卡尝试记录。</p>
+                <p className="text-base leading-6 text-[#465F59]">尚未收到打卡记录，请稍后刷新。</p>
               </Card>
             ) : (
               attempts.map((attempt) => (
@@ -453,7 +453,7 @@ export default function AdminRunReviewPage() {
                       </Button>
                     ) : (
                       <p className="text-xs leading-5 text-[#465F59]">
-                        演示数据未附带原图；真实接口按角色鉴权返回照片。
+                        演示记录不含原图。
                       </p>
                     )}
                     <Button
@@ -478,7 +478,7 @@ export default function AdminRunReviewPage() {
             <Card className="p-4">
               <h2 className="text-lg font-bold">申诉裁决</h2>
               <p className="mt-2 text-base leading-6 text-[#465F59]">
-                裁决结果会即时写回参赛记录。判有效且存在时钟异常时转入待核时；驳回则维持无效。
+                申诉成立后成绩改为有效，设备计时异常时还需核时。驳回后成绩仍无效。
               </p>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 <Button
@@ -489,7 +489,7 @@ export default function AdminRunReviewPage() {
                   }}
                 >
                   <CheckCircle2 size={18} aria-hidden="true" />
-                  判定申诉有效
+                  判定申诉成立
                 </Button>
                 <Button
                   variant="danger"
@@ -507,7 +507,7 @@ export default function AdminRunReviewPage() {
           ) : (
             <p className="flex items-start gap-2 rounded-lg bg-white p-3 text-sm leading-6 text-[#465F59]">
               <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-              当前记录不在待仲裁状态，仅可查看证据与补跑 OCR。
+              当前没有待处理的申诉。可查看打卡记录和判分依据。
             </p>
           )}
         </>
@@ -518,11 +518,11 @@ export default function AdminRunReviewPage() {
         onOpenChange={(open) => {
           if (!open) setResolveDraft(null);
         }}
-        title={resolveDraft === 'ACCEPT' ? '判定申诉有效？' : '驳回申诉？'}
+        title={`${resolveDraft === 'ACCEPT' ? '判定申诉成立' : '驳回申诉'} · ${review?.player_name || '未命名选手'} · 参赛号 ${review?.bib || '—'}`}
         description={
           resolveDraft === 'ACCEPT'
-            ? '成绩将按仲裁结果改为有效；若存在时钟异常，随后进入待核时。'
-            : '成绩维持无效，并记录驳回说明；核时驳回仍属最终裁决。'
+            ? '成绩将改为有效。设备计时异常时还需核时。裁决提交后不能撤销。'
+            : '成绩仍无效，选手可查看驳回说明。裁决提交后不能撤销。'
         }
         cancelLabel="取消"
         actions={
@@ -531,7 +531,7 @@ export default function AdminRunReviewPage() {
             onClick={() => void submitResolve()}
             disabled={submitting}
           >
-            {submitting ? '提交中…' : resolveDraft === 'ACCEPT' ? '确认有效' : '确认驳回'}
+            {submitting ? '提交中…' : resolveDraft === 'ACCEPT' ? '确认申诉成立' : '确认驳回'}
           </Button>
         }
       >
