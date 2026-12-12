@@ -15,8 +15,14 @@ import { expect, test } from '@playwright/test';
 const ADMIN_PASSWORD = 'e2e-admin-password';
 const API = '/api/v1';
 const ARTIFACT_NAMES = ['map_player.png', 'map_player.pdf', 'map_staff.png', 'map_staff.pdf', 'cards.pdf'];
+// The flow needs the real AMap basemap: the browser side loads the JS API and
+// the backend renders the artifacts through the web-service key.
+const REQUIRED_AMAP_ENV = ['AMAP_WEB_SERVICE_KEY', 'VITE_AMAP_JS_KEY', 'VITE_AMAP_SECURITY_CODE'];
 
 test('admin login, map course editing, render and artifact download', async ({ page, request }) => {
+  const missing = REQUIRED_AMAP_ENV.filter((name) => !process.env[name]?.trim());
+  test.skip(missing.length > 0, `缺少高德 Key，无法运行真实底图流程：${missing.join('、')}`);
+
   // --- login: wrong password rejected, correct password enters the console ---
   await page.goto('/login');
   await page.locator('#admin-password').fill('wrong-password');

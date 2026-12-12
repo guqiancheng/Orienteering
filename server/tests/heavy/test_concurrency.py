@@ -1,9 +1,10 @@
 """M5-1 heavy concurrency regression over real HTTP.
 
-Covers finish-intent/end, confirm/appeal, duplicate uploads, background
-verification and the race between late uploads and event end. Threads hit the
-live uvicorn server through one shared httpx.Client; SQLite write serialisation
-and the per-run upload lock are exercised under real contention.
+Covers the stop-clock receipt versus forced event end, confirm/appeal,
+duplicate uploads, background verification and the race between late uploads
+and event end. Threads hit the live uvicorn server through one shared
+httpx.Client; SQLite write serialisation and the per-run upload lock are
+exercised under real contention.
 """
 
 from __future__ import annotations
@@ -305,6 +306,56 @@ def test_background_verification_blocks_end_until_drained(http, live_server, mon
     )
     assert closed.status_code == 200, closed.text
     assert closed.json()["status"] == "ENDED"
+
+
+def test_finish_receipt_races_force_end(http, live_server, heavy_engine, monkeypatch):
+    admin = admin_login(http)
+    event_id = create_event(http, admin)
+    render_and_publish(http, admin, event_id, monkeypatch)
+    field = event_admin_headers(http, event_id)
+    run_id, token = join_run(http, event_id, bib="101")
+    assert start_run(http, run_id, token).status_code == 200
+
+    preview = http.get(f"{API}/events/{event_id}/end-preview", headers=field).json()
+    assert [item["run_id"] for item in preview["not_finished"]] == [run_id]
+    assert preview["can_force_end"] is True
+    end_payload = {
+        "mode": "FORCE",
+        "expected_state_version": preview["state_version"],
+        "confirm_dnf_run_ids": [run_id],
+    }
+    attempt_ids = ["t1", "t2", "t3"]
+
+    end_response, finish_response = _race(
+        [
+            lambda: http.post(f"{API}/events/{event_id}/end", headers=field, json=end_payload),
+            lambda: finish_intent(http, run_id, token, attempt_ids),
+        ]
+    )
+
+    factory = create_session_factory(heavy_engine)
+    session = factory()
+    try:
+        stored = session.get(Run, run_id)
+        event = session.get(Event, event_id)
+        if end_response.status_code == 200:
+            # End won: the receipt must be rejected and leave no trace.
+            assert finish_response.status_code == 410
+            assert finish_response.json()["code"] == "EVENT_ENDED"
+            assert stored.finish_received_at is None
+            assert (stored.phase, stored.outcome) == ("CLOSED", "DNF")
+            assert event.status == "ENDED"
+        else:
+            # Receipt won: it bumps state_version, so the stale end is refused.
+            assert end_response.status_code == 409
+            assert end_response.json()["code"] == "STATE_VERSION_MISMATCH"
+            assert finish_response.status_code == 200
+            assert stored.finish_received_at is not None
+            assert stored.phase == "FINISHING"
+            assert stored.expected_attempt_ids == attempt_ids
+            assert event.status == "PUBLISHED"
+    finally:
+        session.close()
 
 
 def test_sixty_concurrent_joins_respect_capacity_of_fifty(http, live_server, heavy_engine, monkeypatch):
