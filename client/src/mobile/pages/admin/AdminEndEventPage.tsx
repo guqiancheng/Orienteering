@@ -106,6 +106,8 @@ export default function AdminEndEventPage() {
   const confirmationRef = useRef<PreviewSnapshot | null>(null);
   // 重复提交硬闸门，避免按钮禁用前的连点触发多次请求。
   const submittingRef = useRef(false);
+  // 成功关赛后赛事已是 ENDED，预览接口会返回 EVENT_NOT_PUBLISHED；用此闸门阻止再刷新。
+  const endedRef = useRef(false);
 
   const closeAndClearConfirmation = useCallback((notice?: string) => {
     confirmationRef.current = null;
@@ -118,21 +120,23 @@ export default function AdminEndEventPage() {
 
   const load = useCallback(async () => {
     if (sessionState.status !== 'ready' || eventId === null) return;
+    // 已成功关赛：赛事为 ENDED，预览接口不可用，避免误报失败。
+    if (endedRef.current) return;
     const requestToken = ++loadTokenRef.current;
     loadingRef.current = true;
     closeAndClearConfirmation();
     setLoading(true);
     try {
       const response = await fetchEndEventPreview(eventId, sessionState.session.adminToken);
-      // 过期响应直接丢弃，禁止覆盖较新的预览。
-      if (loadTokenRef.current !== requestToken) return;
+      // 过期响应直接丢弃；已成功关赛后晚到的响应同样丢弃，避免误报或快照重现。
+      if (loadTokenRef.current !== requestToken || endedRef.current) return;
       previewRef.current = response;
       staleRef.current = false;
       setPreview(response);
       setError(null);
       setPreviewStale(false);
     } catch (loadError) {
-      if (loadTokenRef.current !== requestToken) return;
+      if (loadTokenRef.current !== requestToken || endedRef.current) return;
       setError(describeAdminError(loadError));
       staleRef.current = true;
       setPreviewStale(true);
@@ -229,8 +233,15 @@ export default function AdminEndEventPage() {
       );
       setResult(response);
       setMessage('赛事已结束，排行榜已锁定。');
+      setError(null);
       closeAndClearConfirmation();
-      await load();
+      // 成功后赛事已是 ENDED，预览刷新只会返回 EVENT_NOT_PUBLISHED。
+      // 这里不再刷新预览并作废当前快照：避免成功与失败提示同屏，也避免继续误关赛。
+      endedRef.current = true;
+      previewRef.current = null;
+      staleRef.current = false;
+      setPreview(null);
+      setPreviewStale(false);
     } catch (submitError) {
       // 提交失败（含 409 版本冲突）：关闭对话框并清空确认，刷新后要求重新核对。
       setError(describeAdminError(submitError));
@@ -253,7 +264,7 @@ export default function AdminEndEventPage() {
           variant="secondary"
           className="h-12 shrink-0"
           onClick={() => void load()}
-          disabled={loading}
+          disabled={loading || result !== null}
           aria-label="刷新关赛预览"
         >
           <RefreshCw
