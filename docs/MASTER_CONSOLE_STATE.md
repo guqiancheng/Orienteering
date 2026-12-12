@@ -40,6 +40,7 @@ $env:PUBLIC_BASE_URL='http://127.0.0.1:18340'
 - JDK：`C:/Users/Administrator/.jdks/ms-21.0.10`；ANDROID_HOME：`C:/Users/Administrator/AppData/Local/Android/Sdk`。在 `client` 设置上述环境后运行 `pnpm run build:mobile`、`pnpm exec cap sync android`，在 `client/android` 运行 `gradlew.bat assembleDebug`。包位于 `client/android/app/build/outputs/apk/debug/app-debug.apk`；安装前确认手机未进行拍摄或上传，是否保留数据按当前验收需求判断并说明，禁止默认清空所有轮次数据。
 - GATE-3 已通过，证据目录：`C:/Users/Administrator/.codex/gate3-evidence/g303-camera-r2/`，核心文件 `receipt-photo-time-verification.json`。该设备旧数据已由用户清除，服务器与文件证据保留。
 - 历史残留：`C:/Users/Administrator/.codex/worktrees/m3-gate3-camera/Orienteering` 为清理任务回归样本；分支及worktree注册已注销。暂不清理原样本，按该任务授权只读盘点并先在副本验证。
+- 2026-12-12 合入后清理 `C:/Users/Administrator/.codex/worktrees/m4-gate4-entry/Orienteering`：worktree注册与分支 `codex/m4-gate4-entry` 已注销，物理目录因 Windows 长路径未能删除，已无 `.git` 元数据；不占用开发名额，待 ENG-WT-CLEANUP 工具按授权清理，禁止手工强删未核实内容。
 - 用户上传附件 `.codex-attachments/` 为未跟踪内容，不属于业务开发遗留；保留，不暂存或清理。
 - 远程WebView调试曾对19222/19223端口尝试转发，HTTP连接超时，未能进入管理员页。后续不要把调试绕过入口当作产品可达性通过证据；如需清理旧转发先检查归属。
 
