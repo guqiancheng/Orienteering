@@ -16,7 +16,7 @@
 
 - `M5-USER-GUIDES/R1`：已准备工作树并生成正式指令，推荐 Codex(Sol) 开发，接收者及会话标识待确认。稳定流程初稿可独立编写；最终截图与定稿待扫码、状态反馈和文案治理合入。
 
-- `M4-UI-FEEDBACK/R3` 已合入（merge `c8a781f`、报告清理 `1286e81`）。负责人书面追认 R2 测试路径及保留 R3 修改，登记见任务表。工作树清理重试已注销失效 Git 注册；目录仍为空，但删除时仍遇 Win32=32，已合并分支仍保留。目标绑定证据：`C:/Users/Administrator/.codex/tmp/merged-empty-worktree-cleanup/m4-ui-feedback.json`，解锁后按 §C 重做预检与执行。
+- `M4-UI-FEEDBACK/R3` 已合入（merge `c8a781f`、报告清理 `1286e81`）。负责人书面追认 R2 测试路径及保留 R3 修改，登记见任务表。失效 Git 注册已注销；负责人关闭可能占用的窗口后，使用既有外部证据按 §C 重试，复核物理目录、Git 注册及已合并分支均为 Absent。
 
 - `M4-GATE4-SCAN/R1`：负责人指定 Codex(Sol) 开发；执行会话标识待执行者接收后提供。worktree、基准、端口与授权见 TASKS.csv。交付前保留双机和 GATE4C/410 供后续真机复验。
 
