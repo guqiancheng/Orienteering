@@ -1,11 +1,11 @@
 /**
- * Client-side stand-in for the artifact endpoints that ship with M2-2
- * (`render` / `publish` / `unpublish` / `artifacts/{name}`).
+ * Opt-in stand-in for isolated artifact-flow development and tests.
  *
- * The request and response shapes follow the frozen `schema.d.ts` exactly; the
- * guard rules mirror TECH_PLAN 4.2 and 5.1 so the pages behave like the real
- * backend.  Downloaded files are clearly labelled placeholders, never real
- * print artifacts.
+ * Production calls never select this module: `isArtifactMockEnabled()` requires
+ * a development build and VITE_ENABLE_ARTIFACT_MOCK=1. State is memory-only,
+ * overlays server details in that tab, and is not a substitute for backend
+ * persistence or acceptance. Downloaded files are clearly labelled
+ * placeholders, never real print artifacts.
  */
 
 import { ApiClientError } from '../../shared/api';
@@ -286,7 +286,7 @@ async function placeholderPng(name: string): Promise<Blob> {
   context.fillText('模拟占位产物（非真实出图）', 40, 90);
   context.font = '24px sans-serif';
   context.fillText(name, 40, 150);
-  context.fillText('出图与下载接口由 M2-2 提供，尚未合入。', 40, 200);
+  context.fillText('这是显式启用的本地模拟，不是后台真实产物。', 40, 200);
 
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) {

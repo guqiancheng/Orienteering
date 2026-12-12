@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Download, Globe, RefreshCw, Undo2 } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import {
@@ -6,6 +6,7 @@ import {
   publishEvent,
   renderEventArtifacts,
   unpublishEvent,
+  isArtifactMockEnabled,
   type AdminEventDetail,
   type ArtifactName,
 } from './adminApi';
@@ -25,6 +26,10 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [confirming, setConfirming] = useState<PendingAction | null>(null);
+  const [joinQrUrl, setJoinQrUrl] = useState<string | null>(null);
+  const [joinQrLoading, setJoinQrLoading] = useState(false);
+  const [joinQrError, setJoinQrError] = useState('');
+  const mockEnabled = isArtifactMockEnabled();
 
   const artifacts = ARTIFACT_ORDER.flatMap((name) => {
     const descriptor = event.artifacts?.[name];
@@ -34,6 +39,54 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
   const isPublished = event.status === 'PUBLISHED';
   const outdated = event.artifact_revision !== event.course_revision;
   const joinUrl = event.join_code ? `${window.location.origin}/join?code=${event.join_code}` : null;
+  const joinQrDescriptor = event.artifacts?.['join_qr.png'];
+
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setJoinQrUrl(null);
+    setJoinQrError('');
+
+    if (
+      !isPublished ||
+      !event.join_code ||
+      !joinQrDescriptor ||
+      joinQrDescriptor.status !== 'READY'
+    ) {
+      setJoinQrLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setJoinQrLoading(true);
+    void downloadEventArtifact(event.id, 'join_qr.png', joinQrDescriptor.download_url)
+      .then(({ blob }) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setJoinQrUrl(objectUrl);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setJoinQrError(reportFailure(err));
+      })
+      .finally(() => {
+        if (!cancelled) setJoinQrLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [
+    event.id,
+    event.join_code,
+    event.artifact_revision,
+    event.status,
+    isPublished,
+    joinQrDescriptor?.download_url,
+    joinQrDescriptor?.status,
+    reportFailure,
+  ]);
 
   const runAction = async (action: PendingAction) => {
     setBusy(action);
@@ -64,8 +117,14 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
   const download = async (name: ArtifactName) => {
     setBusy(`download:${name}`);
     setError('');
+    setNotice('');
     try {
-      const { blob, filename } = await downloadEventArtifact(event.id, name);
+      const descriptor = event.artifacts?.[name];
+      const { blob, filename } = await downloadEventArtifact(
+        event.id,
+        name,
+        descriptor?.download_url,
+      );
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -87,10 +146,20 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
         产物与发布
       </h2>
 
-      <p className="rounded-lg bg-[#E7EEE8] px-4 py-3 text-sm leading-6">
-        出图、发布、撤回与下载接口由 M2-2 提供，当前尚未合入。本区使用本地模拟：下载得到的是标注为占位的文件，
-        不是可印制的真实产物。
-      </p>
+      {mockEnabled ? (
+        <p
+          role="status"
+          data-testid="artifact-mock-warning"
+          className="rounded-lg bg-[#FFF1D6] px-4 py-3 text-sm font-bold leading-6 text-[#744400]"
+        >
+          已显式启用本地流程模拟：出图、发布、撤回和下载均不写入后台，文件仅为占位内容，刷新后不能代表真实持久状态。
+          正式联调与验收请关闭 VITE_ENABLE_ARTIFACT_MOCK。
+        </p>
+      ) : (
+        <p className="rounded-lg bg-[#E7EEE8] px-4 py-3 text-sm leading-6">
+          出图、发布、撤回与文件下载均连接真实后台。页面显示的版本、状态、赛事码和二维码以最近一次持久化查询结果为准。
+        </p>
+      )}
 
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
         <span>
@@ -108,12 +177,20 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
       </div>
 
       {error ? (
-        <p role="alert" className="text-sm font-bold text-[#A22D25]">
+        <p
+          role="alert"
+          data-testid="artifact-action-error"
+          className="text-sm font-bold text-[#A22D25]"
+        >
           {error}
         </p>
       ) : null}
       {notice ? (
-        <p role="status" className="text-sm font-bold text-[#185B48]">
+        <p
+          role="status"
+          data-testid="artifact-action-notice"
+          className="text-sm font-bold text-[#185B48]"
+        >
           {notice}
         </p>
       ) : null}
@@ -147,15 +224,47 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
         ) : null}
       </div>
 
-      {event.join_code ? (
-        <div className="grid gap-1 rounded-lg border border-[#C9D4CB] p-4 text-sm leading-6">
+      {event.join_code && isPublished ? (
+        <div
+          data-testid="published-entry"
+          className="grid gap-3 rounded-lg border border-[#C9D4CB] p-4 text-sm leading-6"
+        >
           <p>
-            赛事码 <strong className="text-lg tracking-[0.2em]">{event.join_code}</strong>
+            赛事码{' '}
+            <strong data-testid="join-code" className="text-lg tracking-[0.2em]">
+              {event.join_code}
+            </strong>
           </p>
-          <p className="break-all">参赛入口：{joinUrl}</p>
+          <p className="break-all">本机网页参赛入口：{joinUrl}</p>
           <p>发布时间：{formatTimestamp(event.published_at)}</p>
-          <p className="text-[#465F59]">选手用 Android App 扫描二维码或输入赛事码参赛。</p>
+          <p className="text-[#465F59]">
+            二维码由后台按已发布赛事生成；选手用 Android App 扫描二维码或输入赛事码参赛。
+          </p>
+          {joinQrLoading ? <p role="status">正在加载赛事二维码…</p> : null}
+          {joinQrError ? (
+            <p role="alert" className="font-bold text-[#A22D25]">
+              二维码加载失败：{joinQrError}
+            </p>
+          ) : null}
+          {joinQrUrl ? (
+            <img
+              data-testid="join-qr-image"
+              src={joinQrUrl}
+              alt={`赛事码 ${event.join_code} 的报名二维码`}
+              width={240}
+              height={240}
+              className="h-60 w-60 rounded border border-[#C9D4CB] bg-white object-contain p-2"
+            />
+          ) : null}
         </div>
+      ) : null}
+      {event.join_code && isDraft ? (
+        <p
+          data-testid="unpublished-code"
+          className="rounded-lg border border-[#C9D4CB] p-4 text-sm leading-6 text-[#744400]"
+        >
+          赛事已回到草稿状态，原赛事码 {event.join_code} 当前不可用于报名；重新发布后由后台恢复发布状态与二维码。
+        </p>
       ) : null}
 
       <div className="grid gap-2">
