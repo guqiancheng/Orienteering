@@ -6,6 +6,7 @@
 - 技术方案与接口契约：[docs/TECH_PLAN.md](docs/TECH_PLAN.md)
 - 验收闸门与协作流程：[docs/PLAYBOOK.md](docs/PLAYBOOK.md)、[docs/TASKS.csv](docs/TASKS.csv)
 - 多模型协作规范：[AGENTS.md](AGENTS.md)
+- 使用指南（图解）：[管理员指南](docs/user-guides/admin.md)、[选手指南](docs/user-guides/player.md)
 
 ## 环境要求
 
