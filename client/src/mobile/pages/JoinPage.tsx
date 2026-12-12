@@ -543,7 +543,7 @@ export default function JoinPage({
             </Button>
             <Button variant="secondary" onClick={() => setScanOpen(true)}>
               <QrCode size={18} aria-hidden="true" />
-              扫描赛事二维码
+              扫描二维码
             </Button>
           </div>
         </form>

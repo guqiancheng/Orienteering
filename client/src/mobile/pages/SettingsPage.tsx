@@ -301,7 +301,7 @@ export default function SettingsPage({
               </Button>
             </>
           ) : (
-            <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>去报名</Button>
+            <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>前往加入比赛</Button>
           )}
         </div>
       </Card>
@@ -404,7 +404,7 @@ export default function SettingsPage({
               onClick={() => void handleResetUrl()}
               disabled={urlPending !== null}
             >
-              {urlPending === 'reset' ? '恢复中…' : '恢复默认地址'}
+              {urlPending === 'reset' ? '恢复中…' : '恢复默认'}
             </Button>
           </div>
           {urlNotice ? (

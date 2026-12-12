@@ -200,11 +200,11 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
       <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
         <div>
           <p className="text-sm font-semibold text-[#185B48]">选手端 · 上传</p>
-          <h1 className="mt-1 text-2xl font-bold leading-tight">本机未收到停表回执</h1>
+          <h1 className="mt-1 text-2xl font-bold leading-tight">本机尚未停表</h1>
         </div>
         <Card className="p-4">
           <p className="text-base leading-6 text-[#465F59]">
-            请返回打卡页。停表或弃权后，本机会记录停表时间并开始上传。
+            请返回打卡页停表。停表或弃权后，本机会记录停表时间并开始上传。
           </p>
           <Button className="mt-4 w-full" onClick={() => navigate(MOBILE_ROUTES.RACE)}>
             返回打卡页
@@ -280,7 +280,7 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
         </dl>
         {!receipt ? (
           <p className="mt-3 text-sm leading-6 text-[#465F59]">
-            尚未收到服务器确认。请检查网络和下方上传状态。重试不会改变本机停表时间。
+            尚未收到服务器停表回执。请检查网络和下方上传状态。重试不会改变本机停表时间。
           </p>
         ) : null}
       </Card>

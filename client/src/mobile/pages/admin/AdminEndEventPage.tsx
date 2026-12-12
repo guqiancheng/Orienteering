@@ -10,6 +10,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../../shared/ui';
+import { isApiClientError } from '../../../shared/api/client';
 import type { components } from '../../../shared/api/schema';
 import { MOBILE_ROUTES } from '../../routes';
 import { AdminShell } from './AdminShell';
@@ -269,8 +270,17 @@ export default function AdminEndEventPage() {
       setPreviewStale(false);
     } catch (submitError) {
       // 提交失败（含 409 版本冲突）：关闭对话框并清空确认，刷新后要求重新核对。
-      setError(describeAdminError(submitError));
-      closeAndClearConfirmation();
+      if (isApiClientError(submitError) && submitError.status === 409 && submitError.code !== 'EVENT_ENDED') {
+        setError(null);
+        closeAndClearConfirmation(
+          submitError.code === 'VERIFICATION_IN_PROGRESS'
+            ? describeAdminError(submitError)
+            : '关赛未完成。请核对刷新后的名单，再重新确认。',
+        );
+      } else {
+        setError(describeAdminError(submitError));
+        closeAndClearConfirmation();
+      }
       await load();
     } finally {
       submittingRef.current = false;
