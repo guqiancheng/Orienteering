@@ -21,6 +21,8 @@
 
 ## GATE-4 真机现场
 
+- 继续其他真机验收：隔离库新增 `GATE4D`（event_id=3，已发布，沿用原演示 PIN）。仅合成测试资料，421 核时甲、422 核时乙、423 关赛保留均已核实为 PENDING。停点：小米 17 Ultra 登录 GATE4D 后只核准 421 为 65.0 秒，检查原位摘要及其余待核时状态。423 保留给强制关赛；核验占用样例待进入拒关环节时准备。保留 GATE4C/410 供双机扫码修复复验。
+
 - GATE-4 真机缺陷（2026-12-12，UTC+8）：`GATE4C` 的 410 号已报名。小米 12 Ultra（ADB `ca3b0b06`）首次点「扫描接管二维码」，负责人确认系统未弹相机权限申请；截图显示取景框为播放图标、下方仍为「正在扫描」。ADB 核查 `android.permission.CAMERA` 为 `granted=false`，AppOps 为 `ignore`。预期在未授权时发起权限申请，不能打开相机时提供准确反馈与领用途径。当前扫码接管验收受阻；手动授权或输入取回码仅用于辅助验证。负责人手动授予后复现相同播放图标。ADB 确认权限为 granted=true、AppOps 为 foreground，取样时无活动相机客户端。代码中 SettingsPage 调用共享 startQrVideoScan，经 ZXing decodeFromConstraints 请求 WebView 后摄视频流；报名扫码共用该入口，尚未确认是否同样受影响。权限请求与取景预览的运行时根因待定位。
 
 - 双机准备（2026-12-12，UTC+8）：主机小米 17 Ultra（上午测试机，ADB `8ef364e5`，设备型号 `25128PNA1C`）与副机小米 12 Ultra（负责人暂用称呼，ADB `ca3b0b06`，设备型号 `2203121C`，商品型号待手机端确认）均获 ADB 授权。从 master `3fb9916` 构建 GATE-4 调试包，SHA-256 `723B0B4E33CB15A044163FCC1CB8859FE77CF84BA30EBA9AD35CC8E3A3915A2B`，两机 `adb install -r` 均成功并经 `pm path` 核实。两机均已建立 `tcp:18340 -> tcp:18340`，主机后端健康检查通过。已在隔离库新建扫码接管复验赛事 `GATE4C`（event_id=2，合成赛道，空参赛名单，沿用旧验收赛事 PIN）；HTTP 查询确认新赛事 PUBLISHED、旧 `GATE4A` 仍为 ENDED。停点为小米 17 Ultra 报名一个测试选手，随后签发接管二维码，由小米 12 Ultra 扫码领用。
