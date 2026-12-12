@@ -19,7 +19,7 @@
 
 ## GATE-4 真机现场
 
-- 双机准备（2026-12-12，UTC+8）：主机小米 17 Ultra（上午测试机，ADB `8ef364e5`，设备型号 `25128PNA1C`）与副机小米 12 Ultra（负责人暂用称呼，ADB `ca3b0b06`，设备型号 `2203121C`，商品型号待手机端确认）均获 ADB 授权。从 master `3fb9916` 构建 GATE-4 调试包，SHA-256 `723B0B4E33CB15A044163FCC1CB8859FE77CF84BA30EBA9AD35CC8E3A3915A2B`，两机 `adb install -r` 均成功并经 `pm path` 核实。两机均已建立 `tcp:18340 -> tcp:18340`，主机后端健康检查通过。待准备新赛事并实测扫码与领用。
+- 双机准备（2026-12-12，UTC+8）：主机小米 17 Ultra（上午测试机，ADB `8ef364e5`，设备型号 `25128PNA1C`）与副机小米 12 Ultra（负责人暂用称呼，ADB `ca3b0b06`，设备型号 `2203121C`，商品型号待手机端确认）均获 ADB 授权。从 master `3fb9916` 构建 GATE-4 调试包，SHA-256 `723B0B4E33CB15A044163FCC1CB8859FE77CF84BA30EBA9AD35CC8E3A3915A2B`，两机 `adb install -r` 均成功并经 `pm path` 核实。两机均已建立 `tcp:18340 -> tcp:18340`，主机后端健康检查通过。已在隔离库新建扫码接管复验赛事 `GATE4C`（event_id=2，合成赛道，空参赛名单，沿用旧验收赛事 PIN）；HTTP 查询确认新赛事 PUBLISHED、旧 `GATE4A` 仍为 ENDED。停点为小米 17 Ultra 报名一个测试选手，随后签发接管二维码，由小米 12 Ultra 扫码领用。
 
 - 接管复核：127.0.0.1:18340/health 返回 ok，本地 SQLite 文件存在，ADB 真机在线，db reverse --list 未见映射。已记录的最后安装包基准为 571d60b，手机当前包哈希未重新核验。GATE4A 已关赛，UX 修复需重新构建并安装调试包、恢复反向映射，并使用新赛事复验。
 
