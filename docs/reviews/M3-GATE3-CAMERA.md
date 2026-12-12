@@ -67,4 +67,4 @@ Bridge.java:815–854 将插件调用依序 post 到同一 taskHandler（Capacit
 - git diff --check 873d3db d91207e 通过；报告 git diff --check 通过。
 - 无界面变更，无截图；未跑重型、APK 构建或真机。GATE-3 真机复验仍待人工执行。
 
-仅提交本报告，未改业务或任务表，不授权修复或合入。验证副本交付前清理。
+仅提交本报告，未改业务或任务表，不授权修复或合入。验证副本清理命令被自动审批以 blocked by policy 拒绝，未删除；副本暂留上述临时目录，不运行服务。
