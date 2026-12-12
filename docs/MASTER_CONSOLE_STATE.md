@@ -4,14 +4,16 @@
 
 ## 当前持有人与切换依据
 
-- 负责人于2026-12-12（UTC+8）再次以“你现在是主控台”指定 Codex 主控台会话接管，实际维护者 Codex(Terra)，本机 local，会话标识 01a26420-eff5-7322-8ae8-f2b67f758b8d；原 Trae 主控台会话停止主控台写入。
+- 负责人于2026-12-12（UTC+8）再次以“你现在是主控台”指定 Qoder 会话接管，实际维护者 Qoder（本会话，主目录 local）；此前 Codex 主控台会话停止主控台写入。
 - 2026-12-12（UTC+8），负责人批准主控台本地接管治理及会话标题规范，描述允许必要英文，合计不超过25字符。以后明确说“你现在是主控台”的会话更新本节持有人，无需二次确认。
-- 当前重点：M4-GATE4-ENTRY/R1 已获负责人批准合入 master（merge 32f80f4，报告清理 a7bf7cd）；下一步重建调试包后由负责人续做 GATE-4 真机复验。ENG-WT-CLEANUP 已登记待检验，等待独立检验。
+- 当前重点：GATE-4 真机验收处于暂停（停在管理员入口/核时流程后续项），M4-GATE4-UX 已派发开发中；ENG-WT-CLEANUP 采纳 PASS 报告 e043f6d 已登记待合入；M5-1、M5-2 已登记待检验；无已获批待合入决定。
 
 ## 在途执行者与协作注意
 
-- `ENG-WT-CLEANUP`：R1 开发已提交 `65dd025`（Trailer 自记 Kimi-K3.1-Pro），worktree clean，仅改授权路径；已登记待检验，尚无采纳报告；不重复派发开发。
-- 本轮治理仅修改 AGENTS.md、PLAYBOOK.md 和本记录，不并行改写 `.trae/skills/orienteering-master-console/SKILL.md`。清理任务按原授权完成；其合入时核对最新 AGENTS.md，保留本轮入口和标题规则，不用旧 skill 长口令覆盖本轮规则。
+- `ENG-WT-CLEANUP`：R1 开发 `65dd025`，采纳报告 `e043f6d`（核验者 Qoder，PASS，0严重/0一般/4建议）；worktree clean，已登记待合入；待负责人批准合入。报告移交的 5 个开发侧回归残留目录位于 `C:/Users/Administrator/.codex/tmp/eng-wt-cleanup-runtime/`，登记待处理，未清理。
+- `M5-1`：开发分支 `feat/M5-heavy-e2e` 三个提交 `d8a9307`/`b2eb8ad`/`b63f051`，worktree clean，已登记待检验；本机缺签名材料，未产出正式签名包。`M5-2`：开发 `c6f91d3`，仅改授权路径，worktree clean，已登记待检验。两任务均尚无采纳报告，不重复派发开发。
+- `M4-GATE4-UX`：开发中，worktree `C:/Users/Administrator/.codex/worktrees/m4-gate4-ux/Orienteering` HEAD 仍为基准 `d9408a7`、clean、无开发提交；不重复派发。
+- 本轮治理修改 AGENTS.md、PLAYBOOK.md 和本记录时未改写 `.trae/skills/orienteering-master-console/SKILL.md`；ENG-WT-CLEANUP 合入时会带入该 skill 的清理流程接入（§C），合入预检须保留现有状态机、模板与标题规则不被覆盖。
 - `M4-GATE4-ENTRY`：R1 已闭环，开发 `a8945b4`、采纳报告 `6605088`（Qoder，PASS）随 merge `32f80f4` 合入 master；临时报告已清理；任务分支与 worktree 已注销。入口补丁已随571d60b调试包覆盖安装，待真机复验。
 
 ## GATE-4 真机现场（暂停于管理员入口）
