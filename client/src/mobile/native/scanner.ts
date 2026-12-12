@@ -1,3 +1,4 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { BrowserQRCodeReader, type IScannerControls } from '@zxing/browser';
 
 export interface JoinQrPayload {
@@ -44,11 +45,51 @@ export function parseJoinQrPayload(rawText: string): JoinQrPayload | null {
   }
 }
 
+type QrCameraPermissionState = 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale';
+
+interface NativeQrScannerPlugin {
+  checkPermissions(): Promise<{ camera: QrCameraPermissionState }>;
+  requestPermissions(): Promise<{ camera: QrCameraPermissionState }>;
+}
+
+const NativeQrScanner = registerPlugin<NativeQrScannerPlugin>('NativeQrScanner');
+let permissionRequestInFlight: Promise<boolean> | null = null;
+
+export function ensureQrCameraPermission(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return Promise.resolve(true);
+  if (permissionRequestInFlight) return permissionRequestInFlight;
+
+  const attempt = requestNativeCameraPermission();
+  permissionRequestInFlight = attempt;
+  void attempt.finally(() => {
+    if (permissionRequestInFlight === attempt) permissionRequestInFlight = null;
+  });
+  return attempt;
+}
+
+async function requestNativeCameraPermission(): Promise<boolean> {
+  try {
+    const current = await NativeQrScanner.checkPermissions();
+    if (current.camera === 'granted') return true;
+
+    // Android decides whether a previously denied request can be shown again.
+    // Returning its result also covers cancellation and "don't ask again".
+    const requested = await NativeQrScanner.requestPermissions();
+    return requested.camera === 'granted';
+  } catch {
+    return false;
+  }
+}
+
 export async function startQrVideoScan(
   videoElement: HTMLVideoElement,
   onDecoded: (rawText: string, parsed: JoinQrPayload | null) => void,
   onError?: (error: unknown) => void,
 ): Promise<QrScanHandle> {
+  if (!(await ensureQrCameraPermission())) {
+    throw new Error('QR_CAMERA_PERMISSION_DENIED');
+  }
+
   const reader = new BrowserQRCodeReader();
   let controls: IScannerControls | null = null;
   let stopped = false;
@@ -58,17 +99,16 @@ export async function startQrVideoScan(
     audio: false,
   };
 
-  controls = await reader.decodeFromConstraints(constraints, videoElement, (result, err) => {
-    if (stopped) return;
-    if (result) {
+  try {
+    controls = await reader.decodeFromConstraints(constraints, videoElement, (result) => {
+      if (stopped || !result) return;
       const rawText = result.getText();
       onDecoded(rawText, parseJoinQrPayload(rawText));
-      return;
-    }
-    if (err && err.name !== 'NotFoundException') {
-      onError?.(err);
-    }
-  });
+    });
+  } catch (error) {
+    onError?.(error);
+    throw error;
+  }
 
   return {
     stop: () => {
