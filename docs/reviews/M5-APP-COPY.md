@@ -1,3 +1,24 @@
+# M5-APP-COPY R2 独立检验
+
+**PASS**。R1 三项一般问题均已修复，无严重或一般遗留项。下方 R1 仅为历史记录。
+
+基准 `f440cd9dc871bc666a9c08b7c9dd466ba77e7958` → R1 开发 `2057523c4269b9c18693c3307d7651cca2f90d90` → R1 报告 `a3512ea207f13ff3a30020d41a414ff274f7f541` → R2 开发 `183b4b44013465eb1f15f958882b7d2cc226b30c`。按负责人直接指派及单会话规则提交采纳报告。master 表仍为 R1 开发中，留主控台核实补登。
+
+## 范围与复核
+
+起检时 codex/m5-app-copy 干净，HEAD 与指定开发提交一致。按 master 协作规则、任务表、PLAYBOOK、PRD §3.2–3.3 和 TECH_PLAN §4.5、§5.3 复核。git show 逐提交及 git diff 基准至开发提交检查涉及 17 个授权客户端文件和前轮报告。R2 仅改下列四页，关赛分支只调整提示，未改变接口、并发保护、提交条件、导航或共享契约。以下行号相对 client/src/mobile/pages。
+
+1. 一般，已解决。打开加入页和无参赛记录的设置页，JoinPage.tsx:546、SettingsPage.tsx:304 对应“扫描二维码”“前往加入比赛”，入口测试通过。SettingsPage.tsx:407 空闲态按补充授权恢复“恢复默认”，重置中仍显示进度。
+2. 一般，已解决。UploadPage.tsx:198–207、234–235、254–283 分别追踪已起表未停表、已停表无回执、已有回执。依次提示返回打卡页停表、检查网络并保留本机停表时间、显示回执及收件时间，照片缺件另列。
+3. 一般，已解决。AdminEndEventPage.tsx:119–155、272–285、337–345。提交旧预览遇版本冲突时清空确认并刷新，成功后保留重新核对名单提示，无内部码。核验中保留等待提示，赛事已结束单独处理。刷新失败时作废确认并标记预览过期，旧请求受令牌保护。
+4. T，非阻断。上述版本冲突刷新成功后，337–345 行的提示使用绿色勾号，正文明确关赛未完成。后续可在视觉调整获授权时区分提醒与成功图标。
+
+## 独立验证
+
+在隔离任务工作树 client 下执行一次 `node node_modules/typescript/bin/tsc --noEmit` 通过，`node node_modules/vitest/vitest.mjs run src/mobile/pages/admin tests/unit/race/uploadQueue.test.ts tests/unit/admin-entry/adminEntry.test.tsx` 6 文件 55 项全部通过。基准至开发提交 git diff --check 通过。无服务、数据库或设备写入。停表三态与关赛异常按源码分支复核，未独立运行浏览器或真机验收。
+
+---
+
 # M5-APP-COPY R1 独立检验
 
 **NEEDS_FIX**。以下 3 项为一般问题，阻断合入。
