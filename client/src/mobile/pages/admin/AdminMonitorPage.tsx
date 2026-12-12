@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowRightLeft,
@@ -40,6 +40,61 @@ type TakeoverCodeResponse = components['schemas']['IssueTakeoverCodeResponse'];
 
 const AUTO_REFRESH_MS = 5000;
 
+// 手动刷新反馈状态机：仅手动操作写入状态条；自动轮询保持静默，
+// 成功时只清除已被更新快照推翻的失败条。快照序号由 load 成功时递增。
+export type RefreshFeedback = {
+  state: 'idle' | 'refreshing' | 'done' | 'failed';
+  at: number | null;
+  /** 失败时，自该次尝试发起后显示内容是否确实未更新。 */
+  contentStale: boolean;
+  attempt: number;
+};
+
+export const INITIAL_REFRESH_FEEDBACK: RefreshFeedback = {
+  state: 'idle',
+  at: null,
+  contentStale: false,
+  attempt: 0,
+};
+
+export type RefreshFeedbackEvent =
+  | { type: 'manualStart'; attempt: number }
+  | {
+      type: 'manualResult';
+      attempt: number;
+      ok: boolean;
+      at: number;
+      seqAtStart: number;
+      seqNow: number;
+    }
+  | { type: 'autoSuccess' };
+
+export function refreshFeedbackReducer(
+  feedback: RefreshFeedback,
+  event: RefreshFeedbackEvent,
+): RefreshFeedback {
+  switch (event.type) {
+    case 'manualStart':
+      return { state: 'refreshing', at: null, contentStale: false, attempt: event.attempt };
+    case 'manualResult':
+      // 连点会并发多次刷新，只有最后一次尝试的结果可以决定状态条。
+      if (event.attempt !== feedback.attempt) return feedback;
+      if (event.ok) return { ...feedback, state: 'done', at: event.at, contentStale: false };
+      // 请求期间已有更新快照到达（自动轮询或先前请求）时，不能再声称内容未更新。
+      return {
+        ...feedback,
+        state: 'failed',
+        at: event.at,
+        contentStale: event.seqNow === event.seqAtStart,
+      };
+    case 'autoSuccess':
+      // 自动成功说明显示内容已更新：清除残留失败条，但不插入新状态条。
+      return feedback.state === 'failed'
+        ? { ...feedback, state: 'idle', at: null, contentStale: false }
+        : feedback;
+  }
+}
+
 function isActiveRun(run: MonitorRunner): boolean {
   return run.phase === 'REGISTERED' || run.phase === 'RUNNING' || run.phase === 'FINISHING';
 }
@@ -65,11 +120,12 @@ export default function AdminMonitorPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
-  // 仅手动刷新写入反馈；5 秒自动刷新保持静默，不插状态条。
-  const [refreshState, setRefreshState] = useState<'idle' | 'refreshing' | 'done' | 'failed'>('idle');
-  const [refreshedAt, setRefreshedAt] = useState<number | null>(null);
+  // 仅手动刷新写入反馈；5 秒自动刷新保持静默，成功时只清除陈旧失败条。
+  const [feedback, dispatchFeedback] = useReducer(refreshFeedbackReducer, INITIAL_REFRESH_FEEDBACK);
   // 连点会并发多次刷新，只有最后一次尝试的结果可以决定状态条。
   const refreshTokenRef = useRef(0);
+  // 数据快照序号：每次 load 成功递增，用于判断显示内容是否已更新。
+  const snapshotSeqRef = useRef(0);
   const [takeover, setTakeover] = useState<{
     run: MonitorRunner;
     requestId: string;
@@ -87,7 +143,7 @@ export default function AdminMonitorPage() {
   }, []);
 
   const load = useCallback(
-    async (mode: 'initial' | 'refresh') => {
+    async (mode: 'initial' | 'manual' | 'auto') => {
       if (sessionState.status !== 'ready') return false;
       const token = sessionState.session.adminToken;
       if (mode === 'initial') setLoading(true);
@@ -98,6 +154,8 @@ export default function AdminMonitorPage() {
         setMonitor(response);
         setUpdatedAt(Date.now());
         setError(null);
+        snapshotSeqRef.current += 1;
+        if (mode === 'auto') dispatchFeedback({ type: 'autoSuccess' });
         return true;
       } catch (loadError) {
         if (!mounted.current) return false;
@@ -113,19 +171,26 @@ export default function AdminMonitorPage() {
   );
 
   const manualRefresh = async () => {
-    const token = ++refreshTokenRef.current;
-    setRefreshState('refreshing');
-    const ok = await load('refresh');
-    if (!mounted.current || refreshTokenRef.current !== token) return;
-    setRefreshState(ok ? 'done' : 'failed');
-    setRefreshedAt(Date.now());
+    const attempt = ++refreshTokenRef.current;
+    const seqAtStart = snapshotSeqRef.current;
+    dispatchFeedback({ type: 'manualStart', attempt });
+    const ok = (await load('manual')) === true;
+    if (!mounted.current) return;
+    dispatchFeedback({
+      type: 'manualResult',
+      attempt,
+      ok,
+      at: Date.now(),
+      seqAtStart,
+      seqNow: snapshotSeqRef.current,
+    });
   };
 
   useEffect(() => {
     if (sessionState.status !== 'ready' || eventId === null) return;
     void load('initial');
     const timer = window.setInterval(() => {
-      void load('refresh');
+      void load('auto');
     }, AUTO_REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [eventId, load, sessionState.status]);
@@ -205,12 +270,12 @@ export default function AdminMonitorPage() {
             className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined}
             aria-hidden="true"
           />
-          {refreshState === 'refreshing' ? '刷新中…' : '刷新'}
+          {feedback.state === 'refreshing' ? '刷新中…' : '刷新'}
         </Button>
       }
     >
       <div role="status" aria-live="polite" className="contents">
-        {refreshState === 'refreshing' ? (
+        {feedback.state === 'refreshing' ? (
           <p className="flex items-center gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-sm font-bold text-[#172E2A]">
             <RefreshCw
               size={18}
@@ -219,15 +284,16 @@ export default function AdminMonitorPage() {
             />
             正在刷新现场看板…
           </p>
-        ) : refreshState === 'done' && refreshedAt !== null ? (
+        ) : feedback.state === 'done' && feedback.at !== null ? (
           <p className="flex items-center gap-2 rounded-xl border border-[#B7D8C6] bg-[#D9EEE3] p-3 text-sm font-bold text-[#14513C]">
             <CheckCircle2 size={18} className="shrink-0" aria-hidden="true" />
-            现场看板刷新完成 · {formatTime(refreshedAt)}
+            现场看板刷新完成 · {formatTime(feedback.at)}
           </p>
-        ) : refreshState === 'failed' && refreshedAt !== null ? (
+        ) : feedback.state === 'failed' && feedback.at !== null ? (
           <p className="flex items-center gap-2 rounded-xl border border-[#E5C26A] bg-[#FFF0CB] p-3 text-sm font-bold text-[#744400]">
             <TriangleAlert size={18} className="shrink-0" aria-hidden="true" />
-            刷新失败 · {formatTime(refreshedAt)} · 当前显示内容未更新
+            刷新失败 · {formatTime(feedback.at)} ·{' '}
+            {feedback.contentStale ? '当前显示内容未更新' : '显示内容已更新'}
           </p>
         ) : null}
       </div>
