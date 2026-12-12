@@ -16,7 +16,7 @@ import { Badge, Button, Card, Dialog, HoldButton } from '../../shared/ui';
 import { captureCheckpointPhoto } from '../native/camera';
 import { readClockSnapshot, type ClockSnapshot } from '../native/clock';
 import { getPhotoWebPath } from '../native/files';
-import { getBestRecentFix } from '../native/location';
+import { createLocationWatchSession, getBestRecentFix } from '../native/location';
 import {
   attemptsForSeq,
   beginCapture,
@@ -111,6 +111,7 @@ export default function RacePage({
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
 
   const run = race.run;
+  const runId = run?.runId ?? null;
   const pending = race.pendingCapture;
   const inConfirm = pending !== null;
   const seq = race.currentSeq;
@@ -147,6 +148,19 @@ export default function RacePage({
       cancelled = true;
     };
   }, [previewFile, resolvePhotoUrl]);
+
+  // Hold the foreground location listener for the whole active check-in flow:
+  // ask on first use, then start once; release on leaving the page or stopping the run.
+  useEffect(() => {
+    if (runId === null || !started || race.localStopped) {
+      return;
+    }
+    const session = createLocationWatchSession();
+    void session.start();
+    return () => {
+      void session.stop();
+    };
+  }, [runId, started, race.localStopped]);
 
   const runAction = useCallback(async (action: () => Promise<void>) => {
     setBusy(true);

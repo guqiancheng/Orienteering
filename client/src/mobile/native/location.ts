@@ -246,10 +246,45 @@ export async function setMockGpsConfig(
   return true;
 }
 
-export async function ensureLocationPermission(): Promise<{
+export type LocationPermissionStatus = NativeGpsPermissionStatus['location'] | 'unavailable';
+
+export interface LocationPermissionOutcome {
   granted: boolean;
-  status: NativeGpsPermissionStatus['location'] | 'unavailable';
-}> {
+  status: LocationPermissionStatus;
+}
+
+let permissionRequestedThisSession = false;
+let permissionRequestInFlight: Promise<LocationPermissionOutcome> | null = null;
+
+/** Clears the one-prompt-per-session guard (tests and a fresh app session). */
+export function resetLocationPermissionPromptState(): void {
+  permissionRequestedThisSession = false;
+  permissionRequestInFlight = null;
+}
+
+/**
+ * Foreground location permission for the check-in flow.
+ * - Already granted (including COARSE-only) → reuse it without prompting.
+ * - First use and never asked → open the system dialog once per app session.
+ * - Denied / already asked → return without prompting again so the runner can keep
+ *   taking photos and confirming controls on the OCR fallback.
+ * Concurrent callers share one request so a remount cannot open a second dialog.
+ */
+export function ensureLocationPermission(): Promise<LocationPermissionOutcome> {
+  if (permissionRequestInFlight) {
+    return permissionRequestInFlight;
+  }
+  const attempt = readLocationPermission();
+  permissionRequestInFlight = attempt;
+  void attempt.finally(() => {
+    if (permissionRequestInFlight === attempt) {
+      permissionRequestInFlight = null;
+    }
+  });
+  return attempt;
+}
+
+async function readLocationPermission(): Promise<LocationPermissionOutcome> {
   if (!Capacitor.isNativePlatform()) {
     return { granted: false, status: 'unavailable' };
   }
@@ -258,15 +293,30 @@ export async function ensureLocationPermission(): Promise<{
     if (current.location === 'granted') {
       return { granted: true, status: 'granted' };
     }
+
+    // Android 12+ may only grant COARSE while FINE is denied; Capacitor can still
+    // report a prompt state even though a usable provider permission exists.
+    const providerStatus = await NativeGps.getProviderStatus();
+    if (providerStatus.hasPermission) {
+      return { granted: true, status: 'granted' };
+    }
+
+    if (current.location !== 'prompt') {
+      return { granted: false, status: current.location };
+    }
+    if (permissionRequestedThisSession) {
+      return { granted: false, status: 'denied' };
+    }
+
+    permissionRequestedThisSession = true;
     const requested = await NativeGps.requestPermissions();
     if (requested.location === 'granted') {
       return { granted: true, status: 'granted' };
     }
-    // On Android 12+, user may grant COARSE only while FINE is denied; verify via provider status.
-    const providerStatus = await NativeGps.getProviderStatus();
+    const afterRequest = await NativeGps.getProviderStatus();
     return {
-      granted: providerStatus.hasPermission,
-      status: providerStatus.hasPermission ? 'granted' : requested.location,
+      granted: afterRequest.hasPermission,
+      status: afterRequest.hasPermission ? 'granted' : requested.location,
     };
   } catch {
     return { granted: false, status: 'denied' };
@@ -436,6 +486,70 @@ export async function startLocationWatch(
           await teardownActiveWatchSession();
         }
       });
+    },
+  };
+}
+
+export interface LocationWatchSession {
+  /** Starts the shared watch when permission (or mock GPS) is available. */
+  start: () => Promise<boolean>;
+  /** Releases this session's subscription; safe to call while start() is still in flight. */
+  stop: () => Promise<void>;
+}
+
+/**
+ * Orchestrates permission + watch for the active check-in flow.
+ * One instance per mounted race page ensures:
+ * - permission is requested once and only on first use (mock GPS bypasses it);
+ * - the native listener is ref-counted, so re-entering the flow or coming back from
+ *   the external camera never stacks duplicate subscriptions;
+ * - stop() during an in-flight start() tears the just-created watch down again.
+ */
+export function createLocationWatchSession(
+  onFix?: (fix: GeoFix) => void,
+): LocationWatchSession {
+  let stopped = false;
+  let started = false;
+  let handle: LocationWatchHandle | null = null;
+
+  return {
+    async start(): Promise<boolean> {
+      if (started) {
+        return handle !== null;
+      }
+      started = true;
+
+      const mock = await getMockGpsConfig();
+      if (!mock?.enabled) {
+        const permission = await ensureLocationPermission();
+        if (!permission.granted) {
+          return false;
+        }
+      }
+      if (stopped) {
+        return false;
+      }
+
+      try {
+        const next = await startLocationWatch(onFix);
+        if (stopped) {
+          await next.stop().catch(() => undefined);
+          return false;
+        }
+        handle = next;
+        return true;
+      } catch {
+        // Provider disabled or watch failure: keep the OCR fallback running.
+        return false;
+      }
+    },
+    async stop(): Promise<void> {
+      stopped = true;
+      const current = handle;
+      handle = null;
+      if (current) {
+        await current.stop().catch(() => undefined);
+      }
     },
   };
 }

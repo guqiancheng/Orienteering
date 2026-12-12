@@ -76,7 +76,10 @@ import {
   FixBuffer,
   buildMockFix,
   clearFixBuffer,
+  createLocationWatchSession,
+  ensureLocationPermission,
   isMockGpsAllowed,
+  resetLocationPermissionPromptState,
   selectBestFix,
   setMockGpsConfig,
   startLocationWatch,
@@ -91,10 +94,12 @@ beforeEach(() => {
   mocks.isNativePlatform.mockReturnValue(true);
   mocks.preferences.get.mockResolvedValue({ value: null });
   clearFixBuffer();
+  resetLocationPermissionPromptState();
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe('selectBestFix & FixBuffer', () => {
@@ -237,6 +242,149 @@ describe('startLocationWatch lifecycle & ref-counting', () => {
     expect(mocks.nativeGps.startWatch).toHaveBeenCalledTimes(2);
     await handle.stop();
     expect(mocks.nativeGps.stopWatch).toHaveBeenCalledTimes(1);
+  });
+});
+
+function providerStatus(hasPermission: boolean) {
+  return {
+    hasFinePermission: hasPermission,
+    hasCoarsePermission: hasPermission,
+    hasPermission,
+    gpsEnabled: hasPermission,
+    networkEnabled: hasPermission,
+    watching: false,
+  };
+}
+
+describe('check-in location permission', () => {
+  it('opens the system prompt on first use and reuses the grant afterwards', async () => {
+    mocks.nativeGps.checkPermissions.mockResolvedValueOnce({ location: 'prompt' });
+    mocks.nativeGps.getProviderStatus.mockResolvedValueOnce(providerStatus(false));
+    mocks.nativeGps.requestPermissions.mockResolvedValueOnce({ location: 'granted' });
+
+    await expect(ensureLocationPermission()).resolves.toEqual({ granted: true, status: 'granted' });
+    expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses an existing grant without prompting again', async () => {
+    mocks.nativeGps.checkPermissions.mockResolvedValueOnce({ location: 'granted' });
+
+    await expect(ensureLocationPermission()).resolves.toEqual({ granted: true, status: 'granted' });
+    expect(mocks.nativeGps.requestPermissions).not.toHaveBeenCalled();
+  });
+
+  it('shares one prompt across concurrent callers so a remount cannot double-ask', async () => {
+    let resolveRequest!: (value: { location: 'granted' }) => void;
+    mocks.nativeGps.checkPermissions.mockResolvedValue({ location: 'prompt' });
+    mocks.nativeGps.getProviderStatus.mockResolvedValue(providerStatus(false));
+    mocks.nativeGps.requestPermissions.mockImplementationOnce(
+      () =>
+        new Promise<{ location: 'granted' }>((resolve) => {
+          resolveRequest = resolve;
+        }),
+    );
+
+    const first = ensureLocationPermission();
+    const second = ensureLocationPermission();
+    await vi.waitFor(() => expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledTimes(1));
+    resolveRequest({ location: 'granted' });
+
+    await expect(first).resolves.toEqual({ granted: true, status: 'granted' });
+    await expect(second).resolves.toEqual({ granted: true, status: 'granted' });
+    expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts a COARSE-only grant without opening the dialog', async () => {
+    mocks.nativeGps.checkPermissions.mockResolvedValueOnce({ location: 'prompt' });
+    mocks.nativeGps.getProviderStatus.mockResolvedValueOnce(providerStatus(true));
+
+    await expect(ensureLocationPermission()).resolves.toEqual({ granted: true, status: 'granted' });
+    expect(mocks.nativeGps.requestPermissions).not.toHaveBeenCalled();
+  });
+
+  it('keeps reporting denied without a second prompt after the runner declines', async () => {
+    mocks.nativeGps.checkPermissions.mockResolvedValue({ location: 'prompt' });
+    mocks.nativeGps.getProviderStatus.mockResolvedValue(providerStatus(false));
+    mocks.nativeGps.requestPermissions.mockResolvedValue({ location: 'denied' });
+
+    await expect(ensureLocationPermission()).resolves.toEqual({ granted: false, status: 'denied' });
+    await expect(ensureLocationPermission()).resolves.toEqual({ granted: false, status: 'denied' });
+    expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('createLocationWatchSession (active check-in flow)', () => {
+  type StartWatchResult = {
+    watching: boolean;
+    gpsRegistered: boolean;
+    networkRegistered: boolean;
+    gpsEnabled: boolean;
+    networkEnabled: boolean;
+  };
+
+  it('starts once and releases the listener exactly once on stop', async () => {
+    const session = createLocationWatchSession();
+
+    await expect(session.start()).resolves.toBe(true);
+    expect(mocks.nativeGps.addListener).toHaveBeenCalledTimes(1);
+    expect(mocks.nativeGps.startWatch).toHaveBeenCalledTimes(1);
+
+    await session.stop();
+    await session.stop();
+    expect(mocks.listenerRemove).toHaveBeenCalledTimes(1);
+    expect(mocks.nativeGps.stopWatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('tears down a watch that finishes starting after the flow already stopped', async () => {
+    let resolveStart!: (value: StartWatchResult) => void;
+    mocks.nativeGps.startWatch.mockImplementationOnce(
+      () =>
+        new Promise<StartWatchResult>((resolve) => {
+          resolveStart = resolve;
+        }),
+    );
+
+    const session = createLocationWatchSession();
+    const startPromise = session.start();
+    await vi.waitFor(() => expect(mocks.nativeGps.startWatch).toHaveBeenCalledTimes(1));
+
+    await session.stop();
+    resolveStart({
+      watching: true,
+      gpsRegistered: true,
+      networkRegistered: true,
+      gpsEnabled: true,
+      networkEnabled: true,
+    });
+
+    await expect(startPromise).resolves.toBe(false);
+    await vi.waitFor(() => expect(mocks.listenerRemove).toHaveBeenCalledTimes(1));
+    expect(mocks.nativeGps.stopWatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the OCR fallback when permission is denied', async () => {
+    mocks.nativeGps.checkPermissions.mockResolvedValue({ location: 'denied' });
+    mocks.nativeGps.getProviderStatus.mockResolvedValue(providerStatus(false));
+
+    const session = createLocationWatchSession();
+    await expect(session.start()).resolves.toBe(false);
+    expect(mocks.nativeGps.startWatch).not.toHaveBeenCalled();
+    await session.stop();
+  });
+
+  it('starts in mock mode without requesting permission', async () => {
+    vi.stubEnv('VITE_ENABLE_MOCK_GPS', 'true');
+    mocks.preferences.get.mockResolvedValue({
+      value: JSON.stringify({ enabled: true, lat: 39.9, lng: 116.4, accuracy: 5 }),
+    });
+    mocks.nativeGps.checkPermissions.mockResolvedValue({ location: 'denied' });
+    mocks.nativeGps.getProviderStatus.mockResolvedValue(providerStatus(false));
+
+    const session = createLocationWatchSession();
+    await expect(session.start()).resolves.toBe(true);
+    expect(mocks.nativeGps.requestPermissions).not.toHaveBeenCalled();
+    expect(mocks.nativeGps.startWatch).not.toHaveBeenCalled();
+    await session.stop();
   });
 });
 
