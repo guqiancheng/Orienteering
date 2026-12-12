@@ -40,4 +40,3 @@ try {
  await open();assert.equal(await dialog.getByRole('checkbox').isChecked(),false);assert.equal(await dialog.getByRole('textbox').inputValue(),'');
  console.log('PASS: 刷新挂起、相同快照清空、刷新失败、旧响应晚到、快照请求、重复提交、409换名单');
 } finally {await browser.close();}
-
