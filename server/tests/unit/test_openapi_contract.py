@@ -113,7 +113,27 @@ M3_1A_IMPLEMENTED_OPERATIONS: set[tuple[str, str]] = {
     ("GET", "/api/v1/runs/{id}/attempts/{attempt_id}/photo"),
 }
 
-IMPLEMENTED_OPERATIONS = M2_1_IMPLEMENTED_OPERATIONS | M3_1A_IMPLEMENTED_OPERATIONS
+#: API-SYNC-2: M4-1 replaces the event-admin and takeover placeholders.
+M4_1_IMPLEMENTED_OPERATIONS: set[tuple[str, str]] = {
+    ("GET", "/api/v1/admin/events/{id}/history"),
+    ("POST", "/api/v1/takeover/redeem"),
+    ("POST", "/api/v1/events/{id}/admin-session"),
+    ("GET", "/api/v1/events/{id}/monitor"),
+    ("GET", "/api/v1/events/{id}/appeals"),
+    ("GET", "/api/v1/runs/{id}/review"),
+    ("POST", "/api/v1/runs/{id}/appeal/resolve"),
+    ("POST", "/api/v1/runs/{id}/attempts/{attempt_id}/run-ocr"),
+    ("GET", "/api/v1/events/{id}/clock-reviews"),
+    ("POST", "/api/v1/runs/{id}/clock-review"),
+    ("POST", "/api/v1/events/{id}/runs/{run_id}/takeover-code"),
+    ("GET", "/api/v1/events/{id}/end-preview"),
+    ("POST", "/api/v1/events/{id}/end"),
+    ("GET", "/api/v1/events/{id}/leaderboard"),
+}
+
+IMPLEMENTED_OPERATIONS = (
+    M2_1_IMPLEMENTED_OPERATIONS | M3_1A_IMPLEMENTED_OPERATIONS | M4_1_IMPLEMENTED_OPERATIONS
+)
 
 
 def _iter_api_v1_routes(app) -> list[tuple[str, str]]:
