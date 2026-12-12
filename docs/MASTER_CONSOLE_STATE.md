@@ -10,6 +10,8 @@
 
 ## 在途执行者与协作注意
 
+- `M4-GATE4-SCAN/R1`：负责人指定 Codex(Sol) 开发；执行会话标识待执行者接收后提供。worktree、基准、端口与授权见 TASKS.csv。交付前保留双机和 GATE4C/410 供后续真机复验。
+
 - `ENG-WT-CLEANUP`：已闭环。开发 `65dd025` + 采纳报告 `e043f6d`（Qoder，PASS）随 merge `2df9756` 合入，报告清理 `7ac525d`，任务表登记 `0c4fe00`；worktree 与分支已按新 skill §C 用清理脚本预检/执行/复核，物理目录、注册、分支均为 Absent。报告移交的 5 个开发侧回归残留目录仍在 `C:/Users/Administrator/.codex/tmp/eng-wt-cleanup-runtime/`，属已注销/临时副本场景，需负责人对目标明确批准并提供证据后才可用脚本清理。
 - `M5-1`：已闭环。R1 开发 `d8a9307`/`b2eb8ad`/`b63f051`、R1 报告 `db0e69f`（NEEDS_FIX）、R2 修复 `6f3c126`、R2 采纳 PASS 报告 `2274fd7` 随 merge `84b33e3` 合入；报告清理 `a4fc8f7`，任务表登记 `acae28b`。合入前主控台在任务工作树补跑 `pytest tests/heavy -m heavy -q` 9 passed（50人压测50/50有效、回执p95 444.6ms、上传p95 1711.1ms）及 `playwright --list` 1 用例。本机缺签名材料，GATE-5 正式签名包与真实高德 Key 场景仍待补验。
 - `M5-2`：已闭环。R1 开发 `c6f91d3`、R1 报告 `e7c9ca5`（NEEDS_FIX）、R2 修复 `5b2b03c`、R2 采纳 PASS 报告 `51e0c02` 随 merge `9b73e3b` 合入；报告清理 `3ebd5f1`，任务表登记 `e44e9cd`。README/TECH_PLAN 仍标注 M5-1 在途、`pnpm test:e2e` 口径与 `PUBLIC_BASE_URL` 自动探测说明待后续文档收口，属 GATE-5 文档巡检范围。
@@ -59,6 +61,8 @@ $env:PUBLIC_BASE_URL='http://127.0.0.1:18340'
 - 远程WebView调试曾对19222/19223端口尝试转发，HTTP连接超时，未能进入管理员页。后续不要把调试绕过入口当作产品可达性通过证据；如需清理旧转发先检查归属。
 
 ## 决策与其他遗留入口
+
+- 负责人要求后续提出生成任务供派发时，主控台直接准备工作树、登记并给出可转发的正式开发指令，按任务表推荐执行者，无需另等一句逐项派发确认。
 
 - 目前无已获批但尚未登记的合入决定。重型测试延期至M5-1、GATE-5前完成的裁决已在任务表登记。
 - Web产物接线的artifactMock遗留、选手过渡mock归属，以及历史独立性备注，逐项读取TASKS.csv对应行；不得依据本文件自行关闭或扩大授权。M1-2境外边界按负责人已明确的中国大陆使用范围保留历史备注，不自动派发境外修复。
