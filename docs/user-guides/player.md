@@ -4,6 +4,8 @@
 
 赛事组织与现场管理操作见[管理员指南](admin.md)。App 安装与服务部署由管理员负责，见仓库根目录 [README](../../README.md)。
 
+运动员实体图解版（界面示意，非真实截图）：[立式海报与六页 A5 小册子](player-illustrated/guide-v2.html)；设计记录见 [DESIGN-LOG.md](player-illustrated/DESIGN-LOG.md)。
+
 > **文档状态（初稿，定稿时删除本段）**
 > 本稿基于基准提交 `2213d49` 的实际界面撰写，流程与按钮文案以当前代码为准。
 > 最终定稿须待 M4-GATE4-SCAN（扫码）、M4-UI-FEEDBACK（服务器地址保存反馈）、M5-APP-COPY（App 文案治理）合入后，逐页核对按钮与提示名称，再用固定版本与隔离演示数据（`scripts/seed_demo.py`，预留后端 18476 / 前端 15476）采集实际截图。

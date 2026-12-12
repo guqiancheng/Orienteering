@@ -7,6 +7,7 @@
 - 验收闸门与协作流程：[docs/PLAYBOOK.md](docs/PLAYBOOK.md)、[docs/TASKS.csv](docs/TASKS.csv)
 - 多模型协作规范：[AGENTS.md](AGENTS.md)
 - 使用指南（图解）：[管理员指南](docs/user-guides/admin.md)、[选手指南](docs/user-guides/player.md)
+- 运动员实体图解（界面示意，非真实截图）：[立式海报与六页 A5 小册子](docs/user-guides/player-illustrated/guide-v2.html)、[设计记录](docs/user-guides/player-illustrated/DESIGN-LOG.md)
 
 ## 环境要求
 
