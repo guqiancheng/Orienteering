@@ -409,6 +409,11 @@ export default function SettingsPage({
         </div>
       </Card>
 
+      <Button variant="secondary" onClick={() => navigate(MOBILE_ROUTES.ADMIN_LOGIN)}>
+        <KeyRound size={18} aria-hidden="true" />
+        现场管理员登录
+      </Button>
+
       <div className="flex items-start gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-xs leading-5 text-[#465F59]">
         <Trash2 size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
         <p>

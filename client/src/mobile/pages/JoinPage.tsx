@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Preferences } from '@capacitor/preferences';
 import {
+  KeyRound,
   MapPin,
   QrCode,
   ScanLine,
@@ -614,6 +615,11 @@ export default function JoinPage({
           )}
         </Card>
       ) : null}
+
+      <Button variant="secondary" onClick={() => navigate(MOBILE_ROUTES.ADMIN_LOGIN)}>
+        <KeyRound size={18} aria-hidden="true" />
+        现场管理员登录
+      </Button>
 
       <div className="flex items-start gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-xs leading-5 text-[#465F59]">
         <ShieldCheck size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
