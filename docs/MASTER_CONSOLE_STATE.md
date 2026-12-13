@@ -8,7 +8,7 @@
 
 - 2026-12-12（UTC+8）负责人在 Codex 会话 `01a26986-2f54-7d72-88b5-eae54ede0c01` 下达「现在你是主控台」，该会话接替 Trae（DeepSeek-V4.1-Flash），标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
 - 2026-12-12（UTC+8），负责人批准主控台本地接管治理及会话标题规范，描述允许必要英文，合计不超过25字符。以后明确说“你现在是主控台”的会话更新本节持有人，无需二次确认。
-- 当前重点：GATE-4 已于 2026-12-12 21:55（UTC+8）完成人工确认与任务表登记（108f40a）；GATE-5 按负责人裁决采用 GitHub 源码发布与私人部署口径，小规模真机赛已执行；许可证、第三方资源及公开文件范围已由负责人确认闭环，网页真实流程已复验通过，待负责人确认 GATE-5。已批准的入口工作树残留清理待按 §C 重新预检。
+- 当前重点：GATE-4 已于 2026-12-12 21:55（UTC+8）完成人工确认与任务表登记（108f40a）；GATE-5 按负责人裁决采用 GitHub 源码发布与私人部署口径，小规模真机赛已执行；许可证、第三方资源及公开文件范围已由负责人确认闭环，主干真实高德网页流程曾复验通过；全新包真实地图E2E在空前端Key环境未通过，待带真实Key重试并由负责人确认 GATE-5。已批准的入口工作树残留清理待按 §C 重新预检。
 
 ## 在途执行者与协作注意
 
@@ -73,6 +73,9 @@ $env:PUBLIC_BASE_URL='http://127.0.0.1:18340'
 - 下一步：新调试包和新赛事就绪后，验证核时处理后已处理项保留及下一项身份提示、关赛成功后无误报；补齐第二台真机扫码领用和核验或补跑未完成时的手机拒关表现。Gate 最终通过须负责人明确确认。
 
 ## 构建与旧证据
+
+- 2026-12-13，干净解压 RC1（cf14572）至 C:/Users/Administrator/AppData/Local/Temp/gate5-rc1-ehgo_y7b，独立数据根 C:/Users/Administrator/.codex/gate5-evidence/rc1-install/runtime/data，端口预留18610。pnpm install --frozen-lockfile、uv sync --frozen、Alembic升级、pnpm build:web、pytest -m "not heavy"（292 passed）、Vitest（201 passed）及 typecheck 通过。完整 Playwright 在前端使用空密钥时停于地图加载，1项超时失败；主干 cf14572 使用现有真实本机配置此前运行同用例1 passed，故不能将此前通过当作全新包真实地图验证。发布文档已同步至 README、管理员指南和设计记录，候选包重打包为 Orienteering-RC1-v2.zip，SHA256 CAD43FFA6DFB651F52AFEA576260DC5B28A314E5B8B8C06DE3FC934740EB94DF。
+
 
 - 2026-12-13，cf14572，client 执行 pnpm exec playwright test -c tests/e2e/playwright.config.ts，进程从根 .env 注入三项高德配置，隔离端口18471/15471，1 passed。证据 C:/Users/Administrator/.codex/gate5-evidence/rc1-cf14572/playwright-report.json。个人文档目录 Orienteering-RC1.zip 共250文件，SHA256 cc2587c215a4938c5ed92cb0c7200f39e6cc3be60333c67aeedbc1299e482f52。沿用 github-release/public-files.txt 加入指南，排除内部设计记录及相应入口，仅候选包补前端配置步骤、移除管理员初稿过时模拟提示。正式发布前沿用这些文档调整。未做解压后全新安装，待人工裁决。
 
