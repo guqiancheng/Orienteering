@@ -10,9 +10,13 @@
 
 - 2026-12-12（UTC+8）负责人在 Codex 会话 `01a26986-2f54-7d72-88b5-eae54ede0c01` 下达「现在你是主控台」，该会话接替 Trae（DeepSeek-V4.1-Flash），标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
 - 2026-12-12（UTC+8），负责人批准主控台本地接管治理及会话标题规范，描述允许必要英文，合计不超过25字符。以后明确说“你现在是主控台”的会话更新本节持有人，无需二次确认。
-- 当前重点：GATE-0 至 GATE-5 全部人工闸门与全部 36 项开发/工程任务均已闭环；v1.0.0 源码（孤立分支 `main @ 9ba180f`）及 Release 附件 `Orienteering-v1.0.0-debug.apk`（`6.96 MB`，SHA-256 `7cb5afe589ca46056cf79037433746d5400f556d2e17c11a6ea583d0a7b08303`）已正式发布至 `https://github.com/guqiancheng/Orienteering/releases/tag/v1.0.0`。下一步：推进 v1.0.0 本地收尾清理与 v1.1 迭代立项。
+- 当前重点：M0–M5、GATE-0 至 GATE-5 及 v1.1 全部 3 项迭代（`V1.1-COURSE-SYMBOLS`、`V1.1-PLAYER-GUIDE`、`V1.1-POLISH`）均已闭环合入；GitHub 公开版当前为 `v1.0.0`。2026-12-13 负责人批准按 v2.1 方案立项 v1.2「离线定向指南针 + 比赛地图增强」（`V1.2-COMPASS`、`V1.2-MAP-ENHANCE`、`V1.2-DOCS-SYNC`），并专项授权 `V1.2-MAP-ENHANCE` 修改 `server/app/domain/render_math.py`、`V1.2-COMPASS` 补齐 `client/src/mobile/native/index.ts` 导出授权，同时批准在 `V1.2-DOCS-SYNC` 中顺带对齐 `V1.1-POLISH` 遗留的 `PUBLIC_BASE_URL` 文档口径。当前已并行准备并派发 `V1.2-COMPASS/R1` 与 `V1.2-MAP-ENHANCE/R1`（`2 / 10` 活跃开发 worktree）。
 
 ## 在途执行者与协作注意
+
+- `V1.2-COMPASS/R1`（开发中）：2026-12-13 正式派发，基准 `18248f3a9d01680d15b9d120f6661356a94ad8a6`，分支 `codex/v1.2-compass`，worktree `C:/Users/Administrator/.codex/worktrees/v1.2-compass/Orienteering`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.2-compass`，预留端口后端 `18483` / 前端 `15483`；执行会话标识待负责人发送后由执行者反馈。方案依据 `C:\Users\Administrator\.gemini\antigravity\brain\22ac7fea-69df-4111-8db5-831789a711c7\compass_and_map_plan.md` 与 `compass_layout_demo.html`。
+- `V1.2-MAP-ENHANCE/R1`（开发中）：2026-12-13 正式派发，基准 `18248f3a9d01680d15b9d120f6661356a94ad8a6`，分支 `codex/v1.2-map-enhance`，worktree `C:/Users/Administrator/.codex/worktrees/v1.2-map-enhance/Orienteering`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.2-map-enhance`，预留端口后端 `18484` / 前端 `15484`；负责人已专项授权 `server/app/domain/render_math.py`；执行会话标识待负责人发送后由执行者反馈。
+- `V1.2-DOCS-SYNC`（待开发，阻塞）：依赖 `V1.2-COMPASS` 与 `V1.2-MAP-ENHANCE` 均验收定型并合入 `master` 后再建 worktree 派发；已批准顺带对齐 `admin.md:35` 与 `TECH_PLAN.md:93` 的 `PUBLIC_BASE_URL` 文档口径。
 
 - `M5-WEB-PUBLISH/R1` 已合入（`eb7c3d1`，采纳 PASS `ae6b316`），临时报告已清理，工作树物理目录、Git 注册和分支均复核为 Absent。网页已默认走真实接口，显式开发模拟开关为 `VITE_ENABLE_ARTIFACT_MOCK=1`；主控台已完成合入后网页复验。
 
