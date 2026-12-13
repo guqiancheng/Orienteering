@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import {
   Camera,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Badge, Button, Card, Dialog, HoldButton } from '../../shared/ui';
+import { CompassCard, CompassFullscreen, useRaceCompass } from '../compass';
 import { captureCheckpointPhoto } from '../native/camera';
 import { readClockSnapshot, type ClockSnapshot } from '../native/clock';
 import { getPhotoWebPath } from '../native/files';
@@ -109,6 +110,9 @@ export default function RacePage({
   const [finishOpen, setFinishOpen] = useState(false);
   const [abandonOpen, setAbandonOpen] = useState(false);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [cameraBusy, setCameraBusy] = useState(false);
+  const [recoveryFailed, setRecoveryFailed] = useState(false);
+  const expandButtonRef = useRef<HTMLButtonElement>(null);
 
   const run = race.run;
   const runId = run?.runId ?? null;
@@ -123,6 +127,20 @@ export default function RacePage({
   const covered = new Set(race.attempts.map((attempt) => attempt.seq)).size;
   const canGoPrev = !inConfirm && !race.localStopped && seq > 1;
   const canGoNext = !inConfirm && !race.localStopped && seq < race.unlockedThrough;
+
+  // The compass hook stays mounted for the whole page lifetime: hiding the card
+  // while a photo is pending may only pause the sensors, never drop the lock.
+  const compass = useRaceCompass({
+    hasRun: run !== null,
+    started,
+    inConfirm,
+    cameraBusy,
+    recoveryFailed,
+    dialogOpen: finishOpen || abandonOpen,
+    localStopped: race.localStopped,
+    runKey: `${runId ?? ''}:${race.startSnapshot?.bootId ?? ''}:${race.startSnapshot?.elapsedMs ?? ''}`,
+  });
+  const { applyFix: applyCompassFix, dispatchLockEvent, dispatchUi } = compass;
 
   useEffect(() => {
     if (race.localStopped) {
@@ -155,12 +173,15 @@ export default function RacePage({
     if (runId === null || !started || race.localStopped) {
       return;
     }
-    const session = createLocationWatchSession();
+    const session = createLocationWatchSession((fix) => {
+      // A real fix arriving mid-race switches the compass to true north automatically.
+      applyCompassFix(fix);
+    });
     void session.start();
     return () => {
       void session.stop();
     };
-  }, [runId, started, race.localStopped]);
+  }, [runId, started, race.localStopped, applyCompassFix]);
 
   const runAction = useCallback(async (action: () => Promise<void>) => {
     setBusy(true);
@@ -169,6 +190,9 @@ export default function RacePage({
       await action();
     } catch (error) {
       setMessage(describeRaceError(error));
+      if (error instanceof RaceStoreError && error.code === 'PHOTO_NOT_PERSISTED') {
+        setRecoveryFailed(true);
+      }
     } finally {
       setBusy(false);
     }
@@ -178,17 +202,25 @@ export default function RacePage({
     void runAction(async () => {
       store.store.getState().navigate(target);
       await store.flush();
+      // Manually switching the control invalidates the locked direction.
+      dispatchLockEvent('manual-navigate');
     });
   };
 
   const handleCapture = () => {
     void runAction(async () => {
-      await beginCapture(seq, {
-        store: store.store,
-        readClock,
-        capturePhoto,
-        flush: store.flush,
-      });
+      setRecoveryFailed(false);
+      setCameraBusy(true);
+      try {
+        await beginCapture(seq, {
+          store: store.store,
+          readClock,
+          capturePhoto,
+          flush: store.flush,
+        });
+      } finally {
+        setCameraBusy(false);
+      }
     });
   };
 
@@ -200,25 +232,46 @@ export default function RacePage({
         readGps,
         flush: store.flush,
       });
+      setRecoveryFailed(false);
+      // Confirmed check-in (including the last point and single-point events) clears the lock.
+      dispatchLockEvent('confirm-success');
     });
   };
 
   const handleRetake = () => {
     void runAction(async () => {
+      setRecoveryFailed(false);
       await cancelPendingCapture({ store: store.store, flush: store.flush, reason: 'retake' });
-      await beginCapture(seq, {
-        store: store.store,
-        readClock,
-        capturePhoto,
-        flush: store.flush,
-      });
+      // A retake keeps the locked direction.
+      dispatchLockEvent('retake');
+      setCameraBusy(true);
+      try {
+        await beginCapture(seq, {
+          store: store.store,
+          readClock,
+          capturePhoto,
+          flush: store.flush,
+        });
+      } finally {
+        setCameraBusy(false);
+      }
     });
   };
 
   const handleCancelPending = () => {
     void runAction(async () => {
       await cancelPendingCapture({ store: store.store, flush: store.flush, reason: 'cancelled' });
+      setRecoveryFailed(false);
+      // Cancelling the photo keeps the locked direction.
+      dispatchLockEvent('cancel-capture');
     });
+  };
+
+  const handleCloseFullscreen = () => {
+    dispatchUi('close-fullscreen');
+    // Closing the overlay keeps the locked direction.
+    dispatchLockEvent('close-fullscreen');
+    setTimeout(() => expandButtonRef.current?.focus(), 0);
   };
 
   const handleStop = (type: FinishType) => {
@@ -305,6 +358,46 @@ export default function RacePage({
             <p>{message}</p>
           </div>
         </div>
+      ) : null}
+
+      {compass.plan.card !== 'hidden' ? (
+        <CompassCard
+          mode={compass.plan.card === 'fullscreen' ? 'inline' : compass.plan.card}
+          reading={compass.reading}
+          availability={compass.availability}
+          shownHeading={compass.shownHeading}
+          shownLock={compass.shownLock}
+          displayAngle={compass.displayAngle}
+          guidance={compass.guidance}
+          canLock={compass.canLock}
+          keepAwake={compass.ui.keepAwake}
+          interactionPaused={compass.plan.interactionPaused}
+          onToggleLock={compass.toggleLock}
+          onCollapse={() => {
+            dispatchUi('collapse');
+            dispatchLockEvent('collapse');
+          }}
+          onExpand={() => dispatchUi('expand')}
+          onOpenFullscreen={() => dispatchUi('open-fullscreen')}
+          onToggleKeepAwake={() => dispatchUi('toggle-keep-awake')}
+          expandButtonRef={expandButtonRef}
+        />
+      ) : null}
+
+      {compass.ui.fullscreen && compass.plan.card === 'fullscreen' ? (
+        <CompassFullscreen
+          reading={compass.reading}
+          availability={compass.availability}
+          shownHeading={compass.shownHeading}
+          shownLock={compass.shownLock}
+          displayAngle={compass.displayAngle}
+          guidance={compass.guidance}
+          canLock={compass.canLock}
+          keepAwake={compass.ui.keepAwake}
+          onToggleLock={compass.toggleLock}
+          onToggleKeepAwake={() => dispatchUi('toggle-keep-awake')}
+          onClose={handleCloseFullscreen}
+        />
       ) : null}
 
       {!started ? (

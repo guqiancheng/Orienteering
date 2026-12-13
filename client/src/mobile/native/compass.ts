@@ -1,0 +1,456 @@
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { applyDeclination, normalizeDeg } from '../compass/math';
+
+/**
+ * Offline orientation compass bridge (`NativeCompassPlugin`).
+ *
+ * The plugin prefers `TYPE_ROTATION_VECTOR`, falls back to
+ * `TYPE_ACCELEROMETER + TYPE_MAGNETIC_FIELD` and never uses
+ * `TYPE_GAME_ROTATION_VECTOR`. Readings arrive through the `heading` event;
+ * `lifecycle` tells the page that the native side force-stopped the sensors
+ * (background) so it can re-check its own collapsed / page state.
+ */
+export type CompassMode = 'rotation-vector' | 'accel-magnetic' | 'unavailable';
+export type CompassAccuracy = 'high' | 'medium' | 'low' | 'unreliable';
+export type CompassNorthMode = 'true' | 'magnetic';
+
+export interface CompassAvailability {
+  available: boolean;
+  mode: CompassMode;
+  hasRotationVector: boolean;
+  hasAccelerometer: boolean;
+  hasMagnetometer: boolean;
+}
+
+export interface CompassReading {
+  timestamp: number;
+  generation: number;
+  mode: CompassMode;
+  screenRotation: number;
+  accuracy: CompassAccuracy;
+  /** Recomputed on the JS side: valid, fresh, accurate enough and not over-tilted. */
+  reliable: boolean;
+  headingValid: boolean;
+  stale: boolean;
+  tiltTooSteep: boolean;
+  tiltDeg: number | null;
+  /** Always the magnetic-north heading; the physical reference for bearing locks. */
+  magneticHeading: number | null;
+  /** Present only when a valid position supplied a declination. */
+  trueHeading: number | null;
+  northMode: CompassNorthMode;
+  declinationDeg: number | null;
+  error: string | null;
+}
+
+export interface CompassStartResult {
+  started: boolean;
+  alreadyRunning: boolean;
+  mode: CompassMode;
+  rateHz: number;
+  staleTimeoutMs: number;
+  generation: number;
+}
+
+export interface CompassLocationInput {
+  lat: number;
+  lng: number;
+  altitude?: number | null;
+  /** `mock` is rejected: the formal compass must never correct true north from simulated GPS. */
+  provider?: string | null;
+}
+
+export interface NativeCompassPlugin {
+  getAvailability(): Promise<CompassAvailability>;
+  start(options?: { rateHz?: number; staleTimeoutMs?: number }): Promise<CompassStartResult>;
+  stop(): Promise<{ stopped: boolean; generation: number }>;
+  setLocation(options: {
+    lat: number;
+    lng: number;
+    altitude?: number | null;
+  }): Promise<{ applied: boolean; declinationDeg: number; northMode: CompassNorthMode }>;
+  setKeepScreenOn(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  getState(): Promise<{
+    running: boolean;
+    mode: CompassMode;
+    generation: number;
+    rateHz: number;
+    staleTimeoutMs: number;
+    keepScreenOn: boolean;
+    accuracy: CompassAccuracy;
+    tiltTooSteep: boolean;
+    tiltDeg: number | null;
+    northMode: CompassNorthMode;
+    declinationDeg: number | null;
+    stale: boolean;
+    screenRotation: number;
+  }>;
+  addListener(
+    eventName: 'heading',
+    listenerFunc: (reading: CompassReading) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'lifecycle',
+    listenerFunc: (event: { state: 'pause' | 'resume' }) => void,
+  ): Promise<PluginListenerHandle>;
+}
+
+export const NativeCompass = registerPlugin<NativeCompassPlugin>('NativeCompass');
+
+/** Compact inline card: 10-15 Hz. */
+export const COMPASS_INLINE_RATE_HZ = 12;
+/** Fullscreen dial: 20-25 Hz. */
+export const COMPASS_FULLSCREEN_RATE_HZ = 24;
+export const COMPASS_STALE_TIMEOUT_MS = 1_500;
+/** JS-side guard in case the native watchdog never reports a stale state. */
+export const COMPASS_JS_STALE_MS = 2_500;
+const STALE_WATCHDOG_INTERVAL_MS = 500;
+
+const MODES: readonly CompassMode[] = ['rotation-vector', 'accel-magnetic', 'unavailable'];
+const ACCURACIES: readonly CompassAccuracy[] = ['high', 'medium', 'low', 'unreliable'];
+
+const UNAVAILABLE: CompassAvailability = {
+  available: false,
+  mode: 'unavailable',
+  hasRotationVector: false,
+  hasAccelerometer: false,
+  hasMagnetometer: false,
+};
+
+function isMode(value: unknown): value is CompassMode {
+  return typeof value === 'string' && (MODES as readonly string[]).includes(value);
+}
+
+function isAccuracy(value: unknown): value is CompassAccuracy {
+  return typeof value === 'string' && (ACCURACIES as readonly string[]).includes(value);
+}
+
+function finiteOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function headingOrNull(value: unknown): number | null {
+  const num = finiteOrNull(value);
+  if (num === null) return null;
+  const normalized = normalizeDeg(num);
+  return Number.isFinite(normalized) ? normalized : null;
+}
+
+/**
+ * Validates one native payload. Anything malformed is dropped instead of being
+ * coerced, and `reliable` / `trueHeading` are recomputed so a stale or
+ * over-tilted sample can never reach the UI as a live direction.
+ */
+export function normalizeCompassReading(raw: unknown): CompassReading | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<CompassReading>;
+  const timestamp = finiteOrNull(candidate.timestamp);
+  if (timestamp === null || timestamp <= 0) return null;
+
+  const accuracy: CompassAccuracy = isAccuracy(candidate.accuracy) ? candidate.accuracy : 'unreliable';
+  const mode: CompassMode = isMode(candidate.mode) ? candidate.mode : 'unavailable';
+  const stale = candidate.stale === true;
+  const tiltTooSteep = candidate.tiltTooSteep === true;
+  const magneticHeading = candidate.headingValid === false ? null : headingOrNull(candidate.magneticHeading);
+  const headingValid = magneticHeading !== null;
+  const declinationDeg = finiteOrNull(candidate.declinationDeg);
+  const northMode: CompassNorthMode = candidate.northMode === 'true' && declinationDeg !== null ? 'true' : 'magnetic';
+  const reliable =
+    headingValid &&
+    !stale &&
+    !tiltTooSteep &&
+    (accuracy === 'high' || accuracy === 'medium');
+
+  return {
+    timestamp,
+    generation: finiteOrNull(candidate.generation) ?? 0,
+    mode,
+    screenRotation: finiteOrNull(candidate.screenRotation) ?? 0,
+    accuracy,
+    reliable,
+    headingValid,
+    stale,
+    tiltTooSteep,
+    tiltDeg: finiteOrNull(candidate.tiltDeg),
+    magneticHeading,
+    trueHeading:
+      northMode === 'true' && magneticHeading !== null
+        ? applyDeclination(magneticHeading, declinationDeg)
+        : null,
+    northMode,
+    declinationDeg: northMode === 'true' ? declinationDeg : null,
+    error: typeof candidate.error === 'string' ? candidate.error : null,
+  };
+}
+
+export function isReliableCompassReading(reading: CompassReading | null | undefined): boolean {
+  return Boolean(reading && reading.reliable && reading.headingValid && !reading.stale);
+}
+
+/**
+ * Converts a GPS fix into a declination request. Simulated (`mock`) positions
+ * and out-of-range coordinates are rejected so the compass silently stays on
+ * magnetic north instead of applying a bogus correction.
+ */
+export function toCompassLocation(
+  fix: CompassLocationInput | null | undefined,
+): { lat: number; lng: number; altitude: number | null } | null {
+  if (!fix) return null;
+  if (fix.provider === 'mock') return null;
+  if (!Number.isFinite(fix.lat) || fix.lat < -90 || fix.lat > 90) return null;
+  if (!Number.isFinite(fix.lng) || fix.lng < -180 || fix.lng > 180) return null;
+  const altitude =
+    typeof fix.altitude === 'number' && Number.isFinite(fix.altitude) ? fix.altitude : null;
+  return { lat: fix.lat, lng: fix.lng, altitude };
+}
+
+export interface CompassSessionOptions {
+  onReading: (reading: CompassReading) => void;
+  onLifecycle?: (state: 'pause' | 'resume') => void;
+  isNative?: () => boolean;
+  plugin?: NativeCompassPlugin;
+  now?: () => number;
+  setInterval?: (handler: () => void, ms: number) => ReturnType<typeof setInterval>;
+  clearInterval?: (handle: ReturnType<typeof setInterval>) => void;
+}
+
+export interface CompassSession {
+  getAvailability(): Promise<CompassAvailability>;
+  /** Idempotent: calling it again only updates the sampling rate. */
+  start(rateHz?: number): Promise<boolean>;
+  /** Idempotent: safe while a start is still in flight. */
+  stop(): Promise<void>;
+  applyLocation(fix: CompassLocationInput | null | undefined): Promise<boolean>;
+  setKeepScreenOn(enabled: boolean): Promise<boolean>;
+  isRunning(): boolean;
+  dispose(): Promise<void>;
+}
+
+/**
+ * One compass session per mounted page. Operations are serialized and carry a
+ * generation token, so a `start` that resolves after a `stop` is rolled back
+ * instead of leaving a sensor listener behind.
+ */
+export function createCompassSession(options: CompassSessionOptions): CompassSession {
+  const plugin = options.plugin ?? NativeCompass;
+  const isNative = options.isNative ?? (() => Capacitor.isNativePlatform());
+  const now = options.now ?? (() => Date.now());
+  const setIntervalImpl = options.setInterval ?? ((handler, ms) => setInterval(handler, ms));
+  const clearIntervalImpl = options.clearInterval ?? ((handle) => clearInterval(handle));
+
+  let generation = 0;
+  let running = false;
+  let headingListener: PluginListenerHandle | null = null;
+  let lifecycleListener: PluginListenerHandle | null = null;
+  let staleTimer: ReturnType<typeof setInterval> | null = null;
+  let lastReading: CompassReading | null = null;
+  let staleNotified = false;
+  let appliedLocationKey: string | null = null;
+  let opChain: Promise<unknown> = Promise.resolve();
+
+  function enqueue<T>(op: () => Promise<T>): Promise<T> {
+    const next = opChain.then(op, op);
+    opChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  function stopStaleWatchdog(): void {
+    if (staleTimer !== null) {
+      clearIntervalImpl(staleTimer);
+      staleTimer = null;
+    }
+  }
+
+  function startStaleWatchdog(): void {
+    stopStaleWatchdog();
+    staleTimer = setIntervalImpl(() => {
+      if (!running || !lastReading || staleNotified) return;
+      if (now() - lastReading.timestamp <= COMPASS_JS_STALE_MS) return;
+      staleNotified = true;
+      options.onReading({
+        ...lastReading,
+        reliable: false,
+        headingValid: false,
+        stale: true,
+        error: lastReading.error ?? 'JS_STALE',
+      });
+    }, STALE_WATCHDOG_INTERVAL_MS);
+  }
+
+  function handleReading(raw: unknown): void {
+    if (!running) return;
+    const reading = normalizeCompassReading(raw);
+    if (!reading) return;
+    lastReading = reading;
+    staleNotified = reading.stale;
+    options.onReading(reading);
+  }
+
+  function handleLifecycle(event: { state?: string } | null | undefined): void {
+    const state = event?.state === 'pause' ? 'pause' : event?.state === 'resume' ? 'resume' : null;
+    if (!state) return;
+    if (state === 'pause') {
+      // The native side already unregistered the sensors and cleared keep-screen-on.
+      running = false;
+      stopStaleWatchdog();
+      if (lastReading && !staleNotified) {
+        staleNotified = true;
+        options.onReading({
+          ...lastReading,
+          reliable: false,
+          headingValid: false,
+          stale: true,
+          error: lastReading.error ?? 'PAUSED',
+        });
+      }
+    }
+    options.onLifecycle?.(state);
+  }
+
+  async function ensureListeners(): Promise<boolean> {
+    if (headingListener) return true;
+    try {
+      headingListener = await plugin.addListener('heading', handleReading);
+      if (options.onLifecycle && !lifecycleListener) {
+        lifecycleListener = await plugin.addListener('lifecycle', handleLifecycle);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function removeListeners(): Promise<void> {
+    const heading = headingListener;
+    const lifecycle = lifecycleListener;
+    headingListener = null;
+    lifecycleListener = null;
+    if (heading) {
+      try {
+        await heading.remove();
+      } catch {
+        // Ignore teardown errors.
+      }
+    }
+    if (lifecycle) {
+      try {
+        await lifecycle.remove();
+      } catch {
+        // Ignore teardown errors.
+      }
+    }
+  }
+
+  return {
+    async getAvailability(): Promise<CompassAvailability> {
+      if (!isNative()) return UNAVAILABLE;
+      try {
+        const result = await plugin.getAvailability();
+        if (!result || !isMode(result.mode)) return UNAVAILABLE;
+        return {
+          available: result.available === true && result.mode !== 'unavailable',
+          mode: result.mode,
+          hasRotationVector: result.hasRotationVector === true,
+          hasAccelerometer: result.hasAccelerometer === true,
+          hasMagnetometer: result.hasMagnetometer === true,
+        };
+      } catch {
+        return UNAVAILABLE;
+      }
+    },
+
+    start(rateHz: number = COMPASS_INLINE_RATE_HZ): Promise<boolean> {
+      return enqueue(async () => {
+        if (!isNative()) return false;
+        const myGeneration = ++generation;
+        const attached = await ensureListeners();
+        if (!attached || myGeneration !== generation) return false;
+        let result: CompassStartResult;
+        try {
+          result = await plugin.start({ rateHz, staleTimeoutMs: COMPASS_STALE_TIMEOUT_MS });
+        } catch {
+          return false;
+        }
+        if (myGeneration !== generation) {
+          // A stop already happened while the bridge call was in flight.
+          await plugin.stop().catch(() => undefined);
+          return false;
+        }
+        running = true;
+        staleNotified = false;
+        startStaleWatchdog();
+        return result?.started === true;
+      });
+    },
+
+    stop(): Promise<void> {
+      return enqueue(async () => {
+        generation++;
+        running = false;
+        staleNotified = false;
+        lastReading = null;
+        stopStaleWatchdog();
+        try {
+          await plugin.stop();
+        } catch {
+          // Ignore stop errors: the native side is already unregistered on pause.
+        }
+      });
+    },
+
+    applyLocation(fix: CompassLocationInput | null | undefined): Promise<boolean> {
+      return enqueue(async () => {
+        if (!isNative()) return false;
+        const location = toCompassLocation(fix);
+        if (!location) return false;
+        const key = `${location.lat.toFixed(5)},${location.lng.toFixed(5)},${location.altitude ?? ''}`;
+        if (key === appliedLocationKey) return true;
+        try {
+          const result = await plugin.setLocation(location);
+          if (result?.applied === true) {
+            appliedLocationKey = key;
+            return true;
+          }
+          return false;
+        } catch {
+          return false;
+        }
+      });
+    },
+
+    setKeepScreenOn(enabled: boolean): Promise<boolean> {
+      return enqueue(async () => {
+        if (!isNative()) return false;
+        try {
+          const result = await plugin.setKeepScreenOn({ enabled });
+          return result?.enabled === true;
+        } catch {
+          return false;
+        }
+      });
+    },
+
+    isRunning(): boolean {
+      return running;
+    },
+
+    dispose(): Promise<void> {
+      return enqueue(async () => {
+        generation++;
+        running = false;
+        staleNotified = false;
+        lastReading = null;
+        stopStaleWatchdog();
+        try {
+          await plugin.stop();
+        } catch {
+          // Ignore stop errors during teardown.
+        }
+        await removeListeners();
+      });
+    },
+  };
+}

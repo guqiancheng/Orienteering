@@ -51,4 +51,5 @@
     <!-- Hardware features declared optional so tablets/emulators can still install -->
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.sensor.compass" android:required="false" />
 </manifest>
