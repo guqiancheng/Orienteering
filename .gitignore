@@ -33,6 +33,9 @@ client/android/local.properties
 # Generated task tracker Excel view (regenerated locally from docs/TASKS.csv via scripts/sync_tasks_xlsx.py)
 docs/TASKS.xlsx
 
+# Parallel independent review inbox (local ignored reports, never commit; cleared on merge)
+docs/reviews/inbox/
+
 # OS / Editor
 .DS_Store
 Thumbs.db
