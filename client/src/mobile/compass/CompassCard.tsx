@@ -59,6 +59,7 @@ export default function CompassCard({
           </div>
           <button
             type="button"
+            disabled={interactionPaused}
             onClick={onExpand}
             className="shrink-0 rounded-lg bg-[#185B48] px-3 py-1.5 text-xs font-bold text-white"
           >

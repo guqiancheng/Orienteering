@@ -85,6 +85,15 @@ describe('race page state matrix', () => {
     ).toMatchObject({ card: 'hidden' });
   });
 
+  it('hides even a folded card during confirmation without changing the preference', () => {
+    const folded = { ...RUNNING, ...applyUiEvent(INITIAL_UI_STATE, 'collapse') };
+    expect(resolveRaceCompassPlan({ ...folded, inConfirm: true, cameraBusy: false }).card).toBe('hidden');
+    expect(resolveRaceCompassPlan({ ...folded, inConfirm: true, cameraBusy: true })).toMatchObject({
+      card: 'collapsed', interactionPaused: true, sensorRunning: false,
+    });
+    expect(resolveRaceCompassPlan(folded).card).toBe('collapsed');
+  });
+
   it('hides the card once the photo is taken and waits for confirmation', () => {
     const plan = resolveRaceCompassPlan({ ...RUNNING, inConfirm: true });
     expect(plan).toMatchObject({ card: 'hidden', sensorRunning: false });

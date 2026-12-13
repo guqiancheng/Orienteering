@@ -120,7 +120,6 @@ export const COMPASS_FULLSCREEN_RATE_HZ = 24;
 export const COMPASS_STALE_TIMEOUT_MS = 1_500;
 /** JS-side guard in case the native watchdog never reports a stale state. */
 export const COMPASS_JS_STALE_MS = 2_500;
-const STALE_WATCHDOG_INTERVAL_MS = 500;
 
 const MODES: readonly CompassMode[] = ['rotation-vector', 'accel-magnetic', 'unavailable'];
 const ACCURACIES: readonly CompassAccuracy[] = ['high', 'medium', 'low', 'unreliable'];
@@ -199,8 +198,17 @@ export function normalizeCompassReading(raw: unknown): CompassReading | null {
   };
 }
 
-export function isReliableCompassReading(reading: CompassReading | null | undefined): boolean {
-  return Boolean(reading && reading.reliable && reading.headingValid && !reading.stale);
+function isFresh(timestamp: number, nowMs: number): boolean {
+  return timestamp > 0 && timestamp <= nowMs && nowMs - timestamp <= COMPASS_JS_STALE_MS;
+}
+
+export function isReliableCompassReading(
+  reading: CompassReading | null | undefined,
+  nowMs = Date.now(),
+): boolean {
+  return Boolean(
+    reading && reading.reliable && reading.headingValid && !reading.stale && isFresh(reading.timestamp, nowMs),
+  );
 }
 
 /**
@@ -225,7 +233,7 @@ export function toCompassLocation(
     lat: fix.lat,
     lng: fix.lng,
     altitude,
-    expiresAtMs: fixTimeMs + COMPASS_FIX_MAX_AGE_MS,
+    expiresAtMs: Math.trunc(fixTimeMs) + COMPASS_FIX_MAX_AGE_MS,
   };
 }
 
@@ -340,11 +348,15 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
 
   function startStaleWatchdog(): void {
     stopStaleWatchdog();
+    if (!running || !lastReading || staleNotified) return;
+    // Wake at expiry instead of leaving a live alignment until the next polling tick.
+    const delay = Math.max(1, lastReading.timestamp + COMPASS_JS_STALE_MS + 1 - now());
     staleTimer = setIntervalImpl(() => {
+      stopStaleWatchdog();
       if (!running || !lastReading || staleNotified) return;
-      if (now() - lastReading.timestamp <= COMPASS_JS_STALE_MS) return;
-      retractReading('JS_STALE');
-    }, STALE_WATCHDOG_INTERVAL_MS);
+      if (isFresh(lastReading.timestamp, now())) startStaleWatchdog();
+      else retractReading('JS_STALE');
+    }, delay);
   }
 
   function handleReading(raw: unknown): void {
@@ -352,8 +364,20 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
     if (!running || nativeGeneration === null) return;
     const reading = normalizeCompassReading(raw);
     if (!reading || reading.generation !== nativeGeneration) return;
+    const nowMs = now();
+    if (!isFresh(reading.timestamp, nowMs)) {
+      if (lastReading && !staleNotified && !isFresh(lastReading.timestamp, nowMs)) {
+        retractReading('JS_STALE');
+      }
+      return;
+    }
+    // A retraction blocks queued pre-outage frames. At equal timestamps only
+    // allow downgrades, e.g. a tilt warning with the same fallback sample.
+    if (lastReading && reading.timestamp < lastReading.timestamp) return;
+    if (lastReading && reading.timestamp === lastReading.timestamp && reading.reliable) return;
     lastReading = reading;
     staleNotified = reading.stale;
+    if (staleTimer === null) startStaleWatchdog();
     options.onReading(reading);
   }
 

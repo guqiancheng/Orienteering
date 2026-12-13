@@ -1,5 +1,6 @@
 package com.orienteering.app;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -51,26 +52,23 @@ public class CompassMathTest {
 
     @Test
     public void remapAxesCoverAllFourScreenRotations() {
-        int[] portrait = CompassMath.remapAxesForRotation(CompassMath.ROTATION_0);
-        assertEquals(CompassMath.AXIS_X, portrait[0]);
-        assertEquals(CompassMath.AXIS_Y, portrait[1]);
+        // Independent Android Surface and SensorManager encodings.
+        assertArrayEquals(new int[] {1, 2}, CompassMath.remapAxesForRotation(0));
+        assertArrayEquals(new int[] {2, 129}, CompassMath.remapAxesForRotation(1));
+        assertArrayEquals(new int[] {129, 130}, CompassMath.remapAxesForRotation(2));
+        assertArrayEquals(new int[] {130, 1}, CompassMath.remapAxesForRotation(3));
+        assertArrayEquals(new int[] {1, 2}, CompassMath.remapAxesForRotation(42));
+    }
 
-        int[] landscape = CompassMath.remapAxesForRotation(CompassMath.ROTATION_90);
-        assertEquals(CompassMath.AXIS_Y, landscape[0]);
-        assertEquals(CompassMath.AXIS_MINUS_X, landscape[1]);
-
-        int[] reversePortrait = CompassMath.remapAxesForRotation(CompassMath.ROTATION_180);
-        assertEquals(CompassMath.AXIS_MINUS_X, reversePortrait[0]);
-        assertEquals(CompassMath.AXIS_MINUS_Y, reversePortrait[1]);
-
-        int[] reverseLandscape = CompassMath.remapAxesForRotation(CompassMath.ROTATION_270);
-        assertEquals(CompassMath.AXIS_MINUS_Y, reverseLandscape[0]);
-        assertEquals(CompassMath.AXIS_X, reverseLandscape[1]);
-
-        // Unknown rotation falls back to the portrait mapping instead of failing.
-        int[] unknown = CompassMath.remapAxesForRotation(42);
-        assertEquals(CompassMath.AXIS_X, unknown[0]);
-        assertEquals(CompassMath.AXIS_Y, unknown[1]);
+    @Test
+    public void queuedSamplesCannotRefreshEitherStream() {
+        assertFalse(CompassMath.acceptSample(5000, 3499, 0, 1500));
+        assertFalse(CompassMath.acceptSample(5000, 4500, 4600, 1500));
+        assertFalse(CompassMath.acceptSample(5000, 4600, 4600, 1500));
+        assertFalse(CompassMath.acceptSample(5000, 5001, 0, 1500));
+        assertTrue(CompassMath.acceptSample(5000, 3500, 0, 1500));
+        assertFalse(CompassMath.isDualStreamFresh(5001, 3500, 5000, 1500));
+        assertTrue(CompassMath.isDualStreamFresh(5001, 5001, 5000, 1500));
     }
 
     @Test

@@ -10,7 +10,7 @@ import { applyDeclination, bearingGuidance } from './math';
 
 function reading(overrides: Partial<CompassReading> = {}): CompassReading {
   return {
-    timestamp: 1,
+    timestamp: Date.now(),
     generation: 1,
     mode: 'rotation-vector',
     screenRotation: 0,
@@ -30,6 +30,13 @@ function reading(overrides: Partial<CompassReading> = {}): CompassReading {
 }
 
 describe('canLockFromReading', () => {
+  it('checks age again at tap time even before the watchdog runs', () => {
+    const sample = reading({ timestamp: 1000 });
+    expect(canLockFromReading(sample, 3500)).toBe(true);
+    expect(canLockFromReading(sample, 3501)).toBe(false);
+    expect(canLockFromReading(sample, 999)).toBe(false);
+  });
+
   it('only allows a new lock on a fresh, accurate, level reading', () => {
     expect(canLockFromReading(reading())).toBe(true);
     expect(canLockFromReading(reading({ stale: true }))).toBe(false);

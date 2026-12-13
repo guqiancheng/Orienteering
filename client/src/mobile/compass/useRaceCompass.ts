@@ -198,16 +198,10 @@ export function useRaceCompass(input: UseRaceCompassInput): RaceCompassControlle
     setDisplayAngle(nextAngle);
   }, [shownHeading]);
 
-  const guidance = useMemo(() => {
-    if (shownLock === null) return null;
-    return bearingGuidance(
-      shownHeading ?? Number.NaN,
-      shownLock,
-      Boolean(reading && reading.reliable),
-    );
-  }, [shownLock, shownHeading, reading]);
-
   const canLock = canLockFromReading(reading);
+  const guidance = shownLock === null
+    ? null
+    : bearingGuidance(shownHeading ?? Number.NaN, shownLock, canLock);
 
   const toggleLock = useCallback(() => {
     setLock((current) => {

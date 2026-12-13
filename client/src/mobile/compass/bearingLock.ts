@@ -1,4 +1,4 @@
-import type { CompassReading } from '../native/compass';
+import { isReliableCompassReading, type CompassReading } from '../native/compass';
 import { applyDeclination, normalizeDeg } from './math';
 
 /**
@@ -16,12 +16,13 @@ export const EMPTY_BEARING_LOCK: BearingLockState = { lockedMagneticBearing: nul
  * A new lock is only allowed while the reading is trustworthy: fresh, accurate
  * enough, not over-tilted and carrying a real heading. Unlocking is always allowed.
  */
-export function canLockFromReading(reading: CompassReading | null | undefined): boolean {
+export function canLockFromReading(
+  reading: CompassReading | null | undefined,
+  nowMs = Date.now(),
+): boolean {
   return Boolean(
     reading &&
-      reading.reliable &&
-      reading.headingValid &&
-      !reading.stale &&
+      isReliableCompassReading(reading, nowMs) &&
       !reading.tiltTooSteep &&
       (reading.accuracy === 'high' || reading.accuracy === 'medium') &&
       typeof reading.magneticHeading === 'number',

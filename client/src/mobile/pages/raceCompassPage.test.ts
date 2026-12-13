@@ -38,7 +38,7 @@ const BASE: RaceCompassPageInput = {
 
 function reading(overrides: Partial<CompassReading> = {}): CompassReading {
   return {
-    timestamp: 1,
+    timestamp: Date.now(),
     generation: 1,
     mode: 'rotation-vector',
     screenRotation: 0,
@@ -58,6 +58,28 @@ function reading(overrides: Partial<CompassReading> = {}): CompassReading {
 }
 
 describe('race page compass walkthrough', () => {
+  it('withholds alignment and new locks while a stored target awaits fresh input', () => {
+    const target = lockCurrentBearing(43);
+    const sample = reading({ timestamp: 1000 });
+    const canLock = canLockFromReading(sample, 6000);
+    expect(canLock).toBe(false);
+    expect(bearingGuidance(43, 43, canLock).kind).not.toBe('aligned');
+    expect(shownLockedBearing(target, null)).toBe(43);
+    expect(bearingGuidance(43, 43, canLockFromReading(reading({ timestamp: 6000 }), 6000)).kind)
+      .toBe('aligned');
+  });
+
+  it('keeps a folded target through retake and cancel, clearing only on confirmation', () => {
+    const folded = { ...BASE, collapsed: true };
+    const target = lockCurrentBearing(43);
+    for (const event of ['retake', 'cancel-capture'] as const) {
+      expect(resolveRaceCompassPlan({ ...folded, inConfirm: true }).card).toBe('hidden');
+      expect(applyBearingLockEvent(target, event)).toBe(target);
+      expect(resolveRaceCompassPlan(folded).card).toBe('collapsed');
+    }
+    expect(applyBearingLockEvent(target, 'confirm-success')).toEqual(EMPTY_BEARING_LOCK);
+  });
+
   it('clears the lock after a confirmed check-in, including the last point of a single-point event', () => {
     let lock = lockCurrentBearing(43);
     // Confirmation is the only page fact that matters; n = 1 behaves the same.

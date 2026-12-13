@@ -121,7 +121,7 @@ const NOW = 1_700_000_010_000;
 
 function liveReading(overrides: Record<string, unknown> = {}) {
   return {
-    timestamp: NOW,
+    timestamp: Date.now(),
     generation: 1,
     mode: 'rotation-vector',
     screenRotation: 0,
@@ -212,6 +212,8 @@ describe('toCompassLocation', () => {
       toCompassLocation({ lat: 39.9, lng: 116.4, provider: 'gps', timestamp: NOW }),
     ).toEqual({ lat: 39.9, lng: 116.4, altitude: null, expiresAtMs: NOW + COMPASS_FIX_MAX_AGE_MS });
 
+    expect(toCompassLocation({ lat: 39.9, lng: 116.4, timestamp: NOW + 0.75 })?.expiresAtMs)
+      .toBe(NOW + COMPASS_FIX_MAX_AGE_MS);
     // receivedAt wins over the provider timestamp, exactly like the location cache.
     expect(
       toCompassLocation({
@@ -313,6 +315,36 @@ describe('createCompassSession', () => {
     expect(mocks.nativeCompass.stop).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects same-generation late and out-of-order readings before publication', async () => {
+    const onReading = vi.fn();
+    const session = createCompassSession({ now: () => NOW, onReading });
+    await session.start();
+    mocks.emitHeading(liveReading({ timestamp: NOW - 5000, stale: false }));
+    expect(onReading).not.toHaveBeenCalled();
+    mocks.emitHeading(liveReading({ timestamp: NOW - 100, magneticHeading: 12 }));
+    mocks.emitHeading(liveReading({ timestamp: NOW - 200, magneticHeading: 90 }));
+    expect(onReading).toHaveBeenCalledTimes(1);
+    expect(onReading).toHaveBeenLastCalledWith(expect.objectContaining({ magneticHeading: 12 }));
+    mocks.emitHeading(liveReading({ timestamp: NOW - 50, stale: true }));
+    mocks.emitHeading(liveReading({ timestamp: NOW - 80 }));
+    expect(onReading).toHaveBeenCalledTimes(2);
+    mocks.emitHeading(liveReading({ timestamp: NOW }));
+    expect(onReading).toHaveBeenLastCalledWith(expect.objectContaining({ reliable: true }));
+    await session.dispose();
+  });
+
+  it('accepts the first fresh sample even when expiry processing was delayed', async () => {
+    let current = NOW;
+    const onReading = vi.fn();
+    const session = createCompassSession({ now: () => current, onReading });
+    await session.start();
+    mocks.emitHeading(liveReading({ timestamp: current }));
+    current += 5000;
+    mocks.emitHeading(liveReading({ timestamp: current, magneticHeading: 87 }));
+    expect(onReading).toHaveBeenLastCalledWith(expect.objectContaining({ reliable: true, magneticHeading: 87 }));
+    await session.dispose();
+  });
+
   it('marks the last reading stale when the native side goes quiet', async () => {
     const readings: ReturnType<typeof normalizeCompassReading>[] = [];
     const watchdog: { tick: (() => void) | null } = { tick: null };
@@ -338,6 +370,13 @@ describe('createCompassSession', () => {
     expect(last?.stale).toBe(true);
     expect(last?.reliable).toBe(false);
     expect(last?.headingValid).toBe(false);
+    mocks.emitHeading(liveReading({ timestamp: NOW }));
+    mocks.emitHeading(liveReading({ timestamp: currentNow - 1 }));
+    expect(readings.at(-1)).toBe(last);
+    currentNow++;
+    mocks.emitHeading(liveReading({ timestamp: currentNow }));
+    expect(readings.at(-1)?.reliable).toBe(true);
+    await session.dispose();
   });
 
   it('surfaces a native background pause as a stale reading and stops the session', async () => {

@@ -12,10 +12,10 @@ public final class CompassMath {
     private CompassMath() {}
 
     // Mirrors SensorManager.AXIS_*.
-    public static final int AXIS_X = 0;
-    public static final int AXIS_Y = 1;
-    public static final int AXIS_MINUS_X = 2;
-    public static final int AXIS_MINUS_Y = 3;
+    public static final int AXIS_X = 1;
+    public static final int AXIS_Y = 2;
+    public static final int AXIS_MINUS_X = 0x81;
+    public static final int AXIS_MINUS_Y = 0x82;
 
     // Mirrors Surface.ROTATION_*.
     public static final int ROTATION_0 = 0;
@@ -151,7 +151,11 @@ public final class CompassMath {
         if (lastSampleMs <= 0L) {
             return true;
         }
-        return nowMs - lastSampleMs > timeoutMs;
+        return lastSampleMs > nowMs || nowMs - lastSampleMs > timeoutMs;
+    }
+
+    public static boolean acceptSample(long nowMs, long sampleMs, long previousMs, long timeoutMs) {
+        return sampleMs > previousMs && !isStale(nowMs, sampleMs, timeoutMs);
     }
 
     /**

@@ -153,7 +153,10 @@ const STOPPED_PLAN: RaceCompassPlan = {
 export function resolveRaceCompassPlan(input: RaceCompassPageInput): RaceCompassPlan {
   if (!input.hasRun || !input.started || input.localStopped) return STOPPED_PLAN;
   if (input.recoveryFailed) return STOPPED_PLAN;
-  if (input.collapsed) return { ...STOPPED_PLAN, card: 'collapsed' };
+  if (input.inConfirm && !input.cameraBusy) return STOPPED_PLAN;
+  if (input.collapsed) {
+    return { ...STOPPED_PLAN, card: 'collapsed', interactionPaused: input.cameraBusy };
+  }
   if (input.cameraBusy) {
     return {
       card: input.fullscreen ? 'fullscreen' : 'placeholder',
@@ -163,7 +166,6 @@ export function resolveRaceCompassPlan(input: RaceCompassPageInput): RaceCompass
       interactionPaused: true,
     };
   }
-  if (input.inConfirm) return STOPPED_PLAN;
   const card: CompassCardMode = input.fullscreen ? 'fullscreen' : 'inline';
   if (input.dialogOpen) {
     return {
