@@ -305,9 +305,16 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
                 return null;
             }
             lastVectorMs = sampleMs;
+            // A fresh registration starts its accuracy queue at "unreliable" and only reports
+            // later changes, so the accepted sample's own accuracy is authoritative. Reading it
+            // per frame also stops a late accuracy callback from restoring a previous value.
+            accuracyStatus = event.accuracy;
             SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values);
             matrixValid = true;
         } else if (type == Sensor.TYPE_ACCELEROMETER) {
+            // Gravity only: the accelerometer must never overwrite the compass accuracy. The
+            // fused accuracy comes from the rotation vector and the fallback one from the
+            // magnetometer below.
             copyValues(gravity, event.values);
             hasGravity = true;
             lastGravityMs = sampleMs;
@@ -319,6 +326,8 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
             copyValues(geomagnetic, event.values);
             hasGeomagnetic = true;
             lastMagneticMs = sampleMs;
+            // The magnetometer is the direction source of the fallback pair.
+            accuracyStatus = event.accuracy;
             if (!hasGravity) {
                 return null;
             }
@@ -368,6 +377,14 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
             return maybeBuildPayloadLocked(nowMs, "ORIENTATION_FAILED");
         }
 
+        // A stream that went quiet past the stale window (the watchdog already reported it, or
+        // it has not ticked yet, or one leg of the fallback pair dropped out) leaves the
+        // smoother on a direction from before the gap. Rebuild it from the recovered heading so
+        // the first live frame cannot be dragged towards the old bearing and be mistaken for an
+        // aligned lock. Continuous sampling stays inside the window and keeps its history.
+        if (CompassMath.isStale(nowMs, lastSampleMs, staleTimeoutMs)) {
+            smoother.reset();
+        }
         lastMagneticHeadingDeg = smoother.update(rawDeg);
         tiltDeg = CompassMath.tiltDegFromRotationMatrix(rotationMatrix);
         tiltTooSteep = CompassMath.nextTiltTooSteep(tiltTooSteep, tiltDeg);
@@ -381,16 +398,9 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
 
     @Override
     public void onAccuracyChanged(Sensor sensor, int accuracy) {
-        if (sensor == null) {
-            return;
-        }
-        int type = sensor.getType();
-        if (type != Sensor.TYPE_ROTATION_VECTOR && type != Sensor.TYPE_MAGNETIC_FIELD) {
-            return;
-        }
-        synchronized (lock) {
-            accuracyStatus = accuracy;
-        }
+        // Accuracy is taken from every accepted sample (see processSensorEventLocked). A queued
+        // callback from a previous registration must not resurrect an old accuracy, so this
+        // callback deliberately changes no state.
     }
 
     @Override
@@ -518,6 +528,8 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         lastGravityMs = 0L;
         lastMagneticMs = 0L;
         surfaceRotation = currentSurfaceRotation();
+        // A fresh registration must not inherit the accuracy of the previous session.
+        accuracyStatus = CompassMath.ACCURACY_UNRELIABLE;
         lastEmittedAccuracy = Integer.MIN_VALUE;
         lastEmittedTilt = false;
         lastEmittedHeadingValid = false;
@@ -533,6 +545,8 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         hasValidSample = false;
         matrixValid = false;
         staleEmitted = false;
+        // Stopping drops every precision fact: the next session starts fail-closed.
+        accuracyStatus = CompassMath.ACCURACY_UNRELIABLE;
     }
 
     private void cancelWatchdogLocked() {

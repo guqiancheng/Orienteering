@@ -190,6 +190,51 @@ public class CompassMathTest {
     }
 
     @Test
+    public void smootherRestartsFromTheRecoveredHeadingAfterAStaleGap() {
+        final long timeout = 1_500L;
+        CompassMath.HeadingSmoother smoother = new CompassMath.HeadingSmoother(0.35);
+
+        // North, with a target locked at 0 degrees.
+        assertEquals(0.0, smoother.update(0.0), EPS);
+
+        // The stream went quiet: the watchdog may not have run yet, but the gap already
+        // exceeds the stale window when the next frame arrives, so the plugin re-initializes.
+        long lastSample = 12_000L;
+        long recoveredAt = 15_000L;
+        assertTrue(CompassMath.isStale(recoveredAt, lastSample, timeout));
+        if (CompassMath.isStale(recoveredAt, lastSample, timeout)) {
+            smoother.reset();
+        }
+        // Recovering to the east must show east on the first frame, not a blend with north.
+        assertEquals(90.0, smoother.update(90.0), EPS);
+
+        // A second outage recovers to the south; the first frame is exact again.
+        long lastSample2 = 18_000L;
+        long recoveredAt2 = 20_000L;
+        assertTrue(CompassMath.isStale(recoveredAt2, lastSample2, timeout));
+        smoother.reset();
+        assertEquals(180.0, smoother.update(180.0), EPS);
+
+        // Continuous sampling stays inside the window, so the history is kept and the zero
+        // seam is still crossed smoothly instead of snapping.
+        CompassMath.HeadingSmoother continuous = new CompassMath.HeadingSmoother(0.5);
+        continuous.update(358.0);
+        assertFalse(CompassMath.isStale(15_000L, 14_000L, timeout));
+        assertEquals(0.0, continuous.update(2.0), 1e-6);
+    }
+
+    @Test
+    public void fallbackPairRecoveryCountsAsAGapForTheSmoother() {
+        final long timeout = 1_500L;
+        // Magnetometer stopped while gravity kept arriving: the pair is not fresh.
+        assertFalse(CompassMath.isDualStreamFresh(15_000L, 14_900L, 13_000L, timeout));
+        // Even after the magnetometer resumes, the last valid pair is far outside the window,
+        // so the first recovered frame must rebuild the smoother.
+        assertTrue(CompassMath.isStale(15_000L, 13_000L, timeout));
+        assertTrue(CompassMath.isDualStreamFresh(15_000L, 14_900L, 15_000L, timeout));
+    }
+
+    @Test
     public void smootherRejectsInvalidAlphaAndNaNInput() {
         try {
             new CompassMath.HeadingSmoother(0.0);

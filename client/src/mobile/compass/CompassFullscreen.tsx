@@ -145,7 +145,8 @@ export default function CompassFullscreen({
               displayAngle={displayAngle}
               shownHeading={shownHeading}
               shownLock={shownLock}
-              reliable={Boolean(reading?.reliable)}
+              // Same freshness / accuracy judgement as the compact card and the lock button.
+              reliable={canLock}
               ariaLabel={shownHeading === null ? '指南针读数暂不可用' : `当前朝向 ${headingText}`}
               className="h-[232px] w-[232px]"
             />

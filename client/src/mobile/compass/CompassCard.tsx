@@ -181,7 +181,9 @@ export default function CompassCard({
             displayAngle={displayAngle}
             shownHeading={shownHeading}
             shownLock={shownLock}
-            reliable={Boolean(reading?.reliable)}
+            // Reuse the same freshness / accuracy judgement as the guidance and lock button:
+            // between the frame expiring and the JS guard firing, a green marker would lie.
+            reliable={canLock}
             ariaLabel={shownHeading === null ? '指南针读数暂不可用' : `当前朝向 ${headingText}`}
             className="h-[120px] w-[120px]"
           />
