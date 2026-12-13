@@ -2,9 +2,23 @@
 
 面向学校运动会定向越野比赛的 MVP v1 系统：管理员在网页端基于高德在线地图选点制图、生成高清可打印比赛地图与点标卡片；选手使用 Android App 扫码免注册参赛，按顺序拍照打卡，GPS 与本地 OCR 双重判分；管理员在 App 内完成现场监控、核时、仲裁与关赛，网页端提供只读历史榜单。
 
-- 产品需求：[docs/PRD.md](docs/PRD.md)
-- 技术方案与接口契约：[docs/TECH_PLAN.md](docs/TECH_PLAN.md)
-- 授权：[MIT 许可证](LICENSE)与[第三方资源说明](THIRD_PARTY_NOTICES.md)
+## 使用指南
+
+- [管理员使用指南（初稿）](docs/user-guides/admin.md)
+- [选手使用指南（初稿）](docs/user-guides/player.md)
+- [运动员立式海报与六页 A5 小册子](docs/user-guides/player-illustrated/guide-v2.html)
+  （界面示意版，非真实截图）
+
+## 项目文档
+
+- [产品需求](docs/PRD.md)
+- [技术方案与接口契约](docs/TECH_PLAN.md)
+- [运动员图解设计记录](docs/user-guides/player-illustrated/DESIGN-LOG.md)
+
+## 授权与声明
+
+- [MIT 许可证](LICENSE)
+- [第三方资源说明](THIRD_PARTY_NOTICES.md)
 
 ## 环境要求
 
