@@ -15,7 +15,7 @@
 ## 在途执行者与协作注意
 
 - `V1.2-COMPASS/R1`（开发中）：2026-12-13 正式派发，基准 `18248f3a9d01680d15b9d120f6661356a94ad8a6`，分支 `codex/v1.2-compass`，worktree `C:/Users/Administrator/.codex/worktrees/v1.2-compass/Orienteering`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.2-compass`，预留端口后端 `18483` / 前端 `15483`；执行会话标识待负责人发送后由执行者反馈。方案依据 `C:\Users\Administrator\.gemini\antigravity\brain\22ac7fea-69df-4111-8db5-831789a711c7\compass_and_map_plan.md` 与 `compass_layout_demo.html`。
-- `V1.2-MAP-ENHANCE/R1`（开发中）：2026-12-13 正式派发，基准 `18248f3a9d01680d15b9d120f6661356a94ad8a6`，分支 `codex/v1.2-map-enhance`，worktree `C:/Users/Administrator/.codex/worktrees/v1.2-map-enhance/Orienteering`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.2-map-enhance`，预留端口后端 `18484` / 前端 `15484`；负责人已专项授权 `server/app/domain/render_math.py`；执行会话标识待负责人发送后由执行者反馈。
+- `V1.2-MAP-ENHANCE/R1`（已闭环合入）：开发 `bf2dea9`、采纳 PASS 报告 `9b96ea8`（Neon，0严重/0一般/3非阻断建议 T1–T3）随 merge `266174f` 合入 `master`，临时报告清理 `8966d65`，任务表登记 `8e33d2f`；主控台合入后复跑定向 pytest 63 passed。工作树与分支清理核验中（人工真实试印待后续安排）。
 - `V1.2-DOCS-SYNC`（待开发，阻塞）：依赖 `V1.2-COMPASS` 与 `V1.2-MAP-ENHANCE` 均验收定型并合入 `master` 后再建 worktree 派发；已批准顺带对齐 `admin.md:35` 与 `TECH_PLAN.md:93` 的 `PUBLIC_BASE_URL` 文档口径。
 
 - `M5-WEB-PUBLISH/R1` 已合入（`eb7c3d1`，采纳 PASS `ae6b316`），临时报告已清理，工作树物理目录、Git 注册和分支均复核为 Absent。网页已默认走真实接口，显式开发模拟开关为 `VITE_ENABLE_ARTIFACT_MOCK=1`；主控台已完成合入后网页复验。
