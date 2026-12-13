@@ -1,0 +1,1127 @@
+"""Contract & scaffold verification for M1-1:
+- All frozen /api/v1 paths registered once with typed OpenAPI schemas and no duplicates
+- Placeholder 501 and validation 422 unified ErrorResponse format
+- SQLite PRAGMAs, Alembic upgrade/downgrade cycle, and table constraints
+- Bundled font loadability via Pillow
+- Stable object keys, atomic temp commit, and orphan/unreferenced file cleanup
+"""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import os
+import sys
+import threading
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.parse import quote
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import ImageFont
+from sqlalchemy import Engine, event, inspect, text
+from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.orm import Session
+
+from app.config import BUNDLED_FONT_BOLD_PATH, Settings
+from app.db import create_db_engine
+from app.domain.geo import total_route_distance_m
+from app.main import create_app
+from app.models import Checkpoint, Event, PunchAttempt, Run, TakeoverCode
+from app.schemas import ATTEMPT_ID_PATTERN
+from app.services.storage import (
+    InvalidObjectKeyError,
+    LocalDiskStorage,
+    artifact_object_key,
+    attempt_photo_object_key,
+    join_qr_object_key,
+    validate_object_key,
+)
+from tests.conftest import run_alembic_downgrade, run_alembic_upgrade
+
+EXPECTED_V1_OPERATIONS: set[tuple[str, str]] = {
+    # 5.1 Web Admin
+    ("POST", "/api/v1/admin/login"),
+    ("GET", "/api/v1/admin/events"),
+    ("POST", "/api/v1/admin/events"),
+    ("GET", "/api/v1/admin/events/{id}"),
+    ("PATCH", "/api/v1/admin/events/{id}"),
+    ("DELETE", "/api/v1/admin/events/{id}"),
+    ("PUT", "/api/v1/admin/events/{id}/course"),
+    ("POST", "/api/v1/admin/events/{id}/render"),
+    ("POST", "/api/v1/admin/events/{id}/publish"),
+    ("POST", "/api/v1/admin/events/{id}/unpublish"),
+    ("GET", "/api/v1/admin/events/{id}/artifacts/{name}"),
+    ("GET", "/api/v1/admin/events/{id}/history"),
+    # 5.2 App Player
+    ("GET", "/api/v1/events/by-code/{join_code}"),
+    ("POST", "/api/v1/events/{id}/runs"),
+    ("POST", "/api/v1/runs/{id}/start"),
+    ("POST", "/api/v1/runs/{id}/finish-intent"),
+    ("PUT", "/api/v1/runs/{id}/attempts/{client_attempt_id}"),
+    ("GET", "/api/v1/runs/{id}/result"),
+    ("POST", "/api/v1/runs/{id}/confirm"),
+    ("POST", "/api/v1/runs/{id}/appeal"),
+    ("GET", "/api/v1/runs/{id}/attempts/{attempt_id}/photo"),
+    ("POST", "/api/v1/takeover/redeem"),
+    # 5.3 App Event Admin
+    ("POST", "/api/v1/events/{id}/admin-session"),
+    ("GET", "/api/v1/events/{id}/monitor"),
+    ("GET", "/api/v1/events/{id}/appeals"),
+    ("GET", "/api/v1/runs/{id}/review"),
+    ("POST", "/api/v1/runs/{id}/appeal/resolve"),
+    ("POST", "/api/v1/runs/{id}/attempts/{attempt_id}/run-ocr"),
+    ("GET", "/api/v1/events/{id}/clock-reviews"),
+    ("POST", "/api/v1/runs/{id}/clock-review"),
+    ("POST", "/api/v1/events/{id}/runs/{run_id}/takeover-code"),
+    ("GET", "/api/v1/events/{id}/end-preview"),
+    ("POST", "/api/v1/events/{id}/end"),
+    ("GET", "/api/v1/events/{id}/leaderboard"),
+}
+
+
+#: M2-1 replaced these M1-1 placeholder handlers, so they must no longer document 501.
+M2_1_IMPLEMENTED_OPERATIONS: set[tuple[str, str]] = {
+    ("POST", "/api/v1/admin/login"),
+    ("GET", "/api/v1/admin/events"),
+    ("POST", "/api/v1/admin/events"),
+    ("GET", "/api/v1/admin/events/{id}"),
+    ("PATCH", "/api/v1/admin/events/{id}"),
+    ("DELETE", "/api/v1/admin/events/{id}"),
+    ("PUT", "/api/v1/admin/events/{id}/course"),
+    # API-SYNC-1: M2-2 endpoints; kept in this set so M3-1A's union covers them.
+    ("POST", "/api/v1/admin/events/{id}/render"),
+    ("POST", "/api/v1/admin/events/{id}/publish"),
+    ("POST", "/api/v1/admin/events/{id}/unpublish"),
+    ("GET", "/api/v1/admin/events/{id}/artifacts/{name}"),
+}
+
+
+#: M3-1A replaces the player and media placeholders it now owns.
+M3_1A_IMPLEMENTED_OPERATIONS: set[tuple[str, str]] = {
+    ("GET", "/api/v1/events/by-code/{join_code}"),
+    ("POST", "/api/v1/events/{id}/runs"),
+    ("POST", "/api/v1/runs/{id}/start"),
+    ("POST", "/api/v1/runs/{id}/finish-intent"),
+    ("PUT", "/api/v1/runs/{id}/attempts/{client_attempt_id}"),
+    ("GET", "/api/v1/runs/{id}/result"),
+    ("POST", "/api/v1/runs/{id}/confirm"),
+    ("POST", "/api/v1/runs/{id}/appeal"),
+    ("GET", "/api/v1/runs/{id}/attempts/{attempt_id}/photo"),
+}
+
+#: API-SYNC-2: M4-1 replaces the event-admin and takeover placeholders.
+M4_1_IMPLEMENTED_OPERATIONS: set[tuple[str, str]] = {
+    ("GET", "/api/v1/admin/events/{id}/history"),
+    ("POST", "/api/v1/takeover/redeem"),
+    ("POST", "/api/v1/events/{id}/admin-session"),
+    ("GET", "/api/v1/events/{id}/monitor"),
+    ("GET", "/api/v1/events/{id}/appeals"),
+    ("GET", "/api/v1/runs/{id}/review"),
+    ("POST", "/api/v1/runs/{id}/appeal/resolve"),
+    ("POST", "/api/v1/runs/{id}/attempts/{attempt_id}/run-ocr"),
+    ("GET", "/api/v1/events/{id}/clock-reviews"),
+    ("POST", "/api/v1/runs/{id}/clock-review"),
+    ("POST", "/api/v1/events/{id}/runs/{run_id}/takeover-code"),
+    ("GET", "/api/v1/events/{id}/end-preview"),
+    ("POST", "/api/v1/events/{id}/end"),
+    ("GET", "/api/v1/events/{id}/leaderboard"),
+}
+
+IMPLEMENTED_OPERATIONS = (
+    M2_1_IMPLEMENTED_OPERATIONS | M3_1A_IMPLEMENTED_OPERATIONS | M4_1_IMPLEMENTED_OPERATIONS
+)
+
+
+def _iter_api_v1_routes(app) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for route in app.routes:
+        candidates = (
+            list(route.effective_route_contexts())
+            if hasattr(route, "effective_route_contexts")
+            else [route]
+        )
+        for item in candidates:
+            path = getattr(item, "path", None)
+            methods = getattr(item, "methods", None)
+            if isinstance(path, str) and path.startswith("/api/v1/") and methods:
+                for method in methods:
+                    if method in {"HEAD", "OPTIONS"}:
+                        continue
+                    found.append((method, path))
+    return found
+
+
+def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Settings) -> None:
+    app = create_app(test_settings)
+
+    route_counts: Counter[tuple[str, str]] = Counter(_iter_api_v1_routes(app))
+
+    duplicates = {k: v for k, v in route_counts.items() if v > 1}
+    assert not duplicates, f"Duplicate /api/v1 route registrations found: {duplicates}"
+    assert set(route_counts.keys()) == EXPECTED_V1_OPERATIONS
+
+    spec = app.openapi()
+    assert "ErrorResponse" in spec["components"]["schemas"]
+    finish_intent_schema = spec["components"]["schemas"]["FinishIntentRequest"]
+    assert "expected_attempt_ids" in finish_intent_schema.get("required", [])
+    assert (
+        finish_intent_schema["properties"]["expected_attempt_ids"]["items"]["pattern"]
+        == ATTEMPT_ID_PATTERN
+    )
+    upload_params = spec["paths"]["/api/v1/runs/{id}/attempts/{client_attempt_id}"]["put"][
+        "parameters"
+    ]
+    attempt_id_param = next(p for p in upload_params if p["name"] == "client_attempt_id")
+    assert attempt_id_param["schema"]["pattern"] == ATTEMPT_ID_PATTERN
+
+    # Registration replays the frozen 201: no undeclared 200 on the same operation.
+    join_op = spec["paths"]["/api/v1/events/{id}/runs"]["post"]
+    assert "201" in join_op["responses"]
+    assert "200" not in join_op["responses"]
+    operation_ids: list[str] = []
+
+    for method, path in EXPECTED_V1_OPERATIONS:
+        assert path in spec["paths"], f"Missing OpenAPI path {path}"
+        op = spec["paths"][path][method.lower()]
+        assert "operationId" in op
+        operation_ids.append(op["operationId"])
+
+        responses = op["responses"]
+        assert any(code in responses for code in ("200", "201", "202")), (
+            f"{method} {path} missing typed 2xx response in OpenAPI"
+        )
+        if (method, path) in IMPLEMENTED_OPERATIONS:
+            assert "501" not in responses, (
+                f"{method} {path} still documents the M1-1 501 placeholder after implementation"
+            )
+        else:
+            assert "501" in responses, f"{method} {path} missing 501 ErrorResponse documentation"
+
+    assert len(operation_ids) == len(set(operation_ids)), "Duplicate operationId in OpenAPI"
+
+    schema_dts = Path(__file__).resolve().parents[3] / "client" / "src" / "shared" / "api" / "schema.d.ts"
+    assert schema_dts.is_file(), f"Generated OpenAPI TS schema not found: {schema_dts}"
+    schema_text = schema_dts.read_text(encoding="utf-8")
+    assert "auto-generated by openapi-typescript" in schema_text
+    for _, path in EXPECTED_V1_OPERATIONS:
+        assert f'"{path}"' in schema_text, f"Path {path} missing from generated schema.d.ts"
+
+
+def test_admin_login_validation_422_health_and_join_landing(client: TestClient) -> None:
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok"}
+
+    join_html = client.get("/join", params={"code": "a73k4c"})
+    assert join_html.status_code == 200
+    assert "text/html" in join_html.headers["content-type"]
+    assert "A73K4C" in join_html.text
+
+    # Admin login is implemented by M2-1: bad password 401, good password issues a bearer token.
+    bad_login = client.post("/api/v1/admin/login", json={"password": "wrong-password"})
+    assert bad_login.status_code == 401
+    assert bad_login.json()["code"] == "INVALID_CREDENTIALS"
+
+    good_login = client.post("/api/v1/admin/login", json={"password": "test-admin-password"})
+    assert good_login.status_code == 200
+    token = good_login.json()["token"]
+    assert token
+    assert good_login.json()["expires_at"] > 0
+
+    # Event management requires that bearer token; missing credentials return 401.
+    unauthorized = client.get("/api/v1/admin/events")
+    assert unauthorized.status_code == 401
+    assert unauthorized.json()["code"] == "UNAUTHORIZED"
+
+    # Invalid payload returns unified 422 ErrorResponse envelope.
+    res_422 = client.post("/api/v1/admin/events", json={"name": "", "gps_radius_m": 2})
+    assert res_422.status_code == 422
+    body_422 = res_422.json()
+    assert body_422["code"] == "VALIDATION_ERROR"
+    assert isinstance(body_422["details"].get("errors"), list)
+
+
+def _admin_headers(client: TestClient) -> dict[str, str]:
+    login = client.post("/api/v1/admin/login", json={"password": "test-admin-password"})
+    assert login.status_code == 200
+    return {"Authorization": f"Bearer {login.json()['token']}"}
+
+
+def test_admin_event_crud_and_course_revision(client: TestClient, db_session: Session) -> None:
+    headers = _admin_headers(client)
+
+    created = client.post(
+        "/api/v1/admin/events",
+        headers=headers,
+        json={"name": "Spring Sprint", "gps_radius_m": 20, "admin_pin": "2468", "max_runners": 30},
+    )
+    assert created.status_code == 201
+    event = created.json()
+    assert event["status"] == "DRAFT"
+    assert event["course_revision"] == 1
+    assert event["gps_radius_m"] == 20
+    assert event["max_runners"] == 30
+    assert event["checkpoints"] == []
+    event_id = event["id"]
+
+    stored = db_session.get(Event, event_id)
+    assert stored is not None
+    assert stored.admin_pin_hash.startswith("scrypt$")
+    assert "2468" not in stored.admin_pin_hash
+
+    listing = client.get("/api/v1/admin/events", headers=headers, params={"status": "DRAFT"})
+    assert listing.status_code == 200
+    items = {item["id"]: item for item in listing.json()["items"]}
+    assert event_id in items
+    assert items[event_id]["registered_count"] == 0
+    assert items[event_id]["control_count"] == 0
+
+    start = {"lng": 116.31, "lat": 40.0}
+    controls = [
+        {"lng": 116.311, "lat": 40.0, "code": "A7"},
+        {"lng": 116.312, "lat": 40.001, "code": "3K"},
+    ]
+    finish = {"lng": 116.313, "lat": 40.001}
+    course = client.put(
+        f"/api/v1/admin/events/{event_id}/course",
+        headers=headers,
+        json={"start": start, "controls": controls, "finish": finish},
+    )
+    assert course.status_code == 200
+    course_body = course.json()
+    route = [(start["lng"], start["lat"])]
+    route += [(control["lng"], control["lat"]) for control in controls]
+    route.append((finish["lng"], finish["lat"]))
+    assert course_body["total_distance_m"] == pytest.approx(round(total_route_distance_m(route), 2))
+    assert course_body["course_revision"] == 2
+    assert course_body["control_count"] == 2
+    assert [cp["kind"] for cp in course_body["checkpoints"]] == ["START", "CONTROL", "CONTROL", "FINISH"]
+    assert [cp["seq"] for cp in course_body["checkpoints"]] == [0, 1, 2, 3]
+
+    detail = client.get(f"/api/v1/admin/events/{event_id}", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["course_revision"] == 2
+    assert len(detail.json()["checkpoints"]) == 4
+
+    # The event title is printed on the maps, so renaming a draft increments course_revision.
+    renamed = client.patch(
+        f"/api/v1/admin/events/{event_id}",
+        headers=headers,
+        json={"name": "Spring Sprint Final"},
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["course_revision"] == 3
+
+    # Patching the same title must not invalidate the rendered revision.
+    idempotent = client.patch(
+        f"/api/v1/admin/events/{event_id}",
+        headers=headers,
+        json={"name": "Spring Sprint Final"},
+    )
+    assert idempotent.status_code == 200
+    assert idempotent.json()["course_revision"] == 3
+
+    # Illegal control codes are rejected before the stored course is replaced.
+    bad_code = client.put(
+        f"/api/v1/admin/events/{event_id}/course",
+        headers=headers,
+        json={"controls": [{"lng": 116.31, "lat": 40.0, "code": "0O"}]},
+    )
+    assert bad_code.status_code == 422
+    assert bad_code.json()["code"] == "INVALID_CONTROL_CODE"
+    unchanged = client.get(f"/api/v1/admin/events/{event_id}", headers=headers).json()
+    assert unchanged["course_revision"] == 3
+    assert len(unchanged["checkpoints"]) == 4
+
+    deleted = client.delete(f"/api/v1/admin/events/{event_id}", headers=headers)
+    assert deleted.status_code == 200
+    assert deleted.json() == {"deleted": True, "event_id": event_id}
+    assert client.get(f"/api/v1/admin/events/{event_id}", headers=headers).status_code == 404
+
+
+def test_admin_event_mutations_rejected_after_publish(client: TestClient, db_session: Session) -> None:
+    headers = _admin_headers(client)
+    created = client.post(
+        "/api/v1/admin/events",
+        headers=headers,
+        json={"name": "Locked Meet", "admin_pin": "2468"},
+    )
+    event_id = created.json()["id"]
+    course = client.put(
+        f"/api/v1/admin/events/{event_id}/course",
+        headers=headers,
+        json={"controls": [{"lng": 116.31, "lat": 40.0, "code": "A7"}]},
+    )
+    revision = course.json()["course_revision"]
+
+    event = db_session.get(Event, event_id)
+    assert event is not None
+    event.status = "PUBLISHED"
+    db_session.commit()
+
+    patched = client.patch(
+        f"/api/v1/admin/events/{event_id}", headers=headers, json={"name": "Hijacked"}
+    )
+    assert patched.status_code == 409
+    assert patched.json()["code"] == "EVENT_NOT_DRAFT"
+
+    replaced = client.put(
+        f"/api/v1/admin/events/{event_id}/course",
+        headers=headers,
+        json={"controls": [{"lng": 116.5, "lat": 40.5, "code": "3K"}]},
+    )
+    assert replaced.status_code == 409
+
+    removed = client.delete(f"/api/v1/admin/events/{event_id}", headers=headers)
+    assert removed.status_code == 409
+
+    db_session.expire_all()
+    stored = db_session.get(Event, event_id)
+    assert stored is not None
+    assert stored.name == "Locked Meet"
+    assert stored.status == "PUBLISHED"
+    assert stored.course_revision == revision
+    detail = client.get(f"/api/v1/admin/events/{event_id}", headers=headers).json()
+    assert [cp["code"] for cp in detail["checkpoints"]] == ["A7"]
+
+
+def test_admin_event_list_counts_finish_receipts_not_result_state(
+    client: TestClient, db_session: Session
+) -> None:
+    headers = _admin_headers(client)
+    created = client.post(
+        "/api/v1/admin/events", headers=headers, json={"name": "Count Meet", "admin_pin": "2468"}
+    )
+    event_id = created.json()["id"]
+    db_session.add_all(
+        [
+            Run(
+                event_id=event_id,
+                player_name="Finisher",
+                bib="101",
+                join_request_id="join-00000001",
+                device_id="dev-1",
+                token_hash="th-1",
+                phase="FINISHING",
+                finish_type="FINISHED",
+                upload_state="UPLOADING",
+            ),
+            Run(
+                event_id=event_id,
+                player_name="Abandoner",
+                bib="102",
+                join_request_id="join-00000002",
+                device_id="dev-2",
+                token_hash="th-2",
+                phase="SUBMITTED",
+                finish_type="ABANDONED",
+                upload_state="READY",
+                outcome="ABANDONED",
+                result_ready_at=1_700_000_000_000,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    listing = client.get("/api/v1/admin/events", headers=headers, params={"status": "DRAFT"}).json()
+    item = next(entry for entry in listing["items"] if entry["id"] == event_id)
+    assert item["registered_count"] == 2
+    assert item["finished_count"] == 1
+    assert item["valid_count"] == 0
+
+
+def test_admin_event_detail_restores_artifacts_metadata(
+    client: TestClient, db_session: Session
+) -> None:
+    headers = _admin_headers(client)
+    created = client.post(
+        "/api/v1/admin/events", headers=headers, json={"name": "Artifact Meet", "admin_pin": "2468"}
+    )
+    event_id = created.json()["id"]
+    download_url = f"/api/v1/admin/events/{event_id}/artifacts/map_player.png"
+
+    event = db_session.get(Event, event_id)
+    assert event is not None
+    event.artifact_revision = 2
+    event.artifacts_meta = {
+        "map_player.png": {
+            "name": "map_player.png",
+            "download_url": download_url,
+            "status": "READY",
+            "revision": 2,
+        },
+        # Render task may persist only path/status/version keys; they must still surface.
+        "cards.pdf": {"status": "READY", "version": 2, "path": "artifacts/events/1/cards.pdf"},
+    }
+    db_session.commit()
+
+    detail = client.get(f"/api/v1/admin/events/{event_id}", headers=headers).json()
+    assert detail["artifact_revision"] == 2
+    assert detail["artifacts"]["map_player.png"]["revision"] == 2
+    assert detail["artifacts"]["map_player.png"]["download_url"] == download_url
+    cards = detail["artifacts"]["cards.pdf"]
+    assert cards["revision"] == 2
+    assert cards["download_url"] == f"/api/v1/admin/events/{event_id}/artifacts/cards.pdf"
+
+
+def test_finish_intent_dto_contract_validation(client: TestClient) -> None:
+    base_payload = {
+        "started_at_device": 1_700_000_000_000,
+        "started_boot_id": "boot-1",
+        "started_elapsed_ms": 1_000,
+        "finished_at_device": 1_700_000_060_000,
+        "finished_boot_id": "boot-1",
+        "finished_elapsed_ms": 61_000,
+    }
+
+    # Missing expected_attempt_ids must be rejected even for ABANDONED.
+    missing_res = client.post(
+        "/api/v1/runs/1/finish-intent",
+        json={**base_payload, "type": "ABANDONED"},
+    )
+    assert missing_res.status_code == 422
+    assert missing_res.json()["code"] == "VALIDATION_ERROR"
+
+    # Explicit null must be rejected.
+    null_res = client.post(
+        "/api/v1/runs/1/finish-intent",
+        json={**base_payload, "type": "ABANDONED", "expected_attempt_ids": None},
+    )
+    assert null_res.status_code == 422
+    assert null_res.json()["code"] == "VALIDATION_ERROR"
+
+    # Duplicate IDs and blank IDs must be rejected at DTO boundary.
+    dup_res = client.post(
+        "/api/v1/runs/1/finish-intent",
+        json={**base_payload, "type": "FINISHED", "expected_attempt_ids": ["att-1", "att-1"]},
+    )
+    assert dup_res.status_code == 422
+    assert dup_res.json()["code"] == "VALIDATION_ERROR"
+
+    blank_res = client.post(
+        "/api/v1/runs/1/finish-intent",
+        json={**base_payload, "type": "ABANDONED", "expected_attempt_ids": ["   "]},
+    )
+    assert blank_res.status_code == 422
+    assert blank_res.json()["code"] == "VALIDATION_ERROR"
+
+    # FINISHED with empty list must be rejected at DTO boundary.
+    finished_empty = client.post(
+        "/api/v1/runs/1/finish-intent",
+        json={**base_payload, "type": "FINISHED", "expected_attempt_ids": []},
+    )
+    assert finished_empty.status_code == 422
+    assert finished_empty.json()["code"] == "VALIDATION_ERROR"
+
+    # ABANDONED with explicit empty list is valid and reaches the M3-1A handler
+    # (run 1 does not exist in this empty database, so it answers 404).
+    abandoned_empty = client.post(
+        "/api/v1/runs/1/finish-intent",
+        json={**base_payload, "type": "ABANDONED", "expected_attempt_ids": []},
+    )
+    assert abandoned_empty.status_code == 404
+    assert abandoned_empty.json()["code"] == "RUN_NOT_FOUND"
+
+    # Upload path parameter must enforce the same AttemptId rules.
+    multipart_data = {
+        "seq": "1",
+        "attempt_seq": "1",
+        "captured_at_device": "1700000005000",
+        "captured_boot_id": "boot-1",
+        "captured_elapsed_ms": "5000",
+    }
+    multipart_files = {"photo": ("p.jpg", b"img", "image/jpeg")}
+    invalid_ids = (
+        "att-A", "att-a ", " a", "a\n", "a" * 129, "a/b", ".", "..", ".a", "_a", "-a", "a\\b", "att?x=1",
+    )
+    for bad_id in invalid_ids:
+        bad_finish = client.post(
+            "/api/v1/runs/1/finish-intent",
+            json={**base_payload, "type": "FINISHED", "expected_attempt_ids": [bad_id]},
+        )
+        assert bad_finish.status_code == 422, repr(bad_id)
+        assert bad_finish.json()["code"] == "VALIDATION_ERROR"
+        with pytest.raises(InvalidObjectKeyError, match="client_attempt_id"):
+            attempt_photo_object_key(1, 1, bad_id)
+
+        # An embedded slash is rejected by URL routing before path validation.
+        if "/" not in bad_id:
+            path_id = quote(bad_id, safe="").replace(".", "%2E")
+            bad_upload = client.put(
+                f"/api/v1/runs/1/attempts/{path_id}",
+                data=multipart_data,
+                files=multipart_files,
+            )
+            assert bad_upload.status_code == 422, repr(bad_id)
+            assert bad_upload.json()["code"] == "VALIDATION_ERROR"
+
+    # Valid UUID and token-style attempt IDs pass DTO validation; the M3-1A
+    # handlers then answer 404 for the missing run instead of the old 501.
+    for valid_id in ("550e8400-e29b-41d4-a716-446655440000", "a", "9" + "._-" * 42 + "z"):
+        ok_finish = client.post(
+            "/api/v1/runs/1/finish-intent",
+            json={**base_payload, "type": "FINISHED", "expected_attempt_ids": [valid_id]},
+        )
+        assert ok_finish.status_code == 404
+        assert ok_finish.json()["code"] == "RUN_NOT_FOUND"
+
+        ok_upload = client.put(
+            f"/api/v1/runs/1/attempts/{valid_id}",
+            data=multipart_data,
+            files=multipart_files,
+        )
+        assert ok_upload.status_code == 404
+        assert ok_upload.json()["code"] == "RUN_NOT_FOUND"
+
+        assert attempt_photo_object_key(1, 1, valid_id).endswith(f"/{valid_id}.jpg")
+
+
+def test_takeover_code_validates_pending_run_event_in_both_assignment_orders(db_session: Session) -> None:
+    event_a = Event(name="Meet A", admin_pin_hash="a")
+    event_b = Event(name="Meet B", admin_pin_hash="b")
+    db_session.add_all([event_a, event_b])
+    db_session.flush()
+
+    run = Run(
+        event=event_a, player_name="Alice", bib="101", join_request_id="join", device_id="dev", token_hash="th",
+    )
+    code_fields = {"request_id": "takeover", "code_hash": "ch", "expires_at": 1000}
+    assert run.event_id is None
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        TakeoverCode(event_id=event_b.id, run=run, **code_fields)
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        TakeoverCode(event=event_b, run=run, **code_fields)
+
+    code = TakeoverCode(event_id=event_b.id, **code_fields)
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        code.run = run
+    code = TakeoverCode(run=run, **code_fields)
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        code.event_id = event_b.id
+    code.event_id = event_a.id
+
+    # Changing either side of the Run's event after wiring the code is also checked at flush.
+    run.event = event_b
+    db_session.add_all([run, code])
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        db_session.flush()
+    run.event = event_a
+    # Reparenting can expunge pending delete-orphans, so enroll both again.
+    db_session.add_all([run, code])
+    run.event_id = event_b.id
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        db_session.flush()
+    run.event_id = event_a.id
+    db_session.commit()
+    db_session.expire_all()
+    assert code.event_id == code.run.event_id == event_a.id
+
+    # Two pending objects can share a new Event before either side has an ID.
+    new_event = Event(name="New meet", admin_pin_hash="new")
+    new_run = Run(
+        event=new_event, player_name="Bob", bib="102", join_request_id="new", device_id="dev", token_hash="th",
+    )
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        TakeoverCode(event_id=event_a.id, run=new_run, **code_fields)
+    new_code = TakeoverCode(event=new_event, run=new_run, request_id="new", code_hash="new", expires_at=1000)
+    db_session.add(new_code)
+    db_session.commit()
+    assert new_code.event_id == new_run.event_id == new_event.id
+
+
+def test_sqlite_pragmas_alembic_roundtrip_and_constraints(
+    test_settings: Settings,
+    db_engine: Engine,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with db_engine.connect() as conn:
+        journal_mode = conn.execute(text("PRAGMA journal_mode")).scalar_one()
+        busy_timeout = conn.execute(text("PRAGMA busy_timeout")).scalar_one()
+        foreign_keys = conn.execute(text("PRAGMA foreign_keys")).scalar_one()
+
+    assert str(journal_mode).lower() == "wal"
+    assert int(busy_timeout) == 5000
+    assert int(foreign_keys) == 1
+
+    inspector = inspect(db_engine)
+    assert {"events", "checkpoints", "runs", "punch_attempts", "takeover_codes"} <= set(
+        inspector.get_table_names()
+    )
+
+    # Verify core unique constraints & FK cascade behavior via ORM models.
+    ev = Event(name="Test Meet", admin_pin_hash="scrypt$dummy", created_at=1_700_000_000_000)
+    db_session.add(ev)
+    db_session.flush()
+
+    db_session.add(
+        Checkpoint(event_id=ev.id, kind="START", seq=0, lng_gcj02=116.3, lat_gcj02=40.0, code=None)
+    )
+    db_session.add(
+        Checkpoint(event_id=ev.id, kind="CONTROL", seq=1, lng_gcj02=116.31, lat_gcj02=40.01, code="A7")
+    )
+    db_session.add(
+        Checkpoint(event_id=ev.id, kind="FINISH", seq=2, lng_gcj02=116.32, lat_gcj02=40.02, code=None)
+    )
+    run = Run(
+        event_id=ev.id,
+        player_name="Alice",
+        bib="101",
+        join_request_id="req-00000001",
+        device_id="dev-1",
+        token_hash="hash-1",
+    )
+    db_session.add(run)
+    db_session.flush()
+
+    attempt = PunchAttempt(
+        run_id=run.id,
+        client_attempt_id="att-1",
+        seq=1,
+        attempt_seq=1,
+        captured_at_device=1_700_000_005_000,
+        captured_boot_id="boot-1",
+        captured_elapsed_ms=5000,
+        photo_path=attempt_photo_object_key(ev.id, run.id, "att-1"),
+        content_sha256="a" * 64,
+    )
+    takeover = TakeoverCode(
+        event_id=ev.id,
+        run_id=run.id,
+        request_id="tk-req-1",
+        code_hash="code-hash-1",
+        expires_at=1_700_000_600_000,
+        created_at=1_700_000_010_000,
+    )
+    db_session.add_all([attempt, takeover])
+    db_session.commit()
+
+    # Duplicate attempt_seq for the same run must fail UNIQUE(run_id, attempt_seq).
+    db_session.add(
+        PunchAttempt(
+            run_id=run.id,
+            client_attempt_id="att-2",
+            seq=1,
+            attempt_seq=1,
+            captured_at_device=1_700_000_006_000,
+            captured_boot_id="boot-1",
+            captured_elapsed_ms=6000,
+            photo_path=attempt_photo_object_key(ev.id, run.id, "att-2"),
+            content_sha256="b" * 64,
+        )
+    )
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    # Cross-event TakeoverCode via ORM relationships or mixed event_id/run must fail fast.
+    ev2 = Event(name="Other Meet", admin_pin_hash="scrypt$dummy2", created_at=1_700_000_001_000)
+    db_session.add(ev2)
+    db_session.flush()
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        TakeoverCode(
+            event=ev2,
+            run=run,
+            request_id="tk-req-rel-1",
+            code_hash="code-hash-rel-1",
+            expires_at=1_700_000_600_000,
+        )
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        TakeoverCode(
+            run=run,
+            event=ev2,
+            request_id="tk-req-rel-2",
+            code_hash="code-hash-rel-2",
+            expires_at=1_700_000_600_000,
+        )
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        TakeoverCode(
+            event_id=ev2.id,
+            run=run,
+            request_id="tk-req-rel-3",
+            code_hash="code-hash-rel-3",
+            expires_at=1_700_000_600_000,
+        )
+    same_event_code = TakeoverCode(
+        event=ev,
+        run=run,
+        request_id="tk-req-rel-ok",
+        code_hash="code-hash-rel-ok",
+        expires_at=1_700_000_600_000,
+    )
+    with pytest.raises(ValueError, match="TakeoverCode"):
+        same_event_code.event = ev2
+    db_session.add(same_event_code)
+    db_session.flush()
+    assert same_event_code.event_id == ev.id
+    db_session.delete(same_event_code)
+    db_session.flush()
+
+    # Cross-event TakeoverCode via raw FK columns must fail composite DB FK.
+    db_session.add(
+        TakeoverCode(
+            event_id=ev2.id,
+            run_id=run.id,
+            request_id="tk-req-cross-event",
+            code_hash="code-hash-cross-event",
+            expires_at=1_700_000_600_000,
+            created_at=1_700_000_020_000,
+        )
+    )
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    # Deleting parent event cascades cleanly across runs and takeover_codes.
+    ev_to_delete = db_session.get(Event, ev.id)
+    assert ev_to_delete is not None
+    db_session.delete(ev_to_delete)
+    db_session.commit()
+    assert db_session.get(Run, run.id) is None
+    assert db_session.get(TakeoverCode, takeover.id) is None
+
+    # Verify Alembic downgrade/upgrade roundtrip on a fresh DB file.
+    fresh_url = f"sqlite:///{(test_settings.data_dir / 'alembic_roundtrip.db').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", fresh_url)
+    run_alembic_upgrade(fresh_url, "head")
+    run_alembic_downgrade(fresh_url, "0001_initial_schema")
+    run_alembic_upgrade(fresh_url, "head")
+    run_alembic_downgrade(fresh_url, "base")
+    run_alembic_upgrade(fresh_url, "head")
+
+
+def test_alembic_0002_inplace_upgrade_and_dirty_data_guard(
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. Clean R1 (0001) DB upgrades in-place to 0002, preserves valid rows, and enforces composite FK.
+    clean_url = f"sqlite:///{(test_settings.data_dir / 'upgrade_r1_clean.db').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", clean_url)
+    run_alembic_upgrade(clean_url, "0001_initial_schema")
+
+    eng = create_db_engine(clean_url)
+    try:
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO events (id, name, admin_pin_hash, created_at) "
+                    "VALUES (1, 'Meet A', 'h1', 1000), (2, 'Meet B', 'h2', 1000)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO runs (id, event_id, player_name, bib, join_request_id, device_id, token_hash) "
+                    "VALUES (10, 1, 'Alice', '101', 'req-11111111', 'dev-1', 'th-1')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO punch_attempts "
+                    "(id, run_id, client_attempt_id, seq, attempt_seq, captured_at_device, captured_boot_id, "
+                    "captured_elapsed_ms, photo_path, content_sha256) "
+                    "VALUES (100, 10, 'att-1', 1, 1, 1001, 'b1', 10, 'media/events/1/runs/10/attempts/att-1.jpg', :sha)"
+                ),
+                {"sha": "a" * 64},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO takeover_codes "
+                    "(id, event_id, run_id, request_id, code_hash, expires_at, created_at) "
+                    "VALUES (200, 1, 10, 'tk-valid', 'ch-valid', 2000, 1000)"
+                )
+            )
+    finally:
+        eng.dispose()
+
+    run_alembic_upgrade(clean_url, "head")
+
+    eng_after = create_db_engine(clean_url)
+    try:
+        with eng_after.connect() as conn:
+            assert conn.execute(text("SELECT COUNT(*) FROM takeover_codes WHERE id = 200")).scalar_one() == 1
+            assert conn.execute(text("SELECT COUNT(*) FROM punch_attempts WHERE id = 100")).scalar_one() == 1
+            with pytest.raises(IntegrityError):
+                conn.execute(
+                    text(
+                        "INSERT INTO takeover_codes "
+                        "(event_id, run_id, request_id, code_hash, expires_at, created_at) "
+                        "VALUES (2, 10, 'tk-bad', 'ch-bad', 2000, 1000)"
+                    )
+                )
+                conn.commit()
+    finally:
+        eng_after.dispose()
+
+    # 2. Dirty R1 (0001) DB with cross-event takeover_code blocks 0002 upgrade without silent deletion.
+    dirty_url = f"sqlite:///{(test_settings.data_dir / 'upgrade_r1_dirty.db').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", dirty_url)
+    run_alembic_upgrade(dirty_url, "0001_initial_schema")
+
+    eng_dirty = create_db_engine(dirty_url)
+    try:
+        with eng_dirty.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO events (id, name, admin_pin_hash, created_at) "
+                    "VALUES (1, 'Meet A', 'h1', 1000), (2, 'Meet B', 'h2', 1000)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO runs (id, event_id, player_name, bib, join_request_id, device_id, token_hash) "
+                    "VALUES (10, 1, 'Alice', '101', 'req-11111111', 'dev-1', 'th-1')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO takeover_codes "
+                    "(id, event_id, run_id, request_id, code_hash, expires_at, created_at) "
+                    "VALUES (300, 2, 10, 'tk-dirty', 'ch-dirty', 2000, 1000)"
+                )
+            )
+    finally:
+        eng_dirty.dispose()
+
+    with pytest.raises(RuntimeError, match="inconsistent rows"):
+        run_alembic_upgrade(dirty_url, "head")
+
+    eng_check = create_db_engine(dirty_url)
+    try:
+        with eng_check.connect() as conn:
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0001_initial_schema"
+            assert conn.execute(text("SELECT COUNT(*) FROM takeover_codes WHERE id = 300")).scalar_one() == 1
+    finally:
+        eng_check.dispose()
+
+
+def test_bundled_font_exists_and_loads_with_pillow() -> None:
+    assert BUNDLED_FONT_BOLD_PATH.is_file(), f"Missing bundled font: {BUNDLED_FONT_BOLD_PATH}"
+    font = ImageFont.truetype(str(BUNDLED_FONT_BOLD_PATH), size=72)
+    bbox = font.getbbox("A7")
+    assert bbox[2] > bbox[0] and bbox[3] > bbox[1]
+
+
+@pytest.mark.parametrize("failure_at", [None, "foreign_key_check", "version update"])
+def test_alembic_0002_writer_lock_and_transaction_rollback(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch, failure_at: str | None,
+) -> None:
+    database_url = f"sqlite:///{(test_settings.data_dir / 'atomic_upgrade.db').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    run_alembic_upgrade(database_url, "0001_initial_schema")
+    dirty_insert = (
+        "INSERT INTO takeover_codes (id, event_id, run_id, request_id, code_hash, expires_at, created_at) "
+        "VALUES (30, 2, 10, 'dirty', 'dirty', 2000, 1000)"
+    )
+
+    engine = create_db_engine(database_url)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "INSERT INTO events (id, name, admin_pin_hash, created_at) "
+                "VALUES (1, 'Meet A', 'a', 1000), (2, 'Meet B', 'b', 1000)"
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO runs (id, event_id, player_name, bib, join_request_id, device_id, token_hash) "
+                "VALUES (10, 1, 'Alice', '101', 'join', 'dev', 'th')"
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO takeover_codes (id, event_id, run_id, request_id, code_hash, expires_at, created_at) "
+                "VALUES (20, 1, 10, 'valid', 'valid', 2000, 1000)"
+            )
+
+        def snapshot(conn):
+            statements = (
+                "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY name",
+                "SELECT * FROM alembic_version",
+                "SELECT * FROM events ORDER BY id",
+                "SELECT * FROM runs ORDER BY id",
+                "SELECT * FROM takeover_codes ORDER BY id",
+            )
+            return [conn.exec_driver_sql(statement).all() for statement in statements]
+
+        with engine.connect() as conn:
+            before = snapshot(conn)
+
+        def try_dirty_write() -> None:
+            with engine.begin() as writer:
+                writer.exec_driver_sql("PRAGMA busy_timeout = 0")
+                writer.exec_driver_sql(dirty_insert)
+
+        writer_blocked = False
+        with ThreadPoolExecutor(max_workers=1) as pool:
+
+            def before_execute(conn, _cursor, statement, _params, _context, _many):
+                nonlocal writer_blocked
+                if "FROM takeover_codes tc" in statement:
+                    with pytest.raises(OperationalError, match="database is locked"):
+                        pool.submit(try_dirty_write).result(timeout=5)
+                    writer_blocked = True
+                if failure_at == "foreign_key_check" and statement == "PRAGMA foreign_key_check":
+                    conn.exec_driver_sql(dirty_insert)
+
+            def after_execute(conn, _cursor, statement, _params, _context, _many):
+                if failure_at == "version update" and statement.startswith("UPDATE alembic_version"):
+                    revision = conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
+                    assert revision == "0002_takeover_same_event_fk"
+                    raise RuntimeError("injected failure after version update")
+
+            event.listen(Engine, "before_cursor_execute", before_execute)
+            event.listen(Engine, "after_cursor_execute", after_execute)
+            try:
+                if failure_at is None:
+                    run_alembic_upgrade(database_url, "head")
+                else:
+                    with pytest.raises(RuntimeError, match=failure_at):
+                        run_alembic_upgrade(database_url, "head")
+            finally:
+                event.remove(Engine, "before_cursor_execute", before_execute)
+                event.remove(Engine, "after_cursor_execute", after_execute)
+
+        assert writer_blocked
+        if failure_at is not None:
+            with engine.connect() as conn:
+                assert snapshot(conn) == before
+            run_alembic_upgrade(database_url, "head")
+
+        with engine.connect() as conn:
+            revision = conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
+            assert revision == "0002_takeover_same_event_fk"
+            assert conn.exec_driver_sql("SELECT id FROM takeover_codes").scalars().all() == [20]
+            assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+        with pytest.raises(IntegrityError, match="FOREIGN KEY constraint failed"):
+            try_dirty_write()
+    finally:
+        engine.dispose()
+
+
+def test_storage_object_keys_atomic_commit_and_orphan_cleanup(storage: LocalDiskStorage) -> None:
+    art_key = artifact_object_key(12, 3, "run-abc", "map_player.png")
+    assert art_key == "artifacts/events/12/rev-3/run-abc/map_player.png"
+    assert join_qr_object_key(12, "a73k4c") == "artifacts/events/12/publish/A73K4C/join_qr.png"
+    photo_key = attempt_photo_object_key(12, 5, "att-001", "JPEG")
+    assert photo_key == "media/events/12/runs/5/attempts/att-001.jpeg"
+
+    device_name_key = attempt_photo_object_key(12, 5, "con.backup")
+    assert device_name_key == "media/events/12/runs/5/attempts/_con.backup.jpg"
+    storage.commit_temp(storage.write_temp_bytes(b"photo"), device_name_key, overwrite=False)
+    assert storage.read_bytes(device_name_key) == b"photo"
+    storage.delete(device_name_key)
+
+    for bad_key in (
+        "",
+        "/media/a.jpg",
+        "media/../secret.txt",
+        "media\\a.jpg",
+        "other/a.jpg",
+        "media/",
+    ):
+        with pytest.raises(InvalidObjectKeyError):
+            validate_object_key(bad_key)
+
+    payload = b"\xff\xd8\xff\xe0orienteering-photo-bytes"
+    expected_sha = hashlib.sha256(payload).hexdigest()
+
+    staged = storage.write_temp_bytes(payload, prefix="attempt")
+    assert staged.temp_path.is_file()
+    assert staged.size_bytes == len(payload)
+    assert staged.sha256 == expected_sha
+
+    committed = storage.commit_temp(staged, photo_key, overwrite=False)
+    assert committed == photo_key
+    assert not staged.temp_path.exists()
+    assert storage.read_bytes(photo_key) == payload
+
+    # overwrite=False refuses clobbering existing object and cleans up staged file.
+    staged2 = storage.write_temp_bytes(b"different-content", prefix="attempt")
+    with pytest.raises(FileExistsError):
+        storage.commit_temp(staged2, photo_key, overwrite=False)
+    assert not staged2.temp_path.exists()
+    assert storage.read_bytes(photo_key) == payload
+
+    # Orphan temp cleanup respects age cutoff and removes stale leftovers.
+    orphan_tmp = storage.write_temp_bytes(b"orphan", prefix="crash")
+    old_mtime = time.time() - 3600
+    os.utime(orphan_tmp.temp_path, (old_mtime, old_mtime))
+    fresh_tmp = storage.write_temp_bytes(b"fresh", prefix="inflight")
+
+    removed_old = storage.cleanup_orphan_temps(max_age_seconds=60.0)
+    assert orphan_tmp.temp_path.name in removed_old
+    assert fresh_tmp.temp_path.exists()
+    removed_all = storage.cleanup_orphan_temps(max_age_seconds=0.0)
+    assert fresh_tmp.temp_path.name in removed_all
+
+    # Unreferenced object cleanup deletes stale artifacts/media while preserving referenced keys.
+    stale_art_key = artifact_object_key(12, 2, "old-render", "cards.pdf")
+    storage.put_bytes_atomic(stale_art_key, b"%PDF-1.4 stale")
+    storage.put_bytes_atomic(art_key, b"png-current")
+
+    removed_unref = storage.cleanup_unreferenced(referenced_keys={photo_key, art_key})
+    assert removed_unref == [stale_art_key]
+    assert storage.exists(photo_key)
+    assert storage.exists(art_key)
+    assert not storage.exists(stale_art_key)
+
+
+def test_storage_concurrent_overwrite_false_is_atomic(storage: LocalDiskStorage) -> None:
+    key = attempt_photo_object_key(99, 7, "att-race")
+    workers = 8
+    barrier = threading.Barrier(workers, timeout=5.0)
+    payloads = [f"concurrent-photo-payload-{idx}".encode("utf-8") for idx in range(workers)]
+
+    def worker(idx: int) -> tuple[str, int]:
+        staged = storage.write_temp_bytes(payloads[idx], prefix=f"race-{idx}")
+        barrier.wait()
+        try:
+            storage.commit_temp(staged, key, overwrite=False)
+            return ("ok", idx)
+        except FileExistsError:
+            return ("exists", idx)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(worker, range(workers)))
+
+    winners = [idx for status, idx in results if status == "ok"]
+    losers = [idx for status, idx in results if status == "exists"]
+    assert len(winners) == 1
+    assert len(losers) == workers - 1
+    assert storage.read_bytes(key) == payloads[winners[0]]
+    assert list(storage.tmp_dir.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows os.rename fallback applies only on win32")
+def test_storage_concurrent_windows_rename_fallback_is_atomic(
+    storage: LocalDiskStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_link(_src: os.PathLike[str] | str, _dst: os.PathLike[str] | str) -> None:
+        raise OSError(errno.EOPNOTSUPP, "hardlink unsupported")
+
+    monkeypatch.setattr(os, "link", fail_link)
+
+    key = attempt_photo_object_key(99, 8, "att-win-fallback")
+    workers = 8
+    barrier = threading.Barrier(workers, timeout=5.0)
+    payloads = [f"win-fallback-payload-{idx}".encode("utf-8") for idx in range(workers)]
+
+    def worker(idx: int) -> tuple[str, int]:
+        staged = storage.write_temp_bytes(payloads[idx], prefix=f"win-{idx}")
+        barrier.wait()
+        try:
+            storage.commit_temp(staged, key, overwrite=False)
+            return ("ok", idx)
+        except FileExistsError:
+            return ("exists", idx)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(worker, range(workers)))
+
+    winners = [idx for status, idx in results if status == "ok"]
+    losers = [idx for status, idx in results if status == "exists"]
+    assert len(winners) == 1
+    assert len(losers) == workers - 1
+    assert storage.read_bytes(key) == payloads[winners[0]]
+    assert list(storage.tmp_dir.iterdir()) == []
