@@ -3,7 +3,7 @@ import { Crosshair, Map as MapIcon, Plus, Satellite, Trash2 } from 'lucide-react
 
 import type { LngLat } from '../../shared/geo/haversine';
 import { Badge, Button, Card, Input } from '../../shared/ui';
-import { CourseMap, type MapMode } from './CourseMap';
+import { CourseMap, CoursePointSymbol, type MapMode } from './CourseMap';
 import { APPEND_MODE, reduceAfterRemove, reduceMapClick, type EditorMode } from './editorState';
 import {
   canAddControl,
@@ -37,8 +37,8 @@ export interface CourseEditorProps {
 const DEFAULT_CENTER: LngLat = [116.397428, 39.90923];
 
 function modeHint(mode: EditorMode, model: CourseModel): string {
-  if (mode.type === 'start') return '点击地图设置起点（△），按 Esc 取消。';
-  if (mode.type === 'finish') return '点击地图设置终点（◎），按 Esc 取消。';
+  if (mode.type === 'start') return '点击地图设置起点（无序号空心三角形 △），按 Esc 取消。';
+  if (mode.type === 'finish') return '点击地图设置终点（细线双圆环 ◎），按 Esc 取消。';
   if (mode.type === 'insert') {
     const index = model.controls.findIndex((control) => control.id === mode.afterControlId);
     if (index < 0) return '插入位置已失效，请重新选择。';
@@ -47,13 +47,7 @@ function modeHint(mode: EditorMode, model: CourseModel): string {
   if (!canAddControl(model)) {
     return `已达 ${MAX_CONTROLS} 个打卡点上限，删除点位后可继续添加。`;
   }
-  return '点击地图依次添加打卡点；拖动标记可微调位置。';
-}
-
-function pointGlyph(point: CoursePoint, controlIndex: number): string {
-  if (point.kind === 'START') return '△';
-  if (point.kind === 'FINISH') return '◎';
-  return String(controlIndex + 1);
+  return '点击地图依次添加打卡点（细线单圆环，序号在圈外）；拖动标记可微调位置。';
 }
 
 function CoordinateFields({
@@ -308,6 +302,29 @@ export function CourseEditor({
         {modeHint(mode, model)}
       </p>
 
+      <div
+        role="group"
+        aria-label="点位图例"
+        className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-bold text-[#465F59]"
+      >
+        <span className="flex items-center gap-1">
+          <CoursePointSymbol kind="START" />
+          起点（无序号）
+        </span>
+        <span className="flex items-center gap-1">
+          <CoursePointSymbol kind="CONTROL" controlNumber={1} />
+          打卡点（圈外序号）
+        </span>
+        <span className="flex items-center gap-1">
+          <CoursePointSymbol kind="FINISH" />
+          终点
+        </span>
+        <span className="flex items-center gap-2">
+          <span className="oe-gps-legend" aria-hidden="true" />
+          GPS 容许范围（灰色虚线）
+        </span>
+      </div>
+
       {metrics.overlaps.length > 0 ? (
         <div role="status" className="rounded-lg border-2 border-[#744400] bg-[#FFF0CB] p-4">
           <p className="text-sm font-bold text-[#744400]">相邻点容许圆重叠提醒（仅提醒）</p>
@@ -365,12 +382,10 @@ export function CourseEditor({
                     }`}
                   >
                     <div className="flex items-center gap-3">
-                      <span
-                        aria-hidden="true"
-                        className="grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 border-[#A626A4] text-sm font-bold text-[#A626A4]"
-                      >
-                        {pointGlyph(point, controlIndex)}
-                      </span>
+                      <CoursePointSymbol
+                        kind={point.kind}
+                        controlNumber={controlIndex < 0 ? undefined : controlIndex + 1}
+                      />
                       <button
                         type="button"
                         className="min-w-0 flex-1 text-left"
