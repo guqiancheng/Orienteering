@@ -33,7 +33,9 @@
 
 ```bash
 # 1. 配置环境变量（.env 不提交）
-cp .env.example .env   # 填入高德双 Key、ADMIN_PASSWORD 等
+cp .env.example .env   # 填写后端高德 Web 服务 Key、管理员密码等
+# 在 client/.env.local 中填写前端 VITE_AMAP_JS_KEY 和 VITE_AMAP_SECURITY_CODE
+# 修改前端配置后，重启开发服务器或重新构建网页。
 
 # 2. 后端：安装依赖、建库、启动（默认 8000）
 cd server
