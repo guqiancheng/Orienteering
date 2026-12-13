@@ -91,7 +91,7 @@ $env:PUBLIC_BASE_URL='http://127.0.0.1:18340'
 
 - JDK：`C:/Users/Administrator/.jdks/ms-21.0.10`；ANDROID_HOME：`C:/Users/Administrator/AppData/Local/Android/Sdk`。在 `client` 设置上述环境后运行 `pnpm run build:mobile`、`pnpm exec cap sync android`，在 `client/android` 运行 `gradlew.bat assembleDebug`。包位于 `client/android/app/build/outputs/apk/debug/app-debug.apk`；安装前确认手机未进行拍摄或上传，是否保留数据按当前验收需求判断并说明，禁止默认清空所有轮次数据。
 - GATE-3 已通过，证据目录：`C:/Users/Administrator/.codex/gate3-evidence/g303-camera-r2/`，核心文件 `receipt-photo-time-verification.json`。该设备旧数据已由用户清除，服务器与文件证据保留。
-- 历史残留：`C:/Users/Administrator/.codex/worktrees/m3-gate3-camera/Orienteering` 为清理任务回归样本；分支及worktree注册已注销。暂不清理原样本，按该任务授权只读盘点并先在副本验证。
+- 历史残留：原回归样本 `C:/Users/Administrator/.codex/worktrees/m3-gate3-camera/Orienteering` 已于 2026-12-13 按 `SKILL.md` §C（外部证据 `C:/Users/Administrator/.codex/tmp/m3-gate3-camera-cleanup/evidence.json`，`expectedHead` `3da8775c90d5fabf53cf9d8b07cdde5acf7e37d6`，批准忽略项 `client/node_modules`）完成预检、清理与只读复核，物理目录与 Git 注册均报告 `Absent`。当前无已知历史 worktree 残留。
 - 2026-12-13 复核并完成 `C:/Users/Administrator/.codex/worktrees/m4-gate4-entry/Orienteering` 清理：使用 `C:/Users/Administrator/.codex/tmp/m4-entry-cleanup/evidence.json`（`expectedHead` `660508870c84bdceaa5202686bc10725d2596c2f`）按 `SKILL.md` §C 执行预检（12s）、清理（22s）及复核，物理目录、Git 注册与分支均报告 `Absent`。
 - 2026-12-12 清理 `C:/Users/Administrator/.codex/worktrees/m5-2/Orienteering`：脚本预检 Ready，执行时因文件占用（Win32=32）中止并留下空目录与可修剪注册；已用 `git worktree prune` 注销失效注册、核对残留条目为 0 后删除空目录，并删除已合并分支 `feat/M5-polish-docs`。内容均已在合入提交中，无未核实内容被删除；下次清理遇占用时应先排查占用进程再重试脚本。
 - 用户上传附件 `.codex-attachments/` 为未跟踪内容，不属于业务开发遗留；保留，不暂存或清理。
