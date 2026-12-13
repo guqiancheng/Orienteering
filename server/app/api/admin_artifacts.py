@@ -19,18 +19,20 @@ Contract (TECH_PLAN sections 4.2 and 5.1):
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
+from qrcode.exceptions import DataOverflowError
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.admin_auth import ADMIN_ERROR_RESPONSES, require_admin
 from app.api.errors import ApiError
-from app.config import Settings
+from app.config import Settings, resolve_public_base_url
 from app.db import get_db, utc_now_ms
 from app.domain.render_math import NoZoomCoversBbox
 from app.models import Checkpoint, Event, Run
@@ -112,6 +114,16 @@ def _storage(request: Request) -> LocalDiskStorage:
     return LocalDiskStorage(settings.data_dir)
 
 
+def _public_base_url(request: Request, configured: str) -> str:
+    url = request.url
+    return resolve_public_base_url(
+        configured,
+        scheme=url.scheme,
+        host=url.hostname or "",
+        port=url.port,
+    )
+
+
 def _artifact_key(descriptor: object) -> str | None:
     """Return the stored object key of a descriptor, or ``None`` when unusable."""
     if not isinstance(descriptor, dict):
@@ -191,13 +203,41 @@ def _artifact_map(meta: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     return {name: dict(value) for name, value in meta.items() if isinstance(value, dict)}
 
 
-def _publish_response(event: Event, settings: Settings) -> PublishEventResponse:
+def _published_join_url(event: Event, request: Request) -> str:
+    """Use the committed QR payload. Older descriptors only have a PNG digest."""
+    qr = _artifact_map(event.artifacts_meta).get("join_qr.png", {})
+    saved = qr.get("join_url")
+    if isinstance(saved, str) and saved.strip():
+        return saved
+
+    digest = qr.get("sha256")
+    if digest and event.join_code:
+        settings: Settings = request.app.state.settings
+        # Legacy releases also supported a root-relative payload. Never replace
+        # the published file or guess a URL when its bytes cannot be reproduced.
+        bases = (settings.public_base_url, "", _public_base_url(request, ""))
+        for base in dict.fromkeys(bases):
+            candidate = join_url(base, event.join_code)
+            try:
+                png = render_join_qr_png(candidate)
+            except DataOverflowError:
+                continue
+            if hashlib.sha256(png).hexdigest() == digest:
+                return candidate
+    raise ApiError(
+        409,
+        "PUBLISHED_JOIN_URL_UNVERIFIED",
+        "Cannot verify the original join URL against the published QR checksum",
+    )
+
+
+def _publish_response(event: Event, payload: str) -> PublishEventResponse:
     join_code = event.join_code or ""
     return PublishEventResponse(
         event_id=event.id,
         status=EventStatus(event.status),
         join_code=join_code,
-        join_url=join_url(settings.public_base_url, join_code),
+        join_url=payload,
         join_qr_url=_download_url(event.id, "join_qr.png"),
         published_at=event.published_at or 0,
         artifact_revision=event.artifact_revision or event.course_revision,
@@ -395,8 +435,14 @@ def publish_event(
     db: Session = Depends(get_db),
 ) -> PublishEventResponse:
     require_admin(request)
-    _get_event(db, id)  # 404 fast path before taking the write lock
+    initial = _get_event(db, id)
     settings: Settings = request.app.state.settings
+    # Keep LAN detection outside the write transaction on the normal draft path.
+    base_url = (
+        _public_base_url(request, settings.public_base_url)
+        if initial.status == EventStatus.DRAFT
+        else None
+    )
 
     # Validate and write in one write transaction: a concurrent edit/render is
     # either visible to this re-read or blocked until the publish commits, so a
@@ -408,9 +454,11 @@ def publish_event(
     if event.status == EventStatus.PUBLISHED:
         # Retrying the same published revision must return the original result.
         if event.join_code and event.artifact_revision == revision:
-            response = _publish_response(event, settings)
+            # Preserve the locked snapshot across rollback. Legacy checksum
+            # checks and address detection must not hold the SQLite write lock.
+            db.expunge(event)
             db.rollback()
-            return response
+            return _publish_response(event, _published_join_url(event, request))
         db.rollback()
         raise ApiError(
             409,
@@ -453,7 +501,10 @@ def publish_event(
 
     join_code = event.join_code or _unique_join_code(db)
     published_at = utc_now_ms()
-    qr_bytes = render_join_qr_png(join_url(settings.public_base_url, join_code))
+    if base_url is None:  # Unpublished between the first read and the lock.
+        base_url = _public_base_url(request, settings.public_base_url)
+    payload = join_url(base_url, join_code)
+    qr_bytes = render_join_qr_png(payload)
     qr_key, qr_sha256 = storage.put_bytes_atomic(
         join_qr_object_key(id, join_code), qr_bytes, overwrite=True
     )
@@ -466,6 +517,8 @@ def publish_event(
         sha256=qr_sha256,
         size_bytes=len(qr_bytes),
     )
+
+    published_meta["join_qr.png"]["join_url"] = payload
 
     # A failed attempt keeps the QR file: its path is derived from the join code,
     # may still be referenced by an earlier publish, and the next publish
@@ -493,6 +546,9 @@ def publish_event(
                 "EVENT_PUBLISH_CONFLICT",
                 "Event changed while publishing; refresh and retry",
             )
+        # Snapshot the conditional UPDATE before another writer can unpublish.
+        db.refresh(event)
+        response = _publish_response(event, payload)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -505,9 +561,7 @@ def publish_event(
         db.rollback()
         raise
 
-    # The conditional UPDATE bypassed the ORM, so drop the stale identity-map row.
-    db.expire_all()
-    return _publish_response(_get_event(db, id), settings)
+    return response
 
 
 @router.post(

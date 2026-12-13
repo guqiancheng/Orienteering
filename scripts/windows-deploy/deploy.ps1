@@ -16,7 +16,7 @@
   覆盖数据目录（数据库、照片、产物）；默认取 .env 中的 DATA_DIR。
 
 .PARAMETER PublicBaseUrl
-  覆盖 PUBLIC_BASE_URL（手机扫码需填局域网地址）。
+  覆盖 PUBLIC_BASE_URL。配置留空时优先使用非回环请求主机，否则探测局域网 IPv4，失败时回退到请求主机。请用手机试扫，必要时显式指定可访问的地址。
 
 .PARAMETER ForceRebuild
   即使 dist-web 已存在也强制重新构建网页。
@@ -44,6 +44,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# 控制台统一 UTF-8，避免中文路径与日志在默认代码页下乱码
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 
 # 脚本位于 <root>\scripts\windows-deploy\，向上两级即包/仓库根
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -145,6 +149,18 @@ if (Test-Command 'node') {
     $nv = Get-MajorVersion (Get-Out 'node' @('--version'))
     if ($nv -and $nv.Major -ge 20) { $needNode = $false; Write-Ok ("Node.js " + (Get-Out 'node' @('--version'))) }
 }
+$nodeHome = Join-Path $ToolsDir 'node'
+if ($needNode -and (Test-Path (Join-Path $nodeHome 'node.exe'))) {
+    # 已安装过便携版时直接复用，跳过重复下载与解压
+    Add-PathFront $nodeHome
+    if (Test-Command 'node') {
+        $nv = Get-MajorVersion (Get-Out 'node' @('--version'))
+        if ($nv -and $nv.Major -ge 20) {
+            $needNode = $false
+            Write-Ok ("Node.js " + (Get-Out 'node' @('--version')) + "（复用便携版）")
+        }
+    }
+}
 if ($needNode) {
     Write-Host '    未找到 Node.js >= 20，正在安装便携版到工具目录（无需管理员权限）...'
     if (-not (Test-Path $ToolsDir)) { New-Item -ItemType Directory -Force -Path $ToolsDir | Out-Null }
@@ -157,7 +173,6 @@ if ($needNode) {
     $nodeZip = Join-Path $ToolsDir "node-$nodeVer-win-x64.zip"
     $nodeUrl = "https://nodejs.org/dist/$nodeVer/node-$nodeVer-win-x64.zip"
     $nodeExtract = Join-Path $ToolsDir "node-$nodeVer-win-x64"
-    $nodeHome = Join-Path $ToolsDir 'node'
     try {
         if (-not (Test-Path $nodeExtract)) {
             Write-Host "    下载 $nodeUrl ..."

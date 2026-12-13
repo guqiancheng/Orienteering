@@ -78,7 +78,11 @@ $excludeDirs = @(
     'server/data', 'client/dist', 'client/dist-web', 'client/dist-mobile',
     'docs/handoffs'
 )
-$excludeFiles = @('.git', '.env', '.env.local', '.env.*.local', 'docs/TASKS.xlsx', '*.pyc', '*.tsbuildinfo', '.app_secret_key')
+# 内部协作记录按文件名精确排除（与所在目录无关），避免私有包携带任务表与协作说明
+$internalFiles = @(
+    'TASKS.xlsx', 'TASKS.csv', 'AGENTS.md', 'PLAYBOOK.md', 'MASTER_CONSOLE_STATE.md'
+)
+$excludeFiles = @('.git', '.env', '.env.local', '.env.*.local', '*.pyc', '*.tsbuildinfo', '.app_secret_key') + $internalFiles
 
 Write-Host '复制源码...'
 $rcLog = Join-Path $env:TEMP ('orienteering-robocopy-' + [guid]::NewGuid().ToString('N') + '.log')
