@@ -38,3 +38,7 @@ docs/TASKS.xlsx
 Thumbs.db
 .vscode/
 .idea/
+
+# Windows 一键部署：本地生成的私人包 / 工具 / 压缩包（可能含真实密钥，禁止提交）
+scripts/windows-deploy/build/
+scripts/windows-deploy/*.zip

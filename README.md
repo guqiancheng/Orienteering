@@ -102,6 +102,20 @@ uv run --project server python scripts/seed_demo.py ... --reset
 5. 手机安装 LAN 调试包（`assembleDebug`），与 PC 同一 Wi-Fi；扫赛事二维码或手输赛事码加入。调试包允许明文 HTTP 与室内模拟 GPS。
 6. 管理员在 App 内用赛事 PIN 进入管理模式；网页端用 `ADMIN_PASSWORD` 登录制图与历史页面。
 
+## Windows 一键部署（私人分发）
+
+面向信任的朋友在本地 Windows 上一键运行：自动检测并安装缺失或版本不符的 Python、uv、Node.js、pnpm，安装项目依赖、初始化数据库、构建网页、启动服务并自动打开浏览器。重复运行会自动跳过已完成步骤，默认不覆盖既有 `.env` 与 `server/data`。
+
+- **负责人生成私人包**（在本机仓库根执行）：
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts/windows-deploy/build-private-package.ps1 -Zip
+  ```
+  脚本从本机 `.env` 读取真实高德配置写入输出包，**脚本与仓库本身不含任何密钥**；生成的包默认输出到 `%LOCALAPPDATA%\Orienteering\private-package`，可用 `-OutputDir` 指定，`-Zip` 额外打包并打印 SHA256。真实密钥只能进入本机生成的私人包或本机配置，禁止提交 Git、任务附件或公开源码包。
+- **朋友使用**：解压后双击根目录 `启动.cmd`。首次运行需联网（下载运行时与依赖），可能弹出防火墙或权限提示，按提示允许即可；部署完成后自动打开浏览器访问 `http://127.0.0.1:8000/`。
+- **不覆盖既有数据**：已存在的 `.env`、`client/.env.local`、`server/data`（数据库与照片）默认保留；已构建的 `client/dist-web` 默认复用，加 `-ForceRebuild` 可强制重建。关闭部署窗口即停止服务。
+- **手机扫码**：在 `.env` 中将 `PUBLIC_BASE_URL` 设为朋友 PC 的局域网地址（如 `http://192.168.1.23:8000`），并在 Windows 防火墙放行对应端口。
+- **开源源码发布**：公开包不包含 `.env` 与 `client/.env.local`，高德配置保留 `.env.example` 占位，由使用者自行填写。
+
 ## 私人部署与源码发布验收
 
 在可信局域网内私人使用，可用上面的 LAN 调试包和实际承载服务的 PC。真机实赛前关闭模拟 GPS。用少量选手完成一场小规模赛事，核对加入、起表、打卡、停表回执、上传、出分、关赛和锁定榜单。测项以实际部署为准。
