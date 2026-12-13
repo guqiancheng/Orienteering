@@ -43,8 +43,8 @@ interface Overlays {
 
 const EMPTY_OVERLAYS: Overlays = { markers: new Map(), circles: [], polylines: [] };
 
-/** Outer radius of the printed control circle in CSS pixels. */
-const MARKER_RADIUS_PX = 11;
+/** Largest outer symbol radius in CSS pixels, used to trim route legs. */
+const MARKER_RADIUS_PX = 13;
 /** Gap between the marker outline and the route polyline. */
 const MARKER_GAP_PX = 2;
 
@@ -53,8 +53,6 @@ function metersPerPixelAt(latDeg: number, zoom: number): number {
 }
 
 function markerLabel(model: CourseModel, point: CoursePoint): string {
-  if (point.kind === 'START') return '起';
-  if (point.kind === 'FINISH') return '终';
   const index = model.controls.findIndex((control) => control.id === point.id);
   return String(index + 1);
 }
@@ -64,28 +62,68 @@ function markerTitle(model: CourseModel, point: CoursePoint): string {
   return point.code ? `${label} · 符号 ${point.code}` : label;
 }
 
+function markerClassName(kind: CoursePoint['kind'], selected = false): string {
+  return [
+    'oe-marker',
+    `oe-marker--${kind.toLowerCase()}`,
+    selected ? 'oe-marker--selected' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+function symbolSvg(kind: CoursePoint['kind']): string {
+  const shapes = {
+    START: '<path d="M16 3 27.25 22.5H4.75Z" />',
+    CONTROL: '<circle cx="16" cy="16" r="11" />',
+    FINISH: '<circle cx="16" cy="16" r="13" /><circle cx="16" cy="16" r="9.3" />',
+  }[kind];
+  return `<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true">${shapes}</svg>`;
+}
+
+export function CoursePointSymbol({
+  kind,
+  controlNumber,
+}: {
+  kind: CoursePoint['kind'];
+  controlNumber?: number;
+}) {
+  return (
+    <span className="oe-list-symbol" aria-hidden="true">
+      <span className={markerClassName(kind)}>
+        <span
+          className="oe-marker__shape"
+          dangerouslySetInnerHTML={{ __html: symbolSvg(kind) }}
+        />
+        {kind === 'CONTROL' ? (
+          <span className="oe-marker__label">{controlNumber}</span>
+        ) : null}
+      </span>
+    </span>
+  );
+}
+
 function buildMarkerContent(
   model: CourseModel,
   point: CoursePoint,
   selected: boolean,
 ): HTMLElement {
   const element = document.createElement('div');
-  element.className = [
-    'oe-marker',
-    `oe-marker--${point.kind.toLowerCase()}`,
-    selected ? 'oe-marker--selected' : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
+  element.className = markerClassName(point.kind, selected);
   element.title = markerTitle(model, point);
 
   const shape = document.createElement('span');
   shape.className = 'oe-marker__shape';
-  const label = document.createElement('span');
-  label.className = 'oe-marker__label';
-  label.textContent = markerLabel(model, point);
+  // The kind only selects static SVG above; no user content is interpolated.
+  shape.innerHTML = symbolSvg(point.kind);
+  element.append(shape);
 
-  element.append(shape, label);
+  if (point.kind === 'CONTROL') {
+    const label = document.createElement('span');
+    label.className = 'oe-marker__label';
+    label.textContent = markerLabel(model, point);
+    element.append(label);
+  }
   return element;
 }
 
@@ -199,11 +237,13 @@ export function CourseMap({
         new sdk.Circle({
           center: [point.lng, point.lat],
           radius: Math.max(1, allowedRadiusM),
-          strokeColor: '#a626a4',
+          strokeColor: '#465f59',
           strokeWeight: 1,
-          strokeOpacity: 0.85,
-          fillColor: '#a626a4',
-          fillOpacity: 0.06,
+          strokeOpacity: 0.9,
+          strokeStyle: 'dashed',
+          strokeDasharray: [8, 6],
+          fillColor: '#465f59',
+          fillOpacity: 0.04,
           zIndex: 10,
         }),
     );
@@ -292,7 +332,8 @@ export function CourseMap({
         aria-describedby={instructionsId}
       />
       <p id={instructionsId} className="sr-only">
-        地图用于放置和拖动打卡点。全部点位、坐标与插入删除操作也可在右侧点位列表中用按钮完成。
+        地图用于放置和拖动起点、打卡点与终点。紫色实线为路线点位，灰色虚线圆为 GPS
+        容许范围。全部点位、坐标与插入删除操作也可在右侧点位列表中用按钮完成。
       </p>
 
       {status === 'loading' ? (

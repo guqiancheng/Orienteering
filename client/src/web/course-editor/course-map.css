@@ -1,73 +1,79 @@
-/* Course symbols follow the printed map legend: outlined control circles with
-   the number outside the circle, a start triangle and a double finish ring. */
+/* IOF course symbols: transparent start triangle, single control ring with an
+   outside number, and double finish ring. GPS radii use a dashed neutral style. */
 
 .oe-marker {
   position: relative;
   display: block;
-  width: 22px;
-  height: 22px;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: #a626a4;
 }
 
 .oe-marker__shape {
   position: absolute;
   inset: 0;
   box-sizing: border-box;
+  display: block;
+}
+
+.oe-marker__shape svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 1px 2px rgba(23, 46, 42, 0.35));
 }
 
 .oe-marker--control .oe-marker__shape {
-  border: 3px solid #a626a4;
-  border-radius: 999px;
-  background: transparent;
-  box-shadow: 0 1px 3px rgba(23, 46, 42, 0.35);
-}
-
-.oe-marker--start .oe-marker__shape {
-  inset: auto;
-  top: 1px;
-  left: 1px;
-  width: 0;
-  height: 0;
-  border-left: 10px solid transparent;
-  border-right: 10px solid transparent;
-  border-bottom: 19px solid #a626a4;
-  filter: drop-shadow(0 1px 2px rgba(23, 46, 42, 0.4));
-}
-
-.oe-marker--finish .oe-marker__shape {
-  border: 3px solid #a626a4;
-  border-radius: 999px;
-  background: transparent;
-}
-
-.oe-marker--finish .oe-marker__shape::after {
-  content: "";
-  position: absolute;
-  inset: 3px;
-  border: 3px solid #a626a4;
   border-radius: 999px;
 }
 
 .oe-marker__label {
   position: absolute;
-  left: 25px;
-  top: -7px;
+  left: 32px;
+  top: -3px;
   padding: 0 4px;
   border-radius: 4px;
   background: #ffffff;
-  color: #172e2a;
+  color: #70216f;
   font: 700 12px/18px system-ui, -apple-system, "Segoe UI", sans-serif;
   white-space: nowrap;
   box-shadow: 0 1px 3px rgba(23, 46, 42, 0.35);
 }
 
-.oe-marker--start .oe-marker__label,
-.oe-marker--finish .oe-marker__label {
-  left: 20px;
-  top: -9px;
+.oe-list-symbol {
+  display: flex;
+  flex: 0 0 52px;
+  align-items: center;
+  width: 52px;
+  height: 32px;
+}
+
+.oe-list-symbol .oe-marker__shape svg {
+  filter: none;
+}
+
+.oe-list-symbol .oe-marker__label {
+  top: 1px;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.oe-gps-legend {
+  display: inline-block;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  box-sizing: border-box;
+  border: 1px dashed #465f59;
+  border-radius: 999px;
+  background: rgba(70, 95, 89, 0.04);
 }
 
 .oe-marker--selected.oe-marker--control .oe-marker__shape {
-  outline: 3px solid #ad5b00;
+  outline: 2px solid #ad5b00;
   outline-offset: 3px;
 }
 
