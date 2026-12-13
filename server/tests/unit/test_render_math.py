@@ -1,4 +1,4 @@
-"""Projection, square bbox, zoom selection, scale bar and circle clipping."""
+"""Projection, square bbox, zoom selection, scale bar, grid and label geometry."""
 
 from __future__ import annotations
 
@@ -7,20 +7,30 @@ import math
 import pytest
 
 from app.domain.render_math import (
+    GRID_SPACING_CANDIDATES_M,
+    Box,
     NoZoomCoversBbox,
+    box_within,
+    boxes_overlap,
+    choose_grid_spacing_m,
     choose_scale_bar,
+    choose_scale_bar_segments,
     choose_zoom,
     circles_overlap,
     clip_segment_between_circles,
     compute_bbox,
     coverage_m,
+    grid_line_positions_px,
+    grid_spacing_px,
     lnglat_to_pixel,
     lnglat_to_web_mercator,
     meters_per_pixel,
     output_meters_per_pixel,
     pixel_to_lnglat,
     print_pixels,
+    printed_side_m,
     scale_denominator,
+    segment_label_candidates,
     web_mercator_to_lnglat,
     wm_zoom,
 )
@@ -223,3 +233,117 @@ def test_overlapping_or_touching_circles_have_no_visible_segment() -> None:
     assert circles_overlap((0.0, 0.0), (19.9, 0.0), 10.0, 10.0)
     assert not circles_overlap((0.0, 0.0), (20.0, 0.0), 10.0, 10.0)
     assert not circles_overlap((0.0, 0.0), (25.0, 0.0), 10.0, 10.0)
+
+
+# ---------------------------------------------------------------------------
+# Printed north-reference grid
+# ---------------------------------------------------------------------------
+
+
+def test_grid_spacing_targets_eight_cells_over_the_printed_side() -> None:
+    assert choose_grid_spacing_m(800.0) == 100.0  # exactly 8 cells
+    assert choose_grid_spacing_m(150.0) == 25.0  # 6 cells beats 3 cells
+    assert choose_grid_spacing_m(40_000.0) == 5000.0  # exactly 8 cells
+
+    for side_m in (150.0, 400.0, 936.85, 2_400.0, 18_000.0):
+        chosen = choose_grid_spacing_m(side_m)
+        assert chosen in GRID_SPACING_CANDIDATES_M
+        best = min(abs(side_m / spacing - 8) for spacing in GRID_SPACING_CANDIDATES_M)
+        assert abs(side_m / chosen - 8) == pytest.approx(best, abs=1e-9)
+
+
+def test_equally_close_grid_spacings_prefer_the_larger_one() -> None:
+    # side / 100 = 10.67 cells and side / 200 = 5.33 cells: both 2.67 away.
+    side_m = 16.0 / (1 / 100.0 + 1 / 200.0)
+    assert choose_grid_spacing_m(side_m) == 200.0
+
+
+def test_grid_spacing_rejects_illegal_non_positive_and_non_finite_input() -> None:
+    for invalid in (0, -100.0, math.inf, -math.inf, math.nan, "800", None, True):
+        with pytest.raises(ValueError):
+            choose_grid_spacing_m(invalid)  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError):
+        choose_grid_spacing_m(800.0, target_cells=0)
+    with pytest.raises(ValueError):
+        choose_grid_spacing_m(800.0, candidates=())
+
+
+def test_printed_side_and_grid_spacing_px_stay_consistent() -> None:
+    side_m = printed_side_m(2126, 0.4817)
+    assert side_m == pytest.approx(2126 * 0.4817)
+
+    spacing_m = choose_grid_spacing_m(side_m)
+    spacing_px = grid_spacing_px(spacing_m, 0.4817)
+    assert spacing_px * 0.4817 == pytest.approx(spacing_m)
+
+    for invalid in (0.0, -1.0, math.nan, math.inf):
+        with pytest.raises(ValueError):
+            printed_side_m(2126, invalid)
+        with pytest.raises(ValueError):
+            grid_spacing_px(spacing_m, invalid)
+
+
+def test_grid_lines_are_computed_from_the_centre_then_rounded() -> None:
+    assert grid_line_positions_px(1000.0, 100.0) == (0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000)
+
+    size_px, spacing_px = 510.0, 54.437777151565655
+    positions = grid_line_positions_px(size_px, spacing_px)
+    # Every line is round(centre + k * spacing), never an accumulated sum.
+    center = size_px / 2.0
+    expected = [
+        int(round(center + step * spacing_px))
+        for step in range(-4, 5)
+    ]
+    assert list(positions) == expected
+    assert positions == tuple(sorted(positions))
+    assert all(0 <= position <= size_px for position in positions)
+    # Symmetric about the map centre, so the grid is not skewed to one side.
+    assert positions[0] + positions[-1] == pytest.approx(size_px, abs=1.0)
+
+
+# ---------------------------------------------------------------------------
+# Scale bar subdivision and label collision geometry
+# ---------------------------------------------------------------------------
+
+
+def test_scale_bar_segments_keep_integer_ticks() -> None:
+    assert choose_scale_bar_segments(25.0) == (5, 5.0)
+    assert choose_scale_bar_segments(250.0) == (5, 50.0)
+    assert choose_scale_bar_segments(100.0) == (5, 20.0)
+    assert choose_scale_bar_segments(10.0) == (5, 2.0)
+    assert choose_scale_bar_segments(1000.0) == (5, 200.0)
+
+    # No choice divides evenly: fall back to the last choice without crashing.
+    assert choose_scale_bar_segments(12.5) == (2, 6.25)
+
+    for invalid in (0.0, -25.0, math.nan, math.inf):
+        with pytest.raises(ValueError):
+            choose_scale_bar_segments(invalid)
+
+
+def test_boxes_overlap_only_when_they_share_area() -> None:
+    box = Box(0.0, 0.0, 10.0, 10.0)
+    assert boxes_overlap(box, Box(5.0, 5.0, 15.0, 15.0))
+    assert not boxes_overlap(box, Box(10.0, 0.0, 20.0, 10.0))  # touching edges
+    assert not boxes_overlap(box, Box(11.0, 11.0, 20.0, 20.0))
+
+    assert box_within(Box(0.0, 0.0, 100.0, 100.0), box)
+    assert not box_within(Box(0.0, 0.0, 5.0, 100.0), box)
+
+
+def test_segment_label_candidates_follow_the_documented_order() -> None:
+    candidates = segment_label_candidates((0.0, 0.0), (100.0, 0.0), 10.0)
+
+    assert len(candidates) == 6
+    assert candidates[0] == pytest.approx((50.0, 10.0))
+    assert candidates[1] == pytest.approx((50.0, -10.0))
+    assert candidates[2] == pytest.approx((40.0, 10.0))
+    assert candidates[3] == pytest.approx((40.0, -10.0))
+    assert candidates[4] == pytest.approx((60.0, 10.0))
+    assert candidates[5] == pytest.approx((60.0, -10.0))
+
+    assert segment_label_candidates((5.0, 5.0), (5.0, 5.0), 10.0) == []
+    for invalid in (-1.0, math.nan, math.inf):
+        with pytest.raises(ValueError):
+            segment_label_candidates((0.0, 0.0), (100.0, 0.0), invalid)

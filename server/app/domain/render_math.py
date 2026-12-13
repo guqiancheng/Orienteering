@@ -25,8 +25,47 @@ MAX_MERCATOR_LAT = 85.051_128_78
 
 DEFAULT_SCALE_BAR_M: tuple[int, ...] = (10, 20, 25, 50, 100, 200, 250, 500, 1000)
 
+#: Candidate north-reference grid spacings, from a small campus to a huge
+#: mountain venue.  The chosen spacing is the one whose cell count over the
+#: *printed* map side comes closest to :data:`GRID_TARGET_CELLS`.
+GRID_SPACING_CANDIDATES_M: tuple[int, ...] = (25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000)
+GRID_TARGET_CELLS = 8
+#: Two spacings closer than this to the target are treated as equally close.
+GRID_TIE_TOLERANCE = 1e-9
+
+#: Bar subdivisions tried in order; the first one with an integer tick wins,
+#: so 25 m / 250 m use 5 segments (5 m / 50 m) instead of 6.25 m / 62.5 m.
+SCALE_BAR_SEGMENT_CHOICES: tuple[int, ...] = (5, 4, 2)
+
+#: Leg-distance label anchors along the visible segment, tried in this order
+#: (each fraction yields both normal directions).
+LABEL_CANDIDATE_FRACTIONS: tuple[float, ...] = (0.5, 0.4, 0.6)
+
 Point = tuple[float, float]
 LngLat = tuple[float, float]
+
+
+@dataclass(frozen=True)
+class Box:
+    """Axis-aligned rectangle in output pixels."""
+
+    left: float
+    top: float
+    right: float
+    bottom: float
+
+
+def _positive_finite(value: object, name: str) -> float:
+    """Return ``value`` as a positive finite float or raise ``ValueError``."""
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a real number, got {value!r}")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    if number <= 0:
+        raise ValueError(f"{name} must be positive, got {value!r}")
+    return number
 
 
 def wm_zoom(zoom: int, scale: int = 2) -> int:
@@ -296,3 +335,166 @@ def clip_segment_between_circles(
     start = (a[0] + dx / distance * radius_a, a[1] + dy / distance * radius_a)
     end = (b[0] - dx / distance * radius_b, b[1] - dy / distance * radius_b)
     return (start, end)
+
+
+# ---------------------------------------------------------------------------
+# Printed north-reference grid
+# ---------------------------------------------------------------------------
+
+
+def printed_side_m(output_size_px: float, printed_meters_per_px: float) -> float:
+    """Ground length of one printed map side.
+
+    This is the *final printed* extent, not ``MapBbox.side_m``: the static tile
+    is resampled to ``output_size_px``, so the printed map can cover a slightly
+    different ground square than the padded route bbox.
+    """
+
+    return _positive_finite(output_size_px, "output_size_px") * _positive_finite(
+        printed_meters_per_px, "printed_meters_per_px"
+    )
+
+
+def choose_grid_spacing_m(
+    actual_side_m: float,
+    *,
+    target_cells: int = GRID_TARGET_CELLS,
+    candidates: Sequence[int] = GRID_SPACING_CANDIDATES_M,
+) -> float:
+    """Grid spacing whose cell count over ``actual_side_m`` is closest to 8.
+
+    Equally close candidates resolve to the **larger** spacing so the printed
+    grid stays uncluttered.  Non-numeric, non-positive and non-finite inputs
+    raise ``ValueError`` instead of silently producing a broken grid.
+    """
+
+    side = _positive_finite(actual_side_m, "actual_side_m")
+    if isinstance(target_cells, bool) or not isinstance(target_cells, int) or target_cells <= 0:
+        raise ValueError(f"target_cells must be a positive int, got {target_cells!r}")
+    options = tuple(candidates)
+    if not options:
+        raise ValueError("candidates must not be empty")
+
+    scored: list[tuple[float, float]] = []
+    for option in options:
+        spacing = _positive_finite(option, "grid spacing candidate")
+        scored.append((abs(side / spacing - target_cells), spacing))
+
+    best = min(diff for diff, _ in scored)
+    return max(spacing for diff, spacing in scored if diff <= best + GRID_TIE_TOLERANCE)
+
+
+def grid_spacing_px(spacing_m: float, printed_meters_per_px: float) -> float:
+    """Printed pixel distance between two adjacent grid lines."""
+
+    return _positive_finite(spacing_m, "spacing_m") / _positive_finite(
+        printed_meters_per_px, "printed_meters_per_px"
+    )
+
+
+def grid_line_positions_px(size_px: float, spacing_px: float) -> tuple[int, ...]:
+    """Rounded grid line positions across a ``size_px`` wide square map.
+
+    Every line is computed from the map centre as ``centre + k * spacing`` and
+    only then rounded, so rounding errors never accumulate from one cell to the
+    next.  Lines that fall outside the square are dropped.
+    """
+
+    size = _positive_finite(size_px, "size_px")
+    spacing = _positive_finite(spacing_px, "spacing_px")
+    center = size / 2.0
+    limit = int(round(size))
+    half = int(math.floor(center / spacing))
+
+    positions: list[int] = []
+    for step in range(-half, half + 1):
+        rounded = int(round(center + step * spacing))
+        if rounded < 0 or rounded > limit:
+            continue
+        if positions and positions[-1] == rounded:
+            continue
+        positions.append(rounded)
+    return tuple(positions)
+
+
+# ---------------------------------------------------------------------------
+# Scale bar subdivision and light-weight label collision geometry
+# ---------------------------------------------------------------------------
+
+
+def choose_scale_bar_segments(
+    length_m: float,
+    *,
+    choices: Sequence[int] = SCALE_BAR_SEGMENT_CHOICES,
+) -> tuple[int, float]:
+    """Split a scale bar into ``(segment_count, segment_m)`` with integer ticks.
+
+    The first choice whose segment length is a whole metre wins, so the bar
+    keeps its printed length while every tick can be labelled with an integer.
+    When no choice divides evenly the last choice is used as-is.
+    """
+
+    length = _positive_finite(length_m, "length_m")
+    options = tuple(choices)
+    if not options:
+        raise ValueError("choices must not be empty")
+    for option in options:
+        if isinstance(option, bool) or not isinstance(option, int) or option <= 0:
+            raise ValueError(f"segment choices must be positive ints, got {option!r}")
+
+    for count in options:
+        segment = length / count
+        if abs(segment - round(segment)) <= 1e-9:
+            return (count, float(round(segment)))
+    return (options[-1], length / options[-1])
+
+
+def boxes_overlap(a: Box, b: Box) -> bool:
+    """True when two boxes share area (touching edges do not count)."""
+
+    return a.left < b.right and b.left < a.right and a.top < b.bottom and b.top < a.bottom
+
+
+def box_within(bounds: Box, box: Box) -> bool:
+    """True when ``box`` lies completely inside ``bounds``."""
+
+    return (
+        box.left >= bounds.left
+        and box.top >= bounds.top
+        and box.right <= bounds.right
+        and box.bottom <= bounds.bottom
+    )
+
+
+def segment_label_candidates(
+    a: Point,
+    b: Point,
+    offset_px: float,
+    *,
+    fractions: Sequence[float] = LABEL_CANDIDATE_FRACTIONS,
+) -> list[Point]:
+    """Label anchor candidates beside the segment ``a`` -> ``b``.
+
+    Both normal directions are returned for each fraction, in the documented
+    order: 50% midpoint, then 40%, then 60%.
+    """
+
+    if isinstance(offset_px, bool) or not isinstance(offset_px, (int, float)):
+        raise ValueError(f"offset_px must be a real number, got {offset_px!r}")
+    offset = float(offset_px)
+    if not math.isfinite(offset) or offset < 0:
+        raise ValueError(f"offset_px must be finite and non-negative, got {offset_px!r}")
+
+    dx = b[0] - a[0]
+    dy = b[1] - a[1]
+    length = math.hypot(dx, dy)
+    if length == 0.0:
+        return []
+    normal = (-dy / length, dx / length)
+
+    candidates: list[Point] = []
+    for fraction in fractions:
+        base = (a[0] + dx * fraction, a[1] + dy * fraction)
+        candidates.append((base[0] + normal[0] * offset, base[1] + normal[1] * offset))
+        candidates.append((base[0] - normal[0] * offset, base[1] - normal[1] * offset))
+    return candidates
