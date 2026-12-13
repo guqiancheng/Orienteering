@@ -10,7 +10,7 @@
 
 - 2026-12-12（UTC+8）负责人在 Codex 会话 `01a26986-2f54-7d72-88b5-eae54ede0c01` 下达「现在你是主控台」，该会话接替 Trae（DeepSeek-V4.1-Flash），标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
 - 2026-12-12（UTC+8），负责人批准主控台本地接管治理及会话标题规范，描述允许必要英文，合计不超过25字符。以后明确说“你现在是主控台”的会话更新本节持有人，无需二次确认。
-- 当前重点：GATE-0 至 GATE-5 全部人工闸门与全部 36 项开发/工程任务均已闭环；`M5-ADMIN-GUIDE/R1` 已合入（`d3992e5`）、临时报告已清理（`f004ad5`）、台账已登记（`0b6da17`）、外部资料导航已同步，工作树及分支均按 §C 清理复核为 Absent；`AGENTS.md` 到期临时规则已清理（`5c14e0e`）。下一步：基于最新 `master` 核对 GitHub 公开清单与敏感项，经负责人确认后按孤立分支法执行 v1.0 正式推送。
+- 当前重点：GATE-0 至 GATE-5 全部人工闸门与全部 36 项开发/工程任务均已闭环；v1.0.0 源码（孤立分支 `main @ 9ba180f`）及 Release 附件 `Orienteering-v1.0.0-debug.apk`（`6.96 MB`，SHA-256 `7cb5afe589ca46056cf79037433746d5400f556d2e17c11a6ea583d0a7b08303`）已正式发布至 `https://github.com/guqiancheng/Orienteering/releases/tag/v1.0.0`。下一步：推进 v1.0.0 本地收尾清理与 v1.1 迭代立项。
 
 ## 在途执行者与协作注意
 
@@ -105,6 +105,7 @@ $env:PUBLIC_BASE_URL='http://127.0.0.1:18340'
 
 - 负责人要求后续提出生成任务供派发时，主控台直接准备工作树、登记并给出可转发的正式开发指令，按任务表推荐执行者，无需另等一句逐项派发确认。
 
+- 2026-12-13（UTC+8）GitHub v1.0.0 正式发布完成：基于 `master @ 5a6874c` 创建孤立分支 `main`（根提交 `9ba180f`，含 272 个公开文件，已排除 101 个内部协作与治理文件并清理 2 处低敏路径/断链），仅推送 `main` 分支与 `v1.0.0` 标签至 `https://github.com/guqiancheng/Orienteering.git`（本地 `master` 完整历史保留）；基于最新 `master @ 5a6874c` 重新构建 `Orienteering-v1.0.0-debug.apk`（`6.96 MB`，SHA-256 `7cb5afe589ca46056cf79037433746d5400f556d2e17c11a6ea583d0a7b08303`），已上传并发布为 `https://github.com/guqiancheng/Orienteering/releases/tag/v1.0.0`；本地备份位于 `D:/Learning _projects/定向越野文档/Orienteering-v1.0.0-debug.apk`。
 - 2026-12-13（UTC+8）负责人书面确认遗留事项收口裁决：① 清理 `AGENTS.md` 已到期的临时多模型调度规则（`5c14e0e`）；② 书面确认维持 `API-SYNC-1` 与 `M3-3` 已合入登记并关闭历史独立性备注；③ 选手端 `VITE_PLAYER_API_MOCK` 过渡开关（默认关闭）、Web 路线编辑器点位图形调整、`M5-USER-GUIDES` 选手指南真机截图/印刷打样、`M5-WINDOWS-DEPLOY` T1–T3 均延后至 v1.1 按需处理，不阻塞 v1.0 源码发布；④ 下一步基于最新 `master` 生成 GitHub 孤立分支公开清单与敏感项筛查报告，待负责人确认后正式推送。
 - 目前无已获批但尚未登记的合入决定。重型测试延期至M5-1、GATE-5前完成的裁决已在任务表登记。
 - Web产物接线的artifactMock遗留、选手过渡mock归属，以及历史独立性备注，逐项读取TASKS.csv对应行；不得依据本文件自行关闭或扩大授权。M1-2境外边界按负责人已明确的中国大陆使用范围保留历史备注，不自动派发境外修复。
