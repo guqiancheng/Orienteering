@@ -95,8 +95,11 @@ export function bearingGuidance(
     return { kind: 'paused', degrees: 0, targetDeg };
   }
   const diff = shortestDiff(currentShownDeg, targetShownDeg);
-  const degrees = Math.abs(Math.round(diff));
-  if (degrees <= ALIGN_TOLERANCE_DEG) {
+  // The judgement uses the raw angle; rounding only shapes the shown number,
+  // so 10.4 degrees can never be announced as aligned inside a 10 degree band.
+  const absoluteDiff = Math.abs(diff);
+  const degrees = Math.round(absoluteDiff);
+  if (absoluteDiff <= ALIGN_TOLERANCE_DEG) {
     return { kind: 'aligned', degrees, targetDeg };
   }
   return { kind: diff < 0 ? 'left' : 'right', degrees, targetDeg };

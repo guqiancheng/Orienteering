@@ -115,7 +115,7 @@ import {
   normalizeCompassReading,
   toCompassLocation,
 } from './compass';
-import { clearFixBuffer, getCachedNonMockFix, startLocationWatch } from './location';
+import { COMPASS_FIX_MAX_AGE_MS, clearFixBuffer, getCachedNonMockFix, startLocationWatch } from './location';
 
 const NOW = 1_700_000_010_000;
 
@@ -137,6 +137,17 @@ function liveReading(overrides: Record<string, unknown> = {}) {
     declinationDeg: null,
     error: null,
     ...overrides,
+  };
+}
+
+function startResult(generation: number, started = true) {
+  return {
+    started,
+    alreadyRunning: false,
+    mode: 'rotation-vector',
+    rateHz: 12,
+    staleTimeoutMs: 1500,
+    generation,
   };
 }
 
@@ -188,15 +199,35 @@ describe('normalizeCompassReading', () => {
 
 describe('toCompassLocation', () => {
   it('never accepts a simulated position or out-of-range coordinates', () => {
-    expect(toCompassLocation({ lat: 39.9, lng: 116.4, provider: 'mock' })).toBeNull();
-    expect(toCompassLocation({ lat: 95, lng: 116.4 })).toBeNull();
-    expect(toCompassLocation({ lat: 39.9, lng: -181 })).toBeNull();
+    expect(
+      toCompassLocation({ lat: 39.9, lng: 116.4, provider: 'mock', timestamp: NOW }),
+    ).toBeNull();
+    expect(toCompassLocation({ lat: 95, lng: 116.4, timestamp: NOW })).toBeNull();
+    expect(toCompassLocation({ lat: 39.9, lng: -181, timestamp: NOW })).toBeNull();
     expect(toCompassLocation(null)).toBeNull();
-    expect(toCompassLocation({ lat: 39.9, lng: 116.4, provider: 'gps' })).toEqual({
-      lat: 39.9,
-      lng: 116.4,
-      altitude: null,
-    });
+  });
+
+  it('expires the correction with the position, counted from arrival time when known', () => {
+    expect(
+      toCompassLocation({ lat: 39.9, lng: 116.4, provider: 'gps', timestamp: NOW }),
+    ).toEqual({ lat: 39.9, lng: 116.4, altitude: null, expiresAtMs: NOW + COMPASS_FIX_MAX_AGE_MS });
+
+    // receivedAt wins over the provider timestamp, exactly like the location cache.
+    expect(
+      toCompassLocation({
+        lat: 39.9,
+        lng: 116.4,
+        provider: 'network',
+        timestamp: NOW - 5_000,
+        receivedAt: NOW,
+      })?.expiresAtMs,
+    ).toBe(NOW + COMPASS_FIX_MAX_AGE_MS);
+
+    // Without a usable time the validity window cannot be established: nothing is applied.
+    expect(toCompassLocation({ lat: 39.9, lng: 116.4, provider: 'gps' } as never)).toBeNull();
+    expect(
+      toCompassLocation({ lat: 39.9, lng: 116.4, provider: 'gps', timestamp: Number.NaN }),
+    ).toBeNull();
   });
 });
 
@@ -217,9 +248,12 @@ describe('createCompassSession', () => {
     await session.stop();
     expect(mocks.nativeCompass.stop).toHaveBeenCalledTimes(2);
     expect(session.isRunning()).toBe(false);
+    // Stopping retracts the shown direction once; the second stop repeats nothing.
+    expect(readings).toHaveLength(2);
+    expect(readings[1]).toMatchObject({ error: 'STOPPED', reliable: false, headingValid: false });
 
     mocks.emitHeading(liveReading({ magneticHeading: 120 }));
-    expect(readings).toHaveLength(1);
+    expect(readings).toHaveLength(2);
   });
 
   it('does not leak a listener when stop is called while start is still in flight', async () => {
@@ -325,22 +359,196 @@ describe('createCompassSession', () => {
     expect(last?.reliable).toBe(false);
   });
 
-  it('applies a real position once and never a simulated one', async () => {
+  it('applies a real position and never a simulated one', async () => {
     const session = createCompassSession({ onReading: () => undefined });
+    const stamped = { timestamp: Date.now(), provider: 'gps' as const };
 
-    await expect(session.applyLocation({ lat: 39.9, lng: 116.4, provider: 'mock' })).resolves.toBe(
+    await expect(session.applyLocation({ lat: 39.9, lng: 116.4, provider: 'mock', timestamp: Date.now() })).resolves.toBe(
       false,
     );
     expect(mocks.nativeCompass.setLocation).not.toHaveBeenCalled();
 
-    await expect(session.applyLocation({ lat: 39.9, lng: 116.4, provider: 'gps' })).resolves.toBe(
-      true,
-    );
+    await expect(session.applyLocation({ lat: 39.9, lng: 116.4, ...stamped })).resolves.toBe(true);
     // The same position again is a no-op instead of a second bridge round-trip.
-    await expect(session.applyLocation({ lat: 39.9, lng: 116.4, provider: 'gps' })).resolves.toBe(
+    await expect(session.applyLocation({ lat: 39.9, lng: 116.4, ...stamped })).resolves.toBe(
       true,
     );
     expect(mocks.nativeCompass.setLocation).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the correction expire with its position and renews it for the same coordinates', async () => {
+    const session = createCompassSession({ onReading: () => undefined });
+    const nowMs = Date.now();
+    const first = { lat: 39.9, lng: 116.4, provider: 'gps', timestamp: nowMs };
+
+    await expect(session.applyLocation(first)).resolves.toBe(true);
+    expect(mocks.nativeCompass.setLocation).toHaveBeenLastCalledWith({
+      lat: 39.9,
+      lng: 116.4,
+      altitude: null,
+      expiresAtMs: nowMs + COMPASS_FIX_MAX_AGE_MS,
+    });
+
+    // A fresh fix at the same coordinates must renew the expiry instead of being
+    // skipped as a duplicate; otherwise true north would drop out early.
+    const renewed = { ...first, timestamp: nowMs + 20_000 };
+    await expect(session.applyLocation(renewed)).resolves.toBe(true);
+    expect(mocks.nativeCompass.setLocation).toHaveBeenCalledTimes(2);
+    expect(mocks.nativeCompass.setLocation).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expiresAtMs: nowMs + 20_000 + COMPASS_FIX_MAX_AGE_MS }),
+    );
+
+    // An older fix for the same place does not shorten the applied window.
+    await expect(session.applyLocation(first)).resolves.toBe(true);
+    expect(mocks.nativeCompass.setLocation).toHaveBeenCalledTimes(2);
+
+    // Already outside the 60 s window, or without a time: never handed to the plugin.
+    await expect(
+      session.applyLocation({ ...first, timestamp: nowMs - COMPASS_FIX_MAX_AGE_MS - 1 }),
+    ).resolves.toBe(false);
+    await expect(
+      session.applyLocation({ lat: 39.9, lng: 116.4, provider: 'gps' } as never),
+    ).resolves.toBe(false);
+    expect(mocks.nativeCompass.setLocation).toHaveBeenCalledTimes(2);
+  });
+
+  it('retracts the last direction on stop so an old reading cannot stay live', async () => {
+    const readings: ReturnType<typeof normalizeCompassReading>[] = [];
+    const session = createCompassSession({ onReading: (reading) => readings.push(reading) });
+
+    await session.start(12);
+    mocks.emitHeading(liveReading());
+    expect(readings.at(-1)).toMatchObject({ reliable: true, headingValid: true });
+    expect(session.isRunning()).toBe(true);
+
+    await session.stop();
+    expect(readings).toHaveLength(2);
+    expect(readings.at(-1)).toMatchObject({
+      reliable: false,
+      headingValid: false,
+      stale: true,
+      magneticHeading: null,
+      error: 'STOPPED',
+    });
+    // A frame that was already queued before the stop cannot revive the direction.
+    mocks.emitHeading(liveReading({ magneticHeading: 120 }));
+    expect(readings).toHaveLength(2);
+    // Stopping again does not repeat the retraction.
+    await session.stop();
+    expect(readings).toHaveLength(2);
+  });
+
+  it('reports a failed start and only a fresh frame of the new session recovers', async () => {
+    const readings: ReturnType<typeof normalizeCompassReading>[] = [];
+    const session = createCompassSession({ onReading: (reading) => readings.push(reading) });
+
+    // Failure before any frame: still reported instead of leaving the page silent.
+    mocks.nativeCompass.start.mockRejectedValueOnce(new Error('SENSOR_REGISTER_FAILED'));
+    await expect(session.start(12)).resolves.toBe(false);
+    expect(readings).toHaveLength(1);
+    expect(readings[0]).toMatchObject({
+      reliable: false,
+      headingValid: false,
+      stale: true,
+      error: 'START_FAILED',
+    });
+
+    // Live session, then a stop followed by a failed restart: the old green light
+    // must not come back.
+    await expect(session.start(12)).resolves.toBe(true);
+    mocks.emitHeading(liveReading());
+    await session.stop();
+    mocks.nativeCompass.start.mockResolvedValueOnce(startResult(3, false));
+    await expect(session.start(12)).resolves.toBe(false);
+    expect(readings.at(-1)).toMatchObject({ error: 'START_FAILED', reliable: false });
+    expect(session.isRunning()).toBe(false);
+    mocks.emitHeading(liveReading());
+    expect(readings.at(-1)?.error).toBe('START_FAILED');
+
+    await expect(session.start(12)).resolves.toBe(true);
+    mocks.emitHeading(liveReading());
+    expect(readings.at(-1)).toMatchObject({ reliable: true, headingValid: true, error: null });
+  });
+
+  it('stays stopped when a background pause arrives while a start is in flight', async () => {
+    const readings: ReturnType<typeof normalizeCompassReading>[] = [];
+    const lifecycle: string[] = [];
+    const deferred: { resolve: ((value: unknown) => void) | null } = { resolve: null };
+    const session = createCompassSession({
+      onReading: (reading) => readings.push(reading),
+      onLifecycle: (state) => lifecycle.push(state),
+    });
+
+    await session.start(12);
+    mocks.emitHeading(liveReading());
+
+    // Rate switch still in flight when the app goes to the background.
+    mocks.nativeCompass.start.mockImplementationOnce(
+      () =>
+        new Promise<never>((resolve) => {
+          deferred.resolve = resolve as unknown as (value: unknown) => void;
+        }),
+    );
+    const startPromise = session.start(24);
+    await vi.waitFor(() => expect(mocks.nativeCompass.start).toHaveBeenCalledTimes(2));
+    mocks.emitLifecycle('pause');
+
+    expect(session.isRunning()).toBe(false);
+    expect(readings.at(-1)).toMatchObject({
+      error: 'PAUSED',
+      reliable: false,
+      headingValid: false,
+      stale: true,
+    });
+
+    deferred.resolve?.(startResult(5));
+    await expect(startPromise).resolves.toBe(false);
+    expect(session.isRunning()).toBe(false);
+    // The sensors the late start may have switched on are rolled back.
+    expect(mocks.nativeCompass.stop).toHaveBeenCalledTimes(1);
+
+    mocks.emitHeading(liveReading({ generation: 5 }));
+    expect(readings.at(-1)?.error).toBe('PAUSED');
+
+    // Coming back only hands control to the page: the session itself stays stopped.
+    mocks.emitLifecycle('resume');
+    expect(lifecycle).toEqual(['pause', 'resume']);
+    expect(session.isRunning()).toBe(false);
+    await expect(session.start(12)).resolves.toBe(true);
+    mocks.emitHeading(liveReading());
+    expect(readings.at(-1)).toMatchObject({ reliable: true, error: null });
+  });
+
+  it('treats a start rejected because the app is in the background as a pause', async () => {
+    const readings: ReturnType<typeof normalizeCompassReading>[] = [];
+    const session = createCompassSession({ onReading: (reading) => readings.push(reading) });
+
+    await session.start(12);
+    mocks.emitHeading(liveReading());
+    mocks.nativeCompass.start.mockRejectedValueOnce(
+      Object.assign(new Error('background'), { code: 'APP_BACKGROUND' }),
+    );
+    await expect(session.start(24)).resolves.toBe(false);
+
+    expect(session.isRunning()).toBe(false);
+    expect(readings.at(-1)).toMatchObject({ error: 'PAUSED', reliable: false });
+  });
+
+  it('only accepts frames of the native generation reported by the latest start', async () => {
+    const readings: ReturnType<typeof normalizeCompassReading>[] = [];
+    const session = createCompassSession({ onReading: (reading) => readings.push(reading) });
+
+    await session.start(12);
+    await session.stop();
+    mocks.nativeCompass.start.mockResolvedValueOnce(startResult(3));
+    await expect(session.start(12)).resolves.toBe(true);
+
+    // A late reliable frame of the first session is dropped, not shown.
+    mocks.emitHeading(liveReading({ generation: 1 }));
+    expect(readings).toHaveLength(0);
+    mocks.emitHeading(liveReading({ generation: 3, magneticHeading: 51 }));
+    expect(readings).toHaveLength(1);
+    expect(readings[0]).toMatchObject({ generation: 3, magneticHeading: 51 });
   });
 
   it('reports an unavailable compass instead of throwing', async () => {

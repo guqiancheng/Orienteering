@@ -68,7 +68,8 @@ export const MOCK_GPS_PREF_KEY = 'orienteering.mock_gps';
 
 export const NativeGps = registerPlugin<NativeGpsPlugin>('NativeGps');
 
-function effectiveFixTimeMs(fix: GeoFix): number {
+/** Wall-clock instant a fix is counted from: arrival time when known, else the provider timestamp. */
+export function effectiveFixTimeMs(fix: { timestamp: number; receivedAt?: number }): number {
   return typeof fix.receivedAt === 'number' && fix.receivedAt > 0 ? fix.receivedAt : fix.timestamp;
 }
 

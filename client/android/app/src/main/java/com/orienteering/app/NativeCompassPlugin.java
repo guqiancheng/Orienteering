@@ -67,6 +67,8 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
     private boolean running = false;
     /** Session generation: every start/stop bumps it so late async work can be discarded. */
     private int generation = 0;
+    /** False between {@link #handleOnPause()} and {@link #handleOnResume()}. */
+    private boolean foreground = true;
     private int rateHz = DEFAULT_RATE_HZ;
     private long staleTimeoutMs = DEFAULT_STALE_TIMEOUT_MS;
     private String activeMode = MODE_UNAVAILABLE;
@@ -85,8 +87,12 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
     private int accuracyStatus = CompassMath.ACCURACY_UNRELIABLE;
     private boolean hasGravity = false;
     private boolean hasGeomagnetic = false;
+    private long lastGravityMs = 0L;
+    private long lastMagneticMs = 0L;
 
     private Double declinationDeg = null;
+    /** Wall-clock instant after which {@link #declinationDeg} no longer matches the position. */
+    private Long declinationExpiresAtMs = null;
     private boolean keepScreenOn = false;
     private Runnable watchdogRunnable;
 
@@ -120,33 +126,45 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         }
 
         runOnMain(() -> {
-            int startedGeneration;
-            boolean alreadyRunning;
+            int startedGeneration = 0;
+            boolean alreadyRunning = false;
             String failure = null;
+            String failureCode = null;
             synchronized (lock) {
-                generation++;
-                startedGeneration = generation;
-                rateHz = requestedRate;
-                staleTimeoutMs = requestedStale;
-                alreadyRunning = running;
-                if (!running) {
-                    SensorManager sm = getSensorManager();
-                    if (!registerListenersLocked(sm, mode)) {
-                        unregisterListenersLocked(sm);
-                        failure = "Failed to register compass sensor listeners";
+                if (!foreground) {
+                    // Queued before a pause: registering now would listen in the background.
+                    failure = "Compass start ignored while the app is in the background";
+                    failureCode = "APP_BACKGROUND";
+                } else {
+                    generation++;
+                    startedGeneration = generation;
+                    rateHz = requestedRate;
+                    staleTimeoutMs = requestedStale;
+                    alreadyRunning = running;
+                    if (!running) {
+                        SensorManager sm = getSensorManager();
+                        if (!registerListenersLocked(sm, mode)) {
+                            unregisterListenersLocked(sm);
+                            failure = "Failed to register compass sensor listeners";
+                            failureCode = "SENSOR_REGISTER_FAILED";
+                        } else {
+                            running = true;
+                            activeMode = mode;
+                            resetReadingStateLocked();
+                        }
                     } else {
-                        running = true;
+                        // Idempotent restart: only the sampling rate / stale window changed.
                         activeMode = mode;
-                        resetReadingStateLocked();
+                    }
+                    // A rate switch bumps the generation, so the previous watchdog has retired:
+                    // every successful start leaves exactly one watchdog for this generation.
+                    if (failure == null) {
                         scheduleWatchdogLocked();
                     }
-                } else {
-                    // Idempotent restart: only the sampling rate / stale window changed.
-                    activeMode = mode;
                 }
             }
             if (failure != null) {
-                call.reject(failure, "SENSOR_REGISTER_FAILED");
+                call.reject(failure, failureCode);
                 return;
             }
             JSObject ret = new JSObject();
@@ -185,16 +203,24 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
             call.reject("Invalid location", "INVALID_LOCATION");
             return;
         }
+        Double expiresAtMs = call.getDouble("expiresAtMs");
+        long nowMs = System.currentTimeMillis();
+        if (expiresAtMs == null || !isFinite(expiresAtMs) || expiresAtMs <= nowMs) {
+            // The position is already outside its validity window: never apply it.
+            call.reject("Location expired", "LOCATION_EXPIRED");
+            return;
+        }
         // Missing altitude is approximated with 0 m; declination changes very slowly with height.
         double altitudeM = altitude != null && isFinite(altitude) ? altitude : 0.0;
         double declination = new GeomagneticField(
             (float) lat.doubleValue(),
             (float) lng.doubleValue(),
             (float) altitudeM,
-            System.currentTimeMillis()
+            nowMs
         ).getDeclination();
         synchronized (lock) {
             declinationDeg = declination;
+            declinationExpiresAtMs = expiresAtMs.longValue();
             // Force the next reading out so the north mode switch is not hidden by throttling.
             lastEmitMs = 0L;
         }
@@ -202,6 +228,7 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         ret.put("applied", true);
         ret.put("declinationDeg", declination);
         ret.put("northMode", NORTH_TRUE);
+        ret.put("expiresAtMs", expiresAtMs.longValue());
         call.resolve(ret);
     }
 
@@ -211,7 +238,8 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         runOnMain(() -> {
             boolean applied;
             synchronized (lock) {
-                applied = applyKeepScreenOnLocked(enabled);
+                // A toggle queued before a pause must not re-enable the flag in the background.
+                applied = foreground && applyKeepScreenOnLocked(enabled);
             }
             JSObject ret = new JSObject();
             ret.put("enabled", applied && enabled);
@@ -233,8 +261,9 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
             ret.put("accuracy", CompassMath.accuracyLabel(accuracyStatus));
             ret.put("tiltTooSteep", tiltTooSteep);
             putDouble(ret, "tiltDeg", tiltDeg);
-            ret.put("northMode", declinationDeg == null ? NORTH_MAGNETIC : NORTH_TRUE);
-            putDouble(ret, "declinationDeg", declinationDeg == null ? Double.NaN : declinationDeg);
+            Double usableDeclination = CompassMath.usableDeclination(declinationDeg, declinationExpiresAtMs, nowMs);
+            ret.put("northMode", usableDeclination == null ? NORTH_MAGNETIC : NORTH_TRUE);
+            ret.put("declinationDeg", usableDeclination == null ? JSObject.NULL : usableDeclination);
             ret.put("stale", CompassMath.isStale(nowMs, lastSampleMs, staleTimeoutMs));
             ret.put("screenRotation", surfaceRotation);
         }
@@ -262,6 +291,7 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
             return null;
         }
         int type = event.sensor.getType();
+        boolean fallbackPair = type == Sensor.TYPE_ACCELEROMETER || type == Sensor.TYPE_MAGNETIC_FIELD;
         if (type == Sensor.TYPE_ROTATION_VECTOR) {
             if (event.values.length < 3) {
                 return null;
@@ -271,6 +301,7 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         } else if (type == Sensor.TYPE_ACCELEROMETER) {
             copyValues(gravity, event.values);
             hasGravity = true;
+            lastGravityMs = nowMs;
             if (!hasGeomagnetic) {
                 return null;
             }
@@ -278,12 +309,26 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         } else if (type == Sensor.TYPE_MAGNETIC_FIELD) {
             copyValues(geomagnetic, event.values);
             hasGeomagnetic = true;
+            lastMagneticMs = nowMs;
             if (!hasGravity) {
                 return null;
             }
             matrixValid = SensorManager.getRotationMatrix(rotationMatrix, null, gravity, geomagnetic);
         } else {
             return null;
+        }
+
+        if (fallbackPair && !CompassMath.isDualStreamFresh(nowMs, lastGravityMs, lastMagneticMs, staleTimeoutMs)) {
+            // One fallback stream has gone quiet: the matrix mixes a frozen sample with a live
+            // one, so the heading must not count as a live direction.
+            hasValidSample = false;
+            if (staleEmitted) {
+                return null;
+            }
+            staleEmitted = true;
+            lastStaleEmitMs = nowMs;
+            lastEmitMs = nowMs;
+            return buildPayloadLocked(nowMs, true, "INPUT_STALE");
         }
 
         if (!matrixValid) {
@@ -342,6 +387,7 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
     @Override
     protected void handleOnPause() {
         synchronized (lock) {
+            foreground = false;
             generation++;
             forceStopLocked();
         }
@@ -352,6 +398,9 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
     @Override
     protected void handleOnResume() {
         super.handleOnResume();
+        synchronized (lock) {
+            foreground = true;
+        }
         // The front end re-checks its page / collapsed state and decides whether to restart.
         notifyLifecycle("resume");
     }
@@ -456,6 +505,8 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         tiltTooSteep = false;
         hasGravity = false;
         hasGeomagnetic = false;
+        lastGravityMs = 0L;
+        lastMagneticMs = 0L;
         surfaceRotation = currentSurfaceRotation();
         lastEmittedAccuracy = Integer.MIN_VALUE;
         lastEmittedTilt = false;
@@ -489,7 +540,7 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
             public void run() {
                 JSObject payload = null;
                 synchronized (lock) {
-                    if (!running || generation != scheduledGeneration) {
+                    if (!CompassMath.isCurrentSession(scheduledGeneration, generation, foreground)) {
                         return;
                     }
                     long nowMs = System.currentTimeMillis();
@@ -500,7 +551,7 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
                         lastEmitMs = nowMs;
                         payload = buildPayloadLocked(nowMs, true, hasValidSample ? null : "NO_SAMPLE");
                     }
-                    if (running && generation == scheduledGeneration) {
+                    if (CompassMath.isCurrentSession(scheduledGeneration, generation, foreground)) {
                         mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS);
                     }
                 }
@@ -548,10 +599,13 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         payload.put("tiltTooSteep", tiltTooSteep);
         putDouble(payload, "tiltDeg", tiltDeg);
         putDouble(payload, "magneticHeading", headingValid ? lastMagneticHeadingDeg : Double.NaN);
-        if (headingValid && declinationDeg != null) {
-            payload.put("trueHeading", CompassMath.applyDeclination(lastMagneticHeadingDeg, declinationDeg));
+        // Expired positions fall back to magnetic north; the lock is stored against magnetic
+        // north, so the physical target does not move when the correction drops out.
+        Double usableDeclination = CompassMath.usableDeclination(declinationDeg, declinationExpiresAtMs, nowMs);
+        if (headingValid && usableDeclination != null) {
+            payload.put("trueHeading", CompassMath.applyDeclination(lastMagneticHeadingDeg, usableDeclination));
             payload.put("northMode", NORTH_TRUE);
-            putDouble(payload, "declinationDeg", declinationDeg);
+            putDouble(payload, "declinationDeg", usableDeclination);
         } else {
             payload.put("trueHeading", JSObject.NULL);
             payload.put("northMode", NORTH_MAGNETIC);

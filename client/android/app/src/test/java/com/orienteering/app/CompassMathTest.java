@@ -2,6 +2,7 @@ package com.orienteering.app;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -127,6 +128,47 @@ public class CompassMathTest {
         assertTrue(CompassMath.isStale(now, now - 1_501L, 1_500L));
         assertFalse(CompassMath.isStale(now, now - 1_500L, 1_500L));
         assertFalse(CompassMath.isStale(now, now, 1_500L));
+    }
+
+    @Test
+    public void onlyTheCurrentForegroundGenerationMayRunQueuedWork() {
+        // A start / watchdog / screen flag queued before a pause is discarded in the background.
+        assertFalse(CompassMath.isCurrentSession(4, 4, false));
+        // Work from an older generation (before a stop, a pause or a rate switch) is discarded.
+        assertFalse(CompassMath.isCurrentSession(3, 4, true));
+        assertTrue(CompassMath.isCurrentSession(4, 4, true));
+    }
+
+    @Test
+    public void degradedHeadingNeedsBothSensorStreamsFresh() {
+        long now = 1_700_000_010_000L;
+        long timeout = 1_500L;
+        assertTrue(CompassMath.isDualStreamFresh(now, now - 100L, now - 1_400L, timeout));
+
+        // Magnetometer stopped: gravity alone keeps arriving, the heading must not go live.
+        assertFalse(CompassMath.isDualStreamFresh(now, now, now - 1_501L, timeout));
+        // Gravity stopped: the mirror case.
+        assertFalse(CompassMath.isDualStreamFresh(now, now - 1_501L, now, timeout));
+        // A stream that has never delivered a sample is not fresh.
+        assertFalse(CompassMath.isDualStreamFresh(now, now, 0L, timeout));
+
+        // Both streams back inside the window re-enable the heading.
+        assertTrue(CompassMath.isDualStreamFresh(now + 2_000L, now + 2_000L, now + 1_900L, timeout));
+    }
+
+    @Test
+    public void declinationDropsOutOnceThePositionExpires() {
+        long expiresAt = 1_700_000_070_000L;
+        assertEquals(
+            -5.0,
+            CompassMath.usableDeclination(-5.0, expiresAt, expiresAt - 1L),
+            EPS
+        );
+        // Same coordinate carried across sessions: after the position window it is unusable.
+        assertNull(CompassMath.usableDeclination(-5.0, expiresAt, expiresAt));
+        assertNull(CompassMath.usableDeclination(-5.0, null, expiresAt - 1L));
+        assertNull(CompassMath.usableDeclination(null, expiresAt, expiresAt - 1L));
+        assertNull(CompassMath.usableDeclination(Double.NaN, expiresAt, expiresAt - 1L));
     }
 
     @Test

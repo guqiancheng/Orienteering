@@ -267,12 +267,18 @@ export default function RacePage({
     });
   };
 
-  const handleCloseFullscreen = () => {
+  // Stable identities: the fullscreen overlay must not re-bind its back-button
+  // listener on every heading frame the page re-renders for.
+  const handleCloseFullscreen = useCallback(() => {
     dispatchUi('close-fullscreen');
     // Closing the overlay keeps the locked direction.
     dispatchLockEvent('close-fullscreen');
     setTimeout(() => expandButtonRef.current?.focus(), 0);
-  };
+  }, [dispatchUi, dispatchLockEvent]);
+
+  const handleToggleKeepAwake = useCallback(() => {
+    dispatchUi('toggle-keep-awake');
+  }, [dispatchUi]);
 
   const handleStop = (type: FinishType) => {
     void runAction(async () => {
@@ -395,7 +401,7 @@ export default function RacePage({
           canLock={compass.canLock}
           keepAwake={compass.ui.keepAwake}
           onToggleLock={compass.toggleLock}
-          onToggleKeepAwake={() => dispatchUi('toggle-keep-awake')}
+          onToggleKeepAwake={handleToggleKeepAwake}
           onClose={handleCloseFullscreen}
         />
       ) : null}

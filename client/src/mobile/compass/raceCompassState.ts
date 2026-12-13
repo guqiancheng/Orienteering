@@ -83,9 +83,31 @@ export function applyUiEvent(state: RaceCompassUiState, event: RaceCompassUiEven
   }
 }
 
+export type CompassLifecycleState = 'pause' | 'resume';
+
+/**
+ * Page compass state after a native lifecycle edge. The native side
+ * force-stops the sensors and clears keep-screen-on whenever the app goes to
+ * the background, so the toggle must fall back to "off" on both edges (a late
+ * pause event must not leave a stale "on"), otherwise the next single tap
+ * would only switch it off.
+ */
+export function nextUiAfterLifecycle(state: RaceCompassUiState): RaceCompassUiState {
+  return applyUiEvent(state, 'release-keep-awake');
+}
+
+/** Only a page that currently wants live readings resumes after the app returns. */
+export function resumesAfterLifecycle(
+  wantsLiveReading: boolean,
+  lifecycle: CompassLifecycleState,
+): boolean {
+  return lifecycle === 'resume' && wantsLiveReading;
+}
+
 export interface RaceCompassPageInput {
   hasRun: boolean;
   started: boolean;
+  /** Photo taken and waiting for confirmation; the capture engine reserves it before the camera opens. */
   inConfirm: boolean;
   /** Camera is being launched: keep the card slot, pause the sensors. */
   cameraBusy: boolean;
@@ -123,12 +145,15 @@ const STOPPED_PLAN: RaceCompassPlan = {
  * confirmation / recovery failure, placeholder while the camera is launching,
  * collapsed strip when the runner folds the card, inline 10-15 Hz by default
  * and fullscreen 20-25 Hz.
+ *
+ * The capture engine reserves the pending record before the camera opens, so
+ * `cameraBusy` (not `inConfirm`) is what tells "camera launching" apart from
+ * "photo waiting for confirmation".
  */
 export function resolveRaceCompassPlan(input: RaceCompassPageInput): RaceCompassPlan {
   if (!input.hasRun || !input.started || input.localStopped) return STOPPED_PLAN;
-  if (input.inConfirm || input.recoveryFailed) return STOPPED_PLAN;
+  if (input.recoveryFailed) return STOPPED_PLAN;
   if (input.collapsed) return { ...STOPPED_PLAN, card: 'collapsed' };
-  const card: CompassCardMode = input.fullscreen ? 'fullscreen' : 'inline';
   if (input.cameraBusy) {
     return {
       card: input.fullscreen ? 'fullscreen' : 'placeholder',
@@ -138,6 +163,8 @@ export function resolveRaceCompassPlan(input: RaceCompassPageInput): RaceCompass
       interactionPaused: true,
     };
   }
+  if (input.inConfirm) return STOPPED_PLAN;
+  const card: CompassCardMode = input.fullscreen ? 'fullscreen' : 'inline';
   if (input.dialogOpen) {
     return {
       card,

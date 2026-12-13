@@ -10,6 +10,7 @@ import { getCachedNonMockFix } from '../native/location';
 import CompassDial from './CompassDial';
 import { applyDeclination, cardinalZh, nextDisplayAngle, padDeg } from './math';
 import { describeAccuracy, resolveCompassWarning } from './messages';
+import { resumesAfterLifecycle } from './raceCompassState';
 
 const CALIBRATION_HINT = '如使用磁吸手机壳/支架，请取下后画 8 字校准。';
 
@@ -24,6 +25,7 @@ export default function LobbyCompassCard() {
   const [availability, setAvailability] = useState<CompassAvailability | null>(null);
   const [displayAngle, setDisplayAngle] = useState(0);
   const previousHeadingRef = useRef<number | null>(null);
+  const expandedRef = useRef(false);
   const [session] = useState(() =>
     createCompassSession({
       onReading: (next) => {
@@ -39,8 +41,19 @@ export default function LobbyCompassCard() {
         );
         previousHeadingRef.current = shown;
       },
+      onLifecycle: (state) => {
+        // The native side stops the sensors in the background; only a self-check
+        // that is still expanded picks up again when the runner comes back.
+        if (resumesAfterLifecycle(expandedRef.current, state)) {
+          void session.start(COMPASS_INLINE_RATE_HZ);
+        }
+      },
     }),
   );
+
+  useEffect(() => {
+    expandedRef.current = expanded;
+  }, [expanded]);
 
   useEffect(() => {
     let cancelled = false;

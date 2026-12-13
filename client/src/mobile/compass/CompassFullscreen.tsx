@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { App } from '@capacitor/app';
 import { ArrowLeft, Camera, Lock, Sun, Unlock } from 'lucide-react';
 import type { CompassAvailability, CompassReading } from '../native/compass';
+import { bindOverlayClose } from './backButton';
 import CompassDial from './CompassDial';
 import { cardinalZh, padDeg, type BearingGuidance } from './math';
 import { describeLockStatus, resolveCompassWarning } from './messages';
@@ -41,40 +42,18 @@ export default function CompassFullscreen({
   onClose,
 }: CompassFullscreenProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  // Latest close handler without making the subscription depend on it.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     closeButtonRef.current?.focus();
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    let handle: { remove: () => Promise<void> } | null = null;
-    void App.addListener('backButton', () => {
-      onClose();
-    })
-      .then((listener) => {
-        if (cancelled) {
-          void listener.remove();
-        } else {
-          handle = listener;
-        }
-      })
-      .catch(() => undefined);
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-
-    return () => {
-      cancelled = true;
-      window.removeEventListener('keydown', onKeyDown);
-      if (handle) void handle.remove();
-    };
-  }, [onClose]);
+  useEffect(
+    () => bindOverlayClose(App, typeof window === 'undefined' ? null : window, () => onCloseRef.current),
+    [],
+  );
 
   const warning = resolveCompassWarning(reading, availability);
   const status = describeLockStatus(guidance, canLock);

@@ -6,6 +6,7 @@ vi.mock('@capacitor/core', () => ({
 }));
 
 import {
+  canLockFromReading,
   EMPTY_BEARING_LOCK,
   lockCurrentBearing,
   shownLockedBearing,
@@ -18,7 +19,6 @@ import {
   type RaceCompassPageInput,
 } from '../compass/raceCompassState';
 import type { CompassAvailability, CompassReading } from '../native/compass';
-
 /**
  * Page-level regression for the race page compass wiring: the page only feeds
  * page facts into these pure modules, so the acceptance rules are asserted here
@@ -132,5 +132,74 @@ describe('race page compass walkthrough', () => {
     expect(bearingGuidance(43, target, false).kind).toBe('paused');
     expect(resolveCompassWarning(reading({ tiltTooSteep: true }), null).kind).toBe('tilt');
     expect(resolveCompassWarning(reading({ stale: true }), null).kind).toBe('stale');
+  });
+
+  it('drops alignment and new locks on a retracted reading while the page keeps its target', () => {
+    const lock = lockCurrentBearing(43);
+    // Stop / pause / failed start: the session retracts the last direction.
+    const retracted = reading({
+      reliable: false,
+      headingValid: false,
+      stale: true,
+      magneticHeading: null,
+      error: 'STOPPED',
+    });
+    expect(canLockFromReading(retracted)).toBe(false);
+    expect(bearingGuidance(Number.NaN, shownLockedBearing(lock, null) as number, false)).toMatchObject(
+      { kind: 'paused', degrees: 0 },
+    );
+    expect(resolveCompassWarning(retracted, null).kind).toBe('stale');
+    expect(resolveCompassWarning(reading({ ...retracted, error: 'START_FAILED' }), null).kind).toBe(
+      'failed',
+    );
+
+    // Only an explicit page fact may clear the lock; folding, cancelling and retaking keep it.
+    expect(applyBearingLockEvent(lock, 'collapse')).toBe(lock);
+    expect(applyBearingLockEvent(lock, 'cancel-capture')).toBe(lock);
+    expect(applyBearingLockEvent(lock, 'retake')).toBe(lock);
+    expect(applyBearingLockEvent(lock, 'confirm-success')).toEqual(EMPTY_BEARING_LOCK);
+  });
+
+  it('does not move the physical target when the position expires and true north drops out', () => {
+    const lock = lockCurrentBearing(43);
+    const declination = -5;
+
+    // Position valid: both the heading and the target are shown in true north.
+    const trueGuidance = bearingGuidance(
+      applyDeclination(63, declination),
+      shownLockedBearing(lock, declination) as number,
+      true,
+    );
+    // Position expired 60 s later: the reading reports magnetic north again.
+    expect(reading({ northMode: 'magnetic', declinationDeg: null }).trueHeading).toBeNull();
+    const magneticGuidance = bearingGuidance(
+      63,
+      shownLockedBearing(lock, null) as number,
+      true,
+    );
+
+    // Only the shown target label follows the north mode; the judgement is identical.
+    expect(magneticGuidance).toMatchObject({ kind: trueGuidance.kind, degrees: trueGuidance.degrees });
+    expect(magneticGuidance).toMatchObject({ kind: 'left', degrees: 20, targetDeg: 43 });
+    expect(trueGuidance).toMatchObject({ kind: 'left', degrees: 20, targetDeg: 38 });
+    // The hint tells the runner why true north is gone.
+    expect(resolveCompassWarning(reading({ northMode: 'magnetic' }), null).kind).toBe('magnetic');
+  });
+
+  it('keeps the compass slot from camera launch until the photo is confirmed', () => {
+    const lock = lockCurrentBearing(43);
+    // Launching: the engine has already reserved the pending record.
+    expect(resolveRaceCompassPlan({ ...BASE, cameraBusy: true, inConfirm: true }).card).toBe(
+      'placeholder',
+    );
+    // Photo taken: the confirmation card replaces the compass.
+    expect(resolveRaceCompassPlan({ ...BASE, cameraBusy: false, inConfirm: true }).card).toBe(
+      'hidden',
+    );
+    // Cancel keeps the target and the inline card returns.
+    expect(applyBearingLockEvent(lock, 'cancel-capture')).toBe(lock);
+    expect(resolveRaceCompassPlan(BASE).card).toBe('inline');
+    // Confirming the check-in clears it.
+    expect(applyBearingLockEvent(lock, 'confirm-success')).toEqual(EMPTY_BEARING_LOCK);
   });
 });

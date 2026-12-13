@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CompassAvailability, CompassReading } from '../native/compass';
+import { canLockFromReading } from './bearingLock';
+import { bearingGuidance } from './math';
 import { describeAccuracy, describeLockStatus, resolveCompassWarning } from './messages';
 
 function reading(overrides: Partial<CompassReading> = {}): CompassReading {
@@ -59,6 +61,28 @@ describe('resolveCompassWarning', () => {
       resolveCompassWarning(reading({ northMode: 'true', declinationDeg: -5 }), AVAILABLE),
     ).toEqual({ kind: null, text: '' });
     expect(resolveCompassWarning(null, AVAILABLE)).toEqual({ kind: null, text: '' });
+  });
+
+  it('reports a failed start instead of leaving the card silent', () => {
+    const warning = resolveCompassWarning(
+      reading({ reliable: false, headingValid: false, stale: true, error: 'START_FAILED' }),
+      AVAILABLE,
+    );
+    expect(warning.kind).toBe('failed');
+    expect(warning.text).toContain('启动失败');
+  });
+
+  it('explains a retracted direction and keeps the other states consistent', () => {
+    // Stop / pause / JS watchdog retraction: no direction is shown, nothing can be locked.
+    for (const error of ['STOPPED', 'PAUSED', 'JS_STALE']) {
+      const warning = resolveCompassWarning(
+        reading({ reliable: false, headingValid: false, stale: true, error }),
+        AVAILABLE,
+      );
+      expect(warning.kind).toBe('stale');
+      expect(describeLockStatus(bearingGuidance(Number.NaN, 38, false), false).tone).toBe('paused');
+      expect(canLockFromReading(reading({ reliable: false, headingValid: false }))).toBe(false);
+    }
   });
 });
 

@@ -3,6 +3,7 @@ import { padDeg, type BearingGuidance } from './math';
 
 export type CompassWarningKind =
   | 'unavailable'
+  | 'failed'
   | 'tilt'
   | 'stale'
   | 'calibrate'
@@ -29,6 +30,12 @@ export function resolveCompassWarning(
     return { kind: 'unavailable', text: '当前设备没有可用的指南针传感器，请使用实体指北针。' };
   }
   if (!reading) return NO_WARNING;
+  if (reading.error === 'START_FAILED') {
+    return {
+      kind: 'failed',
+      text: '指南针启动失败，方向判断已暂停。请收起后重新展开；仍失败请重新打开应用。',
+    };
+  }
   if (reading.tiltTooSteep) {
     return { kind: 'tilt', text: '手机倾斜过大（>60°），已暂停方向判断，请稍微放平。' };
   }

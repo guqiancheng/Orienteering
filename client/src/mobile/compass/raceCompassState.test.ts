@@ -12,7 +12,9 @@ import {
   applyUiEvent,
   CLEARING_LOCK_EVENTS,
   INITIAL_UI_STATE,
+  nextUiAfterLifecycle,
   resolveRaceCompassPlan,
+  resumesAfterLifecycle,
   RETAINING_LOCK_EVENTS,
   type RaceCompassPageInput,
 } from './raceCompassState';
@@ -68,6 +70,24 @@ describe('race page state matrix', () => {
       sensorRunning: false,
       interactionPaused: true,
     });
+    // The capture engine reserves the pending record before the camera opens, so
+    // "camera busy" already comes with "pending confirmation": the slot must stay.
+    expect(resolveRaceCompassPlan({ ...RUNNING, cameraBusy: true, inConfirm: true })).toMatchObject({
+      card: 'placeholder',
+      sensorRunning: false,
+    });
+    expect(
+      resolveRaceCompassPlan({ ...RUNNING, cameraBusy: true, inConfirm: true, fullscreen: true }),
+    ).toMatchObject({ card: 'fullscreen', sensorRunning: false });
+    // Recovery failure still outranks the placeholder.
+    expect(
+      resolveRaceCompassPlan({ ...RUNNING, cameraBusy: true, inConfirm: true, recoveryFailed: true }),
+    ).toMatchObject({ card: 'hidden' });
+  });
+
+  it('hides the card once the photo is taken and waits for confirmation', () => {
+    const plan = resolveRaceCompassPlan({ ...RUNNING, inConfirm: true });
+    expect(plan).toMatchObject({ card: 'hidden', sensorRunning: false });
   });
 
   it('pauses sensors and interaction while a stop / abandon dialog is open', () => {
@@ -142,5 +162,22 @@ describe('ui state', () => {
     expect(on.keepAwake).toBe(true);
     expect(applyUiEvent(on, 'release-keep-awake').keepAwake).toBe(false);
     expect(applyUiEvent(on, 'toggle-keep-awake').keepAwake).toBe(false);
+  });
+
+  it('drops keep-awake after a native lifecycle edge so one tap can switch it back on', () => {
+    // The native side clears the flag on pause: the toggle must not keep showing "on".
+    const on = { collapsed: false, fullscreen: true, keepAwake: true };
+    const after = nextUiAfterLifecycle(on);
+    expect(after).toEqual({ collapsed: false, fullscreen: true, keepAwake: false });
+    expect(nextUiAfterLifecycle(after)).toBe(after);
+    // One tap on the settled state turns it on again, it does not just switch a ghost off.
+    expect(applyUiEvent(after, 'toggle-keep-awake').keepAwake).toBe(true);
+  });
+
+  it('resumes only on a resume event and only while the page wants live readings', () => {
+    expect(resumesAfterLifecycle(true, 'resume')).toBe(true);
+    expect(resumesAfterLifecycle(true, 'pause')).toBe(false);
+    // Collapsed self-check / hidden card: coming back to the app must not start the sensors.
+    expect(resumesAfterLifecycle(false, 'resume')).toBe(false);
   });
 });

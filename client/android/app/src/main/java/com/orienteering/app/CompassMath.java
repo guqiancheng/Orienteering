@@ -155,6 +155,36 @@ public final class CompassMath {
     }
 
     /**
+     * A start request, watchdog tick or queued screen flag only counts while the app is in the
+     * foreground and it still belongs to the current session generation. Work that was queued
+     * before a pause / stop must never switch the sensors or the keep-screen-on flag back on.
+     */
+    public static boolean isCurrentSession(int observedGeneration, int currentGeneration, boolean foreground) {
+        return foreground && observedGeneration == currentGeneration;
+    }
+
+    /**
+     * Fallback sensor guard: a heading computed from accelerometer + magnetometer is only live
+     * while both streams are fresh. A single dead stream must not keep refreshing the reading
+     * with a frozen sample from the other sensor.
+     */
+    public static boolean isDualStreamFresh(long nowMs, long lastGravityMs, long lastMagneticMs, long timeoutMs) {
+        return !isStale(nowMs, lastGravityMs, timeoutMs) && !isStale(nowMs, lastMagneticMs, timeoutMs);
+    }
+
+    /**
+     * Declination usable for a reading issued at {@code nowMs}, or null when no position was
+     * applied or the position it was derived from has expired. The compass then falls back to
+     * magnetic north instead of reusing a correction from an outdated position.
+     */
+    public static Double usableDeclination(Double declinationDeg, Long expiresAtMs, long nowMs) {
+        if (declinationDeg == null || expiresAtMs == null || Double.isNaN(declinationDeg)) {
+            return null;
+        }
+        return nowMs < expiresAtMs ? declinationDeg : null;
+    }
+
+    /**
      * Exponential moving average in the unit-circle space {@code (sin, cos)} so smoothing never
      * drags a heading across the 359 -> 0 seam. Call {@link #reset()} whenever the display
      * rotation changes to avoid a transient tail from the previous orientation.

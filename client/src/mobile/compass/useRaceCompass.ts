@@ -22,7 +22,9 @@ import {
   applyBearingLockEvent,
   applyUiEvent,
   INITIAL_UI_STATE,
+  nextUiAfterLifecycle,
   resolveRaceCompassPlan,
+  resumesAfterLifecycle,
   type BearingLockEvent,
   type RaceCompassPlan,
   type RaceCompassUiEvent,
@@ -85,10 +87,12 @@ export function useRaceCompass(input: UseRaceCompassInput): RaceCompassControlle
         setReading(next);
       },
       onLifecycle: (state) => {
-        // After a background pause the native side force-stopped everything;
-        // resume only when the current page state still wants live readings.
-        if (state === 'resume' && planRef.current?.sensorRunning) {
-          void session.start(planRef.current.rateHz);
+        // The native side force-stopped the sensors and cleared keep-screen-on
+        // on pause: mirror that so the toggle never shows a stale "on".
+        setUi((current) => nextUiAfterLifecycle(current));
+        // Resume only when the current page state still wants live readings.
+        if (resumesAfterLifecycle(planRef.current?.sensorRunning === true, state)) {
+          void session.start(planRef.current?.rateHz);
         }
       },
     }),

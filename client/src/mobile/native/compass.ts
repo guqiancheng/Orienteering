@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { applyDeclination, normalizeDeg } from '../compass/math';
+import { COMPASS_FIX_MAX_AGE_MS, effectiveFixTimeMs } from './location';
 
 /**
  * Offline orientation compass bridge (`NativeCompassPlugin`).
@@ -56,19 +57,34 @@ export interface CompassLocationInput {
   lat: number;
   lng: number;
   altitude?: number | null;
+  /** Provider time of the fix; `receivedAt` wins when present. */
+  timestamp: number;
+  receivedAt?: number;
   /** `mock` is rejected: the formal compass must never correct true north from simulated GPS. */
   provider?: string | null;
 }
+
+export interface CompassLocationRequest {
+  lat: number;
+  lng: number;
+  altitude: number | null;
+  /** Wall-clock instant after which the correction must fall back to magnetic north. */
+  expiresAtMs: number;
+}
+
+/** Why the last reading no longer counts as a live direction. */
+export type CompassInvalidationReason = 'STOPPED' | 'PAUSED' | 'JS_STALE' | 'START_FAILED';
 
 export interface NativeCompassPlugin {
   getAvailability(): Promise<CompassAvailability>;
   start(options?: { rateHz?: number; staleTimeoutMs?: number }): Promise<CompassStartResult>;
   stop(): Promise<{ stopped: boolean; generation: number }>;
-  setLocation(options: {
-    lat: number;
-    lng: number;
-    altitude?: number | null;
-  }): Promise<{ applied: boolean; declinationDeg: number; northMode: CompassNorthMode }>;
+  setLocation(options: CompassLocationRequest): Promise<{
+    applied: boolean;
+    declinationDeg: number;
+    northMode: CompassNorthMode;
+    expiresAtMs: number;
+  }>;
   setKeepScreenOn(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
   getState(): Promise<{
     running: boolean;
@@ -188,20 +204,29 @@ export function isReliableCompassReading(reading: CompassReading | null | undefi
 }
 
 /**
- * Converts a GPS fix into a declination request. Simulated (`mock`) positions
- * and out-of-range coordinates are rejected so the compass silently stays on
- * magnetic north instead of applying a bogus correction.
+ * Converts a GPS fix into a declination request. Simulated (`mock`) positions,
+ * out-of-range coordinates and fixes without a usable time are rejected so the
+ * compass silently stays on magnetic north instead of applying a bogus
+ * correction. The correction expires with the position: {@link COMPASS_FIX_MAX_AGE_MS}
+ * after the fix, counted the same way as the location cache.
  */
 export function toCompassLocation(
   fix: CompassLocationInput | null | undefined,
-): { lat: number; lng: number; altitude: number | null } | null {
+): CompassLocationRequest | null {
   if (!fix) return null;
   if (fix.provider === 'mock') return null;
   if (!Number.isFinite(fix.lat) || fix.lat < -90 || fix.lat > 90) return null;
   if (!Number.isFinite(fix.lng) || fix.lng < -180 || fix.lng > 180) return null;
+  const fixTimeMs = effectiveFixTimeMs(fix);
+  if (!Number.isFinite(fixTimeMs) || fixTimeMs <= 0) return null;
   const altitude =
     typeof fix.altitude === 'number' && Number.isFinite(fix.altitude) ? fix.altitude : null;
-  return { lat: fix.lat, lng: fix.lng, altitude };
+  return {
+    lat: fix.lat,
+    lng: fix.lng,
+    altitude,
+    expiresAtMs: fixTimeMs + COMPASS_FIX_MAX_AGE_MS,
+  };
 }
 
 export interface CompassSessionOptions {
@@ -228,8 +253,10 @@ export interface CompassSession {
 
 /**
  * One compass session per mounted page. Operations are serialized and carry a
- * generation token, so a `start` that resolves after a `stop` is rolled back
- * instead of leaving a sensor listener behind.
+ * generation token, so a `start` that resolves after a background pause is
+ * rolled back instead of leaving a sensor listener behind. Every stop, pause
+ * or failed start retracts the last reading (never the page's locked target),
+ * and only frames of the native generation this session started are accepted.
  */
 export function createCompassSession(options: CompassSessionOptions): CompassSession {
   const plugin = options.plugin ?? NativeCompass;
@@ -239,6 +266,12 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
   const clearIntervalImpl = options.clearInterval ?? ((handle) => clearInterval(handle));
 
   let generation = 0;
+  /**
+   * Generation reported by the native side for the running start. Frames with
+   * any other generation belong to an older session; null while no start owns
+   * the sensors (before the first frame-generating start, after stop / pause).
+   */
+  let nativeGeneration: number | null = null;
   let running = false;
   let headingListener: PluginListenerHandle | null = null;
   let lifecycleListener: PluginListenerHandle | null = null;
@@ -246,6 +279,7 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
   let lastReading: CompassReading | null = null;
   let staleNotified = false;
   let appliedLocationKey: string | null = null;
+  let appliedLocationExpiresAtMs = 0;
   let opChain: Promise<unknown> = Promise.resolve();
 
   function enqueue<T>(op: () => Promise<T>): Promise<T> {
@@ -264,48 +298,80 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
     }
   }
 
+  /** True once the last live direction has already been replaced by an invalidated reading. */
+  function readingRetracted(): boolean {
+    return lastReading !== null && lastReading.stale && !lastReading.headingValid;
+  }
+
+  /**
+   * Retracts the last direction immediately: no alignment, no new lock, until a
+   * valid frame of the current session arrives. A failed start is always
+   * reported, even when the previous reading was already retracted.
+   */
+  function retractReading(reason: CompassInvalidationReason): void {
+    // Nothing live has been shown yet: only a failed start is worth reporting.
+    if (reason !== 'START_FAILED' && (lastReading === null || readingRetracted())) {
+      staleNotified = true;
+      return;
+    }
+    staleNotified = true;
+    const previous = lastReading;
+    // The north mode of the previous reading is kept so a locked target's label
+    // does not jump while the judgement is paused.
+    lastReading = {
+      timestamp: now(),
+      generation: nativeGeneration ?? previous?.generation ?? 0,
+      mode: previous?.mode ?? 'unavailable',
+      screenRotation: previous?.screenRotation ?? 0,
+      accuracy: previous?.accuracy ?? 'unreliable',
+      reliable: false,
+      headingValid: false,
+      stale: true,
+      tiltTooSteep: false,
+      tiltDeg: previous?.tiltDeg ?? null,
+      magneticHeading: null,
+      trueHeading: null,
+      northMode: previous?.northMode ?? 'magnetic',
+      declinationDeg: previous?.northMode === 'true' ? previous.declinationDeg : null,
+      error: reason,
+    };
+    options.onReading(lastReading);
+  }
+
   function startStaleWatchdog(): void {
     stopStaleWatchdog();
     staleTimer = setIntervalImpl(() => {
       if (!running || !lastReading || staleNotified) return;
       if (now() - lastReading.timestamp <= COMPASS_JS_STALE_MS) return;
-      staleNotified = true;
-      options.onReading({
-        ...lastReading,
-        reliable: false,
-        headingValid: false,
-        stale: true,
-        error: lastReading.error ?? 'JS_STALE',
-      });
+      retractReading('JS_STALE');
     }, STALE_WATCHDOG_INTERVAL_MS);
   }
 
   function handleReading(raw: unknown): void {
-    if (!running) return;
+    // Only a frame of the native generation this session started may update the direction.
+    if (!running || nativeGeneration === null) return;
     const reading = normalizeCompassReading(raw);
-    if (!reading) return;
+    if (!reading || reading.generation !== nativeGeneration) return;
     lastReading = reading;
     staleNotified = reading.stale;
     options.onReading(reading);
+  }
+
+  /** The native side already unregistered the sensors and cleared keep-screen-on. */
+  function handlePause(): void {
+    // Also invalidates a start that is still in flight and rolls back its sensors.
+    generation++;
+    nativeGeneration = null;
+    running = false;
+    stopStaleWatchdog();
+    retractReading('PAUSED');
   }
 
   function handleLifecycle(event: { state?: string } | null | undefined): void {
     const state = event?.state === 'pause' ? 'pause' : event?.state === 'resume' ? 'resume' : null;
     if (!state) return;
     if (state === 'pause') {
-      // The native side already unregistered the sensors and cleared keep-screen-on.
-      running = false;
-      stopStaleWatchdog();
-      if (lastReading && !staleNotified) {
-        staleNotified = true;
-        options.onReading({
-          ...lastReading,
-          reliable: false,
-          headingValid: false,
-          stale: true,
-          error: lastReading.error ?? 'PAUSED',
-        });
-      }
+      handlePause();
     }
     options.onLifecycle?.(state);
   }
@@ -366,33 +432,59 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
       return enqueue(async () => {
         if (!isNative()) return false;
         const myGeneration = ++generation;
+        const resumed = running;
+        // Frames are not trusted until the native side reports this start's generation.
+        nativeGeneration = null;
         const attached = await ensureListeners();
-        if (!attached || myGeneration !== generation) return false;
+        if (!attached || myGeneration !== generation) {
+          if (myGeneration === generation) retractReading('START_FAILED');
+          return false;
+        }
         let result: CompassStartResult;
         try {
           result = await plugin.start({ rateHz, staleTimeoutMs: COMPASS_STALE_TIMEOUT_MS });
-        } catch {
+        } catch (error) {
+          if (myGeneration !== generation) {
+            return false;
+          }
+          // A start queued before a background pause is dropped by the native side.
+          if ((error as { code?: unknown } | null)?.code === 'APP_BACKGROUND') {
+            handlePause();
+          } else {
+            retractReading('START_FAILED');
+          }
           return false;
         }
         if (myGeneration !== generation) {
-          // A stop already happened while the bridge call was in flight.
+          // A background pause happened while the bridge call was in flight.
           await plugin.stop().catch(() => undefined);
           return false;
         }
+        const startedGeneration = finiteOrNull(result?.generation);
+        if (result?.started !== true || startedGeneration === null) {
+          retractReading('START_FAILED');
+          return false;
+        }
+        nativeGeneration = startedGeneration;
         running = true;
+        if (!resumed) {
+          // A new session: the previous reading (live or retracted) is not its first frame.
+          lastReading = null;
+        }
         staleNotified = false;
         startStaleWatchdog();
-        return result?.started === true;
+        return true;
       });
     },
 
     stop(): Promise<void> {
       return enqueue(async () => {
         generation++;
+        nativeGeneration = null;
         running = false;
-        staleNotified = false;
-        lastReading = null;
         stopStaleWatchdog();
+        // The old direction is retracted at once; the page keeps its locked target.
+        retractReading('STOPPED');
         try {
           await plugin.stop();
         } catch {
@@ -405,13 +497,19 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
       return enqueue(async () => {
         if (!isNative()) return false;
         const location = toCompassLocation(fix);
-        if (!location) return false;
+        // The correction never outlives its position.
+        if (!location || location.expiresAtMs <= now()) return false;
         const key = `${location.lat.toFixed(5)},${location.lng.toFixed(5)},${location.altitude ?? ''}`;
-        if (key === appliedLocationKey) return true;
+        // The same coordinates only skip the bridge while the applied correction is
+        // at least as new; a fresh fix there renews the expiry.
+        if (key === appliedLocationKey && location.expiresAtMs <= appliedLocationExpiresAtMs) {
+          return true;
+        }
         try {
           const result = await plugin.setLocation(location);
           if (result?.applied === true) {
             appliedLocationKey = key;
+            appliedLocationExpiresAtMs = location.expiresAtMs;
             return true;
           }
           return false;
@@ -440,6 +538,7 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
     dispose(): Promise<void> {
       return enqueue(async () => {
         generation++;
+        nativeGeneration = null;
         running = false;
         staleNotified = false;
         lastReading = null;

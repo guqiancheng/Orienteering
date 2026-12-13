@@ -96,6 +96,27 @@ describe('bearing guidance', () => {
     expect(bearingGuidance(Number.NaN, 100, true).kind).toBe('paused');
   });
 
+  it('judges alignment on the raw angle and agrees with the dial marker', () => {
+    // Exactly +/-10 stays inside the band, in both directions.
+    expect(bearingGuidance(100, 110, true).kind).toBe('aligned');
+    expect(bearingGuidance(110, 100, true).kind).toBe('aligned');
+
+    // Just outside the band used to round to 10 and show a false green light.
+    expect(bearingGuidance(100, 110.4, true).kind).toBe('right');
+    expect(bearingGuidance(110.4, 100, true).kind).toBe('left');
+    expect(bearingGuidance(100, 89.6, true).kind).toBe('left');
+    expect(bearingGuidance(100, 110.5, true)).toMatchObject({ kind: 'right', degrees: 11 });
+
+    // The same rule on both sides of north.
+    expect(bearingGuidance(359.6, 0, true).kind).toBe('aligned');
+    expect(bearingGuidance(0.4, 0, true).kind).toBe('aligned');
+    expect(bearingGuidance(350, 0.4, true).kind).toBe('right');
+    expect(bearingGuidance(0, 349.6, true).kind).toBe('left');
+
+    // The shown number is rounded only for display.
+    expect(bearingGuidance(100, 105.6, true).degrees).toBe(6);
+  });
+
   it('rounds the target into [0, 359]', () => {
     expect(bearingGuidance(0, 359.6, true).targetDeg).toBe(0);
   });
