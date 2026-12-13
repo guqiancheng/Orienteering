@@ -235,6 +235,124 @@ public class CompassMathTest {
     }
 
     @Test
+    public void reliableAccuracyRecoveryOnlyCountsOnTheCrossingFrame() {
+        assertFalse(CompassMath.entersReliableAccuracy(CompassMath.ACCURACY_UNRELIABLE, CompassMath.ACCURACY_UNRELIABLE));
+        assertFalse(CompassMath.entersReliableAccuracy(CompassMath.ACCURACY_LOW, CompassMath.ACCURACY_LOW));
+        assertTrue(CompassMath.entersReliableAccuracy(CompassMath.ACCURACY_UNRELIABLE, CompassMath.ACCURACY_MEDIUM));
+        assertTrue(CompassMath.entersReliableAccuracy(CompassMath.ACCURACY_LOW, CompassMath.ACCURACY_HIGH));
+        // Inside the reliable set the smoothing history must be kept.
+        assertFalse(CompassMath.entersReliableAccuracy(CompassMath.ACCURACY_MEDIUM, CompassMath.ACCURACY_HIGH));
+        assertFalse(CompassMath.entersReliableAccuracy(CompassMath.ACCURACY_HIGH, CompassMath.ACCURACY_MEDIUM));
+        // Falling out of the reliable set never rebuilds on its own; the recovery frame does.
+        assertFalse(CompassMath.entersReliableAccuracy(CompassMath.ACCURACY_HIGH, CompassMath.ACCURACY_UNRELIABLE));
+        assertFalse(CompassMath.entersReliableAccuracy(CompassMath.ACCURACY_MEDIUM, CompassMath.ACCURACY_LOW));
+    }
+
+    @Test
+    public void accuracyRecoveryRebuildsTheSmootherOnItsFirstFrame() {
+        final long timeout = 1_500L;
+        CompassMath.HeadingSmoother smoother = new CompassMath.HeadingSmoother(0.35);
+
+        // Registration starts fail-closed: north samples fill the history while accuracy is 0.
+        long lastSample = 19_500L;
+        for (int i = 0; i < 6; i++) {
+            lastSample += 80L;
+            assertEquals(0.0, smoother.update(0.0), EPS);
+        }
+
+        // Accuracy recovers while the runner faces east; sampling never stopped (80 ms << 1500 ms),
+        // so only the accuracy crossing can trigger the rebuild.
+        long recoveredAt = lastSample + 80L;
+        assertFalse(CompassMath.isStale(recoveredAt, lastSample, timeout));
+        assertTrue(CompassMath.entersReliableAccuracy(
+            CompassMath.ACCURACY_UNRELIABLE,
+            CompassMath.ACCURACY_MEDIUM
+        ));
+        smoother.reset();
+        // Without the rebuild this frame reads about 28.3 degrees, i.e. 61.7 degrees off east.
+        assertEquals(90.0, smoother.update(90.0), EPS);
+    }
+
+    @Test
+    public void dueSouthRecoveryDoesNotStayStuckOnNorth() {
+        CompassMath.HeadingSmoother smoother = new CompassMath.HeadingSmoother(0.35);
+        assertEquals(0.0, smoother.update(0.0), EPS);
+        // Opposite samples are a fixed point of the unit-circle average: the old north tail
+        // never rotates towards south, so this history can never be averaged back into shape.
+        assertEquals(0.0, smoother.update(180.0), EPS);
+        assertEquals(0.0, smoother.update(180.0), EPS);
+
+        // The recovery frame rebuilds first, so the true south direction is shown at once.
+        smoother.reset();
+        assertEquals(180.0, smoother.update(180.0), EPS);
+    }
+
+    @Test
+    public void reliableAccuracyTransitionsKeepTheZeroSeamSmoothing() {
+        CompassMath.HeadingSmoother smoother = new CompassMath.HeadingSmoother(0.5);
+        assertEquals(358.0, smoother.update(358.0), EPS);
+
+        // medium -> high stays inside the reliable set: no rebuild, the seam crossing stays smooth.
+        assertFalse(CompassMath.entersReliableAccuracy(
+            CompassMath.ACCURACY_MEDIUM,
+            CompassMath.ACCURACY_HIGH
+        ));
+        assertEquals(0.0, smoother.update(2.0), 1e-6);
+
+        // high -> medium is not a recovery either.
+        assertFalse(CompassMath.entersReliableAccuracy(
+            CompassMath.ACCURACY_HIGH,
+            CompassMath.ACCURACY_MEDIUM
+        ));
+        assertEquals(2.0, smoother.update(4.0), 1e-6);
+    }
+
+    @Test
+    public void degradedPairRecoveryIsDrivenByTheMagnetometerAccuracy() {
+        final long now = 30_000L;
+        final long timeout = 1_500L;
+        // Gravity keeps arriving, so the pair stays fresh and the time-gap rebuild never fires.
+        assertTrue(CompassMath.isDualStreamFresh(now, now - 100L, now - 100L, timeout));
+        assertFalse(CompassMath.isStale(now, now - 100L, timeout));
+        // The magnetometer crossing is the only signal that can rebuild the filter.
+        assertTrue(CompassMath.entersReliableAccuracy(
+            CompassMath.ACCURACY_UNRELIABLE,
+            CompassMath.ACCURACY_MEDIUM
+        ));
+        // Accelerometer frames reuse the last accuracy, so they can neither fake nor repeat one.
+        assertFalse(CompassMath.entersReliableAccuracy(
+            CompassMath.ACCURACY_MEDIUM,
+            CompassMath.ACCURACY_MEDIUM
+        ));
+    }
+
+    @Test
+    public void staleGapAndAccuracyRecoveryRebuildOnceAndKeepTheFirstFrameExact() {
+        final long timeout = 1_500L;
+        CompassMath.HeadingSmoother smoother = new CompassMath.HeadingSmoother(0.35);
+        assertEquals(0.0, smoother.update(0.0), EPS);
+
+        long lastSample = 10_000L;
+        long recoveredAt = 12_000L;
+        boolean staleGap = CompassMath.isStale(recoveredAt, lastSample, timeout);
+        boolean accuracyRecovered = CompassMath.entersReliableAccuracy(
+            CompassMath.ACCURACY_UNRELIABLE,
+            CompassMath.ACCURACY_HIGH
+        );
+        assertTrue(staleGap);
+        assertTrue(accuracyRecovered);
+
+        // Both conditions may fire on the same frame; a second reset is idempotent.
+        if (staleGap || accuracyRecovered) {
+            smoother.reset();
+        }
+        if (accuracyRecovered) {
+            smoother.reset();
+        }
+        assertEquals(270.0, smoother.update(270.0), EPS);
+    }
+
+    @Test
     public void smootherRejectsInvalidAlphaAndNaNInput() {
         try {
             new CompassMath.HeadingSmoother(0.0);

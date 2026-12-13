@@ -77,3 +77,48 @@ describe('magnetic-base lock', () => {
     expect(shownLockedBearing(EMPTY_BEARING_LOCK, -5)).toBeNull();
   });
 });
+
+describe('accuracy recovery judgement', () => {
+  it('pauses the correction while accuracy is still unreliable', () => {
+    const unreliable = reading({ accuracy: 'unreliable', reliable: false, magneticHeading: 0 });
+    expect(canLockFromReading(unreliable)).toBe(false);
+    expect(bearingGuidance(0, 0, canLockFromReading(unreliable)).kind).toBe('paused');
+  });
+
+  it('judges the recovered frame by its real direction instead of the old north tail', () => {
+    // The native side rebuilds its smoother before the first reliable frame, so JS receives the
+    // measured east heading instead of a north/east blend. A north-ish target must therefore
+    // report a correction, never the green aligned state.
+    const recoveredEast = reading({ accuracy: 'medium', reliable: true, magneticHeading: 90 });
+    expect(canLockFromReading(recoveredEast)).toBe(true);
+    const eastGuidance = bearingGuidance(
+      recoveredEast.magneticHeading as number,
+      60,
+      canLockFromReading(recoveredEast),
+    );
+    expect(eastGuidance.kind).toBe('left');
+    expect(eastGuidance.degrees).toBe(30);
+
+    // A due-south recovery is the worst case: it must not be judged against north either.
+    const recoveredSouth = reading({ accuracy: 'high', reliable: true, magneticHeading: 180 });
+    expect(canLockFromReading(recoveredSouth)).toBe(true);
+    expect(bearingGuidance(180, 0, canLockFromReading(recoveredSouth)).kind).not.toBe('aligned');
+  });
+
+  it('keeps the magnetic lock across an accuracy drop and resumes after recovery', () => {
+    const lock = lockCurrentBearing(60);
+    const unreliable = reading({ accuracy: 'low', reliable: false });
+    const shownLock = shownLockedBearing(lock, null);
+    expect(shownLock).toBe(60);
+    expect(bearingGuidance(90, shownLock as number, canLockFromReading(unreliable)).kind).toBe(
+      'paused',
+    );
+
+    const recovered = reading({ accuracy: 'high', reliable: true, magneticHeading: 90 });
+    expect(canLockFromReading(recovered)).toBe(true);
+    const guidance = bearingGuidance(90, shownLock as number, canLockFromReading(recovered));
+    expect(guidance.kind).toBe('left');
+    // The physical target never moved while the judgement was paused.
+    expect(lock.lockedMagneticBearing).toBe(60);
+  });
+});

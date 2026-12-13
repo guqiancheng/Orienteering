@@ -133,6 +133,17 @@ public final class CompassMath {
         return sensorStatus >= ACCURACY_MEDIUM;
     }
 
+    /**
+     * True only on the frame that crosses from unreliable / low into medium / high. Samples taken
+     * while the magnetometer was unreliable still feed the smoother, so a recovery frame must drop
+     * that history before it is averaged in; without it the shown heading is dragged towards the
+     * old direction (and a due-opposite sample is even a fixed point of the unit-circle average).
+     * Transitions inside the reliable set keep the history so the zero seam stays smooth.
+     */
+    public static boolean entersReliableAccuracy(int previousStatus, int currentStatus) {
+        return !isReliableAccuracy(previousStatus) && isReliableAccuracy(currentStatus);
+    }
+
     public static String accuracyLabel(int sensorStatus) {
         switch (sensorStatus) {
             case ACCURACY_HIGH:

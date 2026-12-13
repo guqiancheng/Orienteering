@@ -87,6 +87,8 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
     private int surfaceRotation = CompassMath.ROTATION_0;
     // Fail closed until the sensor service reports an accuracy; Android dispatches it on registration.
     private int accuracyStatus = CompassMath.ACCURACY_UNRELIABLE;
+    /** Accuracy carried by the last sample that actually updated the smoother. */
+    private int lastSmoothingAccuracy = CompassMath.ACCURACY_UNRELIABLE;
     private boolean hasGravity = false;
     private boolean hasGeomagnetic = false;
     private long lastGravityMs = 0L;
@@ -385,7 +387,14 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         if (CompassMath.isStale(nowMs, lastSampleMs, staleTimeoutMs)) {
             smoother.reset();
         }
+        // Samples taken while the accuracy was unreliable are already inside the filter. Drop
+        // them before the first reliable frame so the recovered direction is shown as measured
+        // instead of a blend with the old one (an opposite sample would not move at all).
+        if (CompassMath.entersReliableAccuracy(lastSmoothingAccuracy, accuracyStatus)) {
+            smoother.reset();
+        }
         lastMagneticHeadingDeg = smoother.update(rawDeg);
+        lastSmoothingAccuracy = accuracyStatus;
         tiltDeg = CompassMath.tiltDegFromRotationMatrix(rotationMatrix);
         tiltTooSteep = CompassMath.nextTiltTooSteep(tiltTooSteep, tiltDeg);
         hasValidSample = !Double.isNaN(lastMagneticHeadingDeg);
@@ -530,6 +539,7 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         surfaceRotation = currentSurfaceRotation();
         // A fresh registration must not inherit the accuracy of the previous session.
         accuracyStatus = CompassMath.ACCURACY_UNRELIABLE;
+        lastSmoothingAccuracy = CompassMath.ACCURACY_UNRELIABLE;
         lastEmittedAccuracy = Integer.MIN_VALUE;
         lastEmittedTilt = false;
         lastEmittedHeadingValid = false;
@@ -547,6 +557,7 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         staleEmitted = false;
         // Stopping drops every precision fact: the next session starts fail-closed.
         accuracyStatus = CompassMath.ACCURACY_UNRELIABLE;
+        lastSmoothingAccuracy = CompassMath.ACCURACY_UNRELIABLE;
     }
 
     private void cancelWatchdogLocked() {
