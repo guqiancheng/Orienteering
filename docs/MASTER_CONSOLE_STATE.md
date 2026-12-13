@@ -10,13 +10,13 @@
 
 - 2026-12-12（UTC+8）负责人在 Codex 会话 `01a26986-2f54-7d72-88b5-eae54ede0c01` 下达「现在你是主控台」，该会话接替 Trae（DeepSeek-V4.1-Flash），标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
 - 2026-12-12（UTC+8），负责人批准主控台本地接管治理及会话标题规范，描述允许必要英文，合计不超过25字符。以后明确说“你现在是主控台”的会话更新本节持有人，无需二次确认。
-- 当前重点：M0–M5、GATE-0 至 GATE-5 及 v1.1 全部 3 项迭代（`V1.1-COURSE-SYMBOLS`、`V1.1-PLAYER-GUIDE`、`V1.1-POLISH`）均已闭环合入；GitHub 公开版当前为 `v1.0.0`。2026-12-13 负责人批准按 v2.1 方案立项 v1.2「离线定向指南针 + 比赛地图增强」（`V1.2-COMPASS`、`V1.2-MAP-ENHANCE`、`V1.2-DOCS-SYNC`），并专项授权 `V1.2-MAP-ENHANCE` 修改 `server/app/domain/render_math.py`、`V1.2-COMPASS` 补齐 `client/src/mobile/native/index.ts` 导出授权，同时批准在 `V1.2-DOCS-SYNC` 中顺带对齐 `V1.1-POLISH` 遗留的 `PUBLIC_BASE_URL` 文档口径。当前已并行准备并派发 `V1.2-COMPASS/R1` 与 `V1.2-MAP-ENHANCE/R1`（`2 / 10` 活跃开发 worktree）。
+- 当前重点：M0–M5、GATE-0 至 GATE-5、v1.1 全部 3 项及 v1.2 两项核心功能（`V1.2-MAP-ENHANCE`、`V1.2-COMPASS`）均已闭环合入 `master`；GitHub 公开版当前为 `v1.0.0`。剩余 `V1.2-DOCS-SYNC` 依赖已解除，当前可随时派发。
 
 ## 在途执行者与协作注意
 
-- `V1.2-COMPASS/R1`（开发中）：2026-12-13 正式派发，基准 `18248f3a9d01680d15b9d120f6661356a94ad8a6`，分支 `codex/v1.2-compass`，worktree `C:/Users/Administrator/.codex/worktrees/v1.2-compass/Orienteering`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.2-compass`，预留端口后端 `18483` / 前端 `15483`；执行会话标识待负责人发送后由执行者反馈。方案依据 `C:\Users\Administrator\.gemini\antigravity\brain\22ac7fea-69df-4111-8db5-831789a711c7\compass_and_map_plan.md` 与 `compass_layout_demo.html`。
+- `V1.2-COMPASS/R7`（已闭环合入）：开发 `934ce44`（Trae(DeepSeek)）、采纳 PASS 报告 `V1.2-COMPASS-R7-Neon-021200.md`（Neon，0严重/0一般/2 T级建议）随 merge `18783de` 合入 `master`，历史报告清理 `bf39250`，收件箱已清空，任务表登记 `1d356ca`；主控台合入后复跑 `pnpm typecheck` 与定向 Vitest 126/126 passed。工作树与分支清理核验中（户外真机指南针与真实地图试印待后续安排）。
 - `V1.2-MAP-ENHANCE/R1`（已闭环合入）：开发 `bf2dea9`、采纳 PASS 报告 `9b96ea8`（Neon，0严重/0一般/3非阻断建议 T1–T3）随 merge `266174f` 合入 `master`，临时报告清理 `8966d65`，任务表登记 `8e33d2f`；主控台合入后复跑定向 pytest 63 passed。工作树与分支清理核验中（人工真实试印待后续安排）。
-- `V1.2-DOCS-SYNC`（待开发，阻塞）：依赖 `V1.2-COMPASS` 与 `V1.2-MAP-ENHANCE` 均验收定型并合入 `master` 后再建 worktree 派发；已批准顺带对齐 `admin.md:35` 与 `TECH_PLAN.md:93` 的 `PUBLIC_BASE_URL` 文档口径。
+- `V1.2-DOCS-SYNC`（待开发，可现在派发）：前置依赖 `V1.2-COMPASS` 与 `V1.2-MAP-ENHANCE` 均已合入 `master`，可随时派发；已批准顺带对齐 `admin.md:35` 与 `TECH_PLAN.md:93` 的 `PUBLIC_BASE_URL` 文档口径。
 
 - `M5-WEB-PUBLISH/R1` 已合入（`eb7c3d1`，采纳 PASS `ae6b316`），临时报告已清理，工作树物理目录、Git 注册和分支均复核为 Absent。网页已默认走真实接口，显式开发模拟开关为 `VITE_ENABLE_ARTIFACT_MOCK=1`；主控台已完成合入后网页复验。
 
