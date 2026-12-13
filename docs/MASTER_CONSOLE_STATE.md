@@ -74,7 +74,7 @@ $env:PUBLIC_BASE_URL='http://127.0.0.1:18340'
 
 ## 构建与旧证据
 
-- 2026-12-13，干净解压 RC1（cf14572）至 C:/Users/Administrator/AppData/Local/Temp/gate5-rc1-ehgo_y7b，独立数据根 C:/Users/Administrator/.codex/gate5-evidence/rc1-install/runtime/data，端口预留18610。pnpm install --frozen-lockfile、uv sync --frozen、Alembic升级、pnpm build:web、pytest -m "not heavy"（292 passed）、Vitest（201 passed）及 typecheck 通过。完整 Playwright 在前端使用空密钥时停于地图加载，1项超时失败；主干 cf14572 使用现有真实本机配置此前运行同用例1 passed，故不能将此前通过当作全新包真实地图验证。发布文档已同步至 README、管理员指南和设计记录，候选包重打包为 Orienteering-RC1-v2.zip，SHA256 CAD43FFA6DFB651F52AFEA576260DC5B28A314E5B8B8C06DE3FC934740EB94DF。
+- 2026-12-13，使用真实本机高德配置重新验证全新解压 RC1。隔离数据库和存储位于 C:/Users/Administrator/.codex/gate5-evidence/rc1-install/runtime/data，端口18471/15471。pnpm install --frozen-lockfile、uv sync --frozen、Alembic升级、Web构建、后端 pytest 292 passed、前端Vitest 201 passed、typecheck通过，真实地图 Playwright 1 passed。修订候选包加入 DESIGN-LOG.md 以满足文档链接，251文件，SHA256 979AA3EA9251BA78DCE4CB8B0CAEEABA3F40C60C69369A25841385B39D7EC5F2。包内相对 Markdown 链接与 zip 完整性均通过。
 
 
 - 2026-12-13，cf14572，client 执行 pnpm exec playwright test -c tests/e2e/playwright.config.ts，进程从根 .env 注入三项高德配置，隔离端口18471/15471，1 passed。证据 C:/Users/Administrator/.codex/gate5-evidence/rc1-cf14572/playwright-report.json。个人文档目录 Orienteering-RC1.zip 共250文件，SHA256 cc2587c215a4938c5ed92cb0c7200f39e6cc3be60333c67aeedbc1299e482f52。沿用 github-release/public-files.txt 加入指南，排除内部设计记录及相应入口，仅候选包补前端配置步骤、移除管理员初稿过时模拟提示。正式发布前沿用这些文档调整。未做解压后全新安装，待人工裁决。
