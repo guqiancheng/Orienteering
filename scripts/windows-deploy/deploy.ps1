@@ -16,7 +16,7 @@
   覆盖数据目录（数据库、照片、产物）；默认取 .env 中的 DATA_DIR。
 
 .PARAMETER PublicBaseUrl
-  覆盖 PUBLIC_BASE_URL（手机扫码需填局域网地址）。
+  覆盖 PUBLIC_BASE_URL。配置留空时优先使用非回环请求主机，否则探测局域网 IPv4，失败时回退到请求主机。请用手机试扫，必要时显式指定可访问的地址。
 
 .PARAMETER ForceRebuild
   即使 dist-web 已存在也强制重新构建网页。

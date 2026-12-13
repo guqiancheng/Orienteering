@@ -16,6 +16,7 @@ covered separately with a mocked transport.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import itertools
 import threading
@@ -491,6 +492,74 @@ def test_publish_requires_complete_current_artifacts_and_is_idempotent(
     assert "join_qr.png" in (stored.artifacts_meta or {})
 
 
+def test_retry_uses_published_url_across_hosts_without_rewriting_qr(
+    client, db_session: Session, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_renderer(monkeypatch)
+    client.app.state.settings = replace(client.app.state.settings, public_base_url="")
+    headers = _admin_headers(client)
+    event_id = _create_event(client, headers)
+    path = f"/api/v1/admin/events/{event_id}"
+    assert client.post(f"{path}/render", headers=headers).status_code == 200
+    first = client.post(f"{path}/publish", headers={**headers, "host": "192.168.1.23:8000"})
+    assert first.status_code == 200
+    body = first.json()
+    assert body["join_url"] == join_url("http://192.168.1.23:8000", body["join_code"])
+    qr = _reload(db_session, event_id).artifacts_meta["join_qr.png"]
+    assert qr["join_url"] == body["join_url"]
+    detail = client.get(path, headers=headers).json()
+    assert "join_url" not in detail["artifacts"]["join_qr.png"]
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("a retry must reuse the stored URL and QR")
+
+    monkeypatch.setattr(admin_artifacts, "_public_base_url", unexpected)
+    monkeypatch.setattr(LocalDiskStorage, "put_bytes_atomic", unexpected)
+    retry = client.post(f"{path}/publish", headers={**headers, "host": "192.168.1.24:9000"})
+    assert retry.status_code == 200
+    assert retry.json() == body
+    assert client.get(body["join_qr_url"], headers=headers).content == render_join_qr_png(
+        body["join_url"]
+    )
+
+
+@pytest.mark.parametrize("legacy_base", [
+    "http://127.0.0.1:8000", "http://race-pc:9000", "", "https://old.example.org",
+])
+def test_legacy_publish_retry_verifies_original_qr(
+    client, db_session: Session, storage: LocalDiskStorage,
+    monkeypatch: pytest.MonkeyPatch, legacy_base: str,
+) -> None:
+    _install_renderer(monkeypatch)
+    headers = _admin_headers(client)
+    event_id = _create_event(client, headers)
+    path = f"/api/v1/admin/events/{event_id}"
+    assert client.post(f"{path}/render", headers=headers).status_code == 200
+    first = client.post(f"{path}/publish", headers=headers)
+    assert first.status_code == 200
+    body = first.json()
+    original = join_url(legacy_base, body["join_code"])
+    png = render_join_qr_png(original)
+    event = _reload(db_session, event_id)
+    meta = dict(event.artifacts_meta)
+    qr = dict(meta["join_qr.png"])
+    del qr["join_url"]
+    storage.put_bytes_atomic(qr["path"], png, overwrite=True)
+    qr.update(sha256=hashlib.sha256(png).hexdigest(), size_bytes=len(png))
+    event.artifacts_meta = {**meta, "join_qr.png": qr}
+    db_session.commit()
+
+    retry = client.post(f"{path}/publish", headers={**headers, "host": "race-pc:9000"})
+    if legacy_base == "https://old.example.org":
+        assert retry.status_code == 409
+        assert retry.json()["code"] == "PUBLISHED_JOIN_URL_UNVERIFIED"
+    else:
+        assert retry.status_code == 200
+        assert retry.json() == {**body, "join_url": original}
+    assert client.get(body["join_qr_url"], headers=headers).content == png
+    assert _reload(db_session, event_id).artifacts_meta["join_qr.png"] == qr
+
+
 def test_publish_cannot_register_a_stale_batch_onto_a_newer_revision(
     client,
     db_session: Session,
@@ -546,21 +615,27 @@ def test_concurrent_republish_keeps_the_winner_qr_readable(
         == 200
     )
 
+    client.app.state.settings = replace(client.app.state.settings, public_base_url="")
+
     def second_publish():
-        return client.post(f"/api/v1/admin/events/{event_id}/publish", headers=headers)
+        return client.post(
+            f"/api/v1/admin/events/{event_id}/publish", headers={**headers, "host": "other:9000"}
+        )
 
     winner, losing = _publish_with_concurrent_call(
-        client, headers, event_id, second_publish, monkeypatch
+        client, {**headers, "host": "race-pc:8000"}, event_id, second_publish, monkeypatch
     )
     assert winner.status_code == 200, winner.text
     assert losing is not None and losing.status_code == 200
     assert winner.json()["join_code"] == join_code
-    assert losing.json()["join_code"] == join_code
+    assert winner.json()["join_url"] == join_url("http://race-pc:8000", join_code)
+    assert winner.json()["join_url"] != first_publish.json()["join_url"]
+    assert losing.json() == winner.json()
     assert _reload(db_session, event_id).status == "PUBLISHED"
 
     qr = client.get(f"/api/v1/admin/events/{event_id}/artifacts/join_qr.png", headers=headers)
     assert qr.status_code == 200, "the winner's QR must not be deleted by the loser"
-    assert qr.content.startswith(PNG_MAGIC)
+    assert qr.content == render_join_qr_png(winner.json()["join_url"])
 
 
 def test_unpublish_only_reverts_published_events_without_runners(
