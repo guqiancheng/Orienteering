@@ -68,7 +68,8 @@ export const MOCK_GPS_PREF_KEY = 'orienteering.mock_gps';
 
 export const NativeGps = registerPlugin<NativeGpsPlugin>('NativeGps');
 
-function effectiveFixTimeMs(fix: GeoFix): number {
+/** Wall-clock instant a fix is counted from: arrival time when known, else the provider timestamp. */
+export function effectiveFixTimeMs(fix: { timestamp: number; receivedAt?: number }): number {
   return typeof fix.receivedAt === 'number' && fix.receivedAt > 0 ? fix.receivedAt : fix.timestamp;
 }
 
@@ -98,12 +99,14 @@ export function selectBestFix(
   fixes: readonly (GeoFix | null | undefined)[],
   nowMs: number = Date.now(),
   maxAgeMs: number = DEFAULT_FIX_MAX_AGE_MS,
+  filter?: (fix: GeoFix) => boolean,
 ): GeoFix | null {
   if (maxAgeMs < 0) return null;
   let best: GeoFix | null = null;
 
   for (const candidate of fixes) {
     if (!isValidGeoFix(candidate)) continue;
+    if (filter && !filter(candidate)) continue;
     const ageMs = nowMs - effectiveFixTimeMs(candidate);
     if (ageMs < -FUTURE_SKEW_TOLERANCE_MS || ageMs > maxAgeMs) continue;
 
@@ -158,9 +161,13 @@ export class FixBuffer {
     }
   }
 
-  getBest(nowMs: number = Date.now(), maxAgeMs: number = DEFAULT_FIX_MAX_AGE_MS): GeoFix | null {
+  getBest(
+    nowMs: number = Date.now(),
+    maxAgeMs: number = DEFAULT_FIX_MAX_AGE_MS,
+    filter?: (fix: GeoFix) => boolean,
+  ): GeoFix | null {
     this.prune(nowMs);
-    return selectBestFix(this.items, nowMs, maxAgeMs);
+    return selectBestFix(this.items, nowMs, maxAgeMs, filter);
   }
 
   clear(): void {
@@ -173,6 +180,25 @@ export class FixBuffer {
 }
 
 const sharedFixBuffer = new FixBuffer();
+
+/**
+ * Compass-only cache window. Declination drifts very slowly, so the compass may
+ * reuse a cached position far longer than the 10s check-in window; the check-in
+ * default {@link DEFAULT_FIX_MAX_AGE_MS} is untouched.
+ */
+export const COMPASS_FIX_MAX_AGE_MS = 60_000;
+
+/**
+ * Cached position for the offline true-north correction. Only real providers are
+ * returned: a simulated (`mock`) fix is never used to correct a heading, no
+ * permission is requested and no extra listener is started.
+ */
+export function getCachedNonMockFix(
+  nowMs: number = Date.now(),
+  maxAgeMs: number = COMPASS_FIX_MAX_AGE_MS,
+): GeoFix | null {
+  return sharedFixBuffer.getBest(nowMs, maxAgeMs, (fix) => fix.provider !== 'mock');
+}
 
 export interface MockEnvLike {
   DEV?: boolean;
