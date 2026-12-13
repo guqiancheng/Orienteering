@@ -93,7 +93,7 @@ uv run --project server python scripts/seed_demo.py ... --reset
 ## LAN 演示运行（家庭宽带 PC 室内阶段）
 
 1. 构建网页产物：`cd client && pnpm build:web`。
-2. 配置 `.env`：`PUBLIC_BASE_URL=http://<PC 局域网 IP>:8000`（**当前实现留空不会自动探测局域网 IP**，二维码会变成根相对地址，手机无法使用，必须显式配置）。
+2. 配置 `.env`：`PUBLIC_BASE_URL` 可留空，后端会自动探测本机非回环局域网 IPv4 并按请求端口生成二维码；需要指定地址时仍以显式配置为准（如 `PUBLIC_BASE_URL=http://<PC 局域网 IP>:8000`）。
 3. 启动后端：`cd server && uv run uvicorn app.main:app --host 0.0.0.0 --port 8000`。
 4. Windows 防火墙放行入站端口（管理员 PowerShell，演示后建议删除规则）：
    ```powershell
@@ -113,7 +113,7 @@ uv run --project server python scripts/seed_demo.py ... --reset
   脚本从本机 `.env` 读取真实高德配置写入输出包，**脚本与仓库本身不含任何密钥**；生成的包默认输出到 `%LOCALAPPDATA%\Orienteering\private-package`，可用 `-OutputDir` 指定，`-Zip` 额外打包并打印 SHA256。真实密钥只能进入本机生成的私人包或本机配置，禁止提交 Git、任务附件或公开源码包。
 - **朋友使用**：解压后双击根目录 `启动.cmd`。首次运行需联网（下载运行时与依赖），可能弹出防火墙或权限提示，按提示允许即可；部署完成后自动打开浏览器访问 `http://127.0.0.1:8000/`。
 - **不覆盖既有数据**：已存在的 `.env`、`client/.env.local`、`server/data`（数据库与照片）默认保留；已构建的 `client/dist-web` 默认复用，加 `-ForceRebuild` 可强制重建。关闭部署窗口即停止服务。
-- **手机扫码**：在 `.env` 中将 `PUBLIC_BASE_URL` 设为朋友 PC 的局域网地址（如 `http://192.168.1.23:8000`），并在 Windows 防火墙放行对应端口。
+- **手机扫码**：`PUBLIC_BASE_URL` 留空时自动使用本机非回环局域网 IPv4 与请求端口生成二维码。电脑有多张网卡、VPN 或自动探测到的地址手机不可达时，请在 `.env` 中显式设为朋友 PC 的局域网地址（如 `http://192.168.1.23:8000`），并在 Windows 防火墙放行对应端口。
 - **开源源码发布**：公开包不包含 `.env` 与 `client/.env.local`，高德配置保留 `.env.example` 占位，由使用者自行填写。
 
 ## 私人部署与源码发布验收
@@ -162,6 +162,6 @@ cd client && pnpm test:e2e --config tests/e2e/playwright.config.ts  # Playwright
 
 ## 已知限制与待办
 
-- 赛事二维码需要显式配置手机可访问的 `PUBLIC_BASE_URL`。
+- 赛事二维码在 `PUBLIC_BASE_URL` 留空时自动探测本机局域网 IPv4；多网卡、VPN 或公网反向代理场景应显式配置手机可访问的地址。
 - Playwright 的真实选点与出图用例缺少高德配置时会跳过。
 - 隐私清理为人工步骤，暂无一键清理接口。

@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from app.api.admin_auth import ADMIN_ERROR_RESPONSES, require_admin
 from app.api.errors import ApiError
-from app.config import Settings
+from app.config import Settings, resolve_public_base_url
 from app.db import get_db, utc_now_ms
 from app.domain.render_math import NoZoomCoversBbox
 from app.models import Checkpoint, Event, Run
@@ -112,6 +112,18 @@ def _storage(request: Request) -> LocalDiskStorage:
     return LocalDiskStorage(settings.data_dir)
 
 
+def _public_base_url(request: Request) -> str:
+    """QR base URL: explicit PUBLIC_BASE_URL, else request Host or LAN IPv4."""
+    settings: Settings = request.app.state.settings
+    url = request.url
+    return resolve_public_base_url(
+        settings.public_base_url,
+        scheme=url.scheme,
+        host=url.hostname or "",
+        port=url.port,
+    )
+
+
 def _artifact_key(descriptor: object) -> str | None:
     """Return the stored object key of a descriptor, or ``None`` when unusable."""
     if not isinstance(descriptor, dict):
@@ -191,13 +203,13 @@ def _artifact_map(meta: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     return {name: dict(value) for name, value in meta.items() if isinstance(value, dict)}
 
 
-def _publish_response(event: Event, settings: Settings) -> PublishEventResponse:
+def _publish_response(event: Event, base_url: str) -> PublishEventResponse:
     join_code = event.join_code or ""
     return PublishEventResponse(
         event_id=event.id,
         status=EventStatus(event.status),
         join_code=join_code,
-        join_url=join_url(settings.public_base_url, join_code),
+        join_url=join_url(base_url, join_code),
         join_qr_url=_download_url(event.id, "join_qr.png"),
         published_at=event.published_at or 0,
         artifact_revision=event.artifact_revision or event.course_revision,
@@ -396,7 +408,7 @@ def publish_event(
 ) -> PublishEventResponse:
     require_admin(request)
     _get_event(db, id)  # 404 fast path before taking the write lock
-    settings: Settings = request.app.state.settings
+    base_url = _public_base_url(request)
 
     # Validate and write in one write transaction: a concurrent edit/render is
     # either visible to this re-read or blocked until the publish commits, so a
@@ -408,7 +420,7 @@ def publish_event(
     if event.status == EventStatus.PUBLISHED:
         # Retrying the same published revision must return the original result.
         if event.join_code and event.artifact_revision == revision:
-            response = _publish_response(event, settings)
+            response = _publish_response(event, base_url)
             db.rollback()
             return response
         db.rollback()
@@ -453,7 +465,7 @@ def publish_event(
 
     join_code = event.join_code or _unique_join_code(db)
     published_at = utc_now_ms()
-    qr_bytes = render_join_qr_png(join_url(settings.public_base_url, join_code))
+    qr_bytes = render_join_qr_png(join_url(base_url, join_code))
     qr_key, qr_sha256 = storage.put_bytes_atomic(
         join_qr_object_key(id, join_code), qr_bytes, overwrite=True
     )
@@ -507,7 +519,7 @@ def publish_event(
 
     # The conditional UPDATE bypassed the ORM, so drop the stale identity-map row.
     db.expire_all()
-    return _publish_response(_get_event(db, id), settings)
+    return _publish_response(_get_event(db, id), base_url)
 
 
 @router.post(

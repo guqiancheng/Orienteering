@@ -2,7 +2,6 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { useStore } from 'zustand';
 import { apiClient } from '../shared/api';
-import type { components } from '../shared/api/schema';
 import { readClockSnapshot } from './native/clock';
 import JoinPage, { applyStoredServerUrl, type PlayerSession } from './pages/JoinPage';
 import LobbyPage from './pages/LobbyPage';
@@ -22,7 +21,6 @@ import {
   createUploadQueue,
   getRaceStore,
   installRaceCameraRecovery,
-  type RaceApi,
   type RaceStoreHandle,
   type UploadQueue,
 } from './race';
@@ -93,77 +91,6 @@ function MobileRoutePlaceholder({
 // Player runtime (M3-2 engine + M3-1A contract)
 // ---------------------------------------------------------------------------
 
-type StartRunResponse = components['schemas']['StartRunResponse'];
-type FinishIntentResponse = components['schemas']['FinishIntentResponse'];
-type UploadAttemptResponse = components['schemas']['UploadAttemptResponse'];
-
-function isMockPlayerApiEnabled(): boolean {
-  return import.meta.env.VITE_PLAYER_API_MOCK === 'true';
-}
-
-/**
- * M3-1A 选手端接口尚未合入时的过渡实现。请求与 2xx 响应严格按冻结的
- * schema.d.ts 构造，不新增字段，也不模拟契约之外的状态码。
- */
-function createMockRaceApi(): RaceApi {
-  const startedAt = new Map<number, number>();
-  const receivedAt = new Map<number, number>();
-  const manifests = new Map<number, string[]>();
-  const uploaded = new Map<number, Set<string>>();
-
-  const missingFor = (runId: number): string[] => {
-    const have = uploaded.get(runId) ?? new Set<string>();
-    return (manifests.get(runId) ?? []).filter((id) => !have.has(id));
-  };
-
-  return {
-    async start(runId): Promise<StartRunResponse> {
-      const serverStartedAt = startedAt.get(runId) ?? Date.now();
-      startedAt.set(runId, serverStartedAt);
-      return { run_id: runId, phase: 'RUNNING', server_started_at: serverStartedAt };
-    },
-
-    async finishIntent(runId, _token, body): Promise<FinishIntentResponse> {
-      const finishReceivedAt = receivedAt.get(runId) ?? Date.now();
-      receivedAt.set(runId, finishReceivedAt);
-      manifests.set(runId, [...body.expected_attempt_ids]);
-      const missing = missingFor(runId);
-      const emptyAbandon = body.type === 'ABANDONED' && body.expected_attempt_ids.length === 0;
-      const have = uploaded.get(runId);
-      return {
-        run_id: runId,
-        phase: emptyAbandon ? 'SUBMITTED' : 'FINISHING',
-        finish_type: body.type,
-        finish_received_at: finishReceivedAt,
-        upload_state: emptyAbandon
-          ? 'READY'
-          : missing.length === 0
-            ? 'VERIFYING'
-            : have && have.size > 0
-              ? 'UPLOADING'
-              : 'FINISHING',
-        missing,
-        outcome: emptyAbandon ? 'ABANDONED' : null,
-      };
-    },
-
-    async uploadAttempt(
-      runId,
-      _token,
-      attemptId,
-    ): Promise<Pick<UploadAttemptResponse, 'upload_state' | 'missing'>> {
-      const have = uploaded.get(runId) ?? new Set<string>();
-      have.add(attemptId);
-      uploaded.set(runId, have);
-      const missing = missingFor(runId);
-      return {
-        upload_state: missing.length === 0 ? 'VERIFYING' : 'UPLOADING',
-        missing,
-      };
-    },
-  };
-}
-
 export interface PlayerRuntime {
   store: RaceStoreHandle;
   queue: UploadQueue | null;
@@ -187,7 +114,7 @@ async function createPlayerRuntime(): Promise<PlayerRuntime> {
     return { store, queue: null, startupError };
   }
 
-  const api = isMockPlayerApiEnabled() ? createMockRaceApi() : createRaceApi(apiClient);
+  const api = createRaceApi(apiClient);
   const queue = createUploadQueue({ store: store.store, api, ready: store.ready });
   const recovery = await installRaceCameraRecovery({
     store: store.store,

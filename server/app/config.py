@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import secrets
+import socket
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -74,6 +76,81 @@ def _parse_cors_origins(raw_value: str | None) -> tuple[str, ...]:
         return ("*",)
     origins = tuple(item.strip() for item in raw.split(",") if item.strip())
     return origins or ("*",)
+
+
+def is_loopback_host(host: str) -> bool:
+    """Whether ``host`` is empty, ``localhost``, or a loopback IP literal."""
+    raw = (host or "").strip().lower().strip("[]")
+    if not raw or raw == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(raw).is_loopback
+    except ValueError:
+        return False
+
+
+def detect_lan_ipv4() -> str | None:
+    """Best-effort primary non-loopback IPv4 address of this host.
+
+    The UDP connect only performs a route lookup and sends no packet, so it
+    works on a plain LAN without reaching the internet; host-name resolution is
+    a secondary fallback.
+    """
+    candidates: list[str] = []
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 80))
+            candidates.append(probe.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        candidates.extend(socket.gethostbyname_ex(socket.gethostname())[2])
+    except OSError:
+        pass
+    for candidate in candidates:
+        try:
+            address = ipaddress.ip_address(candidate)
+        except ValueError:
+            continue
+        if address.version == 4 and not address.is_loopback and not address.is_unspecified:
+            return str(address)
+    return None
+
+
+def _format_base_url(scheme: str, host: str, port: int | None) -> str:
+    normalized_scheme = (scheme or "").strip().lower() or "http"
+    normalized_host = host.strip().strip("[]")
+    if ":" in normalized_host:
+        normalized_host = f"[{normalized_host}]"
+    if port is None:
+        return f"{normalized_scheme}://{normalized_host}"
+    return f"{normalized_scheme}://{normalized_host}:{port}"
+
+
+def resolve_public_base_url(
+    configured: str,
+    *,
+    scheme: str,
+    host: str,
+    port: int | None,
+    lan_ipv4: str | None = None,
+) -> str:
+    """Resolve the QR base URL: explicit config > request Host > LAN IPv4.
+
+    ``PUBLIC_BASE_URL`` stays authoritative whenever it is set.  When it is
+    blank, a non-loopback request Host (reverse proxy or LAN access) is used,
+    otherwise the host's own LAN IPv4 is detected and paired with the request
+    port; the request Host/port remains the last fallback.
+    """
+    normalized_configured = (configured or "").strip().rstrip("/")
+    if normalized_configured:
+        return normalized_configured
+    if host and not is_loopback_host(host):
+        return _format_base_url(scheme, host, port)
+    detected = lan_ipv4 or detect_lan_ipv4()
+    if detected:
+        return _format_base_url(scheme, detected, port)
+    return _format_base_url(scheme, host or "127.0.0.1", port)
 
 
 @dataclass(frozen=True)
