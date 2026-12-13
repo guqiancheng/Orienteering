@@ -109,7 +109,10 @@ vi.mock('@capacitor/preferences', () => ({
 }));
 
 import {
+  COMPASS_FULLSCREEN_RATE_HZ,
+  COMPASS_INLINE_RATE_HZ,
   COMPASS_JS_STALE_MS,
+  COMPASS_STALE_TIMEOUT_MS,
   createCompassSession,
   isReliableCompassReading,
   normalizeCompassReading,
@@ -260,7 +263,9 @@ describe('createCompassSession', () => {
 
     await expect(session.start(12)).resolves.toBe(true);
     await expect(session.start(12)).resolves.toBe(true);
-    expect(mocks.nativeCompass.start).toHaveBeenCalledTimes(2);
+    // The second start needs the rate that already runs: it adopts the stream
+    // instead of restarting it, so no extra bridge call and no generation bump.
+    expect(mocks.nativeCompass.start).toHaveBeenCalledTimes(1);
     expect(mocks.nativeCompass.addListener).toHaveBeenCalledTimes(1);
 
     mocks.emitHeading(liveReading());
@@ -279,6 +284,56 @@ describe('createCompassSession', () => {
     expect(readings).toHaveLength(2);
   });
 
+  it('runs the shared sensors at the highest claimed rate and hands over the new generation', async () => {
+    let currentNow = NOW;
+    const inlineReadings: unknown[] = [];
+    const dialReadings: unknown[] = [];
+    const inline = newSession({ now: () => currentNow, onReading: (r) => inlineReadings.push(r) });
+    const dial = newSession({ now: () => currentNow, onReading: (r) => dialReadings.push(r) });
+
+    await inline.start(COMPASS_INLINE_RATE_HZ);
+    mocks.emitHeading(liveReading({ generation: 1, timestamp: currentNow, magneticHeading: 71 }));
+    expect(inlineReadings).toHaveLength(1);
+
+    // The dial needs twice the rate: the stream restarts at 24 Hz instead of
+    // silently keeping the inline rate the other page asked for first.
+    mocks.nativeCompass.start.mockResolvedValueOnce(startResult(2));
+    await dial.start(COMPASS_FULLSCREEN_RATE_HZ);
+    expect(mocks.nativeCompass.start).toHaveBeenLastCalledWith({
+      rateHz: COMPASS_FULLSCREEN_RATE_HZ,
+      staleTimeoutMs: COMPASS_STALE_TIMEOUT_MS,
+    });
+
+    // The restart bumped the native generation: the page left behind adopts it
+    // instead of waiting for its own start and filtering every frame.
+    currentNow += 10;
+    mocks.emitHeading(liveReading({ generation: 2, timestamp: currentNow, magneticHeading: 72 }));
+    expect(inlineReadings).toHaveLength(2);
+    expect(inlineReadings.at(-1)).toMatchObject({ generation: 2, magneticHeading: 72 });
+    expect(dialReadings).toHaveLength(1);
+
+    // Frames of the retired generation stay filtered.
+    mocks.emitHeading(liveReading({ generation: 1, timestamp: currentNow + 10, magneticHeading: 73 }));
+    expect(inlineReadings).toHaveLength(2);
+    currentNow += 20;
+
+    // The dial leaves: the stream comes back down to the inline rate and the
+    // remaining page takes over that generation too.
+    mocks.nativeCompass.start.mockResolvedValueOnce(startResult(3));
+    await dial.dispose();
+    expect(mocks.nativeCompass.start).toHaveBeenLastCalledWith({
+      rateHz: COMPASS_INLINE_RATE_HZ,
+      staleTimeoutMs: COMPASS_STALE_TIMEOUT_MS,
+    });
+    expect(mocks.nativeCompass.stop).not.toHaveBeenCalled();
+    currentNow += 10;
+    mocks.emitHeading(liveReading({ generation: 3, timestamp: currentNow, magneticHeading: 74 }));
+    expect(inlineReadings.at(-1)).toMatchObject({ generation: 3, magneticHeading: 74 });
+
+    await inline.dispose();
+    expect(mocks.nativeCompass.stop).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the shared sensors running until the last page releases them', async () => {
     let currentNow = NOW;
     const firstReadings: unknown[] = [];
@@ -286,10 +341,10 @@ describe('createCompassSession', () => {
     const first = newSession({ now: () => currentNow, onReading: (reading) => firstReadings.push(reading) });
     const second = newSession({ now: () => currentNow, onReading: (reading) => secondReadings.push(reading) });
 
-    await first.start(12);
-    // The next page adopts the running stream: starting again would bump the
-    // native generation and silence the page that is still mounted.
-    await second.start(24);
+    await first.start(COMPASS_INLINE_RATE_HZ);
+    // The next page needs the rate that is already running: it adopts the stream
+    // instead of restarting it, which would silence the page that is still mounted.
+    await second.start(COMPASS_INLINE_RATE_HZ);
     expect(mocks.nativeCompass.start).toHaveBeenCalledTimes(1);
 
     mocks.emitHeading(liveReading({ generation: 1, timestamp: currentNow, magneticHeading: 71 }));
@@ -621,8 +676,9 @@ describe('createCompassSession', () => {
     deferred.resolve?.(startResult(5));
     await expect(startPromise).resolves.toBe(false);
     expect(session.isRunning()).toBe(false);
-    // The sensors the late start may have switched on are rolled back.
-    expect(mocks.nativeCompass.stop).toHaveBeenCalledTimes(1);
+    // The paused receipt is dropped instead of rolled back: the native side already
+    // unregistered the sensors on pause, so a stop here would only race the resume.
+    expect(mocks.nativeCompass.stop).not.toHaveBeenCalled();
 
     mocks.emitHeading(liveReading({ generation: 5 }));
     expect(readings.at(-1)?.error).toBe('PAUSED');
@@ -688,8 +744,108 @@ describe('createCompassSession', () => {
 
     await session.dispose();
     expect(mocks.nativeCompass.stop).toHaveBeenCalledTimes(1);
+    expect(mocks.nativeCompass.setKeepScreenOn).toHaveBeenLastCalledWith({ enabled: false });
     expect(mocks.headingListeners).toHaveLength(0);
     expect(mocks.lifecycleListeners).toHaveLength(0);
+  });
+
+  it('releases the window flag when the page that asked for it leaves a shared stream', async () => {
+    let currentNow = NOW;
+    const readings: unknown[] = [];
+    const owner = newSession({ now: () => currentNow, onReading: () => undefined });
+    const reader = newSession({ now: () => currentNow, onReading: (r) => readings.push(r) });
+    await owner.start(COMPASS_INLINE_RATE_HZ);
+    await reader.start(COMPASS_INLINE_RATE_HZ);
+    await expect(owner.setKeepScreenOn(true)).resolves.toBe(true);
+
+    // The sensor claim stays with the remaining page, but the window flag was
+    // only requested by the page that is leaving: it must be cleared anyway.
+    await owner.dispose();
+    expect(mocks.nativeCompass.stop).not.toHaveBeenCalled();
+    expect(mocks.nativeCompass.setKeepScreenOn).toHaveBeenLastCalledWith({ enabled: false });
+
+    currentNow += 10;
+    mocks.emitHeading(liveReading({ timestamp: currentNow, magneticHeading: 68 }));
+    expect(readings).toHaveLength(1);
+  });
+
+  it('keeps the window flag while another page still asks for it', async () => {
+    const first = newSession({ onReading: () => undefined });
+    const second = newSession({ onReading: () => undefined });
+    await first.start(COMPASS_INLINE_RATE_HZ);
+    await second.start(COMPASS_INLINE_RATE_HZ);
+    await expect(first.setKeepScreenOn(true)).resolves.toBe(true);
+    await expect(second.setKeepScreenOn(true)).resolves.toBe(true);
+
+    await first.dispose();
+    expect(mocks.nativeCompass.setKeepScreenOn).not.toHaveBeenCalledWith({ enabled: false });
+    await second.dispose();
+    expect(mocks.nativeCompass.setKeepScreenOn).toHaveBeenLastCalledWith({ enabled: false });
+  });
+
+  it('drops a start receipt that a background pause invalidated', async () => {
+    const resumeReadings: unknown[] = [];
+    const lifecycle = () => undefined;
+    const stale = newSession({ onReading: () => undefined, onLifecycle: lifecycle });
+    const resumed = newSession({ onReading: (r) => resumeReadings.push(r), onLifecycle: lifecycle });
+    await stale.start(COMPASS_INLINE_RATE_HZ);
+
+    // A rate switch of the first page is still in flight when the app is paused.
+    const deferred: { resolve: ((value: unknown) => void) | null } = { resolve: null };
+    mocks.nativeCompass.start.mockImplementationOnce(
+      () =>
+        new Promise<never>((resolve) => {
+          deferred.resolve = resolve as unknown as (value: unknown) => void;
+        }),
+    );
+    const rateSwitch = stale.start(COMPASS_FULLSCREEN_RATE_HZ);
+    await vi.waitFor(() => expect(mocks.nativeCompass.start).toHaveBeenCalledTimes(2));
+    mocks.emitLifecycle('pause');
+
+    // The second page restarts on resume while the stale receipt is still pending.
+    mocks.nativeCompass.start.mockResolvedValueOnce(startResult(2));
+    const resumeStart = resumed.start(COMPASS_INLINE_RATE_HZ);
+    deferred.resolve?.(startResult(9));
+
+    await expect(rateSwitch).resolves.toBe(false);
+    await expect(resumeStart).resolves.toBe(true);
+    // The stale receipt must not satisfy the resumed page: the native side was
+    // really restarted after the pause instead of adopting a dead generation.
+    expect(mocks.nativeCompass.start).toHaveBeenCalledTimes(3);
+    expect(resumed.isRunning()).toBe(true);
+
+    mocks.emitHeading(liveReading({ generation: 2, timestamp: Date.now(), magneticHeading: 65 }));
+    expect(resumeReadings.at(-1)).toMatchObject({ generation: 2, magneticHeading: 65 });
+  });
+
+  it('never reaches the bridge from a queued start of a disposed page', async () => {
+    const leaving = newSession({ onReading: () => undefined });
+    const next = newSession({ onReading: () => undefined });
+    await leaving.start(COMPASS_INLINE_RATE_HZ);
+
+    // The last release holds the shared ownership chain.
+    const deferred: { resolve: ((value: unknown) => void) | null } = { resolve: null };
+    mocks.nativeCompass.stop.mockImplementationOnce(
+      () =>
+        new Promise<never>((resolve) => {
+          deferred.resolve = resolve as unknown as (value: unknown) => void;
+        }),
+    );
+    const releasing = leaving.dispose();
+    await vi.waitFor(() => expect(mocks.nativeCompass.stop).toHaveBeenCalledTimes(1));
+
+    // The next page asks for the stream while the chain is held, then leaves again.
+    const queued = next.start(COMPASS_FULLSCREEN_RATE_HZ);
+    await vi.waitFor(() => expect(mocks.headingListeners).toHaveLength(2));
+    const tearingDown = next.dispose();
+
+    deferred.resolve?.({ stopped: true, generation: 2 });
+    await releasing;
+    await expect(queued).resolves.toBe(false);
+    await tearingDown;
+    // The disposed page never registered the sensors, so no extra start is rolled back.
+    expect(mocks.nativeCompass.start).toHaveBeenCalledTimes(1);
+    expect(next.isRunning()).toBe(false);
   });
 });
 

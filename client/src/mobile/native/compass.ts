@@ -125,12 +125,32 @@ export const COMPASS_JS_STALE_MS = 2_500;
  * Shared ownership of the one native sensor stream. A route change mounts the
  * next page before the previous one unmounts, so a session that disposes must
  * not switch the sensors off while another page still reads them: every live
- * session holds a claim, later sessions adopt the running stream instead of
- * restarting it (a restart bumps the native generation and silences the
- * others), and only the release of the last claim stops the plugin.
+ * session holds a claim, only the release of the last claim stops the plugin.
+ *
+ * The claims also arbitrate the sampling rate. The stream runs at the highest
+ * rate any live page asked for, otherwise the fullscreen dial would stay at the
+ * inline card's rate as soon as the two pages overlap. Changing the rate
+ * restarts the native stream, which bumps its generation, so every remaining
+ * claim is handed the new generation instead of silently filtering every frame.
  */
-const nativeClaims = new Set<symbol>();
+interface NativeClaim {
+  /** Sampling rate this page needs; the stream runs at the highest claim. */
+  rateHz: number;
+  /** Takes over a generation produced by another page's rate change. */
+  adopt: (generation: number) => void;
+}
+
+const nativeClaims = new Map<symbol, NativeClaim>();
 let sharedNativeGeneration: number | null = null;
+let sharedNativeRateHz: number | null = null;
+/**
+ * Bumped whenever the native side force-stops every sensor (background pause).
+ * A start receipt from before that point describes a stream that no longer
+ * exists, so it must never re-create the shared ownership.
+ */
+let sharedEpoch = 0;
+/** Sessions that asked for the window keep-screen-on flag; it stays on while any remains. */
+const keepAwakeClaims = new Set<symbol>();
 /** Serializes claim / start / release so two pages cannot race the same stream. */
 let ownershipChain: Promise<unknown> = Promise.resolve();
 
@@ -143,10 +163,29 @@ function withOwnership<T>(op: () => Promise<T>): Promise<T> {
   return next;
 }
 
+/** Highest rate among the given claims, or 0 while nobody needs the stream. */
+function effectiveRateHz(exclude?: symbol): number {
+  let effective = 0;
+  for (const [key, entry] of nativeClaims) {
+    if (key === exclude) continue;
+    effective = Math.max(effective, entry.rateHz);
+  }
+  return effective;
+}
+
+/** Hands a restarted stream's generation to every session that still reads it. */
+function broadcastGeneration(generation: number): void {
+  for (const entry of nativeClaims.values()) {
+    entry.adopt(generation);
+  }
+}
+
 /** The native side force-stopped every sensor, so all claims are already dead. */
 function clearSharedOwnership(): void {
   nativeClaims.clear();
   sharedNativeGeneration = null;
+  sharedNativeRateHz = null;
+  sharedEpoch++;
 }
 
 const MODES: readonly CompassMode[] = ['rotation-vector', 'accel-magnetic', 'unavailable'];
@@ -292,10 +331,11 @@ export interface CompassSession {
  * generation token, so a `start` that resolves after a background pause is
  * rolled back instead of leaving a sensor listener behind. Every stop, pause
  * or failed start retracts the last reading (never the page's locked target),
- * and only frames of the native generation this session started are accepted.
- * Sessions share the native sensors: the first claim starts them, later pages
- * adopt the running stream, and the last release (or a dispose) stops it. A
- * disposed session can never start the sensors again.
+ * and only frames of the current native generation are accepted.
+ * Sessions share the native sensors at the highest rate any live page needs:
+ * the last release (or a dispose) stops them, and a rate change hands the new
+ * generation to every remaining page. The window keep-screen-on flag is shared
+ * the same way. A disposed session can never start the sensors again.
  */
 export function createCompassSession(options: CompassSessionOptions): CompassSession {
   const plugin = options.plugin ?? NativeCompass;
@@ -340,40 +380,126 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
     }
   }
 
+  /** Takes over a generation when another page restarts the stream at a new rate. */
+  const adoptGeneration = (generationFromNative: number): void => {
+    // A page that already stopped, or is in the middle of its own start, is not
+    // reading the stream: its start receipt carries the generation it must use.
+    if (disposed || !running || nativeGeneration === null) return;
+    nativeGeneration = generationFromNative;
+  };
+
   /**
-   * Drops this session's claim and stops the shared sensors only when no other
-   * page still reads them. A session that never claimed anything (or a pause
-   * already released everything) leaves the bridge untouched.
+   * Drops this session's keep-screen-on request. The window flag is a single
+   * native flag, so it is only cleared when no other live page still asks for it.
    */
-  function releaseClaim(): Promise<void> {
+  function releaseKeepAwake(): Promise<void> {
     return withOwnership(async () => {
-      if (!nativeClaims.delete(claim)) return;
-      if (nativeClaims.size > 0) return;
-      sharedNativeGeneration = null;
+      if (!keepAwakeClaims.delete(claim)) return;
+      if (keepAwakeClaims.size > 0) return;
       try {
-        await plugin.stop();
+        await plugin.setKeepScreenOn({ enabled: false });
       } catch {
-        // The native side is already unregistered on pause.
+        // The native side already cleared the flag when the app went to the background.
       }
     });
   }
 
   /**
-   * Claims the shared sensor stream, adopting the one another page already
-   * started. Restarting it instead would bump the native generation and silence
-   * the other page's frames.
+   * Drops this session's claim. The sensors are stopped only when no other page
+   * still reads them; when the page that asked for the highest rate leaves, the
+   * stream is restarted at the rate the remaining pages need and every claim
+   * adopts the new generation.
    */
-  function claimSharedStream(rateHz: number): Promise<number | null> {
+  function releaseClaim(): Promise<void> {
     return withOwnership(async () => {
-      if (nativeClaims.size > 0 && sharedNativeGeneration !== null && !nativeClaims.has(claim)) {
-        nativeClaims.add(claim);
+      if (!nativeClaims.delete(claim)) return;
+      if (nativeClaims.size === 0) {
+        sharedNativeGeneration = null;
+        sharedNativeRateHz = null;
+        try {
+          await plugin.stop();
+        } catch {
+          // The native side is already unregistered on pause.
+        }
+        return;
+      }
+      const remainingRate = effectiveRateHz();
+      if (
+        sharedNativeGeneration === null ||
+        sharedNativeRateHz === null ||
+        remainingRate === sharedNativeRateHz
+      ) {
+        return;
+      }
+      // The highest-rate page left: bring the shared stream down to what the
+      // remaining pages still need, and let them take over the new generation.
+      const epoch = sharedEpoch;
+      try {
+        const result = await plugin.start({
+          rateHz: remainingRate,
+          staleTimeoutMs: COMPASS_STALE_TIMEOUT_MS,
+        });
+        const startedGeneration = finiteOrNull(result?.generation);
+        // A pause cleared every claim while the restart was in flight.
+        if (epoch !== sharedEpoch) return;
+        if (result?.started !== true || startedGeneration === null) {
+          // The stream is gone: the remaining pages fall back to their stale watchdog.
+          sharedNativeGeneration = null;
+          sharedNativeRateHz = null;
+          return;
+        }
+        sharedNativeGeneration = startedGeneration;
+        sharedNativeRateHz = remainingRate;
+        broadcastGeneration(startedGeneration);
+      } catch {
+        sharedNativeGeneration = null;
+        sharedNativeRateHz = null;
+      }
+    });
+  }
+
+  /**
+   * Claims the shared sensor stream at the rate this page needs. The stream runs
+   * at the highest requested rate: a page that needs more restarts it (which
+   * bumps the native generation) and every other claim adopts that generation,
+   * while a page that needs no more simply adopts the running stream.
+   */
+  function claimSharedStream(
+    rateHz: number,
+    isStillWanted: () => boolean,
+  ): Promise<number | null> {
+    return withOwnership(async () => {
+      // A disposed page, or a start a pause / newer start has superseded, must never
+      // reach the bridge or touch the shared claims.
+      if (!isStillWanted()) return null;
+      const epoch = sharedEpoch;
+      const desiredRate = Math.max(rateHz, effectiveRateHz(claim));
+      if (sharedNativeGeneration !== null && sharedNativeRateHz === desiredRate) {
+        nativeClaims.set(claim, { rateHz, adopt: adoptGeneration });
         return sharedNativeGeneration;
       }
-      const result = await plugin.start({ rateHz, staleTimeoutMs: COMPASS_STALE_TIMEOUT_MS });
+      const result = await plugin.start({
+        rateHz: desiredRate,
+        staleTimeoutMs: COMPASS_STALE_TIMEOUT_MS,
+      });
       const startedGeneration = finiteOrNull(result?.generation);
+      if (!isStillWanted() || epoch !== sharedEpoch) {
+        // The receipt belongs to a cancelled start. Rolling the sensors back is only
+        // right while no pause already unregistered them and no other page owns them.
+        if (epoch === sharedEpoch && nativeClaims.size === 0) {
+          try {
+            await plugin.stop();
+          } catch {
+            // The native side is already unregistered.
+          }
+        }
+        return null;
+      }
       if (result?.started !== true || startedGeneration === null) return null;
-      nativeClaims.add(claim);
+      nativeClaims.set(claim, { rateHz, adopt: adoptGeneration });
       sharedNativeGeneration = startedGeneration;
+      sharedNativeRateHz = desiredRate;
+      broadcastGeneration(startedGeneration);
       return startedGeneration;
     });
   }
@@ -460,7 +586,8 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
     nativeGeneration = null;
     running = false;
     stopStaleWatchdog();
-    // The native side dropped every listener, so the shared claims are dead as well.
+    // The native side cleared the window flag and dropped every listener.
+    keepAwakeClaims.delete(claim);
     clearSharedOwnership();
     retractReading('PAUSED');
   }
@@ -537,15 +664,18 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
         // Frames are not trusted until the native side reports this start's generation.
         nativeGeneration = null;
         const attached = await ensureListeners();
-        if (!attached || myGeneration !== generation || disposed) {
-          if (myGeneration === generation && !disposed) retractReading('START_FAILED');
+        // A disposed page, or a start a pause / newer start superseded, is dropped here
+        // and again inside the shared ownership op, before it can reach the bridge.
+        const isStillWanted = () => !disposed && myGeneration === generation;
+        if (!attached || !isStillWanted()) {
+          if (isStillWanted()) retractReading('START_FAILED');
           return false;
         }
         let startedGeneration: number | null;
         try {
-          startedGeneration = await claimSharedStream(rateHz);
+          startedGeneration = await claimSharedStream(rateHz, isStillWanted);
         } catch (error) {
-          if (myGeneration !== generation) {
+          if (!isStillWanted()) {
             return false;
           }
           // A start queued before a background pause is dropped by the native side.
@@ -556,7 +686,7 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
           }
           return false;
         }
-        if (myGeneration !== generation || disposed) {
+        if (!isStillWanted()) {
           // A pause or dispose happened while the bridge call was in flight: hand the
           // claim back and stop the sensors only when no other page still owns them.
           await releaseClaim();
@@ -586,7 +716,8 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
         stopStaleWatchdog();
         // The old direction is retracted at once; the page keeps its locked target.
         retractReading('STOPPED');
-        // Another page may still read the same sensors: only the last release stops them.
+        // Both the window flag and the sensors may still be shared with another page.
+        await releaseKeepAwake();
         await releaseClaim();
       });
     },
@@ -619,10 +750,22 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
 
     setKeepScreenOn(enabled: boolean): Promise<boolean> {
       return enqueue(async () => {
-        if (!isNative()) return false;
+        if (!isNative() || disposed) return false;
+        if (!enabled) {
+          // Dropping the request is enough: the flag clears once nobody asks for it.
+          await releaseKeepAwake();
+          return true;
+        }
         try {
-          const result = await plugin.setKeepScreenOn({ enabled });
-          return result?.enabled === true;
+          const result = await plugin.setKeepScreenOn({ enabled: true });
+          if (result?.enabled !== true) return false;
+          keepAwakeClaims.add(claim);
+          if (disposed) {
+            // The page went away while the bridge call was in flight.
+            await releaseKeepAwake();
+            return false;
+          }
+          return true;
         } catch {
           return false;
         }
@@ -643,6 +786,8 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
         staleNotified = false;
         lastReading = null;
         stopStaleWatchdog();
+        // Leaving the page must not leave the window pinned on for the next page.
+        await releaseKeepAwake();
         await releaseClaim();
         await removeListeners();
       });
