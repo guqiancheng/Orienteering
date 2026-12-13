@@ -4,7 +4,7 @@
 
 ## 使用指南
 
-- [管理员使用指南（初稿）](docs/user-guides/admin.md)
+- [管理员使用指南](docs/user-guides/admin.md)
 - [选手使用指南（初稿）](docs/user-guides/player.md)
 - [运动员立式海报与六页 A5 小册子](docs/user-guides/player-illustrated/guide-v2.html)
   （界面示意版，非真实截图）
