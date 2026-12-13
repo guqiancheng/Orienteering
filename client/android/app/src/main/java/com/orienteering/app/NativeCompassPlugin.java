@@ -393,10 +393,18 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         if (CompassMath.entersReliableAccuracy(lastSmoothingAccuracy, accuracyStatus)) {
             smoother.reset();
         }
+        // Tilt is judged before the smoother runs: while the phone was too steep the filter kept
+        // collecting headings from that pose, so the frame that leaves the guard must drop them
+        // before averaging in its own heading. Otherwise the recovered direction is dragged
+        // towards the tilted bearing (an opposite sample does not even move) and can pass as
+        // aligned. Continuous tilting inside the guard keeps its history.
+        tiltDeg = CompassMath.tiltDegFromRotationMatrix(rotationMatrix);
+        if (CompassMath.exitsTiltGuard(tiltTooSteep, tiltDeg)) {
+            smoother.reset();
+        }
+        tiltTooSteep = CompassMath.nextTiltTooSteep(tiltTooSteep, tiltDeg);
         lastMagneticHeadingDeg = smoother.update(rawDeg);
         lastSmoothingAccuracy = accuracyStatus;
-        tiltDeg = CompassMath.tiltDegFromRotationMatrix(rotationMatrix);
-        tiltTooSteep = CompassMath.nextTiltTooSteep(tiltTooSteep, tiltDeg);
         hasValidSample = !Double.isNaN(lastMagneticHeadingDeg);
         if (hasValidSample) {
             lastSampleMs = fallbackPair ? Math.min(lastGravityMs, lastMagneticMs) : sampleMs;

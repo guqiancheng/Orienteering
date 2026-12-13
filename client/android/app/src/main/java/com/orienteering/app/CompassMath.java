@@ -128,6 +128,17 @@ public final class CompassMath {
         return tiltDeg > TILT_ENTER_DEG;
     }
 
+    /**
+     * True only on the frame that leaves the tilt guard, i.e. the first frame whose tilt is back
+     * inside the hysteresis window. Headings taken while the phone was too steep are still inside
+     * the smoother, so the exit frame has to drop that history before it is averaged in; otherwise
+     * the recovered direction is dragged towards the tilted pose and can even pass as aligned.
+     * Unknown tilt fails closed: it never counts as an exit.
+     */
+    public static boolean exitsTiltGuard(boolean previous, double tiltDeg) {
+        return previous && !nextTiltTooSteep(previous, tiltDeg);
+    }
+
     /** Only medium / high sensor accuracy may drive the "aligned" guidance. */
     public static boolean isReliableAccuracy(int sensorStatus) {
         return sensorStatus >= ACCURACY_MEDIUM;

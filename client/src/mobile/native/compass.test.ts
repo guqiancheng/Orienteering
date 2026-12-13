@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
   const headingListeners: ((raw: unknown) => void)[] = [];
@@ -114,6 +114,8 @@ import {
   isReliableCompassReading,
   normalizeCompassReading,
   toCompassLocation,
+  type CompassSession,
+  type CompassSessionOptions,
 } from './compass';
 import { COMPASS_FIX_MAX_AGE_MS, clearFixBuffer, getCachedNonMockFix, startLocationWatch } from './location';
 
@@ -151,12 +153,30 @@ function startResult(generation: number, started = true) {
   };
 }
 
+/**
+ * Sessions share the native sensor claim set, so every session created by a
+ * test is disposed afterwards: a claim left behind would keep the sensors
+ * "owned" and silently change the bridge calls of the next test.
+ */
+const openSessions: CompassSession[] = [];
+
+function newSession(options: CompassSessionOptions): CompassSession {
+  const session = createCompassSession(options);
+  openSessions.push(session);
+  return session;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.headingListeners.length = 0;
   mocks.lifecycleListeners.length = 0;
   mocks.locationListeners.length = 0;
   clearFixBuffer();
+});
+
+afterEach(async () => {
+  await Promise.all(openSessions.map((session) => session.dispose()));
+  openSessions.length = 0;
 });
 
 describe('normalizeCompassReading', () => {
@@ -236,7 +256,7 @@ describe('toCompassLocation', () => {
 describe('createCompassSession', () => {
   it('starts and stops idempotently and ignores readings after stop', async () => {
     const readings: unknown[] = [];
-    const session = createCompassSession({ onReading: (reading) => readings.push(reading) });
+    const session = newSession({ onReading: (reading) => readings.push(reading) });
 
     await expect(session.start(12)).resolves.toBe(true);
     await expect(session.start(12)).resolves.toBe(true);
@@ -248,7 +268,8 @@ describe('createCompassSession', () => {
 
     await session.stop();
     await session.stop();
-    expect(mocks.nativeCompass.stop).toHaveBeenCalledTimes(2);
+    // The second stop has no claim left to release, so it does not hit the bridge again.
+    expect(mocks.nativeCompass.stop).toHaveBeenCalledTimes(1);
     expect(session.isRunning()).toBe(false);
     // Stopping retracts the shown direction once; the second stop repeats nothing.
     expect(readings).toHaveLength(2);
@@ -256,6 +277,63 @@ describe('createCompassSession', () => {
 
     mocks.emitHeading(liveReading({ magneticHeading: 120 }));
     expect(readings).toHaveLength(2);
+  });
+
+  it('keeps the shared sensors running until the last page releases them', async () => {
+    let currentNow = NOW;
+    const firstReadings: unknown[] = [];
+    const secondReadings: unknown[] = [];
+    const first = newSession({ now: () => currentNow, onReading: (reading) => firstReadings.push(reading) });
+    const second = newSession({ now: () => currentNow, onReading: (reading) => secondReadings.push(reading) });
+
+    await first.start(12);
+    // The next page adopts the running stream: starting again would bump the
+    // native generation and silence the page that is still mounted.
+    await second.start(24);
+    expect(mocks.nativeCompass.start).toHaveBeenCalledTimes(1);
+
+    mocks.emitHeading(liveReading({ generation: 1, timestamp: currentNow, magneticHeading: 71 }));
+    expect(firstReadings).toHaveLength(1);
+    expect(secondReadings).toHaveLength(1);
+
+    // The previous page unmounts during the route change: the sensors must stay on.
+    await first.dispose();
+    expect(mocks.nativeCompass.stop).not.toHaveBeenCalled();
+    currentNow += 100;
+    mocks.emitHeading(liveReading({ generation: 1, timestamp: currentNow, magneticHeading: 72 }));
+    expect(secondReadings).toHaveLength(2);
+    expect(firstReadings).toHaveLength(1);
+
+    // Only the last release stops the plugin, and a repeated dispose stops it once.
+    await second.dispose();
+    await second.dispose();
+    expect(mocks.nativeCompass.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('never revives the shared sensors for a disposed session', async () => {
+    const session = newSession({ onReading: () => undefined });
+    await session.start(12);
+    await session.dispose();
+    expect(mocks.nativeCompass.stop).toHaveBeenCalledTimes(1);
+
+    mocks.nativeCompass.start.mockClear();
+    // A stale effect or resume callback after unmount must not start anything.
+    await expect(session.start(24)).resolves.toBe(false);
+    expect(mocks.nativeCompass.start).not.toHaveBeenCalled();
+    expect(session.isRunning()).toBe(false);
+  });
+
+  it('drops a start that was queued before the session was disposed', async () => {
+    const session = newSession({ onReading: () => undefined });
+    await session.start(12);
+
+    // Both calls are queued in order; the dispose wins before the restart runs.
+    const restart = session.start(24);
+    const disposed = session.dispose();
+    await expect(restart).resolves.toBe(false);
+    await disposed;
+    expect(mocks.nativeCompass.start).toHaveBeenCalledTimes(1);
+    expect(mocks.nativeCompass.stop).toHaveBeenCalledTimes(1);
   });
 
   it('does not leak a listener when stop is called while start is still in flight', async () => {
@@ -267,7 +345,7 @@ describe('createCompassSession', () => {
         }),
     );
 
-    const session = createCompassSession({ onReading: () => undefined });
+    const session = newSession({ onReading: () => undefined });
     const startPromise = session.start(12);
     await vi.waitFor(() => expect(mocks.nativeCompass.start).toHaveBeenCalledTimes(1));
     const stopPromise = session.stop();
@@ -296,7 +374,7 @@ describe('createCompassSession', () => {
         }),
     );
 
-    const session = createCompassSession({ onReading: () => undefined });
+    const session = newSession({ onReading: () => undefined });
     const startPromise = session.start(12);
     await vi.waitFor(() => expect(mocks.nativeCompass.start).toHaveBeenCalledTimes(1));
     const stopPromise = session.stop();
@@ -317,7 +395,7 @@ describe('createCompassSession', () => {
 
   it('rejects same-generation late and out-of-order readings before publication', async () => {
     const onReading = vi.fn();
-    const session = createCompassSession({ now: () => NOW, onReading });
+    const session = newSession({ now: () => NOW, onReading });
     await session.start();
     mocks.emitHeading(liveReading({ timestamp: NOW - 5000, stale: false }));
     expect(onReading).not.toHaveBeenCalled();
@@ -336,7 +414,7 @@ describe('createCompassSession', () => {
   it('accepts the first fresh sample even when expiry processing was delayed', async () => {
     let current = NOW;
     const onReading = vi.fn();
-    const session = createCompassSession({ now: () => current, onReading });
+    const session = newSession({ now: () => current, onReading });
     await session.start();
     mocks.emitHeading(liveReading({ timestamp: current }));
     current += 5000;
@@ -349,7 +427,7 @@ describe('createCompassSession', () => {
     const readings: ReturnType<typeof normalizeCompassReading>[] = [];
     const watchdog: { tick: (() => void) | null } = { tick: null };
     let currentNow = NOW;
-    const session = createCompassSession({
+    const session = newSession({
       onReading: (reading) => readings.push(reading),
       now: () => currentNow,
       setInterval: (handler) => {
@@ -382,7 +460,7 @@ describe('createCompassSession', () => {
   it('surfaces a native background pause as a stale reading and stops the session', async () => {
     const readings: ReturnType<typeof normalizeCompassReading>[] = [];
     const lifecycle: string[] = [];
-    const session = createCompassSession({
+    const session = newSession({
       onReading: (reading) => readings.push(reading),
       onLifecycle: (state) => lifecycle.push(state),
     });
@@ -399,7 +477,7 @@ describe('createCompassSession', () => {
   });
 
   it('applies a real position and never a simulated one', async () => {
-    const session = createCompassSession({ onReading: () => undefined });
+    const session = newSession({ onReading: () => undefined });
     const stamped = { timestamp: Date.now(), provider: 'gps' as const };
 
     await expect(session.applyLocation({ lat: 39.9, lng: 116.4, provider: 'mock', timestamp: Date.now() })).resolves.toBe(
@@ -416,7 +494,7 @@ describe('createCompassSession', () => {
   });
 
   it('lets the correction expire with its position and renews it for the same coordinates', async () => {
-    const session = createCompassSession({ onReading: () => undefined });
+    const session = newSession({ onReading: () => undefined });
     const nowMs = Date.now();
     const first = { lat: 39.9, lng: 116.4, provider: 'gps', timestamp: nowMs };
 
@@ -453,7 +531,7 @@ describe('createCompassSession', () => {
 
   it('retracts the last direction on stop so an old reading cannot stay live', async () => {
     const readings: ReturnType<typeof normalizeCompassReading>[] = [];
-    const session = createCompassSession({ onReading: (reading) => readings.push(reading) });
+    const session = newSession({ onReading: (reading) => readings.push(reading) });
 
     await session.start(12);
     mocks.emitHeading(liveReading());
@@ -479,7 +557,7 @@ describe('createCompassSession', () => {
 
   it('reports a failed start and only a fresh frame of the new session recovers', async () => {
     const readings: ReturnType<typeof normalizeCompassReading>[] = [];
-    const session = createCompassSession({ onReading: (reading) => readings.push(reading) });
+    const session = newSession({ onReading: (reading) => readings.push(reading) });
 
     // Failure before any frame: still reported instead of leaving the page silent.
     mocks.nativeCompass.start.mockRejectedValueOnce(new Error('SENSOR_REGISTER_FAILED'));
@@ -513,7 +591,7 @@ describe('createCompassSession', () => {
     const readings: ReturnType<typeof normalizeCompassReading>[] = [];
     const lifecycle: string[] = [];
     const deferred: { resolve: ((value: unknown) => void) | null } = { resolve: null };
-    const session = createCompassSession({
+    const session = newSession({
       onReading: (reading) => readings.push(reading),
       onLifecycle: (state) => lifecycle.push(state),
     });
@@ -560,7 +638,7 @@ describe('createCompassSession', () => {
 
   it('treats a start rejected because the app is in the background as a pause', async () => {
     const readings: ReturnType<typeof normalizeCompassReading>[] = [];
-    const session = createCompassSession({ onReading: (reading) => readings.push(reading) });
+    const session = newSession({ onReading: (reading) => readings.push(reading) });
 
     await session.start(12);
     mocks.emitHeading(liveReading());
@@ -575,7 +653,7 @@ describe('createCompassSession', () => {
 
   it('only accepts frames of the native generation reported by the latest start', async () => {
     const readings: ReturnType<typeof normalizeCompassReading>[] = [];
-    const session = createCompassSession({ onReading: (reading) => readings.push(reading) });
+    const session = newSession({ onReading: (reading) => readings.push(reading) });
 
     await session.start(12);
     await session.stop();
@@ -592,7 +670,7 @@ describe('createCompassSession', () => {
 
   it('reports an unavailable compass instead of throwing', async () => {
     mocks.nativeCompass.getAvailability.mockRejectedValueOnce(new Error('bridge down'));
-    const session = createCompassSession({ onReading: () => undefined });
+    const session = newSession({ onReading: () => undefined });
     await expect(session.getAvailability()).resolves.toEqual({
       available: false,
       mode: 'unavailable',
@@ -603,7 +681,7 @@ describe('createCompassSession', () => {
   });
 
   it('keeps screen-on explicit and releases it on dispose', async () => {
-    const session = createCompassSession({ onReading: () => undefined });
+    const session = newSession({ onReading: () => undefined });
     await session.start(12);
     await expect(session.setKeepScreenOn(true)).resolves.toBe(true);
     expect(mocks.nativeCompass.setKeepScreenOn).toHaveBeenCalledWith({ enabled: true });

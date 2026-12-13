@@ -121,6 +121,34 @@ export const COMPASS_STALE_TIMEOUT_MS = 1_500;
 /** JS-side guard in case the native watchdog never reports a stale state. */
 export const COMPASS_JS_STALE_MS = 2_500;
 
+/**
+ * Shared ownership of the one native sensor stream. A route change mounts the
+ * next page before the previous one unmounts, so a session that disposes must
+ * not switch the sensors off while another page still reads them: every live
+ * session holds a claim, later sessions adopt the running stream instead of
+ * restarting it (a restart bumps the native generation and silences the
+ * others), and only the release of the last claim stops the plugin.
+ */
+const nativeClaims = new Set<symbol>();
+let sharedNativeGeneration: number | null = null;
+/** Serializes claim / start / release so two pages cannot race the same stream. */
+let ownershipChain: Promise<unknown> = Promise.resolve();
+
+function withOwnership<T>(op: () => Promise<T>): Promise<T> {
+  const next = ownershipChain.then(op, op);
+  ownershipChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+/** The native side force-stopped every sensor, so all claims are already dead. */
+function clearSharedOwnership(): void {
+  nativeClaims.clear();
+  sharedNativeGeneration = null;
+}
+
 const MODES: readonly CompassMode[] = ['rotation-vector', 'accel-magnetic', 'unavailable'];
 const ACCURACIES: readonly CompassAccuracy[] = ['high', 'medium', 'low', 'unreliable'];
 
@@ -265,6 +293,9 @@ export interface CompassSession {
  * rolled back instead of leaving a sensor listener behind. Every stop, pause
  * or failed start retracts the last reading (never the page's locked target),
  * and only frames of the native generation this session started are accepted.
+ * Sessions share the native sensors: the first claim starts them, later pages
+ * adopt the running stream, and the last release (or a dispose) stops it. A
+ * disposed session can never start the sensors again.
  */
 export function createCompassSession(options: CompassSessionOptions): CompassSession {
   const plugin = options.plugin ?? NativeCompass;
@@ -273,6 +304,9 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
   const setIntervalImpl = options.setInterval ?? ((handler, ms) => setInterval(handler, ms));
   const clearIntervalImpl = options.clearInterval ?? ((handle) => clearInterval(handle));
 
+  const claim = Symbol('compass-session');
+  /** A disposed page must never bring the shared sensors back. */
+  let disposed = false;
   let generation = 0;
   /**
    * Generation reported by the native side for the running start. Frames with
@@ -304,6 +338,44 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
       clearIntervalImpl(staleTimer);
       staleTimer = null;
     }
+  }
+
+  /**
+   * Drops this session's claim and stops the shared sensors only when no other
+   * page still reads them. A session that never claimed anything (or a pause
+   * already released everything) leaves the bridge untouched.
+   */
+  function releaseClaim(): Promise<void> {
+    return withOwnership(async () => {
+      if (!nativeClaims.delete(claim)) return;
+      if (nativeClaims.size > 0) return;
+      sharedNativeGeneration = null;
+      try {
+        await plugin.stop();
+      } catch {
+        // The native side is already unregistered on pause.
+      }
+    });
+  }
+
+  /**
+   * Claims the shared sensor stream, adopting the one another page already
+   * started. Restarting it instead would bump the native generation and silence
+   * the other page's frames.
+   */
+  function claimSharedStream(rateHz: number): Promise<number | null> {
+    return withOwnership(async () => {
+      if (nativeClaims.size > 0 && sharedNativeGeneration !== null && !nativeClaims.has(claim)) {
+        nativeClaims.add(claim);
+        return sharedNativeGeneration;
+      }
+      const result = await plugin.start({ rateHz, staleTimeoutMs: COMPASS_STALE_TIMEOUT_MS });
+      const startedGeneration = finiteOrNull(result?.generation);
+      if (result?.started !== true || startedGeneration === null) return null;
+      nativeClaims.add(claim);
+      sharedNativeGeneration = startedGeneration;
+      return startedGeneration;
+    });
   }
 
   /** True once the last live direction has already been replaced by an invalidated reading. */
@@ -361,7 +433,7 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
 
   function handleReading(raw: unknown): void {
     // Only a frame of the native generation this session started may update the direction.
-    if (!running || nativeGeneration === null) return;
+    if (disposed || !running || nativeGeneration === null) return;
     const reading = normalizeCompassReading(raw);
     if (!reading || reading.generation !== nativeGeneration) return;
     const nowMs = now();
@@ -388,10 +460,13 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
     nativeGeneration = null;
     running = false;
     stopStaleWatchdog();
+    // The native side dropped every listener, so the shared claims are dead as well.
+    clearSharedOwnership();
     retractReading('PAUSED');
   }
 
   function handleLifecycle(event: { state?: string } | null | undefined): void {
+    if (disposed) return;
     const state = event?.state === 'pause' ? 'pause' : event?.state === 'resume' ? 'resume' : null;
     if (!state) return;
     if (state === 'pause') {
@@ -453,20 +528,22 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
     },
 
     start(rateHz: number = COMPASS_INLINE_RATE_HZ): Promise<boolean> {
+      // A disposed page must never bring the shared sensors back.
+      if (disposed) return Promise.resolve(false);
       return enqueue(async () => {
-        if (!isNative()) return false;
+        if (!isNative() || disposed) return false;
         const myGeneration = ++generation;
         const resumed = running;
         // Frames are not trusted until the native side reports this start's generation.
         nativeGeneration = null;
         const attached = await ensureListeners();
-        if (!attached || myGeneration !== generation) {
-          if (myGeneration === generation) retractReading('START_FAILED');
+        if (!attached || myGeneration !== generation || disposed) {
+          if (myGeneration === generation && !disposed) retractReading('START_FAILED');
           return false;
         }
-        let result: CompassStartResult;
+        let startedGeneration: number | null;
         try {
-          result = await plugin.start({ rateHz, staleTimeoutMs: COMPASS_STALE_TIMEOUT_MS });
+          startedGeneration = await claimSharedStream(rateHz);
         } catch (error) {
           if (myGeneration !== generation) {
             return false;
@@ -479,13 +556,13 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
           }
           return false;
         }
-        if (myGeneration !== generation) {
-          // A background pause happened while the bridge call was in flight.
-          await plugin.stop().catch(() => undefined);
+        if (myGeneration !== generation || disposed) {
+          // A pause or dispose happened while the bridge call was in flight: hand the
+          // claim back and stop the sensors only when no other page still owns them.
+          await releaseClaim();
           return false;
         }
-        const startedGeneration = finiteOrNull(result?.generation);
-        if (result?.started !== true || startedGeneration === null) {
+        if (startedGeneration === null) {
           retractReading('START_FAILED');
           return false;
         }
@@ -509,11 +586,8 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
         stopStaleWatchdog();
         // The old direction is retracted at once; the page keeps its locked target.
         retractReading('STOPPED');
-        try {
-          await plugin.stop();
-        } catch {
-          // Ignore stop errors: the native side is already unregistered on pause.
-        }
+        // Another page may still read the same sensors: only the last release stops them.
+        await releaseClaim();
       });
     },
 
@@ -560,6 +634,8 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
     },
 
     dispose(): Promise<void> {
+      // Set before the queued teardown so a later (or still queued) start can never revive it.
+      disposed = true;
       return enqueue(async () => {
         generation++;
         nativeGeneration = null;
@@ -567,11 +643,7 @@ export function createCompassSession(options: CompassSessionOptions): CompassSes
         staleNotified = false;
         lastReading = null;
         stopStaleWatchdog();
-        try {
-          await plugin.stop();
-        } catch {
-          // Ignore stop errors during teardown.
-        }
+        await releaseClaim();
         await removeListeners();
       });
     },

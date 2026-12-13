@@ -107,6 +107,45 @@ public class CompassMathTest {
     }
 
     @Test
+    public void tiltGuardExitFiresOnlyOnTheRecoveryFrame() {
+        // Leaving the guard happens exactly once, on the frame whose tilt is back inside 50.
+        assertTrue(CompassMath.exitsTiltGuard(true, 49.9));
+        assertTrue(CompassMath.exitsTiltGuard(true, 50.0));
+        // Still between the two thresholds keeps the guard set: no rebuild yet.
+        assertFalse(CompassMath.exitsTiltGuard(true, 50.5));
+        assertFalse(CompassMath.exitsTiltGuard(true, 60.0));
+        // Never too steep: there is nothing to exit, so no rebuild.
+        assertFalse(CompassMath.exitsTiltGuard(false, 0.0));
+        assertFalse(CompassMath.exitsTiltGuard(false, 49.9));
+        // Unknown tilt fails closed and never counts as an exit.
+        assertFalse(CompassMath.exitsTiltGuard(true, Double.NaN));
+    }
+
+    @Test
+    public void tiltExitFrameRebuildsTheSmootherBeforeShowingTheHeading() {
+        CompassMath.HeadingSmoother smoother = new CompassMath.HeadingSmoother(0.35);
+        // North while the phone is upright.
+        assertEquals(0.0, smoother.update(0.0), EPS);
+
+        // The phone is tipped over: the guard is set and the tilted headings pollute the
+        // filter. An opposite sample is a fixed point of the unit-circle average, so without
+        // a rebuild the history would never rotate back.
+        boolean tooSteep = CompassMath.nextTiltTooSteep(false, 75.0);
+        assertTrue(tooSteep);
+        for (int i = 0; i < 4; i++) {
+            smoother.update(180.0);
+        }
+
+        // Back upright and facing east: the exit frame must rebuild first, not average.
+        double recoveredTilt = 40.0;
+        assertTrue(CompassMath.exitsTiltGuard(tooSteep, recoveredTilt));
+        smoother.reset();
+        tooSteep = CompassMath.nextTiltTooSteep(tooSteep, recoveredTilt);
+        assertFalse(tooSteep);
+        assertEquals(90.0, smoother.update(90.0), EPS);
+    }
+
+    @Test
     public void onlyMediumAndHighAccuracyAreReliable() {
         assertFalse(CompassMath.isReliableAccuracy(CompassMath.ACCURACY_UNRELIABLE));
         assertFalse(CompassMath.isReliableAccuracy(CompassMath.ACCURACY_LOW));
