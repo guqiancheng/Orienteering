@@ -128,31 +128,32 @@ public final class CompassMath {
         return tiltDeg > TILT_ENTER_DEG;
     }
 
-    /**
-     * True only on the frame that leaves the tilt guard, i.e. the first frame whose tilt is back
-     * inside the hysteresis window. Headings taken while the phone was too steep are still inside
-     * the smoother, so the exit frame has to drop that history before it is averaged in; otherwise
-     * the recovered direction is dragged towards the tilted pose and can even pass as aligned.
-     * Unknown tilt fails closed: it never counts as an exit.
-     */
-    public static boolean exitsTiltGuard(boolean previous, double tiltDeg) {
-        return previous && !nextTiltTooSteep(previous, tiltDeg);
-    }
-
     /** Only medium / high sensor accuracy may drive the "aligned" guidance. */
     public static boolean isReliableAccuracy(int sensorStatus) {
         return sensorStatus >= ACCURACY_MEDIUM;
     }
 
     /**
-     * True only on the frame that crosses from unreliable / low into medium / high. Samples taken
-     * while the magnetometer was unreliable still feed the smoother, so a recovery frame must drop
-     * that history before it is averaged in; without it the shown heading is dragged towards the
-     * old direction (and a due-opposite sample is even a fixed point of the unit-circle average).
-     * Transitions inside the reliable set keep the history so the zero seam stays smooth.
+     * Single entry point of the smoother, so every "start again from the measured
+     * direction" case is one invariant instead of one patch per exit.
+     *
+     * <p>Whenever the stream is stale (a gap past the timeout) or the sample is not
+     * reliable (low accuracy or too steep) the history is dropped, so the first
+     * good frame is shown exactly as measured: a recovered pose must not be dragged
+     * towards the direction from before the gap, and an opposite sample is a fixed
+     * point of the unit-circle average and would otherwise never rotate back.
+     * Unreliable samples pass through unsmoothed, which is safe because they can
+     * never be shown as an aligned direction.
      */
-    public static boolean entersReliableAccuracy(int previousStatus, int currentStatus) {
-        return !isReliableAccuracy(previousStatus) && isReliableAccuracy(currentStatus);
+    public static double smoothHeading(
+            HeadingSmoother smoother,
+            double rawDeg,
+            boolean stale,
+            boolean reliable) {
+        if (stale || !reliable) {
+            smoother.reset();
+        }
+        return reliable ? smoother.update(rawDeg) : rawDeg;
     }
 
     public static String accuracyLabel(int sensorStatus) {
@@ -178,15 +179,6 @@ public final class CompassMath {
 
     public static boolean acceptSample(long nowMs, long sampleMs, long previousMs, long timeoutMs) {
         return sampleMs > previousMs && !isStale(nowMs, sampleMs, timeoutMs);
-    }
-
-    /**
-     * A start request, watchdog tick or queued screen flag only counts while the app is in the
-     * foreground and it still belongs to the current session generation. Work that was queued
-     * before a pause / stop must never switch the sensors or the keep-screen-on flag back on.
-     */
-    public static boolean isCurrentSession(int observedGeneration, int currentGeneration, boolean foreground) {
-        return foreground && observedGeneration == currentGeneration;
     }
 
     /**

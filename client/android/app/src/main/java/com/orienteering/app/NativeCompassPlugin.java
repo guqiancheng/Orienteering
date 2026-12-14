@@ -42,13 +42,12 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
     private static final String NORTH_TRUE = "true";
     private static final String NORTH_MAGNETIC = "magnetic";
 
-    private static final int DEFAULT_RATE_HZ = 12;
+    private static final int DEFAULT_RATE_HZ = 20;
     private static final int MIN_RATE_HZ = 1;
     private static final int MAX_RATE_HZ = 30;
     private static final long DEFAULT_STALE_TIMEOUT_MS = 1_500L;
     private static final long MIN_STALE_TIMEOUT_MS = 500L;
     private static final long MAX_STALE_TIMEOUT_MS = 10_000L;
-    private static final long WATCHDOG_INTERVAL_MS = 500L;
     private static final double SMOOTHING_ALPHA = 0.35;
 
     private final Object lock = new Object();
@@ -77,7 +76,6 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
     private long lastVectorMs = 0L;
     private long lastSampleMs = 0L;
     private long lastEmitMs = 0L;
-    private long lastStaleEmitMs = 0L;
     private boolean hasValidSample = false;
     private boolean matrixValid = false;
     private boolean staleEmitted = false;
@@ -87,8 +85,6 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
     private int surfaceRotation = CompassMath.ROTATION_0;
     // Fail closed until the sensor service reports an accuracy; Android dispatches it on registration.
     private int accuracyStatus = CompassMath.ACCURACY_UNRELIABLE;
-    /** Accuracy carried by the last sample that actually updated the smoother. */
-    private int lastSmoothingAccuracy = CompassMath.ACCURACY_UNRELIABLE;
     private boolean hasGravity = false;
     private boolean hasGeomagnetic = false;
     private long lastGravityMs = 0L;
@@ -98,7 +94,6 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
     /** Wall-clock instant after which {@link #declinationDeg} no longer matches the position. */
     private Long declinationExpiresAtMs = null;
     private boolean keepScreenOn = false;
-    private Runnable watchdogRunnable;
 
     private int lastEmittedAccuracy = Integer.MIN_VALUE;
     private boolean lastEmittedTilt = false;
@@ -159,11 +154,6 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
                     } else {
                         // Idempotent restart: only the sampling rate / stale window changed.
                         activeMode = mode;
-                    }
-                    // A rate switch bumps the generation, so the previous watchdog has retired:
-                    // every successful start leaves exactly one watchdog for this generation.
-                    if (failure == null) {
-                        scheduleWatchdogLocked();
                     }
                 }
             }
@@ -346,7 +336,6 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
                 return null;
             }
             staleEmitted = true;
-            lastStaleEmitMs = nowMs;
             lastEmitMs = nowMs;
             return buildPayloadLocked(nowMs, true, "INPUT_STALE");
         }
@@ -379,32 +368,14 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
             return maybeBuildPayloadLocked(nowMs, "ORIENTATION_FAILED");
         }
 
-        // A stream that went quiet past the stale window (the watchdog already reported it, or
-        // it has not ticked yet, or one leg of the fallback pair dropped out) leaves the
-        // smoother on a direction from before the gap. Rebuild it from the recovered heading so
-        // the first live frame cannot be dragged towards the old bearing and be mistaken for an
-        // aligned lock. Continuous sampling stays inside the window and keeps its history.
-        if (CompassMath.isStale(nowMs, lastSampleMs, staleTimeoutMs)) {
-            smoother.reset();
-        }
-        // Samples taken while the accuracy was unreliable are already inside the filter. Drop
-        // them before the first reliable frame so the recovered direction is shown as measured
-        // instead of a blend with the old one (an opposite sample would not move at all).
-        if (CompassMath.entersReliableAccuracy(lastSmoothingAccuracy, accuracyStatus)) {
-            smoother.reset();
-        }
-        // Tilt is judged before the smoother runs: while the phone was too steep the filter kept
-        // collecting headings from that pose, so the frame that leaves the guard must drop them
-        // before averaging in its own heading. Otherwise the recovered direction is dragged
-        // towards the tilted bearing (an opposite sample does not even move) and can pass as
-        // aligned. Continuous tilting inside the guard keeps its history.
+        // One invariant decides the smoother: a stale gap, low accuracy or a too steep pose drops
+        // the history, so the first good frame is shown as measured. Unreliable frames pass
+        // through unsmoothed, which is safe because they can never drive the aligned guidance.
         tiltDeg = CompassMath.tiltDegFromRotationMatrix(rotationMatrix);
-        if (CompassMath.exitsTiltGuard(tiltTooSteep, tiltDeg)) {
-            smoother.reset();
-        }
         tiltTooSteep = CompassMath.nextTiltTooSteep(tiltTooSteep, tiltDeg);
-        lastMagneticHeadingDeg = smoother.update(rawDeg);
-        lastSmoothingAccuracy = accuracyStatus;
+        boolean sampleReliable = CompassMath.isReliableAccuracy(accuracyStatus) && !tiltTooSteep;
+        boolean staleGap = CompassMath.isStale(nowMs, lastSampleMs, staleTimeoutMs);
+        lastMagneticHeadingDeg = CompassMath.smoothHeading(smoother, rawDeg, staleGap, sampleReliable);
         hasValidSample = !Double.isNaN(lastMagneticHeadingDeg);
         if (hasValidSample) {
             lastSampleMs = fallbackPair ? Math.min(lastGravityMs, lastMagneticMs) : sampleMs;
@@ -535,7 +506,6 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         staleEmitted = false;
         lastSampleMs = 0L;
         lastEmitMs = 0L;
-        lastStaleEmitMs = 0L;
         lastMagneticHeadingDeg = Double.NaN;
         tiltDeg = Double.NaN;
         tiltTooSteep = false;
@@ -547,7 +517,6 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         surfaceRotation = currentSurfaceRotation();
         // A fresh registration must not inherit the accuracy of the previous session.
         accuracyStatus = CompassMath.ACCURACY_UNRELIABLE;
-        lastSmoothingAccuracy = CompassMath.ACCURACY_UNRELIABLE;
         lastEmittedAccuracy = Integer.MIN_VALUE;
         lastEmittedTilt = false;
         lastEmittedHeadingValid = false;
@@ -558,52 +527,12 @@ public class NativeCompassPlugin extends Plugin implements SensorEventListener {
         unregisterListenersLocked(getSensorManager());
         running = false;
         activeMode = MODE_UNAVAILABLE;
-        cancelWatchdogLocked();
         applyKeepScreenOnLocked(false);
         hasValidSample = false;
         matrixValid = false;
         staleEmitted = false;
         // Stopping drops every precision fact: the next session starts fail-closed.
         accuracyStatus = CompassMath.ACCURACY_UNRELIABLE;
-        lastSmoothingAccuracy = CompassMath.ACCURACY_UNRELIABLE;
-    }
-
-    private void cancelWatchdogLocked() {
-        if (watchdogRunnable != null) {
-            mainHandler.removeCallbacks(watchdogRunnable);
-            watchdogRunnable = null;
-        }
-    }
-
-    private void scheduleWatchdogLocked() {
-        cancelWatchdogLocked();
-        final int scheduledGeneration = generation;
-        watchdogRunnable = new Runnable() {
-            @Override
-            public void run() {
-                JSObject payload = null;
-                synchronized (lock) {
-                    if (!CompassMath.isCurrentSession(scheduledGeneration, generation, foreground)) {
-                        return;
-                    }
-                    long nowMs = SystemClock.elapsedRealtime();
-                    boolean stale = CompassMath.isStale(nowMs, lastSampleMs, staleTimeoutMs);
-                    if (stale && (!staleEmitted || nowMs - lastStaleEmitMs >= staleTimeoutMs)) {
-                        staleEmitted = true;
-                        lastStaleEmitMs = nowMs;
-                        lastEmitMs = nowMs;
-                        payload = buildPayloadLocked(nowMs, true, hasValidSample ? null : "NO_SAMPLE");
-                    }
-                    if (CompassMath.isCurrentSession(scheduledGeneration, generation, foreground)) {
-                        mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS);
-                    }
-                }
-                if (payload != null) {
-                    notifyListeners(EVENT_HEADING, payload);
-                }
-            }
-        };
-        mainHandler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS);
     }
 
     private JSObject maybeBuildPayloadLocked(long nowMs, String error) {
