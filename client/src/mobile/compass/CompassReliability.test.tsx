@@ -173,3 +173,18 @@ describe('compass dial freshness', () => {
     expect(disabledCount(renderFullscreen(props))).toBe(1);
   });
 });
+
+describe('compass fullscreen layout', () => {
+  it('keeps the dial and every bottom action inside the scrollable body', () => {
+    // 横屏手机仅剩约 300 px 高：240 px 表盘加上底部操作区放不进一屏。表盘与底部
+    // 按钮必须同处滚动容器内，否则横屏时下半部分会被视口直接裁掉且无法滚动。
+    const markup = renderFullscreen(dialProps(frame(0), false));
+    const scroller = markup.indexOf('overflow-y-auto');
+    expect(scroller).toBeGreaterThan(-1);
+    // 标题栏固定，不参与滚动。
+    expect(markup.indexOf('返回打卡')).toBeLessThan(scroller);
+    expect(markup.indexOf('role="img"')).toBeGreaterThan(scroller);
+    expect(markup.indexOf('锁定当前方向')).toBeGreaterThan(scroller);
+    expect(markup.indexOf('切回拍照打卡')).toBeGreaterThan(scroller);
+  });
+});
