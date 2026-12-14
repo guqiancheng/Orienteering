@@ -4,6 +4,8 @@
 
 ## 当前持有人与切换依据
 
+- 2026-12-14（UTC+8）负责人指定 Codex 会话 `01a26aee-169d-7f33-9188-791736529c2e` 接管主控台，标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
+
 - 2026-12-13（UTC+8）负责人在 Antigravity（Gemini 4 Hydrogen (Low)）会话 `4e037eca-4994-4abb-b715-4b8564d2e0c4` 下达「现在你是主控台」，本会话接替前持有人，标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
 
 - 2026-12-12（UTC+8）负责人在 Codex 会话 `01a26aee-169d-7f33-9188-791736529c2e` 下达「现在你是主控台」，本会话接替前持有人，标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
@@ -17,7 +19,7 @@
 - `V1.2-COMPASS/R7`（已闭环合入）：开发 `934ce44`（Trae(DeepSeek)）、采纳 PASS 报告 `V1.2-COMPASS-R7-Neon-021200.md`（Neon，0严重/0一般/2 T级建议）随 merge `18783de` 合入 `master`，历史报告清理 `bf39250`，收件箱已清空，任务表登记 `1d356ca`；主控台合入后复跑 `pnpm typecheck` 与定向 Vitest 126/126 passed。工作树与分支清理核验中（户外真机指南针与真实地图试印待后续安排）。
 - `V1.2-MAP-ENHANCE/R1`（已闭环合入）：开发 `bf2dea9`、采纳 PASS 报告 `9b96ea8`（Neon，0严重/0一般/3非阻断建议 T1–T3）随 merge `266174f` 合入 `master`，临时报告清理 `8966d65`，任务表登记 `8e33d2f`；主控台合入后复跑定向 pytest 63 passed。工作树与分支清理核验中（人工真实试印待后续安排）。
 - `V1.2-COMPASS-REFACTOR/R1`（已闭环合入）：开发 `c1dc5c3`（Trae(DeepSeek)）、采纳 PASS 报告 `V1.2-COMPASS-REFACTOR-R1-Neon-120800.md`（Neon，0严重/0一般/0建议）已合入 `master`，收件箱已清空，任务表登记 `a1f6ebf`；主控台合入后复跑 `pnpm typecheck` 与定向 Vitest 121/121 passed。工作树与分支已清理。
-- `V1.2-DOCS-SYNC`（待开发，延后阻塞）：依赖户外真机验收与试印定型后再派发；已登记顺带对齐 `admin.md:35` 与 `TECH_PLAN.md:93` 的 `PUBLIC_BASE_URL` 文档口径，以及固定 20Hz / JS 单侧 1500ms 看门狗两项规格调整。
+- `V1.2-DOCS-SYNC/R1` 已派发，接收会话待负责人转发后确认；基准 14ffe26，工作树 C:/Users/Administrator/.codex/worktrees/v1.2-docs-sync/Orienteering，隔离根 C:/Users/Administrator/.codex/tmp/v1.2-docs-sync，预留 18481/15481；地图厘米距离与横屏裁切待处理，不得描述为已修复；已登记顺带对齐 `admin.md:35` 与 `TECH_PLAN.md:93` 的 `PUBLIC_BASE_URL` 文档口径，以及固定 20Hz / JS 单侧 1500ms 看门狗两项规格调整。
 
 - `M5-WEB-PUBLISH/R1` 已合入（`eb7c3d1`，采纳 PASS `ae6b316`），临时报告已清理，工作树物理目录、Git 注册和分支均复核为 Absent。网页已默认走真实接口，显式开发模拟开关为 `VITE_ENABLE_ARTIFACT_MOCK=1`；主控台已完成合入后网页复验。
 
