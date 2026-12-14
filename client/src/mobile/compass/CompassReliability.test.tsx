@@ -22,13 +22,14 @@ import CompassCard from './CompassCard';
 import CompassFullscreen from './CompassFullscreen';
 
 /**
- * The JS guard only retracts a reading at 2501 ms, but a React re-render can happen while the
- * expiry timer has not run yet. Both dials must take their lock-marker colour from the same
- * freshness / accuracy judgement (`canLock`) as the guidance line and the lock button; the raw
- * `reading.reliable` flag still describes the moment the frame was received and lies there.
+ * The JS guard retracts a reading after 1500 ms (the only stale watchdog left), but a React
+ * re-render can happen while the expiry timer has not run yet. Both dials must take their
+ * lock-marker colour from the same freshness / accuracy judgement (`canLock`) as the guidance
+ * line and the lock button; the raw `reading.reliable` flag still describes the moment the frame
+ * was received and lies there.
  */
 const NOW = 1_700_000_000_000;
-const JS_STALE_MS = 2_500;
+const JS_STALE_MS = 1_500;
 const ALIGN_COLOR = '#16A34A';
 const CORRECT_COLOR = '#EA580C';
 const PAUSED_COLOR = '#94A3B8';
@@ -109,7 +110,7 @@ function disabledCount(markup: string): number {
 }
 
 describe('compass dial freshness', () => {
-  it('compact dial pauses its marker at 2501 ms even though the frame still says reliable', () => {
+  it('compact dial pauses its marker at 1501 ms even though the frame still says reliable', () => {
     const stale = frame(JS_STALE_MS + 1);
     // The timer has not fired yet: the stored frame is still flagged reliable.
     expect(stale.reliable).toBe(true);
@@ -124,7 +125,7 @@ describe('compass dial freshness', () => {
     expect(markup).toContain('姿态/精度恢复后继续纠偏');
   });
 
-  it('compact dial keeps alignment at the 2500 ms boundary and after a new frame', () => {
+  it('compact dial keeps alignment at the 1500 ms boundary and after a new frame', () => {
     const boundary = dialProps(frame(JS_STALE_MS), true);
     expect(boundary.canLock).toBe(true);
     expect(markerColors(renderCard(boundary))).toContain(ALIGN_COLOR);

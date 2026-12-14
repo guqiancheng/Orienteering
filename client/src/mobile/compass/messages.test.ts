@@ -73,8 +73,8 @@ describe('resolveCompassWarning', () => {
   });
 
   it('explains a retracted direction and keeps the other states consistent', () => {
-    // Stop / pause / JS watchdog retraction: no direction is shown, nothing can be locked.
-    for (const error of ['STOPPED', 'PAUSED', 'JS_STALE']) {
+    // Stop / pause / expired-stream retraction: no direction is shown, nothing can be locked.
+    for (const error of ['STOPPED', 'PAUSED', 'STALE', 'NO_SAMPLE']) {
       const warning = resolveCompassWarning(
         reading({ reliable: false, headingValid: false, stale: true, error }),
         AVAILABLE,

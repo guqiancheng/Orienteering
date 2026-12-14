@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Compass } from 'lucide-react';
 import {
   createCompassSession,
-  COMPASS_INLINE_RATE_HZ,
   type CompassAvailability,
   type CompassReading,
 } from '../native/compass';
@@ -45,7 +44,7 @@ export default function LobbyCompassCard() {
         // The native side stops the sensors in the background; only a self-check
         // that is still expanded picks up again when the runner comes back.
         if (resumesAfterLifecycle(expandedRef.current, state)) {
-          void session.start(COMPASS_INLINE_RATE_HZ);
+          void session.start();
         }
       },
     }),
@@ -67,7 +66,7 @@ export default function LobbyCompassCard() {
 
   useEffect(() => {
     if (expanded) {
-      void session.start(COMPASS_INLINE_RATE_HZ);
+      void session.start();
       const cached = getCachedNonMockFix();
       if (cached) void session.applyLocation(cached);
     } else {

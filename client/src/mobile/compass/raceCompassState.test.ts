@@ -5,7 +5,6 @@ vi.mock('@capacitor/core', () => ({
   registerPlugin: () => ({}),
 }));
 
-import { COMPASS_FULLSCREEN_RATE_HZ, COMPASS_INLINE_RATE_HZ } from '../native/compass';
 import { EMPTY_BEARING_LOCK, lockCurrentBearing } from './bearingLock';
 import {
   applyBearingLockEvent,
@@ -40,7 +39,6 @@ describe('race page state matrix', () => {
     expect(resolveRaceCompassPlan({ ...RUNNING, hasRun: false })).toMatchObject({
       card: 'hidden',
       sensorRunning: false,
-      rateHz: 0,
     });
     expect(resolveRaceCompassPlan({ ...RUNNING, started: false })).toMatchObject({
       card: 'hidden',
@@ -111,23 +109,19 @@ describe('race page state matrix', () => {
     expect(resolveRaceCompassPlan({ ...RUNNING, collapsed: true })).toMatchObject({
       card: 'collapsed',
       sensorRunning: false,
-      rateHz: 0,
       allowKeepAwake: false,
     });
   });
 
-  it('runs the inline card at 10-15 Hz and the fullscreen dial at 20-25 Hz', () => {
+  it('runs the inline card and the fullscreen dial on the same sensors', () => {
     const inline = resolveRaceCompassPlan(RUNNING);
     expect(inline).toMatchObject({ card: 'inline', sensorRunning: true, allowKeepAwake: true });
-    expect(inline.rateHz).toBe(COMPASS_INLINE_RATE_HZ);
-    expect(inline.rateHz).toBeGreaterThanOrEqual(10);
-    expect(inline.rateHz).toBeLessThanOrEqual(15);
 
     const fullscreen = resolveRaceCompassPlan({ ...RUNNING, fullscreen: true });
     expect(fullscreen).toMatchObject({ card: 'fullscreen', sensorRunning: true });
-    expect(fullscreen.rateHz).toBe(COMPASS_FULLSCREEN_RATE_HZ);
-    expect(fullscreen.rateHz).toBeGreaterThanOrEqual(20);
-    expect(fullscreen.rateHz).toBeLessThanOrEqual(25);
+    // One fixed stream: switching presentation only changes the card, never the sensors.
+    expect('rateHz' in inline).toBe(false);
+    expect('rateHz' in fullscreen).toBe(false);
   });
 });
 

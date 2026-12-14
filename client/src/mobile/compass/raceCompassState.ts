@@ -1,4 +1,3 @@
-import { COMPASS_FULLSCREEN_RATE_HZ, COMPASS_INLINE_RATE_HZ } from '../native/compass';
 import { EMPTY_BEARING_LOCK, type BearingLockState } from './bearingLock';
 
 /**
@@ -125,8 +124,6 @@ export type CompassCardMode = 'hidden' | 'placeholder' | 'collapsed' | 'inline' 
 export interface RaceCompassPlan {
   card: CompassCardMode;
   sensorRunning: boolean;
-  /** 0 when the sensors must stay stopped. */
-  rateHz: number;
   allowKeepAwake: boolean;
   interactionPaused: boolean;
 }
@@ -134,7 +131,6 @@ export interface RaceCompassPlan {
 const STOPPED_PLAN: RaceCompassPlan = {
   card: 'hidden',
   sensorRunning: false,
-  rateHz: 0,
   allowKeepAwake: false,
   interactionPaused: false,
 };
@@ -143,8 +139,9 @@ const STOPPED_PLAN: RaceCompassPlan = {
  * Maps the race page state to the compass behaviour matrix:
  * hidden + sensors stopped for no run / not started / stopped / pending
  * confirmation / recovery failure, placeholder while the camera is launching,
- * collapsed strip when the runner folds the card, inline 10-15 Hz by default
- * and fullscreen 20-25 Hz.
+ * collapsed strip when the runner folds the card, inline or fullscreen while
+ * readings are live. Both presentations share one fixed 20 Hz stream, so the
+ * plan no longer carries a rate.
  *
  * The capture engine reserves the pending record before the camera opens, so
  * `cameraBusy` (not `inConfirm`) is what tells "camera launching" apart from
@@ -161,7 +158,6 @@ export function resolveRaceCompassPlan(input: RaceCompassPageInput): RaceCompass
     return {
       card: input.fullscreen ? 'fullscreen' : 'placeholder',
       sensorRunning: false,
-      rateHz: 0,
       allowKeepAwake: false,
       interactionPaused: true,
     };
@@ -171,7 +167,6 @@ export function resolveRaceCompassPlan(input: RaceCompassPageInput): RaceCompass
     return {
       card,
       sensorRunning: false,
-      rateHz: 0,
       allowKeepAwake: false,
       interactionPaused: true,
     };
@@ -179,7 +174,6 @@ export function resolveRaceCompassPlan(input: RaceCompassPageInput): RaceCompass
   return {
     card,
     sensorRunning: true,
-    rateHz: input.fullscreen ? COMPASS_FULLSCREEN_RATE_HZ : COMPASS_INLINE_RATE_HZ,
     allowKeepAwake: true,
     interactionPaused: false,
   };

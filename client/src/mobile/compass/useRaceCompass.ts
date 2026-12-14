@@ -92,7 +92,7 @@ export function useRaceCompass(input: UseRaceCompassInput): RaceCompassControlle
         setUi((current) => nextUiAfterLifecycle(current));
         // Resume only when the current page state still wants live readings.
         if (resumesAfterLifecycle(planRef.current?.sensorRunning === true, state)) {
-          void session.start(planRef.current?.rateHz);
+          void session.start();
         }
       },
     }),
@@ -149,11 +149,11 @@ export function useRaceCompass(input: UseRaceCompassInput): RaceCompassControlle
 
   useEffect(() => {
     if (plan.sensorRunning) {
-      void session.start(plan.rateHz);
+      void session.start();
     } else {
       void session.stop();
     }
-  }, [plan.sensorRunning, plan.rateHz, session]);
+  }, [plan.sensorRunning, session]);
 
   useEffect(() => {
     if (plan.allowKeepAwake) return;

@@ -32,8 +32,9 @@ function reading(overrides: Partial<CompassReading> = {}): CompassReading {
 describe('canLockFromReading', () => {
   it('checks age again at tap time even before the watchdog runs', () => {
     const sample = reading({ timestamp: 1000 });
-    expect(canLockFromReading(sample, 3500)).toBe(true);
-    expect(canLockFromReading(sample, 3501)).toBe(false);
+    // One freshness window for the whole app: the same 1500 ms the stale watchdog uses.
+    expect(canLockFromReading(sample, 2500)).toBe(true);
+    expect(canLockFromReading(sample, 2501)).toBe(false);
     expect(canLockFromReading(sample, 999)).toBe(false);
   });
 
