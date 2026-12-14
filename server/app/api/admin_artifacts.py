@@ -8,6 +8,10 @@ Contract (TECH_PLAN sections 4.2 and 5.1):
   transaction conditioned on ``course_revision``.  A concurrent course edit makes
   the losing render fail with ``409`` and removes its orphan files, so an old
   request can never overwrite the newer revision.
+- IMAGE-mode events (IMG-2) print the uploaded picture instead: the render is
+  blocked until every checkpoint centre is marked, no ``basemap_meta`` is
+  written (image metadata stays decoupled), and the response carries
+  ``image_meta`` instead.
 - ``POST /publish`` refuses to publish unless ``artifact_revision ==
   course_revision`` and all five files of the three-artifact set exist, then
   generates the join code and QR.  Retrying the same published revision returns
@@ -20,28 +24,33 @@ Contract (TECH_PLAN sections 4.2 and 5.1):
 from __future__ import annotations
 
 import hashlib
+import io
 import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
+from PIL import Image
+from pydantic import BaseModel
 from qrcode.exceptions import DataOverflowError
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.admin_auth import ADMIN_ERROR_RESPONSES, require_admin
+from app.api.admin_events import image_map_meta
 from app.api.errors import ApiError
 from app.config import Settings, resolve_public_base_url
 from app.db import get_db, utc_now_ms
 from app.domain.render_math import NoZoomCoversBbox
-from app.models import Checkpoint, Event, Run
+from app.models import BaseImage, Checkpoint, Event, Run
 from app.schemas import (
     ArtifactDescriptor,
     ArtifactName,
     BasemapMeta,
     ErrorResponse,
     EventStatus,
+    ImageMapMeta,
     PublishEventResponse,
     RenderArtifactsResponse,
     UnpublishEventResponse,
@@ -52,7 +61,12 @@ from app.services.render_map import (
     ArtifactPackage,
     ControlPoint,
     CourseSnapshot,
+    ImageMarkerPoint,
+    LegLabelStyle,
+    MissingImageMarkers,
+    image_missing_markers,
     render_artifact_package,
+    render_image_artifact_package,
 )
 from app.services.storage import (
     ARTIFACT_FILENAMES,
@@ -85,6 +99,16 @@ _MEDIA_TYPES: dict[str, str] = {
 }
 
 router = APIRouter(tags=["admin-artifacts"], responses=ADMIN_ERROR_RESPONSES)
+
+
+class ImageRenderArtifactsResponse(BaseModel):
+    """IMAGE-mode render result: picture metadata replaces ``basemap_meta``."""
+
+    event_id: int
+    course_revision: int
+    artifact_revision: int
+    artifacts: dict[ArtifactName, ArtifactDescriptor]
+    image_meta: ImageMapMeta
 
 
 def _get_event(db: Session, event_id: int) -> Event:
@@ -197,6 +221,71 @@ def _render_package(snapshot: CourseSnapshot, settings: Settings) -> ArtifactPac
     return render_artifact_package(snapshot, settings)
 
 
+def _render_image_package(
+    snapshot: CourseSnapshot,
+    picture: Image.Image,
+    *,
+    render_mode: str,
+) -> ArtifactPackage:
+    """IMAGE-mode render seam: tests replace this to run at a reduced dpi."""
+    return render_image_artifact_package(snapshot, picture, render_mode=render_mode)
+
+
+def _image_course_snapshot(db: Session, event: Event) -> CourseSnapshot:
+    """Snapshot the IMAGE-mode course including centres, offsets and style."""
+
+    rows = (
+        db.execute(
+            select(Checkpoint).where(Checkpoint.event_id == event.id).order_by(Checkpoint.seq)
+        )
+        .scalars()
+        .all()
+    )
+    start: tuple[float, float] | None = None
+    finish: tuple[float, float] | None = None
+    start_marker: ImageMarkerPoint | None = None
+    finish_marker: ImageMarkerPoint | None = None
+    controls: list[ControlPoint] = []
+    for checkpoint in rows:
+        marker = None
+        if checkpoint.image_x is not None and checkpoint.image_y is not None:
+            marker = ImageMarkerPoint(
+                x=checkpoint.image_x,
+                y=checkpoint.image_y,
+                label_dx_mm=checkpoint.label_dx_mm,
+                label_dy_mm=checkpoint.label_dy_mm,
+            )
+        if checkpoint.kind == "START":
+            start = (checkpoint.lng_gcj02, checkpoint.lat_gcj02)
+            start_marker = marker
+        elif checkpoint.kind == "FINISH":
+            finish = (checkpoint.lng_gcj02, checkpoint.lat_gcj02)
+            finish_marker = marker
+        else:
+            controls.append(
+                ControlPoint(
+                    seq=checkpoint.seq,
+                    lng=checkpoint.lng_gcj02,
+                    lat=checkpoint.lat_gcj02,
+                    code=checkpoint.code or "",
+                    marker=marker,
+                )
+            )
+    return CourseSnapshot(
+        event_id=event.id,
+        name=event.name,
+        course_revision=event.course_revision,
+        controls=tuple(controls),
+        start=start,
+        finish=finish,
+        total_distance_m=event.total_distance_m,
+        map_mode="IMAGE",
+        start_marker=start_marker,
+        finish_marker=finish_marker,
+        distance_style=LegLabelStyle.from_meta(event.distance_style),
+    )
+
+
 def _artifact_map(meta: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     if not isinstance(meta, dict):
         return {}
@@ -282,9 +371,20 @@ def _register_artifacts(
     event_id: int,
     revision: int,
     descriptors: dict[str, dict[str, Any]],
-    basemap_meta: dict[str, Any],
+    basemap_meta: dict[str, Any] | None,
 ) -> bool:
-    """Atomically attach the rendered set to ``course_revision == revision``."""
+    """Atomically attach the rendered set to ``course_revision == revision``.
+
+    ``basemap_meta`` is ``None`` for IMAGE-mode renders so the AMap column of an
+    event is never touched by a picture-backed map.
+    """
+
+    values: dict[str, Any] = {
+        "artifact_revision": revision,
+        "artifacts_meta": descriptors,
+    }
+    if basemap_meta is not None:
+        values["basemap_meta"] = basemap_meta
     result = db.execute(
         update(Event)
         .where(
@@ -292,58 +392,22 @@ def _register_artifacts(
             Event.status == EventStatus.DRAFT.value,
             Event.course_revision == revision,
         )
-        .values(
-            artifact_revision=revision,
-            artifacts_meta=descriptors,
-            basemap_meta=basemap_meta,
-        )
+        .values(**values)
         .execution_options(synchronize_session=False)
     )
     return result.rowcount == 1
 
 
-@router.post(
-    "/admin/events/{id}/render",
-    response_model=RenderArtifactsResponse,
-    operation_id="renderEventArtifacts",
-    summary="Render player map, staff map, and control cards for current course revision",
-    responses={
-        503: {
-            "model": ErrorResponse,
-            "description": "AMap static-map service unavailable; nothing was registered",
-        },
-    },
-)
-def render_event_artifacts(
-    id: int,
+def _persist_package(
+    db: Session,
     request: Request,
-    db: Session = Depends(get_db),
-) -> RenderArtifactsResponse:
-    require_admin(request)
-    event = _get_event(db, id)
-    _require_status(event, EventStatus.DRAFT, "EVENT_NOT_DRAFT")
-
-    snapshot = _course_snapshot(db, event)
-    if not snapshot.controls:
-        raise ApiError(409, "COURSE_EMPTY", "Add at least one control before rendering")
-    revision = snapshot.course_revision
-    # Release the read transaction before the slow basemap fetch: the atomic
-    # registration below must start from a fresh snapshot of the row.
-    db.commit()
-
-    settings: Settings = request.app.state.settings
-    storage = _storage(request)
-    try:
-        package = _render_package(snapshot, settings)
-    except NoZoomCoversBbox as exc:
-        raise ApiError(422, "COURSE_TOO_LARGE", str(exc)) from exc
-    except AmapError as exc:
-        raise ApiError(
-            503,
-            "BASEMAP_UNAVAILABLE",
-            exc.message,
-            details={"reason": exc.code},
-        ) from exc
+    event_id: int,
+    revision: int,
+    package: ArtifactPackage,
+    *,
+    basemap_meta: dict[str, Any] | None,
+) -> dict[str, dict[str, Any]]:
+    """Write the file set, then register it atomically against ``revision``."""
 
     produced = set(package.files)
     missing = sorted(set(REQUIRED_ARTIFACTS) - produced)
@@ -356,6 +420,7 @@ def render_event_artifacts(
             details={"missing": missing, "unexpected": unexpected},
         )
 
+    storage = _storage(request)
     render_id = uuid.uuid4().hex
     written: list[str] = []
     descriptors: dict[str, dict[str, Any]] = {}
@@ -363,7 +428,7 @@ def render_event_artifacts(
         if name not in ARTIFACT_FILENAMES:
             raise ApiError(500, "RENDER_OUTPUT_INVALID", f"Unexpected artifact {name}")
         payload = package.files[name]
-        key = artifact_object_key(id, revision, render_id, name)
+        key = artifact_object_key(event_id, revision, render_id, name)
         try:
             committed, sha256 = storage.put_bytes_atomic(key, payload, overwrite=False)
         except Exception:
@@ -371,7 +436,7 @@ def render_event_artifacts(
             raise
         written.append(committed)
         descriptors[name] = _descriptor(
-            event_id=id,
+            event_id=event_id,
             name=name,
             revision=revision,
             key=committed,
@@ -380,9 +445,7 @@ def render_event_artifacts(
         )
 
     try:
-        registered = _register_artifacts(
-            db, id, revision, descriptors, package.basemap_meta
-        )
+        registered = _register_artifacts(db, event_id, revision, descriptors, basemap_meta)
         if registered:
             db.commit()
     except Exception:
@@ -393,7 +456,7 @@ def render_event_artifacts(
     if not registered:
         db.rollback()
         _cleanup(storage, written)
-        current = _get_event(db, id)
+        current = _get_event(db, event_id)
         if current.status != EventStatus.DRAFT:
             raise ApiError(
                 409,
@@ -410,7 +473,140 @@ def render_event_artifacts(
                 "current_revision": current.course_revision,
             },
         )
+    return descriptors
 
+
+def _render_image_artifacts(
+    id: int,
+    request: Request,
+    db: Session,
+) -> ImageRenderArtifactsResponse:
+    """Render the uploaded picture for IMAGE-mode events.
+
+    Blocked until every checkpoint (start, controls, finish) has a marked
+    centre; the picture is read through the storage interface and rendered at
+    the revision snapshotted before the slow composition starts.
+    """
+
+    event = _get_event(db, id)
+    image = db.scalar(select(BaseImage).where(BaseImage.event_id == id))
+    if image is None:
+        raise ApiError(
+            409, "IMAGE_NOT_UPLOADED", "Upload a base picture before rendering"
+        )
+
+    snapshot = _image_course_snapshot(db, event)
+    if not snapshot.controls:
+        raise ApiError(409, "COURSE_EMPTY", "Add at least one control before rendering")
+    missing = image_missing_markers(snapshot)
+    if missing:
+        raise ApiError(
+            409,
+            "IMAGE_MARKERS_INCOMPLETE",
+            "Mark the image centre of every point before rendering",
+            details={"missing": list(missing)},
+        )
+    revision = snapshot.course_revision
+    # Release the read transaction before the slow composition: registration
+    # below must start from a fresh snapshot of the row.
+    db.commit()
+
+    storage = _storage(request)
+    try:
+        picture_bytes = storage.read_bytes(image.storage_key)
+    except (FileNotFoundError, InvalidObjectKeyError) as exc:
+        raise ApiError(
+            409, "IMAGE_FILE_MISSING", "The stored base picture file is missing"
+        ) from exc
+    try:
+        with Image.open(io.BytesIO(picture_bytes)) as opened:
+            opened.load()
+            picture = opened.copy()
+    except OSError as exc:
+        raise ApiError(
+            409, "IMAGE_FILE_INVALID", "The stored base picture cannot be decoded"
+        ) from exc
+
+    try:
+        package = _render_image_package(snapshot, picture, render_mode=image.render_mode)
+    except MissingImageMarkers as exc:
+        raise ApiError(
+            409,
+            "IMAGE_MARKERS_INCOMPLETE",
+            "Mark the image centre of every point before rendering",
+            details={"missing": list(exc.missing)},
+        ) from exc
+    except ValueError as exc:
+        raise ApiError(500, "RENDER_OUTPUT_INVALID", str(exc)) from exc
+
+    descriptors = _persist_package(
+        db, request, id, revision, package, basemap_meta=None
+    )
+    return ImageRenderArtifactsResponse(
+        event_id=id,
+        course_revision=revision,
+        artifact_revision=revision,
+        artifacts={
+            ArtifactName(name): ArtifactDescriptor.model_validate(descriptor)
+            for name, descriptor in descriptors.items()
+        },
+        image_meta=image_map_meta(id, image),
+    )
+
+
+@router.post(
+    "/admin/events/{id}/render",
+    response_model=RenderArtifactsResponse | ImageRenderArtifactsResponse,
+    operation_id="renderEventArtifacts",
+    summary="Render player map, staff map, and control cards for current course revision",
+    responses={
+        503: {
+            "model": ErrorResponse,
+            "description": "AMap static-map service unavailable; nothing was registered",
+        },
+    },
+)
+def render_event_artifacts(
+    id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> RenderArtifactsResponse | ImageRenderArtifactsResponse:
+    require_admin(request)
+    event = _get_event(db, id)
+    _require_status(event, EventStatus.DRAFT, "EVENT_NOT_DRAFT")
+    if event.map_mode == "IMAGE":
+        return _render_image_artifacts(id, request, db)
+
+    snapshot = _course_snapshot(db, event)
+    if not snapshot.controls:
+        raise ApiError(409, "COURSE_EMPTY", "Add at least one control before rendering")
+    revision = snapshot.course_revision
+    # Release the read transaction before the slow basemap fetch: the atomic
+    # registration below must start from a fresh snapshot of the row.
+    db.commit()
+
+    settings: Settings = request.app.state.settings
+    try:
+        package = _render_package(snapshot, settings)
+    except NoZoomCoversBbox as exc:
+        raise ApiError(422, "COURSE_TOO_LARGE", str(exc)) from exc
+    except AmapError as exc:
+        raise ApiError(
+            503,
+            "BASEMAP_UNAVAILABLE",
+            exc.message,
+            details={"reason": exc.code},
+        ) from exc
+
+    if package.basemap_meta is None:
+        raise ApiError(
+            500,
+            "RENDER_OUTPUT_INVALID",
+            "The ONLINE renderer did not produce basemap metadata",
+        )
+    descriptors = _persist_package(
+        db, request, id, revision, package, basemap_meta=package.basemap_meta
+    )
     return RenderArtifactsResponse(
         event_id=id,
         course_revision=revision,
