@@ -26,7 +26,8 @@ export interface CompassFullscreenProps {
  * Fullscreen dial overlay. Handles the Android back button and Escape so the
  * runner never loses the race page, and moves focus to the close button on
  * open. Lock, keep-awake and "back to capture" sit in the lower half for
- * one-handed thumb reach.
+ * one-handed thumb reach. In landscape the dial takes the left column and the
+ * body scrolls, so the dial and every button stay reachable on short viewports.
  */
 export default function CompassFullscreen({
   reading,
@@ -76,12 +77,12 @@ export default function CompassFullscreen({
       role="dialog"
       aria-modal="true"
       aria-label="全屏指南针"
-      className="fixed inset-0 z-50 flex flex-col bg-[#F4F6EF] text-[#172E2A]"
+      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#F4F6EF] text-[#172E2A]"
     >
-      <header className="flex items-center justify-between bg-[#185B48] px-4 py-3 text-white">
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-bold">定向指南针</span>
-          <span className="rounded bg-white/20 px-1.5 py-0.5 text-[11px] font-semibold">
+      <header className="flex shrink-0 items-center justify-between gap-2 bg-[#185B48] px-4 py-2.5 text-white">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 text-sm font-bold">定向指南针</span>
+          <span className="truncate rounded bg-white/20 px-1.5 py-0.5 text-[11px] font-semibold">
             {northIsTrue ? '真北（已离线修正）' : '磁北（与地图正北可能存在偏差）'}
           </span>
         </div>
@@ -89,117 +90,127 @@ export default function CompassFullscreen({
           type="button"
           ref={closeButtonRef}
           onClick={onClose}
-          className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-3 py-1 text-xs font-bold"
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white/15 px-3 py-1 text-xs font-bold"
         >
           <ArrowLeft size={14} aria-hidden="true" />
           返回打卡
         </button>
       </header>
 
-      <div className="flex flex-1 flex-col justify-between p-4">
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-[#14513C]">
-              传感器精度：
-              {reading?.accuracy === 'high'
-                ? '高'
-                : reading?.accuracy === 'medium'
-                  ? '中'
-                  : '低（请画 8 字校准）'}
-            </span>
+      {/*
+       * Landscape phones leave roughly 300 px of height, so the 240 px dial plus the
+       * bottom actions no longer fit and used to be clipped. The body scrolls as a
+       * safety net; in landscape the dial moves to its own left column so the whole
+       * layout (dial and every button) still fits without scrolling.
+       */}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="flex min-h-full flex-col justify-between gap-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-3 landscape:grid landscape:grid-cols-[minmax(0,1fr)_minmax(0,44%)] landscape:grid-rows-[auto_1fr] landscape:gap-x-4 landscape:gap-y-2 landscape:pb-[max(0.5rem,env(safe-area-inset-bottom))] landscape:pt-2">
+          <div className="space-y-1.5 landscape:col-start-2 landscape:row-start-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-[#14513C]">
+                传感器精度：
+                {reading?.accuracy === 'high'
+                  ? '高'
+                  : reading?.accuracy === 'medium'
+                    ? '中'
+                    : '低（请画 8 字校准）'}
+              </span>
+            </div>
+            {warning.text ? (
+              <p
+                role="status"
+                className="rounded-lg border border-[#F59E0B]/40 bg-[#FEF3C7] px-3 py-2 text-xs font-medium text-[#92400E]"
+              >
+                {warning.text}
+              </p>
+            ) : null}
           </div>
-          {warning.text ? (
+
+          <div className="flex flex-col items-center gap-1.5 landscape:col-start-1 landscape:row-span-2 landscape:row-start-1 landscape:justify-center">
+            <div className="flex items-baseline gap-2">
+              <span className="text-5xl font-extrabold tabular-nums text-[#172E2A] landscape:text-4xl">
+                {headingText}
+              </span>
+              <span className="text-lg font-bold text-[#185B48]">{cardinal}</span>
+            </div>
+
             <p
-              role="status"
-              className="rounded-lg border border-[#F59E0B]/40 bg-[#FEF3C7] px-3 py-2 text-xs font-medium text-[#92400E]"
+              className={`flex h-8 items-center justify-center rounded-full border px-3.5 text-xs font-bold ${bannerClass}`}
             >
-              {warning.text}
+              {status.text}
             </p>
-          ) : null}
-        </div>
 
-        <div className="my-2 flex flex-col items-center">
-          <div className="mb-2 flex items-baseline gap-2">
-            <span className="text-5xl font-extrabold tabular-nums text-[#172E2A]">{headingText}</span>
-            <span className="text-lg font-bold text-[#185B48]">{cardinal}</span>
+            <div className="relative flex h-[min(240px,38vh)] w-[min(240px,38vh)] shrink-0 items-center justify-center landscape:h-[min(260px,52vh)] landscape:w-[min(260px,52vh)]">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-1 left-1/2 z-10 -translate-x-1/2"
+                style={{
+                  borderLeft: '7px solid transparent',
+                  borderRight: '7px solid transparent',
+                  borderTop: '12px solid #DC2626',
+                }}
+              />
+              <CompassDial
+                size={240}
+                displayAngle={displayAngle}
+                shownHeading={shownHeading}
+                shownLock={shownLock}
+                // Same freshness / accuracy judgement as the compact card and the lock button.
+                reliable={canLock}
+                ariaLabel={shownHeading === null ? '指南针读数暂不可用' : `当前朝向 ${headingText}`}
+                className="h-full w-full"
+              />
+            </div>
           </div>
 
-          <p
-            className={`mb-2 flex h-8 items-center justify-center rounded-full border px-3.5 text-xs font-bold ${bannerClass}`}
-          >
-            {status.text}
-          </p>
-
-          <div className="relative flex h-[240px] w-[240px] items-center justify-center">
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute -top-1 left-1/2 z-10 -translate-x-1/2"
-              style={{
-                borderLeft: '7px solid transparent',
-                borderRight: '7px solid transparent',
-                borderTop: '12px solid #DC2626',
-              }}
-            />
-            <CompassDial
-              size={240}
-              displayAngle={displayAngle}
-              shownHeading={shownHeading}
-              shownLock={shownLock}
-              // Same freshness / accuracy judgement as the compact card and the lock button.
-              reliable={canLock}
-              ariaLabel={shownHeading === null ? '指南针读数暂不可用' : `当前朝向 ${headingText}`}
-              className="h-[232px] w-[232px]"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <button
-            type="button"
-            onClick={onToggleLock}
-            disabled={!locked && !canLock}
-            className={`flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-bold shadow-sm transition ${
-              locked
-                ? 'border-2 border-[#185B48] bg-white text-[#172E2A]'
-                : canLock
-                  ? 'bg-[#185B48] text-white'
-                  : 'cursor-not-allowed bg-[#CBD5E1] text-[#64748B]'
-            }`}
-          >
-            {locked ? (
-              <>
-                <Unlock size={16} aria-hidden="true" />
-                解锁目标方向（{padDeg(shownLock)}）
-              </>
-            ) : (
-              <>
-                <Lock size={16} aria-hidden="true" />
-                {canLock ? '锁定当前方向' : '暂不可锁定方向'}
-              </>
-            )}
-          </button>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-2 landscape:col-start-2 landscape:row-start-2 landscape:self-center">
             <button
               type="button"
-              onClick={onToggleKeepAwake}
-              aria-pressed={keepAwake}
-              className={`inline-flex items-center justify-center gap-1 rounded-xl border py-2.5 text-xs font-semibold ${
-                keepAwake
-                  ? 'border-[#F59E0B] bg-[#FEF3C7] font-bold text-[#92400E]'
-                  : 'border-[#C8D3C9] bg-white text-[#172E2A]'
+              onClick={onToggleLock}
+              disabled={!locked && !canLock}
+              className={`flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-bold shadow-sm transition landscape:py-2.5 ${
+                locked
+                  ? 'border-2 border-[#185B48] bg-white text-[#172E2A]'
+                  : canLock
+                    ? 'bg-[#185B48] text-white'
+                    : 'cursor-not-allowed bg-[#CBD5E1] text-[#64748B]'
               }`}
             >
-              <Sun size={14} aria-hidden="true" />
-              保持亮屏：{keepAwake ? '开' : '关'}
+              {locked ? (
+                <>
+                  <Unlock size={16} aria-hidden="true" />
+                  解锁目标方向（{padDeg(shownLock)}）
+                </>
+              ) : (
+                <>
+                  <Lock size={16} aria-hidden="true" />
+                  {canLock ? '锁定当前方向' : '暂不可锁定方向'}
+                </>
+              )}
             </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#C8D3C9] bg-white py-2.5 text-xs font-semibold text-[#172E2A]"
-            >
-              <Camera size={14} aria-hidden="true" />
-              切回拍照打卡
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onToggleKeepAwake}
+                aria-pressed={keepAwake}
+                className={`inline-flex items-center justify-center gap-1 rounded-xl border py-2.5 text-xs font-semibold landscape:py-2 ${
+                  keepAwake
+                    ? 'border-[#F59E0B] bg-[#FEF3C7] font-bold text-[#92400E]'
+                    : 'border-[#C8D3C9] bg-white text-[#172E2A]'
+                }`}
+              >
+                <Sun size={14} aria-hidden="true" />
+                保持亮屏：{keepAwake ? '开' : '关'}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#C8D3C9] bg-white py-2.5 text-xs font-semibold text-[#172E2A] landscape:py-2"
+              >
+                <Camera size={14} aria-hidden="true" />
+                切回拍照打卡
+              </button>
+            </div>
           </div>
         </div>
       </div>
