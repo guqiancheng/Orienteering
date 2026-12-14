@@ -710,6 +710,11 @@ export interface components {
             /** Photo Url */
             photo_url: string;
         };
+        /**
+         * BaseImageMime
+         * @enum {string}
+         */
+        BaseImageMime: "image/jpeg" | "image/png";
         /** BasemapMeta */
         BasemapMeta: {
             /** Zoom */
@@ -791,6 +796,7 @@ export interface components {
             lat_gcj02: number;
             /** Code */
             code?: string | null;
+            image_marker?: components["schemas"]["ImageMarker"] | null;
         };
         /**
          * ClockReviewDecision
@@ -923,6 +929,48 @@ export interface components {
             deleted: boolean;
             /** Event Id */
             event_id: number;
+        };
+        /**
+         * DistanceBackdrop
+         * @description Light/dark backing plate behind leg-distance labels.
+         * @enum {string}
+         */
+        DistanceBackdrop: "LIGHT" | "DARK";
+        /**
+         * DistanceStyle
+         * @description Leg-distance label style for IMAGE-mode maps.
+         *
+         *     Any change here is a printable edit and must bump ``course_revision`` in the
+         *     same transaction, so the published artifact revision keeps matching.
+         */
+        DistanceStyle: {
+            /**
+             * Font Size Pt
+             * @default 8
+             */
+            font_size_pt: number;
+            /**
+             * Color
+             * @default #111111
+             */
+            color: string;
+            /**
+             * Stroke Color
+             * @default #FFFFFF
+             */
+            stroke_color: string;
+            /**
+             * Stroke Width Px
+             * @default 2
+             */
+            stroke_width_px: number;
+            /** @default LIGHT */
+            backdrop: components["schemas"]["DistanceBackdrop"];
+            /**
+             * Show Leg Table
+             * @default true
+             */
+            show_leg_table: boolean;
         };
         /**
          * EndEventMode
@@ -1074,6 +1122,8 @@ export interface components {
             gps_radius_m: number;
             map_mode: components["schemas"]["MapMode"];
             basemap_meta?: components["schemas"]["BasemapMeta"] | null;
+            image_meta?: components["schemas"]["ImageMapMeta"] | null;
+            distance_style?: components["schemas"]["DistanceStyle"] | null;
             /** Total Distance M */
             total_distance_m?: number | null;
             /** Course Revision */
@@ -1223,6 +1273,57 @@ export interface components {
              * @default ok
              */
             status: string;
+        };
+        /**
+         * ImageMapMeta
+         * @description Normalised metadata of the uploaded picture behind ``map_mode == "IMAGE"``.
+         *
+         *     Deliberately decoupled from :class:`BasemapMeta`: zoom tiers, ``wm_zoom``,
+         *     the GCJ-02 bbox and the AMap scale denominator do not exist for a locally
+         *     printed picture, and ONLINE events never populate this schema.
+         *     ``width_px``/``height_px`` are measured after EXIF orientation is applied,
+         *     the same space :class:`ImageMarker` coordinates refer to.
+         */
+        ImageMapMeta: {
+            /** Width Px */
+            width_px: number;
+            /** Height Px */
+            height_px: number;
+            mime_type: components["schemas"]["BaseImageMime"];
+            /** @default BASE_MAP */
+            render_mode: components["schemas"]["RenderMode"];
+            /** Image Url */
+            image_url: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Sha256 */
+            sha256: string;
+            /** Uploaded At */
+            uploaded_at: number;
+        };
+        /**
+         * ImageMarker
+         * @description Image-mode centre of one checkpoint plus its leg-label drag offset.
+         *
+         *     ``x``/``y`` are normalised to 0..1 of the normalised image so the editor
+         *     survives zooming and re-rendering. Offsets are printed millimetres added to
+         *     the automatic leg-label position (drag-to-avoid), 0 meaning "auto".
+         */
+        ImageMarker: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /**
+             * Label Dx Mm
+             * @default 0
+             */
+            label_dx_mm: number;
+            /**
+             * Label Dy Mm
+             * @default 0
+             */
+            label_dy_mm: number;
         };
         /** IssueTakeoverCodeRequest */
         IssueTakeoverCodeRequest: {
@@ -1395,6 +1496,17 @@ export interface components {
             };
             basemap_meta: components["schemas"]["BasemapMeta"];
         };
+        /**
+         * RenderMode
+         * @description How the uploaded picture becomes the printed map.
+         *
+         *     ``BASE_MAP`` lets the renderer redraw control circles, codes and legs over
+         *     the picture; ``FINISHED_MAP`` keeps the picture as drawn and only overlays
+         *     leg distances. Persisted per uploaded picture so a reload or re-render can
+         *     restore the admin's choice.
+         * @enum {string}
+         */
+        RenderMode: "BASE_MAP" | "FINISHED_MAP";
         /** ResolveAppealRequest */
         ResolveAppealRequest: {
             decision: components["schemas"]["AppealDecision"];
@@ -1683,6 +1795,154 @@ export interface components {
          * @enum {string}
          */
         UploadState: "NONE" | "FINISHING" | "UPLOADING" | "VERIFYING" | "READY";
+        /** SurveyCollectionDetailResponse */
+        SurveyCollectionDetailResponse: {
+            /** Id */
+            id: number;
+            /** Event Id */
+            event_id: number;
+            /** Batch Id */
+            batch_id: string;
+            /**
+             * Name
+             * @default null
+             */
+            name: string | null;
+            /** Point Count */
+            point_count: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Created At */
+            created_at: number;
+            /** Points */
+            points?: components["schemas"]["SurveyPointResponse"][];
+        };
+        /** SurveyCollectionListResponse */
+        SurveyCollectionListResponse: {
+            /** Event Id */
+            event_id: number;
+            /** Items */
+            items?: components["schemas"]["SurveyCollectionSummary"][];
+        };
+        /** SurveyCollectionSummary */
+        SurveyCollectionSummary: {
+            /** Id */
+            id: number;
+            /** Event Id */
+            event_id: number;
+            /** Batch Id */
+            batch_id: string;
+            /**
+             * Name
+             * @default null
+             */
+            name: string | null;
+            /** Point Count */
+            point_count: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Created At */
+            created_at: number;
+        };
+        /**
+         * SurveyCollectionUploadRequest
+         * @description Idempotent upload of one collection.
+         *
+         *     Retrying the same ``batch_id`` with identical content returns the stored row
+         *     (``deduplicated=true``); reusing that ``batch_id`` with different content
+         *     answers ``409 SURVEY_BATCH_CONFLICT`` instead of overwriting collected data.
+         */
+        SurveyCollectionUploadRequest: {
+            /** Batch Id */
+            batch_id: string;
+            /**
+             * Name
+             * @default null
+             */
+            name: string | null;
+            /** Points */
+            points: components["schemas"]["SurveyPointInput"][];
+        };
+        /** SurveyCollectionUploadResponse */
+        SurveyCollectionUploadResponse: {
+            /** Collection Id */
+            collection_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Batch Id */
+            batch_id: string;
+            /**
+             * Name
+             * @default null
+             */
+            name: string | null;
+            /** Point Count */
+            point_count: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Created At */
+            created_at: number;
+            /**
+             * Deduplicated
+             * @default false
+             */
+            deduplicated: boolean;
+        };
+        /**
+         * SurveyPointInput
+         * @description One offline-collected point. The App stores WGS84 only.
+         */
+        SurveyPointInput: {
+            /** Client Point Id */
+            client_point_id: string;
+            /** Seq */
+            seq: number;
+            /** Lng Wgs84 */
+            lng_wgs84: number;
+            /** Lat Wgs84 */
+            lat_wgs84: number;
+            /**
+             * Accuracy M
+             * @default null
+             */
+            accuracy_m: number | null;
+            /**
+             * Captured At Device
+             * @default null
+             */
+            captured_at_device: number | null;
+            /**
+             * Note
+             * @default null
+             */
+            note: string | null;
+        };
+        /** SurveyPointResponse */
+        SurveyPointResponse: {
+            /** Client Point Id */
+            client_point_id: string;
+            /** Seq */
+            seq: number;
+            /** Lng Wgs84 */
+            lng_wgs84: number;
+            /** Lat Wgs84 */
+            lat_wgs84: number;
+            /**
+             * Accuracy M
+             * @default null
+             */
+            accuracy_m: number | null;
+            /**
+             * Captured At Device
+             * @default null
+             */
+            captured_at_device: number | null;
+            /**
+             * Note
+             * @default null
+             */
+            note: string | null;
+        };
     };
     responses: never;
     parameters: never;

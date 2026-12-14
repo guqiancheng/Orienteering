@@ -9,11 +9,25 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
 
 ATTEMPT_ID_PATTERN = r"^[a-z0-9][a-z0-9._-]{0,127}$"
+HEX_COLOR_PATTERN = r"^#[0-9A-Fa-f]{6}$"
 
 
 AttemptId = Annotated[
     str,
     Field(strict=True, min_length=1, max_length=128, pattern=ATTEMPT_ID_PATTERN),
+]
+
+#: App-generated stable IDs of offline survey points. Re-collect / re-upload
+#: keeps them, which is what pairs a reloaded point with its marked image centre.
+SurveyPointId = Annotated[
+    str,
+    Field(strict=True, min_length=1, max_length=128, pattern=ATTEMPT_ID_PATTERN),
+]
+
+#: Idempotency key of one offline survey collection upload.
+SurveyBatchId = Annotated[
+    str,
+    Field(strict=True, min_length=8, max_length=128, pattern=ATTEMPT_ID_PATTERN),
 ]
 
 
@@ -121,6 +135,31 @@ class ControlFailureReason(StrEnum):
     OUT_OF_ORDER = "OUT_OF_ORDER"
 
 
+class BaseImageMime(StrEnum):
+    IMAGE_JPEG = "image/jpeg"
+    IMAGE_PNG = "image/png"
+
+
+class RenderMode(StrEnum):
+    """How the uploaded picture becomes the printed map.
+
+    ``BASE_MAP`` lets the renderer redraw control circles, codes and legs over
+    the picture; ``FINISHED_MAP`` keeps the picture as drawn and only overlays
+    leg distances. Persisted per uploaded picture so a reload or re-render can
+    restore the admin's choice.
+    """
+
+    BASE_MAP = "BASE_MAP"
+    FINISHED_MAP = "FINISHED_MAP"
+
+
+class DistanceBackdrop(StrEnum):
+    """Light/dark backing plate behind leg-distance labels."""
+
+    LIGHT = "LIGHT"
+    DARK = "DARK"
+
+
 class ErrorResponse(BaseModel):
     """Unified error envelope matching TECH_PLAN.md section 5."""
 
@@ -177,6 +216,59 @@ class ArtifactDescriptor(BaseModel):
     size_bytes: int | None = None
 
 
+class ImageMapMeta(BaseModel):
+    """Normalised metadata of the uploaded picture behind ``map_mode == "IMAGE"``.
+
+    Deliberately decoupled from :class:`BasemapMeta`: zoom tiers, ``wm_zoom``,
+    the GCJ-02 bbox and the AMap scale denominator do not exist for a locally
+    printed picture, and ONLINE events never populate this schema.
+    ``width_px``/``height_px`` are measured after EXIF orientation is applied,
+    the same space :class:`ImageMarker` coordinates refer to.
+    """
+
+    width_px: int = Field(..., gt=0)
+    height_px: int = Field(..., gt=0)
+    mime_type: BaseImageMime
+    #: Printed-map style of this picture. Pictures stored before v1.3 are
+    #: backfilled to ``BASE_MAP``; IMG-2 makes the first upload choose
+    #: explicitly and keeps the stored value when the picture is replaced,
+    #: unless the admin explicitly changes it.
+    render_mode: RenderMode = RenderMode.BASE_MAP
+    image_url: str
+    size_bytes: int = Field(..., gt=0)
+    sha256: str = Field(..., min_length=64, max_length=64)
+    uploaded_at: int
+
+
+class ImageMarker(BaseModel):
+    """Image-mode centre of one checkpoint plus its leg-label drag offset.
+
+    ``x``/``y`` are normalised to 0..1 of the normalised image so the editor
+    survives zooming and re-rendering. Offsets are printed millimetres added to
+    the automatic leg-label position (drag-to-avoid), 0 meaning "auto".
+    """
+
+    x: float = Field(..., ge=0.0, le=1.0)
+    y: float = Field(..., ge=0.0, le=1.0)
+    label_dx_mm: float = Field(0.0, ge=-100.0, le=100.0)
+    label_dy_mm: float = Field(0.0, ge=-100.0, le=100.0)
+
+
+class DistanceStyle(BaseModel):
+    """Leg-distance label style for IMAGE-mode maps.
+
+    Any change here is a printable edit and must bump ``course_revision`` in the
+    same transaction, so the published artifact revision keeps matching.
+    """
+
+    font_size_pt: float = Field(8.0, ge=6.0, le=24.0)
+    color: str = Field("#111111", pattern=HEX_COLOR_PATTERN)
+    stroke_color: str = Field("#FFFFFF", pattern=HEX_COLOR_PATTERN)
+    stroke_width_px: float = Field(2.0, ge=0.0, le=8.0)
+    backdrop: DistanceBackdrop = DistanceBackdrop.LIGHT
+    show_leg_table: bool = True
+
+
 class CheckpointResponse(BaseModel):
     id: int
     event_id: int
@@ -185,6 +277,7 @@ class CheckpointResponse(BaseModel):
     lng_gcj02: float
     lat_gcj02: float
     code: str | None = None
+    image_marker: ImageMarker | None = None
 
 
 class AdminEventSummary(BaseModel):
@@ -234,6 +327,10 @@ class EventDetailResponse(BaseModel):
     gps_radius_m: int
     map_mode: MapMode
     basemap_meta: BasemapMeta | None = None
+    #: IMAGE-mode fields. They stay ``None`` for ONLINE events, which keeps the
+    #: AMap response byte-for-byte additive-only (old clients ignore them).
+    image_meta: ImageMapMeta | None = None
+    distance_style: DistanceStyle | None = None
     total_distance_m: float | None = None
     course_revision: int
     artifact_revision: int | None = None
@@ -725,3 +822,90 @@ class LeaderboardResponse(BaseModel):
     locked: bool
     ended_at: int | None = None
     entries: list[LeaderboardEntry] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# 5.4 IMAGE Mode: Offline Survey Collections
+# ---------------------------------------------------------------------------
+
+
+class SurveyPointInput(BaseModel):
+    """One offline-collected point. The App stores WGS84 only."""
+
+    client_point_id: SurveyPointId
+    seq: int = Field(..., ge=0, le=200)
+    lng_wgs84: float = Field(..., ge=-180.0, le=180.0)
+    lat_wgs84: float = Field(..., ge=-90.0, le=90.0)
+    accuracy_m: float | None = Field(default=None, ge=0.0, le=1000.0)
+    captured_at_device: int | None = Field(default=None, ge=0)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class SurveyCollectionUploadRequest(BaseModel):
+    """Idempotent upload of one collection.
+
+    Retrying the same ``batch_id`` with identical content returns the stored row
+    (``deduplicated=true``); reusing that ``batch_id`` with different content
+    answers ``409 SURVEY_BATCH_CONFLICT`` instead of overwriting collected data.
+    """
+
+    batch_id: SurveyBatchId
+    name: str | None = Field(default=None, max_length=100)
+    points: list[SurveyPointInput] = Field(..., min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def _validate_points(self) -> SurveyCollectionUploadRequest:
+        point_ids = [point.client_point_id for point in self.points]
+        if len(set(point_ids)) != len(point_ids):
+            raise PydanticCustomError(
+                "duplicate_survey_point_id",
+                "points must not repeat client_point_id",
+            )
+        seqs = [point.seq for point in self.points]
+        if len(set(seqs)) != len(seqs):
+            raise PydanticCustomError(
+                "duplicate_survey_point_seq",
+                "points must not repeat seq",
+            )
+        return self
+
+
+class SurveyCollectionUploadResponse(BaseModel):
+    collection_id: int
+    event_id: int
+    batch_id: str
+    name: str | None = None
+    point_count: int
+    #: Server-computed digest of the normalised payload, the 409 basis.
+    content_sha256: str
+    created_at: int
+    deduplicated: bool = False
+
+
+class SurveyPointResponse(BaseModel):
+    client_point_id: str
+    seq: int
+    lng_wgs84: float
+    lat_wgs84: float
+    accuracy_m: float | None = None
+    captured_at_device: int | None = None
+    note: str | None = None
+
+
+class SurveyCollectionSummary(BaseModel):
+    id: int
+    event_id: int
+    batch_id: str
+    name: str | None = None
+    point_count: int
+    content_sha256: str
+    created_at: int
+
+
+class SurveyCollectionListResponse(BaseModel):
+    event_id: int
+    items: list[SurveyCollectionSummary] = Field(default_factory=list)
+
+
+class SurveyCollectionDetailResponse(SurveyCollectionSummary):
+    points: list[SurveyPointResponse] = Field(default_factory=list)

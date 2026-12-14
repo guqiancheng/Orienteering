@@ -6,19 +6,59 @@ import html
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic.json_schema import models_json_schema
 
 from app.api import api_v1_router, player
 from app.api.errors import ApiError
 from app.config import Settings, get_settings
-from app.schemas import ErrorResponse, HealthResponse
+from app.schemas import (
+    ErrorResponse,
+    HealthResponse,
+    SurveyCollectionDetailResponse,
+    SurveyCollectionListResponse,
+    SurveyCollectionUploadRequest,
+    SurveyCollectionUploadResponse,
+)
 
 logger = logging.getLogger(__name__)
+
+#: DTOs of the offline survey contract whose routes arrive in IMG-2–IMG-4.
+#: FastAPI only publishes schemas referenced by a mounted route, so IMG-1
+#: registers them explicitly to keep ``/openapi.json`` and the generated
+#: ``schema.d.ts`` complete before those endpoints exist.
+_SHARED_SURVEY_SCHEMAS = (
+    SurveyCollectionUploadRequest,
+    SurveyCollectionUploadResponse,
+    SurveyCollectionListResponse,
+    SurveyCollectionDetailResponse,
+)
+
+
+def _register_shared_survey_components(app: FastAPI) -> None:
+    base_openapi = app.openapi
+
+    def openapi_with_shared_survey_schemas() -> dict[str, Any]:
+        if app.openapi_schema:
+            return app.openapi_schema
+        schema = base_openapi()
+        _, definitions = models_json_schema(
+            [(model, "validation") for model in _SHARED_SURVEY_SCHEMAS],
+            ref_template="#/components/schemas/{model}",
+        )
+        components = schema.setdefault("components", {}).setdefault("schemas", {})
+        for name, definition in definitions.get("$defs", {}).items():
+            components.setdefault(name, definition)
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = openapi_with_shared_survey_schemas
 
 
 def _http_status_to_error_code(status_code: int) -> str:
@@ -106,6 +146,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=422, content=body.model_dump())
 
     app.include_router(api_v1_router)
+    _register_shared_survey_components(app)
 
     @app.get("/health", response_model=HealthResponse, tags=["system"], operation_id="healthCheck")
     def health_check() -> HealthResponse:
