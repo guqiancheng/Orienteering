@@ -1,0 +1,34 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>运动员参赛指南 · 认可海报（冻结记录）</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e4e9e5;color:#172e2a;font:16px/1.5 "Microsoft YaHei",sans-serif}nav,aside{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;padding:14px}nav{background:#fff}button{font:inherit;border:0;border-radius:7px;padding:9px 15px;background:#eef2ed;color:#185b48;cursor:pointer}button.on{background:#185b48;color:white}aside{font-size:14px}main{margin:auto;position:relative;box-shadow:0 12px 34px #14352a22}article{width:800px;height:1200px;background:#fff;transform-origin:top left;position:absolute;overflow:hidden}
+header{height:222px;background:#103f34;color:white;padding:38px 54px;position:relative;overflow:hidden}svg{position:absolute;right:0;top:0}small{font:bold 16px Arial;letter-spacing:3px;color:#c0e3cc}h1{font-size:58px;letter-spacing:3px;margin:12px 0 3px;line-height:1.3}header p{margin:0;font-size:20px;color:#e2eee6}
+section{height:213px;margin:0 51px;display:grid;grid-template-columns:73px 1fr 253px;align-items:center;border-bottom:1px solid #d9e2da;position:relative}section:before{content:"";position:absolute;left:24px;top:50%;height:101%;border-left:2px solid #a626a4}section:last-of-type:before{display:none}i{position:relative;width:50px;height:50px;color:#942392;font:bold normal 23px/44px Arial;text-align:center;background:white;border:3px solid;border-radius:50%;box-shadow:0 0 0 7px white}section:last-of-type i{outline:2px solid;outline-offset:4px}
+h2{font-size:31px;margin:0 0 10px;color:#185b48}p{margin:4px 0;font-size:20px}b{color:#185b48}figure{margin:0;padding:15px 18px 13px;background:#f3f6ef;border:1px solid #d5dfd4;border-radius:14px;font-size:16px;line-height:1.7}figure span,figure strong{display:block;text-align:center;border-radius:7px;padding:6px 0;margin:6px 0;background:white;border:1px solid #71867c}figure strong{color:white;background:#185b48;border-color:#185b48;position:relative}strong:before{content:"➜";position:absolute;left:-35px;color:#ad5000;font-size:32px;top:-7px;text-shadow:0 0 3px white}strong.alt{background:white;color:#185b48}footer{height:126px;padding:25px 54px;background:#f1f5ed;font-size:20px}footer div{display:flex;justify-content:space-between;margin-top:14px;color:#52675d;font-size:15px}
+.book{height:1135px}.book section{height:392px;grid-template-columns:78px 1fr 283px}.book header{height:225px}.book h2{font-size:32px}.book p{font-size:23px;line-height:1.8}.book figure{font-size:20px;padding:24px}.book footer{font-size:19px}.book section:before{display:none}em{display:block;font-style:normal;color:#185b48;font-weight:bold;background:#d9efda;padding:5px 10px;border-radius:6px;margin:8px 0}.hint{text-align:center;color:#476157;font-size:14px;margin:18px 10px}button:disabled{opacity:.4;cursor:default}
+@media print{nav,aside,.hint{display:none}body{background:white}main{box-shadow:none;margin:0}}
+</style><style id="paper"></style>
+<nav><button onclick="show(0)">立式海报</button><button onclick="show(1)">A5 小册子</button><button onclick="print()">打印当前页</button></nav>
+<aside></aside><main><article></article></main><div class="hint">冻结记录 · 海报已认可 · 本页「A5 小册子」为旧版，仅作历史对照 · 当前入口见 <a href="guide-v2.html">guide-v2.html</a></div>
+<script>
+const art=document.querySelector('article'),bar=document.querySelector('aside'),box=document.querySelector('main')
+let page=0
+const map='<svg width="260" height="225" viewBox="0 0 260 225" fill="none">'+Array.from({length:16},(_,i)=>'<path d="M'+(i*13-75)+' 240 q 170 -90 110 -150 t 102 -130" stroke="#72ab8b" opacity=".32"/>').join('')+'<g stroke="#f2a2e8" stroke-width="3"><path d="M48 165l31 6 -10 -30Z M79 171l75 -33 M175 120l28 -57"/><circle cx="165" cy="133" r="15"/><circle cx="210" cy="46" r="16"/><circle cx="210" cy="46" r="10"/></g></svg>'
+const rows=[
+['扫描赛事码','在 App 里点<b>扫描二维码</b>。<br>把赛事二维码对准取景框。','赛事码<span>查询赛事</span><strong class="alt">扫描二维码</strong>'],
+['核对赛事','核对比赛名称。<br>确认显示<b>已发布 · 可报名</b>。','请核对赛事信息<br><b>校园定向体验赛</b><em>已发布 · 可报名</em>'],
+['填写参赛信息','按参赛名单填写<b>姓名</b>。<br>输入自己的<b>参赛号</b>。','姓名<span>林小溪</span>参赛号<span>018</span>'],
+['报名并候赛','点<b>报名并进入候赛</b>。<br>看到<b>候赛中</b>就报好了。','<strong>报名并进入候赛</strong>'],
+['等待出发指令','核对姓名和参赛号。<br>听到指令后点<b>开始比赛</b>。','林小溪 · 参赛号 018<em>候赛中</em><strong>开始比赛</strong>'],
+['确认起表','点<b>确认起表</b>。<br>计时立即开始。','确认起表<strong>确认起表</strong>'],
+['按顺序拍照','找到当前打卡点。<br>点<b>拍照打卡</b>拍下点标。','<strong>拍照打卡</strong>'],
+['检查照片','清晰就点<b>确认打卡</b>。<br>看不清就点<b>重拍</b>。','<strong>确认打卡</strong><span>重拍</span>'],
+['检查各点照片','每个点至少确认一张照片。<br>点<b>完成打卡并停表</b>。','停表与弃权<strong>完成打卡并停表</strong>'],
+['确认停表','点<b>确认停表</b>。<br>计时停止，照片开始上传。','确认停表<strong>确认停表</strong>']]
+function show(n){page=n;let book=n>0;art.className=book?'book':'';document.querySelectorAll('nav button').forEach((b,i)=>b.className=i===+book?'on':'')
+bar.innerHTML=book?'<button onclick="show(page-1)" '+(n===1?'disabled':'')+'>← 上一页</button> A5 · 内页 '+n+' / 5 <button onclick="show(page+1)" '+(n===5?'disabled':'')+'>下一页 →</button>':'报到处 · 60 × 90 cm'
+let title=['扫码加入比赛','扫码加入比赛','填写报名信息','等待出发','拍照打卡','到达终点'][n],tip=['扫码不成功？输入 6 位赛事码，点「查询赛事」。','扫码后会自动查询赛事，无需再点「查询赛事」。','报名成功后，请在起点等待工作人员的出发指令。','确认起表后立即计时，请听到出发指令再操作。','离开前检查照片，回头补拍可能需要重拍后续点位。','停表后不能再重拍。上传时间不计入比赛用时。'][n]
+art.innerHTML='<header>'+map+'<small>ORIENTEERING　 /　 运动员指南</small><h1>'+title+'</h1><p>'+['报名成功后，请在起点等候出发。','请使用现场提供的赛事二维码。','请使用参赛名单上的姓名。','在起点等候工作人员放行。','每到一个打卡点，重复以下操作。','停表前，请先检查所有照片。'][n]+'</p></header>'+rows.slice(book?n*2-2:0,book?n*2:4).map(([h,p,f],j)=>'<section><i>0'+(j+1)+'</i><div><h2>'+h+'</h2><p>'+p+'</p></div><figure>'+f+'</figure></section>').join('')+'<footer>'+tip+'<div><span>校园定向越野　 /　 界面示意</span><span>'+(book?'0'+n+'　／　05':'报到处　·　选手报名')+'</span></div></footer>'
+paper.textContent='@page{size:'+(book?'148mm 210mm':'600mm 900mm')+';margin:0}';fit()}
+function fit(printing=false){let h=page?1135:1200,s=printing?(page?148:600)*96/25.4/800:Math.min((innerWidth-22)/800,1);box.style.width=800*s+'px';box.style.height=h*s+'px';art.style.transform='scale('+s+')'}
+onresize=()=>fit();onbeforeprint=()=>fit(true);onafterprint=()=>fit();onkeydown=e=>{if(page&&e.key==='ArrowRight'&&page<5)show(page+1);else if(page>1&&e.key==='ArrowLeft')show(page-1)};show(location.hash==='#book'?1:0)
+</script></html>

@@ -1,0 +1,657 @@
+"""Web admin artifact rendering, publishing, revocation, and download (M2-2).
+
+Contract (TECH_PLAN sections 4.2 and 5.1):
+
+- ``POST /render`` snapshots ``course_revision`` and the course content, writes a
+  fresh, non-overwriting file set, and only after all three artifacts succeed
+  registers ``artifact_revision``/``artifacts_meta``/``basemap_meta`` in one short
+  transaction conditioned on ``course_revision``.  A concurrent course edit makes
+  the losing render fail with ``409`` and removes its orphan files, so an old
+  request can never overwrite the newer revision.
+- ``POST /publish`` refuses to publish unless ``artifact_revision ==
+  course_revision`` and all five files of the three-artifact set exist, then
+  generates the join code and QR.  Retrying the same published revision returns
+  the original publish result.
+- ``POST /unpublish`` only reverts PUBLISHED events that still have no runners.
+- ``GET /artifacts/{name}`` serves the registered file through the storage
+  interface; storage paths are never exposed publicly.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from typing import Any
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import FileResponse
+from qrcode.exceptions import DataOverflowError
+from sqlalchemy import select, text, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.api.admin_auth import ADMIN_ERROR_RESPONSES, require_admin
+from app.api.errors import ApiError
+from app.config import Settings, resolve_public_base_url
+from app.db import get_db, utc_now_ms
+from app.domain.render_math import NoZoomCoversBbox
+from app.models import Checkpoint, Event, Run
+from app.schemas import (
+    ArtifactDescriptor,
+    ArtifactName,
+    BasemapMeta,
+    ErrorResponse,
+    EventStatus,
+    PublishEventResponse,
+    RenderArtifactsResponse,
+    UnpublishEventResponse,
+)
+from app.services.amap_client import AmapError
+from app.services.qr import generate_join_code, join_url, render_join_qr_png
+from app.services.render_map import (
+    ArtifactPackage,
+    ControlPoint,
+    CourseSnapshot,
+    render_artifact_package,
+)
+from app.services.storage import (
+    ARTIFACT_FILENAMES,
+    InvalidObjectKeyError,
+    LocalDiskStorage,
+    artifact_object_key,
+    join_qr_object_key,
+    validate_object_key,
+)
+
+#: Three artifacts (player map, staff map, cards) spread over five files.
+REQUIRED_ARTIFACTS: tuple[str, ...] = (
+    "map_player.png",
+    "map_player.pdf",
+    "map_staff.png",
+    "map_staff.pdf",
+    "cards.pdf",
+)
+
+#: Random join codes are checked against the UNIQUE column before publish.
+JOIN_CODE_ATTEMPTS = 8
+
+_MEDIA_TYPES: dict[str, str] = {
+    "map_player.png": "image/png",
+    "map_player.pdf": "application/pdf",
+    "map_staff.png": "image/png",
+    "map_staff.pdf": "application/pdf",
+    "cards.pdf": "application/pdf",
+    "join_qr.png": "image/png",
+}
+
+router = APIRouter(tags=["admin-artifacts"], responses=ADMIN_ERROR_RESPONSES)
+
+
+def _get_event(db: Session, event_id: int) -> Event:
+    event = db.get(Event, event_id)
+    if event is None:
+        raise ApiError(404, "EVENT_NOT_FOUND", f"Event {event_id} not found")
+    return event
+
+
+def _require_status(event: Event, expected: EventStatus, conflict_code: str) -> None:
+    if event.status == EventStatus.ENDED:
+        raise ApiError(410, "EVENT_ENDED", "Event has ended and can no longer be modified")
+    if event.status != expected:
+        raise ApiError(
+            409,
+            conflict_code,
+            f"Event must be {expected.value} for this operation, got {event.status}",
+        )
+
+
+def _download_url(event_id: int, name: str) -> str:
+    return f"/api/v1/admin/events/{event_id}/artifacts/{name}"
+
+
+def _storage(request: Request) -> LocalDiskStorage:
+    settings: Settings = request.app.state.settings
+    return LocalDiskStorage(settings.data_dir)
+
+
+def _public_base_url(request: Request, configured: str) -> str:
+    url = request.url
+    return resolve_public_base_url(
+        configured,
+        scheme=url.scheme,
+        host=url.hostname or "",
+        port=url.port,
+    )
+
+
+def _artifact_key(descriptor: object) -> str | None:
+    """Return the stored object key of a descriptor, or ``None`` when unusable."""
+    if not isinstance(descriptor, dict):
+        return None
+    raw = descriptor.get("path")
+    if not isinstance(raw, str):
+        return None
+    try:
+        return validate_object_key(raw)
+    except InvalidObjectKeyError:
+        return None
+
+
+def _descriptor(
+    event_id: int,
+    name: str,
+    revision: int,
+    key: str,
+    sha256: str | None,
+    size_bytes: int | None,
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "download_url": _download_url(event_id, name),
+        "status": "READY",
+        "revision": revision,
+        "path": key,
+        "sha256": sha256,
+        "size_bytes": size_bytes,
+    }
+
+
+def _course_snapshot(db: Session, event: Event) -> CourseSnapshot:
+    rows = (
+        db.execute(
+            select(Checkpoint).where(Checkpoint.event_id == event.id).order_by(Checkpoint.seq)
+        )
+        .scalars()
+        .all()
+    )
+    start: tuple[float, float] | None = None
+    finish: tuple[float, float] | None = None
+    controls: list[ControlPoint] = []
+    for checkpoint in rows:
+        if checkpoint.kind == "START":
+            start = (checkpoint.lng_gcj02, checkpoint.lat_gcj02)
+        elif checkpoint.kind == "FINISH":
+            finish = (checkpoint.lng_gcj02, checkpoint.lat_gcj02)
+        else:
+            controls.append(
+                ControlPoint(
+                    seq=checkpoint.seq,
+                    lng=checkpoint.lng_gcj02,
+                    lat=checkpoint.lat_gcj02,
+                    code=checkpoint.code or "",
+                )
+            )
+    return CourseSnapshot(
+        event_id=event.id,
+        name=event.name,
+        course_revision=event.course_revision,
+        controls=tuple(controls),
+        start=start,
+        finish=finish,
+        total_distance_m=event.total_distance_m,
+    )
+
+
+def _render_package(snapshot: CourseSnapshot, settings: Settings) -> ArtifactPackage:
+    """Render seam: tests replace this to reuse a synthetic basemap."""
+    return render_artifact_package(snapshot, settings)
+
+
+def _artifact_map(meta: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    if not isinstance(meta, dict):
+        return {}
+    return {name: dict(value) for name, value in meta.items() if isinstance(value, dict)}
+
+
+def _published_join_url(event: Event, request: Request) -> str:
+    """Use the committed QR payload. Older descriptors only have a PNG digest."""
+    qr = _artifact_map(event.artifacts_meta).get("join_qr.png", {})
+    saved = qr.get("join_url")
+    if isinstance(saved, str) and saved.strip():
+        return saved
+
+    digest = qr.get("sha256")
+    if digest and event.join_code:
+        settings: Settings = request.app.state.settings
+        # Legacy releases also supported a root-relative payload. Never replace
+        # the published file or guess a URL when its bytes cannot be reproduced.
+        bases = (settings.public_base_url, "", _public_base_url(request, ""))
+        for base in dict.fromkeys(bases):
+            candidate = join_url(base, event.join_code)
+            try:
+                png = render_join_qr_png(candidate)
+            except DataOverflowError:
+                continue
+            if hashlib.sha256(png).hexdigest() == digest:
+                return candidate
+    raise ApiError(
+        409,
+        "PUBLISHED_JOIN_URL_UNVERIFIED",
+        "Cannot verify the original join URL against the published QR checksum",
+    )
+
+
+def _publish_response(event: Event, payload: str) -> PublishEventResponse:
+    join_code = event.join_code or ""
+    return PublishEventResponse(
+        event_id=event.id,
+        status=EventStatus(event.status),
+        join_code=join_code,
+        join_url=payload,
+        join_qr_url=_download_url(event.id, "join_qr.png"),
+        published_at=event.published_at or 0,
+        artifact_revision=event.artifact_revision or event.course_revision,
+    )
+
+
+def _unique_join_code(db: Session) -> str:
+    for _ in range(JOIN_CODE_ATTEMPTS):
+        candidate = generate_join_code()
+        taken = db.scalar(select(Event.id).where(Event.join_code == candidate))
+        if taken is None:
+            return candidate
+    raise ApiError(409, "JOIN_CODE_EXHAUSTED", "Could not allocate a unique join code, retry")
+
+
+def _cleanup(storage: LocalDiskStorage, keys: list[str]) -> None:
+    for key in keys:
+        try:
+            storage.delete(key)
+        except (InvalidObjectKeyError, OSError):
+            continue
+
+
+_WRITE_LOCK_STATEMENT = text("UPDATE events SET id = id WHERE id = :event_id")
+
+
+def _lock_event_write(db: Session, event_id: int) -> None:
+    """Serialise a publish against concurrent edits and renders.
+
+    SQLite has no row locks and pysqlite runs plain reads in autocommit, so a
+    SELECT cannot be trusted between validation and the final UPDATE.  A no-op
+    UPDATE starts the write transaction immediately (``BEGIN IMMEDIATE``
+    semantics): competing writers wait until it ends, which makes the re-read
+    that follows authoritative.
+    """
+    db.execute(_WRITE_LOCK_STATEMENT, {"event_id": event_id})
+    db.expire_all()
+
+
+def _register_artifacts(
+    db: Session,
+    event_id: int,
+    revision: int,
+    descriptors: dict[str, dict[str, Any]],
+    basemap_meta: dict[str, Any],
+) -> bool:
+    """Atomically attach the rendered set to ``course_revision == revision``."""
+    result = db.execute(
+        update(Event)
+        .where(
+            Event.id == event_id,
+            Event.status == EventStatus.DRAFT.value,
+            Event.course_revision == revision,
+        )
+        .values(
+            artifact_revision=revision,
+            artifacts_meta=descriptors,
+            basemap_meta=basemap_meta,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
+
+
+@router.post(
+    "/admin/events/{id}/render",
+    response_model=RenderArtifactsResponse,
+    operation_id="renderEventArtifacts",
+    summary="Render player map, staff map, and control cards for current course revision",
+    responses={
+        503: {
+            "model": ErrorResponse,
+            "description": "AMap static-map service unavailable; nothing was registered",
+        },
+    },
+)
+def render_event_artifacts(
+    id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> RenderArtifactsResponse:
+    require_admin(request)
+    event = _get_event(db, id)
+    _require_status(event, EventStatus.DRAFT, "EVENT_NOT_DRAFT")
+
+    snapshot = _course_snapshot(db, event)
+    if not snapshot.controls:
+        raise ApiError(409, "COURSE_EMPTY", "Add at least one control before rendering")
+    revision = snapshot.course_revision
+    # Release the read transaction before the slow basemap fetch: the atomic
+    # registration below must start from a fresh snapshot of the row.
+    db.commit()
+
+    settings: Settings = request.app.state.settings
+    storage = _storage(request)
+    try:
+        package = _render_package(snapshot, settings)
+    except NoZoomCoversBbox as exc:
+        raise ApiError(422, "COURSE_TOO_LARGE", str(exc)) from exc
+    except AmapError as exc:
+        raise ApiError(
+            503,
+            "BASEMAP_UNAVAILABLE",
+            exc.message,
+            details={"reason": exc.code},
+        ) from exc
+
+    produced = set(package.files)
+    missing = sorted(set(REQUIRED_ARTIFACTS) - produced)
+    unexpected = sorted(produced - set(REQUIRED_ARTIFACTS))
+    if missing or unexpected:
+        raise ApiError(
+            500,
+            "RENDER_OUTPUT_INVALID",
+            "The renderer did not produce exactly the three-artifact set",
+            details={"missing": missing, "unexpected": unexpected},
+        )
+
+    render_id = uuid.uuid4().hex
+    written: list[str] = []
+    descriptors: dict[str, dict[str, Any]] = {}
+    for name in sorted(package.files):
+        if name not in ARTIFACT_FILENAMES:
+            raise ApiError(500, "RENDER_OUTPUT_INVALID", f"Unexpected artifact {name}")
+        payload = package.files[name]
+        key = artifact_object_key(id, revision, render_id, name)
+        try:
+            committed, sha256 = storage.put_bytes_atomic(key, payload, overwrite=False)
+        except Exception:
+            _cleanup(storage, written)
+            raise
+        written.append(committed)
+        descriptors[name] = _descriptor(
+            event_id=id,
+            name=name,
+            revision=revision,
+            key=committed,
+            sha256=sha256,
+            size_bytes=len(payload),
+        )
+
+    try:
+        registered = _register_artifacts(
+            db, id, revision, descriptors, package.basemap_meta
+        )
+        if registered:
+            db.commit()
+    except Exception:
+        db.rollback()
+        _cleanup(storage, written)
+        raise
+
+    if not registered:
+        db.rollback()
+        _cleanup(storage, written)
+        current = _get_event(db, id)
+        if current.status != EventStatus.DRAFT:
+            raise ApiError(
+                409,
+                "EVENT_NOT_DRAFT",
+                f"Event is {current.status}; the render was not registered",
+            )
+        raise ApiError(
+            409,
+            "ARTIFACT_REVISION_CONFLICT",
+            f"Course revision changed from {revision} to {current.course_revision} during "
+            "rendering; render the current revision again",
+            details={
+                "rendered_revision": revision,
+                "current_revision": current.course_revision,
+            },
+        )
+
+    return RenderArtifactsResponse(
+        event_id=id,
+        course_revision=revision,
+        artifact_revision=revision,
+        artifacts={
+            ArtifactName(name): ArtifactDescriptor.model_validate(descriptor)
+            for name, descriptor in descriptors.items()
+        },
+        basemap_meta=BasemapMeta.model_validate(package.basemap_meta),
+    )
+
+
+@router.post(
+    "/admin/events/{id}/publish",
+    response_model=PublishEventResponse,
+    operation_id="publishEvent",
+    summary="Publish event and generate join code and QR",
+)
+def publish_event(
+    id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> PublishEventResponse:
+    require_admin(request)
+    initial = _get_event(db, id)
+    settings: Settings = request.app.state.settings
+    # Keep LAN detection outside the write transaction on the normal draft path.
+    base_url = (
+        _public_base_url(request, settings.public_base_url)
+        if initial.status == EventStatus.DRAFT
+        else None
+    )
+
+    # Validate and write in one write transaction: a concurrent edit/render is
+    # either visible to this re-read or blocked until the publish commits, so a
+    # batch validated for revision N can never be registered onto revision N+1.
+    _lock_event_write(db, id)
+    event = _get_event(db, id)
+    revision = event.course_revision
+
+    if event.status == EventStatus.PUBLISHED:
+        # Retrying the same published revision must return the original result.
+        if event.join_code and event.artifact_revision == revision:
+            # Preserve the locked snapshot across rollback. Legacy checksum
+            # checks and address detection must not hold the SQLite write lock.
+            db.expunge(event)
+            db.rollback()
+            return _publish_response(event, _published_join_url(event, request))
+        db.rollback()
+        raise ApiError(
+            409,
+            "EVENT_ALREADY_PUBLISHED",
+            "Event is already published; unpublish before publishing a different revision",
+        )
+    _require_status(event, EventStatus.DRAFT, "EVENT_NOT_DRAFT")
+
+    if event.artifact_revision != revision:
+        raise ApiError(
+            409,
+            "ARTIFACTS_OUTDATED",
+            "Render the current course revision before publishing",
+            details={
+                "course_revision": revision,
+                "artifact_revision": event.artifact_revision,
+            },
+        )
+
+    meta = _artifact_map(event.artifacts_meta)
+    missing = [name for name in REQUIRED_ARTIFACTS if name not in meta]
+    storage = _storage(request)
+    unreadable = [
+        name
+        for name in REQUIRED_ARTIFACTS
+        if name in meta
+        and (
+            _artifact_key(meta[name]) is None
+            or not storage.exists(_artifact_key(meta[name]) or "")
+        )
+    ]
+    incomplete = missing + unreadable
+    if incomplete:
+        raise ApiError(
+            409,
+            "ARTIFACTS_INCOMPLETE",
+            "The three-artifact set is incomplete; render again before publishing",
+            details={"missing": incomplete},
+        )
+
+    join_code = event.join_code or _unique_join_code(db)
+    published_at = utc_now_ms()
+    if base_url is None:  # Unpublished between the first read and the lock.
+        base_url = _public_base_url(request, settings.public_base_url)
+    payload = join_url(base_url, join_code)
+    qr_bytes = render_join_qr_png(payload)
+    qr_key, qr_sha256 = storage.put_bytes_atomic(
+        join_qr_object_key(id, join_code), qr_bytes, overwrite=True
+    )
+    published_meta = dict(meta)
+    published_meta["join_qr.png"] = _descriptor(
+        event_id=id,
+        name="join_qr.png",
+        revision=revision,
+        key=qr_key,
+        sha256=qr_sha256,
+        size_bytes=len(qr_bytes),
+    )
+
+    published_meta["join_qr.png"]["join_url"] = payload
+
+    # A failed attempt keeps the QR file: its path is derived from the join code,
+    # may still be referenced by an earlier publish, and the next publish
+    # overwrites it, so no request ever deletes a file it does not own.
+    try:
+        result = db.execute(
+            update(Event)
+            .where(
+                Event.id == id,
+                Event.status == EventStatus.DRAFT.value,
+                Event.course_revision == revision,
+                Event.artifact_revision == revision,
+            )
+            .values(
+                status=EventStatus.PUBLISHED.value,
+                join_code=join_code,
+                published_at=published_at,
+                artifacts_meta=published_meta,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount == 0:
+            raise ApiError(
+                409,
+                "EVENT_PUBLISH_CONFLICT",
+                "Event changed while publishing; refresh and retry",
+            )
+        # Snapshot the conditional UPDATE before another writer can unpublish.
+        db.refresh(event)
+        response = _publish_response(event, payload)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ApiError(
+            409,
+            "JOIN_CODE_CONFLICT",
+            "Join code allocation collided with another event; retry the publish",
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+
+    return response
+
+
+@router.post(
+    "/admin/events/{id}/unpublish",
+    response_model=UnpublishEventResponse,
+    operation_id="unpublishEvent",
+    summary="Revert a published event with zero runners back to draft",
+)
+def unpublish_event(
+    id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> UnpublishEventResponse:
+    require_admin(request)
+    event = _get_event(db, id)
+    _require_status(event, EventStatus.PUBLISHED, "EVENT_NOT_PUBLISHED")
+
+    # Condition the write on "no runner has joined" so a concurrent join cannot
+    # be silently reverted along with the publish.
+    has_runners = select(Run.id).where(Run.event_id == Event.id).exists()
+    result = db.execute(
+        update(Event)
+        .where(
+            Event.id == id,
+            Event.status == EventStatus.PUBLISHED.value,
+            ~has_runners,
+        )
+        .values(status=EventStatus.DRAFT.value)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount == 0:
+        db.rollback()
+        current = _get_event(db, id)
+        joined = current is not None and db.scalar(
+            select(Run.id).where(Run.event_id == id).limit(1)
+        )
+        if joined:
+            raise ApiError(
+                409,
+                "EVENT_HAS_RUNNERS",
+                "Runners have already joined; an event with registrations cannot be reverted",
+            )
+        _require_status(current, EventStatus.PUBLISHED, "EVENT_NOT_PUBLISHED")
+        raise ApiError(
+            409,
+            "EVENT_UNPUBLISH_CONFLICT",
+            "Event changed while reverting; refresh and retry",
+        )
+    db.commit()
+    return UnpublishEventResponse(event_id=id, status=EventStatus.DRAFT)
+
+
+@router.get(
+    "/admin/events/{id}/artifacts/{name}",
+    operation_id="downloadEventArtifact",
+    summary="Download rendered map, control cards, or join QR artifact",
+    responses={
+        200: {
+            "description": "Binary artifact file (PNG or PDF)",
+            "content": {
+                "image/png": {"schema": {"type": "string", "format": "binary"}},
+                "application/pdf": {"schema": {"type": "string", "format": "binary"}},
+            },
+        }
+    },
+)
+def download_event_artifact(
+    id: int,
+    name: ArtifactName,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    require_admin(request)
+    event = _get_event(db, id)
+    descriptor = _artifact_map(event.artifacts_meta).get(name.value)
+    if descriptor is None or descriptor.get("status", "READY") != "READY":
+        raise ApiError(
+            404,
+            "ARTIFACT_NOT_FOUND",
+            f"Artifact {name.value} is not available for event {id}",
+        )
+
+    key = _artifact_key(descriptor)
+    if key is None:
+        raise ApiError(404, "ARTIFACT_NOT_FOUND", f"Artifact {name.value} has no stored file")
+    try:
+        path = _storage(request).resolve_existing_path(key)
+    except (InvalidObjectKeyError, FileNotFoundError) as exc:
+        raise ApiError(
+            404, "ARTIFACT_NOT_FOUND", f"Artifact {name.value} file is missing"
+        ) from exc
+
+    return FileResponse(path, media_type=_MEDIA_TYPES[name.value], filename=name.value)

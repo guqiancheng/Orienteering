@@ -1,0 +1,47 @@
+# Environment & Secrets (NEVER commit)
+.env
+.env.local
+.env.*.local
+client/.env
+client/.env.local
+server/.env
+
+# Python / uv
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+server/data/
+
+# Node / Frontend
+node_modules/
+client/dist/
+client/dist-web/
+client/dist-mobile/
+*.tsbuildinfo
+
+# Android / Capacitor build outputs
+client/android/.gradle/
+client/android/build/
+client/android/app/build/
+client/android/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Generated task tracker Excel view (regenerated locally from docs/TASKS.csv via scripts/sync_tasks_xlsx.py)
+docs/TASKS.xlsx
+
+# Parallel independent review inbox (local ignored reports, never commit; cleared on merge)
+docs/reviews/inbox/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Windows 一键部署：本地生成的私人包 / 工具 / 压缩包（可能含真实密钥，禁止提交）
+scripts/windows-deploy/build/
+scripts/windows-deploy/*.zip
