@@ -5,6 +5,7 @@ import {
   SURVEY_STORE_KEY,
   SURVEY_STORE_VERSION,
   appendSurveyPoint,
+  beginSurveyUpload,
   bindLegacySurveyCollections,
   buildSurveyUploadPayload,
   completeSurveyUpload,
@@ -16,6 +17,7 @@ import {
   createSurveyPointId,
   deleteSurveyPoint,
   failSurveyUpload,
+  getSharedSurveyCollectionsRepository,
   isSurveyCollectionOnServer,
   normalizeSurveyServerKey,
   parseSurveyStore,
@@ -26,6 +28,7 @@ import {
   serializeSurveyStore,
   updateSurveyPointNote,
   type SurveyCollectionRecord,
+  type SurveyKeyValueStore,
 } from './surveyStore';
 
 function seedCollection(eventId = 7): SurveyCollectionRecord {
@@ -330,5 +333,97 @@ describe('survey collection store', () => {
     delete v1Record.serverKey;
     const legacyRaw = JSON.stringify({ version: 1, collections: [v1Record] });
     expect(parseSurveyStore(legacyRaw)[0].serverKey).toBeNull();
+  });
+
+  it('serializes concurrent repository updates and notifies subscribers only after persistence', async () => {
+    const inner = createMemorySurveyKeyValueStore();
+    let failNextSet = false;
+    const delayedStore: SurveyKeyValueStore = {
+      async get(key) {
+        await Promise.resolve();
+        return inner.get(key);
+      },
+      async set(key, value) {
+        await Promise.resolve();
+        if (failNextSet) {
+          failNextSet = false;
+          throw new Error('disk full');
+        }
+        await inner.set(key, value);
+      },
+    };
+    const repository = createSurveyCollectionsRepository(delayedStore);
+    const notifications: number[] = [];
+    const unsubscribe = repository.subscribe((items) => {
+      notifications.push(items.length);
+    });
+
+    const p1 = repository.update((current) => {
+      const created = createSurveyCollection(current, 7, { serverKey: 'http://a' });
+      return { collections: created.collections, result: created.collection.batchId };
+    });
+    const p2 = repository.update((current) => {
+      const created = createSurveyCollection(current, 7, { serverKey: 'http://b' });
+      return { collections: created.collections, result: created.collection.batchId };
+    });
+    await Promise.all([p1, p2]);
+
+    expect(await repository.load()).toHaveLength(2);
+    expect(notifications).toEqual([1, 2]);
+
+    failNextSet = true;
+    await expect(
+      repository.update((current) => {
+        const created = createSurveyCollection(current, 7, { serverKey: 'http://c' });
+        return { collections: created.collections, result: created.collection };
+      }),
+    ).rejects.toThrow('disk full');
+    expect(await repository.load()).toHaveLength(2);
+    expect(notifications).toEqual([1, 2]);
+
+    unsubscribe();
+    expect(getSharedSurveyCollectionsRepository()).toBe(getSharedSurveyCollectionsRepository());
+  });
+
+  it('matches upload state transitions strictly by serverKey, eventId, and batchId when given a target', () => {
+    const base = createSurveyCollection([], 7, { serverKey: 'http://server-a', now: 1_000 }).collection;
+    const sameBatchOtherServer: SurveyCollectionRecord = {
+      ...base,
+      serverKey: 'http://server-b',
+    };
+    const sameBatchOtherEvent: SurveyCollectionRecord = {
+      ...base,
+      eventId: 8,
+    };
+    const list = [base, sameBatchOtherServer, sameBatchOtherEvent];
+    const target = { batchId: base.batchId, eventId: 7, serverKey: 'http://server-a' };
+
+    const begun = beginSurveyUpload(list, target, 2_000);
+    expect(begun.collections[0].state).toBe('uploading');
+    expect(begun.collections[1].state).toBe('local');
+    expect(begun.collections[2].state).toBe('local');
+
+    const completed = completeSurveyUpload(
+      begun.collections,
+      target,
+      {
+        collectionId: 11,
+        contentSha256: 'sha',
+        pointCount: 0,
+        serverCreatedAt: 1,
+        uploadedAt: 3_000,
+        deduplicated: false,
+      },
+      3_000,
+    );
+    expect(completed.collections[0].state).toBe('uploaded');
+    expect(completed.collections[1].state).toBe('local');
+    expect(completed.collections[2].state).toBe('local');
+
+    const failed = failSurveyUpload(begun.collections, target, 'timeout', 4_000);
+    expect(failed.collections[0].state).toBe('local');
+    expect(failed.collections[0].lastError).toBe('timeout');
+    expect(failed.collections[1].lastError).toBeNull();
+    expect(failed.collections[2].lastError).toBeNull();
   });
 });

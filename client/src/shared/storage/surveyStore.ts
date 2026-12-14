@@ -310,21 +310,96 @@ export function bindLegacySurveyCollections(
   return { collections: next, bound };
 }
 
+export interface SurveyCollectionTarget {
+  batchId: string;
+  eventId: number;
+  serverKey: string | null;
+}
+
+export function surveyCollectionTargetKey(target: SurveyCollectionTarget): string {
+  return `${target.serverKey ?? ''}\u0000${target.eventId}\u0000${target.batchId}`;
+}
+
+export function isSameSurveyCollectionTarget(
+  collection: SurveyCollectionRecord,
+  target: SurveyCollectionTarget,
+): boolean {
+  return (
+    collection.batchId === target.batchId &&
+    collection.eventId === target.eventId &&
+    collection.serverKey === target.serverKey
+  );
+}
+
+export type SurveyCollectionsListener = (collections: SurveyCollectionRecord[]) => void;
+
+export interface SurveyStoreUpdateResult<T> {
+  collections: SurveyCollectionRecord[];
+  /** Defaults to true; set false when nothing changed to avoid redundant writes. */
+  persist?: boolean;
+  result: T;
+}
+
 export class SurveyCollectionsRepository {
+  private queue: Promise<unknown> = Promise.resolve();
+  private listeners = new Set<SurveyCollectionsListener>();
+
   constructor(private readonly store: SurveyKeyValueStore = createPreferencesSurveyKeyValueStore()) {}
 
-  /**
-   * Returns the raw persisted state. Recovery of an interrupted `uploading`
-   * marker is a caller concern (`recoverInterruptedUpload`) so the caller can
-   * decide when to persist the recovery and surface the notice.
-   */
-  async load(): Promise<SurveyCollectionRecord[]> {
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(task);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  private async readRaw(): Promise<SurveyCollectionRecord[]> {
     const raw = await this.store.get(SURVEY_STORE_KEY);
     return parseSurveyStore(raw);
   }
 
-  async save(collections: readonly SurveyCollectionRecord[]): Promise<void> {
+  private async writeRaw(collections: readonly SurveyCollectionRecord[]): Promise<void> {
     await this.store.set(SURVEY_STORE_KEY, serializeSurveyStore(collections));
+    const snapshot = [...collections];
+    for (const listener of this.listeners) {
+      listener(snapshot);
+    }
+  }
+
+  subscribe(listener: SurveyCollectionsListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /**
+   * Returns the raw persisted state. Recovery of an interrupted `uploading`
+   * marker is a caller concern (`recoverInterruptedUpload`) so the caller can
+   * distinguish active in-process uploads from process-restart leftovers.
+   */
+  load(): Promise<SurveyCollectionRecord[]> {
+    return this.enqueue(() => this.readRaw());
+  }
+
+  save(collections: readonly SurveyCollectionRecord[]): Promise<void> {
+    return this.enqueue(() => this.writeRaw(collections));
+  }
+
+  /**
+   * Serializes read-modify-write across all callers and page instances so a
+   * slow operation never overwrites newer writes from another instance.
+   */
+  update<T>(
+    mutate: (current: SurveyCollectionRecord[]) => SurveyStoreUpdateResult<T>,
+  ): Promise<T> {
+    return this.enqueue(async () => {
+      const current = await this.readRaw();
+      const { collections, persist = true, result } = mutate(current);
+      if (persist) {
+        await this.writeRaw(collections);
+      }
+      return result;
+    });
   }
 }
 
@@ -332,6 +407,18 @@ export function createSurveyCollectionsRepository(
   store?: SurveyKeyValueStore,
 ): SurveyCollectionsRepository {
   return new SurveyCollectionsRepository(store);
+}
+
+let sharedSurveyCollectionsRepository: SurveyCollectionsRepository | null = null;
+
+/** Process-wide shared repository so page logout/re-login and uploads share one queue. */
+export function getSharedSurveyCollectionsRepository(): SurveyCollectionsRepository {
+  if (!sharedSurveyCollectionsRepository) {
+    sharedSurveyCollectionsRepository = new SurveyCollectionsRepository(
+      createPreferencesSurveyKeyValueStore(),
+    );
+  }
+  return sharedSurveyCollectionsRepository;
 }
 
 export const INTERRUPTED_UPLOAD_NOTICE =
@@ -358,13 +445,22 @@ export function isSurveyCollectionUploaded(collection: SurveyCollectionRecord): 
   return collection.state === 'uploaded';
 }
 
+function matchesCollectionTarget(
+  collection: SurveyCollectionRecord,
+  target: string | SurveyCollectionTarget,
+): boolean {
+  return typeof target === 'string'
+    ? collection.batchId === target
+    : isSameSurveyCollectionTarget(collection, target);
+}
+
 function replaceCollection(
   collections: readonly SurveyCollectionRecord[],
-  batchId: string,
+  target: string | SurveyCollectionTarget,
   update: (collection: SurveyCollectionRecord) => SurveyCollectionRecord,
 ): SurveyCollectionRecord[] {
   return collections.map((collection) =>
-    collection.batchId === batchId ? update(collection) : collection,
+    matchesCollectionTarget(collection, target) ? update(collection) : collection,
   );
 }
 
@@ -607,6 +703,7 @@ export function deleteSurveyCollection(
 }
 
 export interface CopySurveyCollectionOptions {
+  batchId?: string;
   referenceImage?: SurveyReferenceImageRecord | null;
   now?: number;
 }
@@ -624,7 +721,7 @@ export function copySurveyCollection(
   if (!source) return { collections: [...collections], collection: null };
   const now = options.now ?? Date.now();
   const copy: SurveyCollectionRecord = {
-    batchId: createSurveyBatchId(),
+    batchId: options.batchId ?? createSurveyBatchId(),
     eventId: source.eventId,
     serverKey: source.serverKey,
     name: asName(`${source.name} 副本`, nextSurveyCollectionName(collections, source.eventId)),
@@ -645,14 +742,14 @@ export function copySurveyCollection(
 
 export function beginSurveyUpload(
   collections: readonly SurveyCollectionRecord[],
-  batchId: string,
+  target: string | SurveyCollectionTarget,
   now: number = Date.now(),
 ): SurveyMutationResult {
-  const target = collections.find((collection) => collection.batchId === batchId);
-  if (!target) return { collections: [...collections], ok: false, reason: 'not_found' };
-  if (target.state !== 'local') return { collections: [...collections], ok: false, reason: 'locked' };
+  const record = collections.find((collection) => matchesCollectionTarget(collection, target));
+  if (!record) return { collections: [...collections], ok: false, reason: 'not_found' };
+  if (record.state !== 'local') return { collections: [...collections], ok: false, reason: 'locked' };
   return {
-    collections: replaceCollection(collections, batchId, (collection) => ({
+    collections: replaceCollection(collections, target, (collection) => ({
       ...collection,
       state: 'uploading',
       lastError: null,
@@ -664,14 +761,14 @@ export function beginSurveyUpload(
 
 export function completeSurveyUpload(
   collections: readonly SurveyCollectionRecord[],
-  batchId: string,
+  target: string | SurveyCollectionTarget,
   receipt: SurveyUploadReceipt,
   now: number = Date.now(),
 ): SurveyMutationResult {
-  const target = collections.find((collection) => collection.batchId === batchId);
-  if (!target) return { collections: [...collections], ok: false, reason: 'not_found' };
+  const record = collections.find((collection) => matchesCollectionTarget(collection, target));
+  if (!record) return { collections: [...collections], ok: false, reason: 'not_found' };
   return {
-    collections: replaceCollection(collections, batchId, (collection) => ({
+    collections: replaceCollection(collections, target, (collection) => ({
       ...collection,
       state: 'uploaded',
       receipt,
@@ -685,14 +782,14 @@ export function completeSurveyUpload(
 /** Any failure returns the collection to `local` without dropping a single point. */
 export function failSurveyUpload(
   collections: readonly SurveyCollectionRecord[],
-  batchId: string,
+  target: string | SurveyCollectionTarget,
   message: string,
   now: number = Date.now(),
 ): SurveyMutationResult {
-  const target = collections.find((collection) => collection.batchId === batchId);
-  if (!target) return { collections: [...collections], ok: false, reason: 'not_found' };
+  const record = collections.find((collection) => matchesCollectionTarget(collection, target));
+  if (!record) return { collections: [...collections], ok: false, reason: 'not_found' };
   return {
-    collections: replaceCollection(collections, batchId, (collection) => ({
+    collections: replaceCollection(collections, target, (collection) => ({
       ...collection,
       state: 'local',
       lastError: message,

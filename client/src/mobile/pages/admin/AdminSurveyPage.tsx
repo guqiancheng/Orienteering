@@ -24,19 +24,17 @@ import {
   INTERRUPTED_UPLOAD_NOTICE,
   SURVEY_MAX_NOTE_LENGTH,
   SURVEY_MAX_POINTS,
-  bindLegacySurveyCollections,
-  copySurveyCollection,
+  createSurveyBatchId,
   createSurveyCollection,
-  createSurveyCollectionsRepository,
+  copySurveyCollection,
   deleteSurveyCollection,
   deleteSurveyPoint,
+  getSharedSurveyCollectionsRepository,
   isSurveyCollectionEditable,
   isSurveyCollectionOnServer,
   normalizeSurveyServerKey,
-  recoverInterruptedUpload,
   renameSurveyCollection,
   selectSurveyCollections,
-  setSurveyReferenceImage,
   updateSurveyPointNote,
   type SurveyCollectionRecord,
   type SurveyCollectionState,
@@ -47,9 +45,9 @@ import {
   applyLatestMutation,
   capturePointIntoLatest,
   createSurveyWriteLock,
+  prepareSurveyCollections,
   recapturePointIntoLatest,
   setReferenceIntoLatest,
-  type SurveyLatestStateDeps,
   type SurveyWriteOutcome,
 } from '../../survey/surveyWriteFlow';
 import {
@@ -61,7 +59,11 @@ import { Badge, Button, Card, Dialog, Field } from '../../../shared/ui';
 import { getCurrentFix } from '../../native/location';
 import { MOBILE_ROUTES } from '../../routes';
 import { pickSurveyReferenceImage } from '../../survey/pickReferenceImage';
-import { uploadSurveyCollection } from '../../survey/uploadSurvey';
+import {
+  sharedActiveSurveyUploads,
+  uploadSurveyCollection,
+  type SurveyUploadResult,
+} from '../../survey/uploadSurvey';
 import { parseEventIdParam } from './paths';
 import { clearAdminSession } from './session';
 import { useAdminSession } from './useAdminSession';
@@ -98,6 +100,9 @@ function mutationError(reason: string | undefined): string {
   }
 }
 
+const PERSIST_ERROR_MESSAGE =
+  '本机保存失败，请检查存储空间。当前修改尚未写入本机，请勿退出页面。';
+
 export default function AdminSurveyPage() {
   const params = useParams();
   const navigate = useNavigate();
@@ -105,27 +110,10 @@ export default function AdminSurveyPage() {
   const sessionState = useAdminSession(eventId, { allowExpired: true });
   const sessionExpired = sessionState.status === 'ready' && sessionState.expired;
 
-  const [repository] = useState(() => createSurveyCollectionsRepository());
+  const repository = getSharedSurveyCollectionsRepository();
   const [surveyApi] = useState(() => createSurveyUploadApi(apiClient));
-  const bootstrapped = useRef(false);
-  const collectionsRef = useRef<SurveyCollectionRecord[]>([]);
-  const saveChain = useRef<Promise<unknown>>(Promise.resolve());
-
-  /** All local writes share one save chain so an older snapshot cannot land last. */
-  const queuedRepository = useMemo(
-    () => ({
-      load: async (): Promise<SurveyCollectionRecord[]> => {
-        await saveChain.current;
-        return repository.load();
-      },
-      save: async (next: SurveyCollectionRecord[]): Promise<void> => {
-        const run = saveChain.current.then(() => repository.save(next));
-        saveChain.current = run.catch(() => undefined);
-        await run;
-      },
-    }),
-    [repository],
-  );
+  const mountedRef = useRef(true);
+  const loadedScopeRef = useRef<string | null>(null);
 
   const [collections, setCollections] = useState<SurveyCollectionRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -135,10 +123,8 @@ export default function AdminSurveyPage() {
 
   const [captureBusy, setCaptureBusy] = useState(false);
   const [mediaBusy, setMediaBusy] = useState(false);
-  const [uploadingBatchId, setUploadingBatchId] = useState<string | null>(null);
-  const uploadLock = uploadingBatchId !== null;
-  // 采集、参考图选择与上传共用一个写锁：任一在途时其余写入口全部冻结。
-  const writeBusy = captureBusy || mediaBusy || uploadLock;
+  // 定位采点与参考图/复制等长耗时操作共用写锁，避免重复触发。
+  const writeBusy = captureBusy || mediaBusy;
   const [message, setMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -161,32 +147,18 @@ export default function AdminSurveyPage() {
   );
   const writeLock = useMemo(() => createSurveyWriteLock(), []);
 
-  const applyCollections = useCallback((next: SurveyCollectionRecord[]) => {
-    collectionsRef.current = next;
-    setCollections(next);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
-  const commit = useCallback(
-    async (next: SurveyCollectionRecord[]): Promise<boolean> => {
-      applyCollections(next);
-      try {
-        await queuedRepository.save(next);
-        return true;
-      } catch {
-        setActionError('本机保存失败，请检查存储空间。当前修改尚未写入本机，请勿退出页面。');
-        return false;
-      }
-    },
-    [applyCollections, queuedRepository],
-  );
-
-  const latestDeps = useMemo<SurveyLatestStateDeps>(
-    () => ({
-      getCollections: () => collectionsRef.current,
-      persist: (next) => commit(next),
-    }),
-    [commit],
-  );
+  useEffect(() => {
+    return repository.subscribe((next) => {
+      setCollections(next);
+    });
+  }, [repository]);
 
   const eventCollections = useMemo(
     () => selectSurveyCollections(collections, eventId, serverKey),
@@ -196,62 +168,47 @@ export default function AdminSurveyPage() {
     eventCollections.find((collection) => collection.batchId === currentBatchId) ??
     eventCollections[0] ??
     null;
-  // 上传在途时冻结所有会写本机集合的入口，避免完成回执覆盖期间的新增点位。
-  const editable = current ? isSurveyCollectionEditable(current) && !uploadLock : false;
-  const isUploadingCurrent = current !== null && uploadingBatchId === current.batchId;
-  const stateMeta = current
-    ? STATE_META[isUploadingCurrent ? 'uploading' : current.state]
-    : null;
+  const editable = current ? isSurveyCollectionEditable(current) : false;
+  const isUploadingCurrent = current !== null && current.state === 'uploading';
+  const stateMeta = current ? STATE_META[current.state] : null;
 
   const loadCollections = useCallback(async () => {
     if (eventId === null) return;
     setLoading(true);
     setLoadError(null);
     try {
-      const stored = await queuedRepository.load();
-      const recovered = stored.map(recoverInterruptedUpload);
-      const hadInterrupted = stored.some(
-        (collection) =>
-          collection.eventId === eventId &&
-          (collection.serverKey === null || collection.serverKey === serverKey) &&
-          collection.state === 'uploading',
+      const prepared = await prepareSurveyCollections({
+        repository,
+        eventId,
+        serverKey,
+        isUploadActive: (collection) => sharedActiveSurveyUploads.has(collection),
+      });
+      if (!mountedRef.current) return;
+      setCollections(prepared.collections);
+      setCurrentBatchId((previous) =>
+        previous && prepared.eventCollections.some((collection) => collection.batchId === previous)
+          ? previous
+          : prepared.eventCollections[0]?.batchId ?? null,
       );
-      const bound = bindLegacySurveyCollections(recovered, serverKey);
-      let next = bound.collections;
-      let createdNew = false;
-      const mine = selectSurveyCollections(next, eventId, serverKey);
-      if (mine.length === 0) {
-        const created = createSurveyCollection(next, eventId, { serverKey });
-        next = created.collections;
-        createdNew = true;
-        setCurrentBatchId(created.collection.batchId);
-      } else {
-        setCurrentBatchId((previous) =>
-          previous && mine.some((collection) => collection.batchId === previous)
-            ? previous
-            : mine[0].batchId,
-        );
-      }
-      if (createdNew || hadInterrupted || bound.bound > 0) {
-        await queuedRepository.save(next);
-        if (hadInterrupted) setMessage(INTERRUPTED_UPLOAD_NOTICE);
-        else if (bound.bound > 0) setMessage('已把旧版本机采集集合归入当前服务器。');
-      }
-      applyCollections(next);
+      if (prepared.hadInterrupted) setMessage(INTERRUPTED_UPLOAD_NOTICE);
+      else if (prepared.boundLegacyCount > 0) setMessage('已把旧版本机采集集合归入当前服务器。');
     } catch (error) {
+      if (!mountedRef.current) return;
       setLoadError(
         `读取本机采集集合失败：${error instanceof Error && error.message ? error.message : '未知错误'}。为避免覆盖已有数据，本次不写入任何内容，请重启 App 后重试。`,
       );
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
-  }, [eventId, queuedRepository, serverKey, applyCollections]);
+  }, [eventId, repository, serverKey]);
 
+  const scopeKey = `${serverKey}\u0000${eventId ?? ''}`;
   useEffect(() => {
-    if (bootstrapped.current || sessionState.status !== 'ready') return;
-    bootstrapped.current = true;
+    if (sessionState.status !== 'ready' || eventId === null) return;
+    if (loadedScopeRef.current === scopeKey) return;
+    loadedScopeRef.current = scopeKey;
     void loadCollections();
-  }, [loadCollections, sessionState.status]);
+  }, [eventId, loadCollections, scopeKey, sessionState.status]);
 
   useEffect(() => {
     let cancelled = false;
@@ -273,12 +230,15 @@ export default function AdminSurveyPage() {
   }, [current?.referenceImage]);
 
   const handleWriteOutcome = useCallback(
-    (outcome: SurveyWriteOutcome, onOk: () => void) => {
+    (outcome: SurveyWriteOutcome, onOk: (saved: SurveyCollectionRecord[]) => void) => {
       if (outcome.status === 'ok') {
-        onOk();
+        onOk(outcome.collections);
         return;
       }
-      if (outcome.status === 'persist_failed') return;
+      if (outcome.status === 'persist_failed') {
+        setActionError(PERSIST_ERROR_MESSAGE);
+        return;
+      }
       setActionError(mutationError(outcome.reason));
     },
     [],
@@ -314,11 +274,10 @@ export default function AdminSurveyPage() {
     try {
       const fix = await readFix();
       if (!fix) return;
-      const outcome = await capturePointIntoLatest(latestDeps, batchId, fix);
-      handleWriteOutcome(outcome, () => {
+      const outcome = await capturePointIntoLatest(repository, batchId, fix);
+      handleWriteOutcome(outcome, (saved) => {
         const count =
-          collectionsRef.current.find((collection) => collection.batchId === batchId)?.points
-            .length ?? 0;
+          saved.find((collection) => collection.batchId === batchId)?.points.length ?? 0;
         setMessage(`已采集第 ${count} 个点位（全程保存在本机）。`);
       });
     } finally {
@@ -335,7 +294,7 @@ export default function AdminSurveyPage() {
     try {
       const fix = await readFix();
       if (!fix) return;
-      const outcome = await recapturePointIntoLatest(latestDeps, batchId, pointId, fix);
+      const outcome = await recapturePointIntoLatest(repository, batchId, pointId, fix);
       handleWriteOutcome(outcome, () =>
         setMessage('已按当前位置重采该点位，点位编号保持不变。'),
       );
@@ -354,7 +313,7 @@ export default function AdminSurveyPage() {
     if (!current || !notePointId || writeBusy) return;
     const batchId = current.batchId;
     const pointId = notePointId;
-    const outcome = await applyLatestMutation(latestDeps, (latest) =>
+    const outcome = await applyLatestMutation(repository, (latest) =>
       updateSurveyPointNote(latest, batchId, pointId, noteDraft),
     );
     handleWriteOutcome(outcome, () => {
@@ -368,7 +327,7 @@ export default function AdminSurveyPage() {
     const batchId = current.batchId;
     const pointId = deletePointId;
     setDeletePointId(null);
-    const outcome = await applyLatestMutation(latestDeps, (latest) =>
+    const outcome = await applyLatestMutation(repository, (latest) =>
       deleteSurveyPoint(latest, batchId, pointId),
     );
     handleWriteOutcome(outcome, () => setMessage('已删除该点位，剩余点位已重新编号。'));
@@ -376,18 +335,24 @@ export default function AdminSurveyPage() {
 
   const createNewCollection = async () => {
     if (eventId === null || writeBusy) return;
-    const created = createSurveyCollection(collectionsRef.current, eventId, { serverKey });
-    if (await commit(created.collections)) {
-      setCurrentBatchId(created.collection.batchId);
+    setActionError(null);
+    try {
+      const created = await repository.update((latest) => {
+        const res = createSurveyCollection(latest, eventId, { serverKey });
+        return { collections: res.collections, persist: true, result: res.collection };
+      });
+      setCurrentBatchId(created.batchId);
       setListOpen(false);
-      setMessage(`已新建 ${created.collection.name}，可开始采集。`);
+      setMessage(`已新建 ${created.name}，可开始采集。`);
+    } catch {
+      setActionError(PERSIST_ERROR_MESSAGE);
     }
   };
 
   const renameCurrent = async () => {
     if (!current || writeBusy) return;
     const batchId = current.batchId;
-    const outcome = await applyLatestMutation(latestDeps, (latest) =>
+    const outcome = await applyLatestMutation(repository, (latest) =>
       renameSurveyCollection(latest, batchId, renameDraft),
     );
     handleWriteOutcome(outcome, () => {
@@ -397,69 +362,107 @@ export default function AdminSurveyPage() {
   };
 
   const confirmDeleteCollection = async () => {
-    if (!current || writeBusy) return;
+    if (!current || eventId === null || writeBusy) return;
     const batchId = current.batchId;
     setDeleteCollectionOpen(false);
-    const outcome = await applyLatestMutation(latestDeps, (latest) =>
-      deleteSurveyCollection(latest, batchId),
-    );
-    if (outcome.status !== 'ok') {
-      if (outcome.status === 'rejected') setActionError(mutationError(outcome.reason));
-      return;
+    setActionError(null);
+    try {
+      type DeleteOutcome =
+        | { ok: false; reason: string | undefined }
+        | { ok: true; createdNew: boolean; nextBatchId: string };
+      const outcome = await repository.update<DeleteOutcome>((latest) => {
+        const deleted = deleteSurveyCollection(latest, batchId);
+        if (!deleted.ok) {
+          return {
+            collections: latest,
+            persist: false,
+            result: { ok: false, reason: deleted.reason },
+          };
+        }
+        const remaining = selectSurveyCollections(deleted.collections, eventId, serverKey);
+        if (remaining.length === 0) {
+          const created = createSurveyCollection(deleted.collections, eventId, { serverKey });
+          return {
+            collections: created.collections,
+            persist: true,
+            result: {
+              ok: true,
+              createdNew: true,
+              nextBatchId: created.collection.batchId,
+            },
+          };
+        }
+        return {
+          collections: deleted.collections,
+          persist: true,
+          result: {
+            ok: true,
+            createdNew: false,
+            nextBatchId: remaining[0].batchId,
+          },
+        };
+      });
+      if (!outcome.ok) {
+        setActionError(mutationError(outcome.reason));
+        return;
+      }
+      setCurrentBatchId(outcome.nextBatchId);
+      setMessage(
+        outcome.createdNew
+          ? '已删除该采集集合，并新建空集合。'
+          : '已删除本机未上传的采集集合。',
+      );
+    } catch {
+      setActionError(PERSIST_ERROR_MESSAGE);
     }
-    const remaining = selectSurveyCollections(outcome.collections, eventId, serverKey);
-    if (remaining.length === 0 && eventId !== null) {
-      const created = createSurveyCollection(outcome.collections, eventId, { serverKey });
-      setCurrentBatchId(created.collection.batchId);
-      if (await commit(created.collections)) setMessage('已删除该采集集合，并新建空集合。');
-      return;
-    }
-    setCurrentBatchId(remaining[0]?.batchId ?? null);
-    setMessage('已删除本机未上传的采集集合。');
   };
 
   const copyCollection = async (source: SurveyCollectionRecord) => {
     if (writeBusy) return;
     if (!writeLock.tryEnter()) return;
     setMediaBusy(true);
+    setActionError(null);
+    let referenceImage: SurveyReferenceImageRecord | null = null;
     try {
-      const copied = copySurveyCollection(collectionsRef.current, source.batchId);
-      const created = copied.collection;
-      if (!created) {
-        setActionError(mutationError('not_found'));
-        return;
-      }
-      let nextCollections = copied.collections;
+      const copyBatchId = createSurveyBatchId();
       let warning: string | null = null;
       if (source.referenceImage) {
         try {
-          const file = await copySurveyReferenceFile(
-            source.referenceImage.file,
-            created.batchId,
-          );
-          const reference: SurveyReferenceImageRecord = {
+          const file = await copySurveyReferenceFile(source.referenceImage.file, copyBatchId);
+          referenceImage = {
             file,
             mimeType: source.referenceImage.mimeType,
             addedAt: Date.now(),
           };
-          nextCollections = setSurveyReferenceImage(
-            nextCollections,
-            created.batchId,
-            reference,
-          ).collections;
         } catch {
           warning = '参考图复制失败，新集合未附带参考图。';
         }
       }
-      if (await commit(nextCollections)) {
-        setCurrentBatchId(created.batchId);
-        setListOpen(false);
-        setMessage(
-          warning
-            ? `已复制为新的本机集合。${warning}`
-            : '已复制为新的本机集合（新的批次号），可继续采集或上传。',
-        );
+      const created = await repository.update((latest) => {
+        const copied = copySurveyCollection(latest, source.batchId, {
+          batchId: copyBatchId,
+          referenceImage,
+        });
+        if (!copied.collection) {
+          return { collections: latest, persist: false, result: null };
+        }
+        return { collections: copied.collections, persist: true, result: copied.collection };
+      });
+      if (!created) {
+        if (referenceImage) await deleteSurveyReferenceFile(referenceImage.file);
+        setActionError(mutationError('not_found'));
+        return;
       }
+      setCurrentBatchId(created.batchId);
+      setListOpen(false);
+      setMessage(
+        warning
+          ? `已复制为新的本机集合。${warning}`
+          : '已复制为新的本机集合（新的批次号），可继续采集或上传。',
+      );
+    } catch {
+      if (referenceImage) await deleteSurveyReferenceFile(referenceImage.file);
+      setActionError(PERSIST_ERROR_MESSAGE);
     } finally {
       setMediaBusy(false);
       writeLock.leave();
@@ -476,7 +479,7 @@ export default function AdminSurveyPage() {
     try {
       const picked = await pickSurveyReferenceImage(batchId);
       if (!picked) return;
-      const outcome = await setReferenceIntoLatest(latestDeps, batchId, {
+      const outcome = await setReferenceIntoLatest(repository, batchId, {
         file: picked.file,
         mimeType: picked.mimeType,
         addedAt: Date.now(),
@@ -486,8 +489,10 @@ export default function AdminSurveyPage() {
         setMessage('已添加只读参考图。');
         return;
       }
-      if (outcome.status === 'rejected') {
-        await deleteSurveyReferenceFile(picked.file);
+      await deleteSurveyReferenceFile(picked.file);
+      if (outcome.status === 'persist_failed') {
+        setActionError(PERSIST_ERROR_MESSAGE);
+      } else if (outcome.status === 'rejected') {
         setActionError(mutationError(outcome.reason));
       }
     } catch {
@@ -502,49 +507,47 @@ export default function AdminSurveyPage() {
     if (!current || !editable || !current.referenceImage || writeBusy) return;
     const batchId = current.batchId;
     const file = current.referenceImage.file;
-    const outcome = await setReferenceIntoLatest(latestDeps, batchId, null);
-    if (outcome.status === 'ok') {
-      await deleteSurveyReferenceFile(file);
+    const outcome = await setReferenceIntoLatest(repository, batchId, null);
+    handleWriteOutcome(outcome, () => {
+      void deleteSurveyReferenceFile(file);
       setMessage('已移除参考图。');
-    } else if (outcome.status === 'rejected') {
-      setActionError(mutationError(outcome.reason));
-    }
+    });
   };
 
   const uploadCurrent = async () => {
-    if (!current || current.state !== 'local' || writeBusy) return;
+    if (!current || current.state !== 'local' || writeBusy || writeLock.isBusy()) return;
     if (sessionState.status !== 'ready' || sessionState.expired) return;
     if (!isSurveyCollectionOnServer(current, serverKey)) {
       setActionError('该采集集合属于其他服务器，不能上传到当前服务器。');
       return;
     }
-    if (!writeLock.tryEnter()) return;
-    const batchId = current.batchId;
-    setUploadingBatchId(batchId);
     setActionError(null);
     setMessage(null);
+    let result: SurveyUploadResult;
     try {
-      const result = await uploadSurveyCollection({
+      result = await uploadSurveyCollection({
         eventId: current.eventId,
+        serverKey,
         token: sessionState.session.adminToken,
-        batchId,
-        repository: queuedRepository,
+        batchId: current.batchId,
+        repository,
         api: surveyApi,
       });
-      applyCollections(result.collections);
-      if (result.outcome === 'uploaded') {
-        setMessage(result.message);
-      } else {
-        setActionError(result.message);
-        if (result.outcome === 'auth_expired') setAuthDialogOpen(true);
-      }
     } catch (error) {
-      setActionError(
-        `上传过程异常：${error instanceof Error && error.message ? error.message : '未知错误'}。采集集合仍保存在本机。`,
-      );
-    } finally {
-      setUploadingBatchId(null);
-      writeLock.leave();
+      if (mountedRef.current) {
+        setActionError(
+          `上传过程异常：${error instanceof Error && error.message ? error.message : '未知错误'}。采集集合仍保存在本机。`,
+        );
+      }
+      return;
+    }
+    if (!mountedRef.current) return;
+    setCollections(result.collections);
+    if (result.outcome === 'uploaded') {
+      setMessage(result.message);
+    } else {
+      setActionError(result.message);
+      if (result.outcome === 'auth_expired') setAuthDialogOpen(true);
     }
   };
 
@@ -978,7 +981,12 @@ export default function AdminSurveyPage() {
                     <Button
                       className="w-full"
                       onClick={() => void uploadCurrent()}
-                      disabled={writeBusy || sessionExpired || current.points.length === 0}
+                      disabled={
+                        writeBusy ||
+                        sessionExpired ||
+                        isUploadingCurrent ||
+                        current.points.length === 0
+                      }
                     >
                       <Upload size={18} aria-hidden="true" />
                       {isUploadingCurrent
