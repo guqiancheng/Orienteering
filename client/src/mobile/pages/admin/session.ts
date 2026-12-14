@@ -11,6 +11,8 @@ export interface AdminSession {
   savedAt: number;
   /** Event status at login; DRAFT routes straight to the offline survey page. */
   eventStatus: EventStatus | null;
+  /** Normalized server base URL at login; event ids are only unique per server. */
+  serverKey: string | null;
 }
 
 const SESSION_KEY = 'orienteering.event_admin.session.v1';
@@ -29,6 +31,30 @@ function isSession(value: unknown): value is AdminSession {
 
 export function isSessionUsable(session: AdminSession, now = Date.now()): boolean {
   return session.expiresAt === null || session.expiresAt > now;
+}
+
+export type AdminSessionStatus = 'missing' | 'mismatch' | 'ready' | 'expired';
+
+/**
+ * Expired is deliberately distinct from missing: local survey collections stay
+ * usable offline, only the upload needs a fresh server login.
+ */
+export function classifyAdminSession(
+  session: AdminSession | null,
+  eventId: number | null,
+  now = Date.now(),
+): AdminSessionStatus {
+  if (!session || eventId === null) return 'missing';
+  if (session.eventId !== eventId) return 'mismatch';
+  return isSessionUsable(session, now) ? 'ready' : 'expired';
+}
+
+/** A draft event can keep collecting offline after the admin token expired. */
+export function canResumeOfflineSurvey(
+  session: AdminSession | null,
+  now = Date.now(),
+): boolean {
+  return session !== null && session.eventStatus === 'DRAFT' && !isSessionUsable(session, now);
 }
 
 function parseEventStatus(value: unknown): EventStatus | null {
@@ -51,6 +77,8 @@ export async function loadAdminSession(): Promise<AdminSession | null> {
           : null,
       savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : 0,
       eventStatus: parseEventStatus((parsed as { eventStatus?: unknown }).eventStatus),
+      serverKey:
+        typeof parsed.serverKey === 'string' && parsed.serverKey ? parsed.serverKey : null,
     };
   } catch {
     return null;

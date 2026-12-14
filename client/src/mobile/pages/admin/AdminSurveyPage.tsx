@@ -24,16 +24,18 @@ import {
   INTERRUPTED_UPLOAD_NOTICE,
   SURVEY_MAX_NOTE_LENGTH,
   SURVEY_MAX_POINTS,
-  appendSurveyPoint,
+  bindLegacySurveyCollections,
   copySurveyCollection,
   createSurveyCollection,
   createSurveyCollectionsRepository,
   deleteSurveyCollection,
   deleteSurveyPoint,
   isSurveyCollectionEditable,
+  isSurveyCollectionOnServer,
+  normalizeSurveyServerKey,
   recoverInterruptedUpload,
-  recaptureSurveyPoint,
   renameSurveyCollection,
+  selectSurveyCollections,
   setSurveyReferenceImage,
   updateSurveyPointNote,
   type SurveyCollectionRecord,
@@ -41,6 +43,15 @@ import {
   type SurveyPointRecord,
   type SurveyReferenceImageRecord,
 } from '../../../shared/storage/surveyStore';
+import {
+  applyLatestMutation,
+  capturePointIntoLatest,
+  createSurveyWriteLock,
+  recapturePointIntoLatest,
+  setReferenceIntoLatest,
+  type SurveyLatestStateDeps,
+  type SurveyWriteOutcome,
+} from '../../survey/surveyWriteFlow';
 import {
   copySurveyReferenceFile,
   deleteSurveyReferenceFile,
@@ -91,11 +102,30 @@ export default function AdminSurveyPage() {
   const params = useParams();
   const navigate = useNavigate();
   const eventId = parseEventIdParam(params.eventId);
-  const sessionState = useAdminSession(eventId);
+  const sessionState = useAdminSession(eventId, { allowExpired: true });
+  const sessionExpired = sessionState.status === 'ready' && sessionState.expired;
 
   const [repository] = useState(() => createSurveyCollectionsRepository());
   const [surveyApi] = useState(() => createSurveyUploadApi(apiClient));
   const bootstrapped = useRef(false);
+  const collectionsRef = useRef<SurveyCollectionRecord[]>([]);
+  const saveChain = useRef<Promise<unknown>>(Promise.resolve());
+
+  /** All local writes share one save chain so an older snapshot cannot land last. */
+  const queuedRepository = useMemo(
+    () => ({
+      load: async (): Promise<SurveyCollectionRecord[]> => {
+        await saveChain.current;
+        return repository.load();
+      },
+      save: async (next: SurveyCollectionRecord[]): Promise<void> => {
+        const run = saveChain.current.then(() => repository.save(next));
+        saveChain.current = run.catch(() => undefined);
+        await run;
+      },
+    }),
+    [repository],
+  );
 
   const [collections, setCollections] = useState<SurveyCollectionRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -104,8 +134,11 @@ export default function AdminSurveyPage() {
   const [listOpen, setListOpen] = useState(false);
 
   const [captureBusy, setCaptureBusy] = useState(false);
+  const [mediaBusy, setMediaBusy] = useState(false);
   const [uploadingBatchId, setUploadingBatchId] = useState<string | null>(null);
   const uploadLock = uploadingBatchId !== null;
+  // 采集、参考图选择与上传共用一个写锁：任一在途时其余写入口全部冻结。
+  const writeBusy = captureBusy || mediaBusy || uploadLock;
   const [message, setMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -119,9 +152,45 @@ export default function AdminSurveyPage() {
   const [referenceWebPath, setReferenceWebPath] = useState<string | null>(null);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
 
+  const serverKey = useMemo(
+    () =>
+      sessionState.status === 'ready'
+        ? sessionState.session.serverKey ?? normalizeSurveyServerKey(apiClient.getBaseUrl())
+        : normalizeSurveyServerKey(apiClient.getBaseUrl()),
+    [sessionState],
+  );
+  const writeLock = useMemo(() => createSurveyWriteLock(), []);
+
+  const applyCollections = useCallback((next: SurveyCollectionRecord[]) => {
+    collectionsRef.current = next;
+    setCollections(next);
+  }, []);
+
+  const commit = useCallback(
+    async (next: SurveyCollectionRecord[]): Promise<boolean> => {
+      applyCollections(next);
+      try {
+        await queuedRepository.save(next);
+        return true;
+      } catch {
+        setActionError('本机保存失败，请检查存储空间。当前修改尚未写入本机，请勿退出页面。');
+        return false;
+      }
+    },
+    [applyCollections, queuedRepository],
+  );
+
+  const latestDeps = useMemo<SurveyLatestStateDeps>(
+    () => ({
+      getCollections: () => collectionsRef.current,
+      persist: (next) => commit(next),
+    }),
+    [commit],
+  );
+
   const eventCollections = useMemo(
-    () => collections.filter((collection) => collection.eventId === eventId),
-    [collections, eventId],
+    () => selectSurveyCollections(collections, eventId, serverKey),
+    [collections, eventId, serverKey],
   );
   const current =
     eventCollections.find((collection) => collection.batchId === currentBatchId) ??
@@ -139,18 +208,23 @@ export default function AdminSurveyPage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const stored = await repository.load();
+      const stored = await queuedRepository.load();
       const recovered = stored.map(recoverInterruptedUpload);
       const hadInterrupted = stored.some(
-        (collection) => collection.eventId === eventId && collection.state === 'uploading',
+        (collection) =>
+          collection.eventId === eventId &&
+          (collection.serverKey === null || collection.serverKey === serverKey) &&
+          collection.state === 'uploading',
       );
-      let next = recovered;
-      const mine = recovered.filter((collection) => collection.eventId === eventId);
+      const bound = bindLegacySurveyCollections(recovered, serverKey);
+      let next = bound.collections;
+      let createdNew = false;
+      const mine = selectSurveyCollections(next, eventId, serverKey);
       if (mine.length === 0) {
-        const created = createSurveyCollection(recovered, eventId);
+        const created = createSurveyCollection(next, eventId, { serverKey });
         next = created.collections;
+        createdNew = true;
         setCurrentBatchId(created.collection.batchId);
-        await repository.save(next);
       } else {
         setCurrentBatchId((previous) =>
           previous && mine.some((collection) => collection.batchId === previous)
@@ -158,11 +232,12 @@ export default function AdminSurveyPage() {
             : mine[0].batchId,
         );
       }
-      if (hadInterrupted) {
-        await repository.save(next);
-        setMessage(INTERRUPTED_UPLOAD_NOTICE);
+      if (createdNew || hadInterrupted || bound.bound > 0) {
+        await queuedRepository.save(next);
+        if (hadInterrupted) setMessage(INTERRUPTED_UPLOAD_NOTICE);
+        else if (bound.bound > 0) setMessage('已把旧版本机采集集合归入当前服务器。');
       }
-      setCollections(next);
+      applyCollections(next);
     } catch (error) {
       setLoadError(
         `读取本机采集集合失败：${error instanceof Error && error.message ? error.message : '未知错误'}。为避免覆盖已有数据，本次不写入任何内容，请重启 App 后重试。`,
@@ -170,13 +245,13 @@ export default function AdminSurveyPage() {
     } finally {
       setLoading(false);
     }
-  }, [eventId, repository]);
+  }, [eventId, queuedRepository, serverKey, applyCollections]);
 
   useEffect(() => {
-    if (bootstrapped.current) return;
+    if (bootstrapped.current || sessionState.status !== 'ready') return;
     bootstrapped.current = true;
     void loadCollections();
-  }, [loadCollections]);
+  }, [loadCollections, sessionState.status]);
 
   useEffect(() => {
     let cancelled = false;
@@ -197,22 +272,19 @@ export default function AdminSurveyPage() {
     };
   }, [current?.referenceImage]);
 
-  const commit = useCallback(
-    async (next: SurveyCollectionRecord[]): Promise<boolean> => {
-      setCollections(next);
-      try {
-        await repository.save(next);
-        return true;
-      } catch {
-        setActionError('本机保存失败，请检查存储空间。当前修改尚未写入本机，请勿退出页面。');
-        return false;
+  const handleWriteOutcome = useCallback(
+    (outcome: SurveyWriteOutcome, onOk: () => void) => {
+      if (outcome.status === 'ok') {
+        onOk();
+        return;
       }
+      if (outcome.status === 'persist_failed') return;
+      setActionError(mutationError(outcome.reason));
     },
-    [repository],
+    [],
   );
 
   const readFix = useCallback(async () => {
-    setCaptureBusy(true);
     setActionError(null);
     try {
       const fix = await getCurrentFix({ timeoutMs: 15_000, maxAgeMs: 10_000 });
@@ -222,50 +294,54 @@ export default function AdminSurveyPage() {
         );
         return null;
       }
-      return fix;
+      return {
+        lngWgs84: fix.lng,
+        latWgs84: fix.lat,
+        accuracyM: fix.accuracy,
+        capturedAtDevice: Date.now(),
+      };
     } catch {
       setActionError('读取定位失败，请检查系统定位开关后重试。');
       return null;
-    } finally {
-      setCaptureBusy(false);
     }
   }, []);
 
   const capturePoint = async () => {
-    if (!current || !editable || uploadLock) return;
-    const fix = await readFix();
-    if (!fix) return;
-    const result = appendSurveyPoint(collections, current.batchId, {
-      lngWgs84: fix.lng,
-      latWgs84: fix.lat,
-      accuracyM: fix.accuracy,
-      capturedAtDevice: Date.now(),
-    });
-    if (!result.ok) {
-      setActionError(mutationError(result.reason));
-      return;
-    }
-    if (await commit(result.collections)) {
-      setMessage(`已采集第 ${current.points.length + 1} 个点位（全程保存在本机）。`);
+    if (!current || !editable || writeBusy) return;
+    if (!writeLock.tryEnter()) return;
+    const batchId = current.batchId;
+    setCaptureBusy(true);
+    try {
+      const fix = await readFix();
+      if (!fix) return;
+      const outcome = await capturePointIntoLatest(latestDeps, batchId, fix);
+      handleWriteOutcome(outcome, () => {
+        const count =
+          collectionsRef.current.find((collection) => collection.batchId === batchId)?.points
+            .length ?? 0;
+        setMessage(`已采集第 ${count} 个点位（全程保存在本机）。`);
+      });
+    } finally {
+      setCaptureBusy(false);
+      writeLock.leave();
     }
   };
 
   const recapturePoint = async (pointId: string) => {
-    if (!current || !editable || uploadLock) return;
-    const fix = await readFix();
-    if (!fix) return;
-    const result = recaptureSurveyPoint(collections, current.batchId, pointId, {
-      lngWgs84: fix.lng,
-      latWgs84: fix.lat,
-      accuracyM: fix.accuracy,
-      capturedAtDevice: Date.now(),
-    });
-    if (!result.ok) {
-      setActionError(mutationError(result.reason));
-      return;
-    }
-    if (await commit(result.collections)) {
-      setMessage('已按当前位置重采该点位，点位编号保持不变。');
+    if (!current || !editable || writeBusy) return;
+    if (!writeLock.tryEnter()) return;
+    const batchId = current.batchId;
+    setCaptureBusy(true);
+    try {
+      const fix = await readFix();
+      if (!fix) return;
+      const outcome = await recapturePointIntoLatest(latestDeps, batchId, pointId, fix);
+      handleWriteOutcome(outcome, () =>
+        setMessage('已按当前位置重采该点位，点位编号保持不变。'),
+      );
+    } finally {
+      setCaptureBusy(false);
+      writeLock.leave();
     }
   };
 
@@ -275,40 +351,32 @@ export default function AdminSurveyPage() {
   };
 
   const saveNote = async () => {
-    if (!current || !notePointId || uploadLock) return;
-    const result = updateSurveyPointNote(
-      collections,
-      current.batchId,
-      notePointId,
-      noteDraft,
+    if (!current || !notePointId || writeBusy) return;
+    const batchId = current.batchId;
+    const pointId = notePointId;
+    const outcome = await applyLatestMutation(latestDeps, (latest) =>
+      updateSurveyPointNote(latest, batchId, pointId, noteDraft),
     );
-    if (!result.ok) {
-      setActionError(mutationError(result.reason));
-      return;
-    }
-    if (await commit(result.collections)) {
+    handleWriteOutcome(outcome, () => {
       setNotePointId(null);
       setMessage('已保存点位备注。');
-    }
+    });
   };
 
   const confirmDeletePoint = async () => {
-    if (!current || !deletePointId || uploadLock) return;
-    const result = deleteSurveyPoint(collections, current.batchId, deletePointId);
-    if (!result.ok) {
-      setActionError(mutationError(result.reason));
-      setDeletePointId(null);
-      return;
-    }
+    if (!current || !deletePointId || writeBusy) return;
+    const batchId = current.batchId;
+    const pointId = deletePointId;
     setDeletePointId(null);
-    if (await commit(result.collections)) {
-      setMessage('已删除该点位，剩余点位已重新编号。');
-    }
+    const outcome = await applyLatestMutation(latestDeps, (latest) =>
+      deleteSurveyPoint(latest, batchId, pointId),
+    );
+    handleWriteOutcome(outcome, () => setMessage('已删除该点位，剩余点位已重新编号。'));
   };
 
   const createNewCollection = async () => {
-    if (eventId === null || uploadLock) return;
-    const created = createSurveyCollection(collections, eventId);
+    if (eventId === null || writeBusy) return;
+    const created = createSurveyCollection(collectionsRef.current, eventId, { serverKey });
     if (await commit(created.collections)) {
       setCurrentBatchId(created.collection.batchId);
       setListOpen(false);
@@ -317,130 +385,153 @@ export default function AdminSurveyPage() {
   };
 
   const renameCurrent = async () => {
-    if (!current || uploadLock) return;
-    const result = renameSurveyCollection(collections, current.batchId, renameDraft);
-    if (!result.ok) {
-      setActionError(mutationError(result.reason));
-      return;
-    }
-    if (await commit(result.collections)) {
+    if (!current || writeBusy) return;
+    const batchId = current.batchId;
+    const outcome = await applyLatestMutation(latestDeps, (latest) =>
+      renameSurveyCollection(latest, batchId, renameDraft),
+    );
+    handleWriteOutcome(outcome, () => {
       setRenameOpen(false);
       setMessage('已更新采集集合名称。');
-    }
+    });
   };
 
   const confirmDeleteCollection = async () => {
-    if (!current || uploadLock) return;
-    const result = deleteSurveyCollection(collections, current.batchId);
+    if (!current || writeBusy) return;
+    const batchId = current.batchId;
     setDeleteCollectionOpen(false);
-    if (!result.ok) {
-      setActionError(mutationError(result.reason));
+    const outcome = await applyLatestMutation(latestDeps, (latest) =>
+      deleteSurveyCollection(latest, batchId),
+    );
+    if (outcome.status !== 'ok') {
+      if (outcome.status === 'rejected') setActionError(mutationError(outcome.reason));
       return;
     }
-    const remaining = result.collections.filter((collection) => collection.eventId === eventId);
+    const remaining = selectSurveyCollections(outcome.collections, eventId, serverKey);
     if (remaining.length === 0 && eventId !== null) {
-      const created = createSurveyCollection(result.collections, eventId);
+      const created = createSurveyCollection(outcome.collections, eventId, { serverKey });
       setCurrentBatchId(created.collection.batchId);
       if (await commit(created.collections)) setMessage('已删除该采集集合，并新建空集合。');
       return;
     }
     setCurrentBatchId(remaining[0]?.batchId ?? null);
-    if (await commit(result.collections)) setMessage('已删除本机未上传的采集集合。');
+    setMessage('已删除本机未上传的采集集合。');
   };
 
   const copyCollection = async (source: SurveyCollectionRecord) => {
-    if (uploadLock) return;
-    const copied = copySurveyCollection(collections, source.batchId);
-    const created = copied.collection;
-    if (!created) {
-      setActionError(mutationError('not_found'));
-      return;
-    }
-    let nextCollections = copied.collections;
-    let warning: string | null = null;
-    if (source.referenceImage) {
-      try {
-        const file = await copySurveyReferenceFile(source.referenceImage.file, created.batchId);
-        const reference: SurveyReferenceImageRecord = {
-          file,
-          mimeType: source.referenceImage.mimeType,
-          addedAt: Date.now(),
-        };
-        nextCollections = setSurveyReferenceImage(
-          nextCollections,
-          created.batchId,
-          reference,
-        ).collections;
-      } catch {
-        warning = '参考图复制失败，新集合未附带参考图。';
+    if (writeBusy) return;
+    if (!writeLock.tryEnter()) return;
+    setMediaBusy(true);
+    try {
+      const copied = copySurveyCollection(collectionsRef.current, source.batchId);
+      const created = copied.collection;
+      if (!created) {
+        setActionError(mutationError('not_found'));
+        return;
       }
-    }
-    if (await commit(nextCollections)) {
-      setCurrentBatchId(created.batchId);
-      setListOpen(false);
-      setMessage(
-        warning
-          ? `已复制为新的本机集合。${warning}`
-          : '已复制为新的本机集合（新的批次号），可继续采集或上传。',
-      );
+      let nextCollections = copied.collections;
+      let warning: string | null = null;
+      if (source.referenceImage) {
+        try {
+          const file = await copySurveyReferenceFile(
+            source.referenceImage.file,
+            created.batchId,
+          );
+          const reference: SurveyReferenceImageRecord = {
+            file,
+            mimeType: source.referenceImage.mimeType,
+            addedAt: Date.now(),
+          };
+          nextCollections = setSurveyReferenceImage(
+            nextCollections,
+            created.batchId,
+            reference,
+          ).collections;
+        } catch {
+          warning = '参考图复制失败，新集合未附带参考图。';
+        }
+      }
+      if (await commit(nextCollections)) {
+        setCurrentBatchId(created.batchId);
+        setListOpen(false);
+        setMessage(
+          warning
+            ? `已复制为新的本机集合。${warning}`
+            : '已复制为新的本机集合（新的批次号），可继续采集或上传。',
+        );
+      }
+    } finally {
+      setMediaBusy(false);
+      writeLock.leave();
     }
   };
 
   const attachReference = async () => {
-    if (!current || !editable || uploadLock) return;
+    if (!current || !editable || writeBusy) return;
+    if (!writeLock.tryEnter()) return;
+    const batchId = current.batchId;
+    const previous = current.referenceImage;
+    setMediaBusy(true);
     setActionError(null);
     try {
-      const picked = await pickSurveyReferenceImage(current.batchId);
+      const picked = await pickSurveyReferenceImage(batchId);
       if (!picked) return;
-      const previous = current.referenceImage;
-      const result = setSurveyReferenceImage(collections, current.batchId, {
+      const outcome = await setReferenceIntoLatest(latestDeps, batchId, {
         file: picked.file,
         mimeType: picked.mimeType,
         addedAt: Date.now(),
       });
-      if (!result.ok) {
-        await deleteSurveyReferenceFile(picked.file);
-        setActionError(mutationError(result.reason));
-        return;
-      }
-      if (await commit(result.collections)) {
+      if (outcome.status === 'ok') {
         if (previous) await deleteSurveyReferenceFile(previous.file);
         setMessage('已添加只读参考图。');
+        return;
+      }
+      if (outcome.status === 'rejected') {
+        await deleteSurveyReferenceFile(picked.file);
+        setActionError(mutationError(outcome.reason));
       }
     } catch {
       setActionError('无法读取所选图片，请检查相册权限后重试。');
+    } finally {
+      setMediaBusy(false);
+      writeLock.leave();
     }
   };
 
   const removeReference = async () => {
-    if (!current || !editable || !current.referenceImage || uploadLock) return;
+    if (!current || !editable || !current.referenceImage || writeBusy) return;
+    const batchId = current.batchId;
     const file = current.referenceImage.file;
-    const result = setSurveyReferenceImage(collections, current.batchId, null);
-    if (!result.ok) {
-      setActionError(mutationError(result.reason));
-      return;
-    }
-    if (await commit(result.collections)) {
+    const outcome = await setReferenceIntoLatest(latestDeps, batchId, null);
+    if (outcome.status === 'ok') {
       await deleteSurveyReferenceFile(file);
       setMessage('已移除参考图。');
+    } else if (outcome.status === 'rejected') {
+      setActionError(mutationError(outcome.reason));
     }
   };
 
   const uploadCurrent = async () => {
-    if (!current || current.state !== 'local' || uploadLock) return;
-    if (sessionState.status !== 'ready') return;
-    setUploadingBatchId(current.batchId);
+    if (!current || current.state !== 'local' || writeBusy) return;
+    if (sessionState.status !== 'ready' || sessionState.expired) return;
+    if (!isSurveyCollectionOnServer(current, serverKey)) {
+      setActionError('该采集集合属于其他服务器，不能上传到当前服务器。');
+      return;
+    }
+    if (!writeLock.tryEnter()) return;
+    const batchId = current.batchId;
+    setUploadingBatchId(batchId);
     setActionError(null);
     setMessage(null);
     try {
       const result = await uploadSurveyCollection({
         eventId: current.eventId,
         token: sessionState.session.adminToken,
-        batchId: current.batchId,
-        repository,
+        batchId,
+        repository: queuedRepository,
         api: surveyApi,
       });
-      setCollections(result.collections);
+      applyCollections(result.collections);
       if (result.outcome === 'uploaded') {
         setMessage(result.message);
       } else {
@@ -453,6 +544,7 @@ export default function AdminSurveyPage() {
       );
     } finally {
       setUploadingBatchId(null);
+      writeLock.leave();
     }
   };
 
@@ -518,6 +610,25 @@ export default function AdminSurveyPage() {
           点位与参考图只保存在本机，不会自动联网。需要提交时手动点击上传；服务器确认回执后集合锁定为只读。
         </p>
       </div>
+
+      {sessionExpired ? (
+        <div className="rounded-xl border border-[#E5C07B] bg-[#FFF7E0] p-3 text-sm leading-5 text-[#744400]">
+          <p className="flex items-center gap-2 font-bold">
+            <TriangleAlert size={18} aria-hidden="true" />
+            登录已过期
+          </p>
+          <p className="mt-1">
+            过期只影响上传：点位仍可离线采集、修改和查看。联网重新登录后即可上传。
+          </p>
+          <Button
+            className="mt-2 w-full"
+            variant="secondary"
+            onClick={() => navigate(MOBILE_ROUTES.ADMIN_LOGIN)}
+          >
+            重新登录后上传
+          </Button>
+        </div>
+      ) : null}
 
       {message ? (
         <p
@@ -611,7 +722,7 @@ export default function AdminSurveyPage() {
                             variant="secondary"
                             className="h-11 px-3"
                             aria-label={`复制 ${collection.name} 为新集合`}
-                            disabled={uploadLock}
+                            disabled={writeBusy}
                             onClick={() => void copyCollection(collection)}
                           >
                             <Copy size={16} aria-hidden="true" />
@@ -626,7 +737,7 @@ export default function AdminSurveyPage() {
                   <Button
                     variant="secondary"
                     className="w-full"
-                    disabled={uploadLock}
+                    disabled={writeBusy}
                     onClick={() => void createNewCollection()}
                   >
                     <Plus size={18} aria-hidden="true" />
@@ -658,7 +769,7 @@ export default function AdminSurveyPage() {
                         <Button
                           variant="secondary"
                           className="h-11 px-3"
-                          disabled={uploadLock}
+                          disabled={writeBusy}
                           onClick={() => {
                             setRenameDraft(current.name);
                             setRenameOpen(true);
@@ -670,7 +781,7 @@ export default function AdminSurveyPage() {
                         <Button
                           variant="secondary"
                           className="h-11 px-3"
-                          disabled={uploadLock}
+                          disabled={writeBusy}
                           onClick={() => setDeleteCollectionOpen(true)}
                         >
                           <Trash2 size={16} aria-hidden="true" />
@@ -681,7 +792,7 @@ export default function AdminSurveyPage() {
                       <Button
                         variant="secondary"
                         className="h-11 px-3"
-                        disabled={uploadLock}
+                        disabled={writeBusy}
                         onClick={() => void copyCollection(current)}
                       >
                         <Copy size={16} aria-hidden="true" />
@@ -722,7 +833,7 @@ export default function AdminSurveyPage() {
                         <Button
                           variant="secondary"
                           className="h-11 px-3"
-                          disabled={uploadLock}
+                          disabled={writeBusy}
                           onClick={() => void attachReference()}
                         >
                           <Camera size={16} aria-hidden="true" />
@@ -732,7 +843,7 @@ export default function AdminSurveyPage() {
                           <Button
                             variant="secondary"
                             className="h-11 px-3"
-                            disabled={uploadLock}
+                            disabled={writeBusy}
                             onClick={() => void removeReference()}
                           >
                             移除
@@ -781,7 +892,7 @@ export default function AdminSurveyPage() {
                     <Button
                       className="h-12 px-4"
                       onClick={() => void capturePoint()}
-                      disabled={captureBusy || uploadLock}
+                      disabled={writeBusy}
                     >
                       <Crosshair size={18} aria-hidden="true" />
                       {captureBusy ? '定位中…' : '采集当前点'}
@@ -826,7 +937,7 @@ export default function AdminSurveyPage() {
                                 <Button
                                   variant="secondary"
                                   className="h-11 px-2 text-xs"
-                                  disabled={captureBusy || uploadLock}
+                                  disabled={writeBusy}
                                   onClick={() => void recapturePoint(point.clientPointId)}
                                 >
                                   <Crosshair size={14} aria-hidden="true" />
@@ -835,7 +946,7 @@ export default function AdminSurveyPage() {
                                 <Button
                                   variant="secondary"
                                   className="h-11 px-2 text-xs"
-                                  disabled={uploadLock}
+                                  disabled={writeBusy}
                                   onClick={() => openNote(point)}
                                 >
                                   <Pencil size={14} aria-hidden="true" />
@@ -844,7 +955,7 @@ export default function AdminSurveyPage() {
                                 <Button
                                   variant="secondary"
                                   className="h-11 px-2 text-xs"
-                                  disabled={uploadLock}
+                                  disabled={writeBusy}
                                   onClick={() => setDeletePointId(point.clientPointId)}
                                 >
                                   <Trash2 size={14} aria-hidden="true" />
@@ -867,15 +978,21 @@ export default function AdminSurveyPage() {
                     <Button
                       className="w-full"
                       onClick={() => void uploadCurrent()}
-                      disabled={uploadLock || current.points.length === 0}
+                      disabled={writeBusy || sessionExpired || current.points.length === 0}
                     >
                       <Upload size={18} aria-hidden="true" />
-                      {isUploadingCurrent ? '正在上传…' : '上传本集合（需服务器可达）'}
+                      {isUploadingCurrent
+                        ? '正在上传…'
+                        : sessionExpired
+                          ? '登录已过期，重新登录后上传'
+                          : '上传本集合（需服务器可达）'}
                     </Button>
                     <p className="text-xs leading-5 text-[#465F59]">
                       {isUploadingCurrent
                         ? '正在上传，期间暂不能编辑集合或点位。失败时全部点位仍保留在本机。'
-                        : '上传失败（无网、地址错误或会话过期）时，全部点位仍保留在本机；重试沿用同一批次号，不会重复建点。'}
+                        : sessionExpired
+                          ? '登录已过期期间不会发起上传请求；全部点位仍完整保存在本机。'
+                          : '上传失败（无网、地址错误或会话过期）时，全部点位仍保留在本机；重试沿用同一批次号，不会重复建点。'}
                     </p>
                   </>
                 )}
@@ -891,7 +1008,7 @@ export default function AdminSurveyPage() {
         title="重命名采集集合"
         description="名称仅保存在本机，上传时一并提交给服务器。"
         actions={
-          <Button onClick={() => void renameCurrent()} disabled={!renameDraft.trim()}>
+          <Button onClick={() => void renameCurrent()} disabled={writeBusy || !renameDraft.trim()}>
             保存名称
           </Button>
         }
@@ -915,7 +1032,11 @@ export default function AdminSurveyPage() {
             : '仅可删除未上传的采集集合。'
         }
         actions={
-          <Button variant="danger" onClick={() => void confirmDeleteCollection()}>
+          <Button
+            variant="danger"
+            disabled={writeBusy}
+            onClick={() => void confirmDeleteCollection()}
+          >
             删除集合
           </Button>
         }
@@ -929,7 +1050,7 @@ export default function AdminSurveyPage() {
         title="点位备注"
         description="备注随点位一起上传，最多 500 个字符。"
         actions={
-          <Button onClick={() => void saveNote()} disabled={uploadLock}>
+          <Button onClick={() => void saveNote()} disabled={writeBusy}>
             保存备注
           </Button>
         }
@@ -952,7 +1073,11 @@ export default function AdminSurveyPage() {
         title="删除点位"
         description="删除后剩余点位会重新编号，仅影响本机未上传数据。"
         actions={
-          <Button variant="danger" onClick={() => void confirmDeletePoint()}>
+          <Button
+            variant="danger"
+            disabled={writeBusy}
+            onClick={() => void confirmDeletePoint()}
+          >
             删除点位
           </Button>
         }

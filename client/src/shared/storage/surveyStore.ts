@@ -10,7 +10,8 @@ import { Preferences } from '@capacitor/preferences';
  */
 
 export const SURVEY_STORE_KEY = 'orienteering.survey.collections.v1';
-export const SURVEY_STORE_VERSION = 1;
+/** v2 adds the per-collection `serverKey` namespace; v1 payloads stay readable. */
+export const SURVEY_STORE_VERSION = 2;
 export const SURVEY_MAX_POINTS = 64;
 export const SURVEY_MAX_NAME_LENGTH = 100;
 export const SURVEY_MAX_NOTE_LENGTH = 500;
@@ -48,6 +49,12 @@ export interface SurveyUploadReceipt {
 export interface SurveyCollectionRecord {
   batchId: string;
   eventId: number;
+  /**
+   * Normalized base URL of the server this collection belongs to. Numeric event
+   * ids are only unique per server, so switching LAN servers must not expose or
+   * upload another server's collection. `null` only appears in v1 data.
+   */
+  serverKey: string | null;
   name: string;
   state: SurveyCollectionState;
   points: SurveyPointRecord[];
@@ -226,6 +233,8 @@ function parseCollection(value: unknown): SurveyCollectionRecord | null {
   return {
     batchId: raw.batchId,
     eventId: raw.eventId,
+    serverKey:
+      typeof raw.serverKey === 'string' ? normalizeSurveyServerKey(raw.serverKey) : null,
     name: asName(raw.name, '采集集合'),
     state,
     points,
@@ -254,6 +263,51 @@ export function parseSurveyStore(raw: string | null): SurveyCollectionRecord[] {
 
 export function serializeSurveyStore(collections: readonly SurveyCollectionRecord[]): string {
   return JSON.stringify({ version: SURVEY_STORE_VERSION, collections });
+}
+
+/**
+ * Server namespace key: the normalized base URL. Event ids are per-server, so
+ * every persisted collection carries this key and the page filters by it.
+ */
+export function normalizeSurveyServerKey(raw: string | null | undefined): string {
+  return (raw ?? '').trim().replace(/\/+$/, '').toLowerCase();
+}
+
+export function isSurveyCollectionOnServer(
+  collection: SurveyCollectionRecord,
+  serverKey: string,
+): boolean {
+  return collection.serverKey !== null && collection.serverKey === serverKey;
+}
+
+export function selectSurveyCollections(
+  collections: readonly SurveyCollectionRecord[],
+  eventId: number | null,
+  serverKey: string,
+): SurveyCollectionRecord[] {
+  if (eventId === null) return [];
+  return collections.filter(
+    (collection) =>
+      collection.eventId === eventId && isSurveyCollectionOnServer(collection, serverKey),
+  );
+}
+
+/**
+ * v1 records have no `serverKey`; they are adopted by the server active on the
+ * first v2 start. IMG-3 R1 never shipped, so no field data depends on the old
+ * event-id-only grouping.
+ */
+export function bindLegacySurveyCollections(
+  collections: readonly SurveyCollectionRecord[],
+  serverKey: string,
+): { collections: SurveyCollectionRecord[]; bound: number } {
+  let bound = 0;
+  const next = collections.map((collection) => {
+    if (collection.serverKey !== null) return collection;
+    bound += 1;
+    return { ...collection, serverKey };
+  });
+  return { collections: next, bound };
 }
 
 export class SurveyCollectionsRepository {
@@ -334,6 +388,7 @@ export interface CreateSurveyCollectionOptions {
   name?: string;
   points?: SurveyPointRecord[];
   referenceImage?: SurveyReferenceImageRecord | null;
+  serverKey?: string | null;
   now?: number;
 }
 
@@ -346,6 +401,7 @@ export function createSurveyCollection(
   const collection: SurveyCollectionRecord = {
     batchId: createSurveyBatchId(),
     eventId,
+    serverKey: options.serverKey ?? null,
     name: asName(options.name, nextSurveyCollectionName(collections, eventId)),
     state: 'local',
     points: (options.points ?? []).map((point, index) => ({ ...point, seq: index + 1 })),
@@ -570,6 +626,7 @@ export function copySurveyCollection(
   const copy: SurveyCollectionRecord = {
     batchId: createSurveyBatchId(),
     eventId: source.eventId,
+    serverKey: source.serverKey,
     name: asName(`${source.name} 副本`, nextSurveyCollectionName(collections, source.eventId)),
     state: 'local',
     points: source.points.map((point, index) => ({

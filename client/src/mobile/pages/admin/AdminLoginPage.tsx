@@ -16,7 +16,14 @@ import {
 } from './api';
 import { resolveAdminLanding } from './loginRouting';
 import { adminPath, parseEventRef } from './paths';
-import { isSessionUsable, loadAdminSession, saveAdminSession } from './session';
+import {
+  canResumeOfflineSurvey,
+  isSessionUsable,
+  loadAdminSession,
+  saveAdminSession,
+  type AdminSession,
+} from './session';
+import { normalizeSurveyServerKey } from '../../../shared/storage/surveyStore';
 
 export default function AdminLoginPage() {
   const navigate = useNavigate();
@@ -31,6 +38,7 @@ export default function AdminLoginPage() {
   const [scanOpen, setScanOpen] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [scanVideo, setScanVideo] = useState<HTMLVideoElement | null>(null);
+  const [offlineSession, setOfflineSession] = useState<AdminSession | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -47,6 +55,7 @@ export default function AdminLoginPage() {
         );
         return;
       }
+      setOfflineSession(canResumeOfflineSurvey(session) ? session : null);
       setChecking(false);
     });
     return () => {
@@ -179,6 +188,7 @@ export default function AdminLoginPage() {
         expiresAt: response.expires_at ?? null,
         savedAt: Date.now(),
         eventStatus: status,
+        serverKey: normalizeSurveyServerKey(apiClient.getBaseUrl()),
       });
       const landing = resolveAdminLanding(status);
       navigate(
@@ -232,6 +242,27 @@ export default function AdminLoginPage() {
           请输入数字赛事 ID（或 6 位赛事码），再输入管理员密码（PIN）。草稿赛事登录后直接进入离线采点；也可扫描网页端草稿采点二维码。连续输错 5 次将锁定 5 分钟。
         </p>
       </div>
+
+      {offlineSession ? (
+        <Card className="p-4">
+          <p className="text-sm font-bold text-[#744400]">本机有已过期的采点会话</p>
+          <p className="mt-1 text-sm leading-5 text-[#465F59]">
+            赛事 #{offlineSession.eventId} 的管理员登录已过期，但本机采集集合仍在。无网时可直接继续离线采点，上传前再联网重新登录。
+          </p>
+          <Button
+            className="mt-3 w-full"
+            variant="secondary"
+            onClick={() =>
+              navigate(
+                adminPath(MOBILE_ROUTES.ADMIN_SURVEY, { eventId: offlineSession.eventId }),
+                { replace: true },
+              )
+            }
+          >
+            离线继续采点
+          </Button>
+        </Card>
+      ) : null}
 
       <Card className="p-4">
         <form className="grid gap-3" onSubmit={(event) => void onSubmit(event)}>

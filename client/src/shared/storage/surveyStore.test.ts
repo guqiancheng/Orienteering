@@ -3,7 +3,9 @@ import {
   INTERRUPTED_UPLOAD_NOTICE,
   SURVEY_MAX_POINTS,
   SURVEY_STORE_KEY,
+  SURVEY_STORE_VERSION,
   appendSurveyPoint,
+  bindLegacySurveyCollections,
   buildSurveyUploadPayload,
   completeSurveyUpload,
   copySurveyCollection,
@@ -14,10 +16,13 @@ import {
   createSurveyPointId,
   deleteSurveyPoint,
   failSurveyUpload,
+  isSurveyCollectionOnServer,
+  normalizeSurveyServerKey,
   parseSurveyStore,
   recaptureSurveyPoint,
   recoverInterruptedUpload,
   renameSurveyCollection,
+  selectSurveyCollections,
   serializeSurveyStore,
   updateSurveyPointNote,
   type SurveyCollectionRecord,
@@ -265,5 +270,65 @@ describe('survey collection store', () => {
     const failed = failSurveyUpload([collection], collection.batchId, '离线', 4_000);
     expect(failed.collections[0].state).toBe('local');
     expect(failed.collections[0].lastError).toBe('离线');
+  });
+
+  it('isolates collections of the same numeric event id by server namespace', () => {
+    const serverA = 'http://192.168.1.10:8000';
+    const serverB = 'http://10.0.0.5:9000';
+    const a = createSurveyCollection([], 7, { serverKey: serverA }).collection;
+    const b = createSurveyCollection([], 7, { serverKey: serverB }).collection;
+    const both = [a, b];
+
+    expect(
+      selectSurveyCollections(both, 7, serverA).map((collection) => collection.batchId),
+    ).toEqual([a.batchId]);
+    expect(
+      selectSurveyCollections(both, 7, serverB).map((collection) => collection.batchId),
+    ).toEqual([b.batchId]);
+    // 切回原服务器仍能看到原集合，另一台服务器的数据也不会被删除。
+    expect(both).toHaveLength(2);
+    expect(isSurveyCollectionOnServer(a, serverA)).toBe(true);
+    expect(isSurveyCollectionOnServer(a, serverB)).toBe(false);
+    expect(selectSurveyCollections(both, 8, serverA)).toEqual([]);
+  });
+
+  it('adopts v1 records without a server key exactly once', () => {
+    const legacy: SurveyCollectionRecord = { ...withPoint(), serverKey: null };
+    const bound = bindLegacySurveyCollections([legacy], 'http://192.168.1.10:8000');
+    expect(bound.bound).toBe(1);
+    expect(bound.collections[0].serverKey).toBe('http://192.168.1.10:8000');
+    expect(bindLegacySurveyCollections(bound.collections, 'http://10.0.0.5:9000').bound).toBe(0);
+  });
+
+  it('normalizes server keys and keeps them across v2 storage round-trips', () => {
+    expect(normalizeSurveyServerKey(' HTTP://192.168.1.10:8000/// ')).toBe(
+      'http://192.168.1.10:8000',
+    );
+    expect(normalizeSurveyServerKey(null)).toBe('');
+
+    const key = 'http://192.168.1.10:8000';
+    const created = createSurveyCollection([], 7, { serverKey: key, now: 1_000 }).collection;
+    const raw = serializeSurveyStore([created]);
+    expect(JSON.parse(raw).version).toBe(SURVEY_STORE_VERSION);
+    expect(parseSurveyStore(raw)[0].serverKey).toBe(key);
+
+    const copied = copySurveyCollection(
+      completeSurveyUpload([created], created.batchId, {
+        collectionId: 1,
+        contentSha256: 'sha',
+        pointCount: 0,
+        serverCreatedAt: 1,
+        uploadedAt: 2,
+        deduplicated: false,
+      }).collections,
+      created.batchId,
+    ).collection!;
+    expect(copied.serverKey).toBe(key);
+
+    // v1 payloads have no serverKey yet: readable, unbound, adopted on first load.
+    const v1Record: Record<string, unknown> = { ...created };
+    delete v1Record.serverKey;
+    const legacyRaw = JSON.stringify({ version: 1, collections: [v1Record] });
+    expect(parseSurveyStore(legacyRaw)[0].serverKey).toBeNull();
   });
 });

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  clearAdminSession,
-  isSessionUsable,
+  classifyAdminSession,
   loadAdminSession,
   type AdminSession,
 } from './session';
@@ -9,10 +8,27 @@ import {
 export type AdminSessionState =
   | { status: 'loading' }
   | { status: 'missing' }
-  | { status: 'ready'; session: AdminSession };
+  | { status: 'ready'; session: AdminSession; expired: boolean };
 
-/** 读取本机赛事管理员会话；赛事不匹配或已过期时回到 PIN 登录。 */
-export function useAdminSession(eventId: number | null): AdminSessionState {
+export interface UseAdminSessionOptions {
+  /**
+   * The offline survey page keeps working with an expired token (local data is
+   * still editable, upload is gated separately). Every online admin page keeps
+   * the historical behaviour and treats expiry as missing.
+   */
+  allowExpired?: boolean;
+}
+
+/**
+ * Reads the on-device event admin session. Nothing is deleted here: an expired
+ * session is the operator's only offline identity for local survey collections,
+ * and only an explicit logout clears it.
+ */
+export function useAdminSession(
+  eventId: number | null,
+  options: UseAdminSessionOptions = {},
+): AdminSessionState {
+  const { allowExpired = false } = options;
   const [state, setState] = useState<AdminSessionState>({ status: 'loading' });
 
   useEffect(() => {
@@ -24,25 +40,21 @@ export function useAdminSession(eventId: number | null): AdminSessionState {
     setState({ status: 'loading' });
     void loadAdminSession().then((session) => {
       if (cancelled) return;
-      if (!session) {
-        setState({ status: 'missing' });
+      const status = classifyAdminSession(session, eventId);
+      if (status === 'ready' && session) {
+        setState({ status: 'ready', session, expired: false });
         return;
       }
-      if (!isSessionUsable(session)) {
-        void clearAdminSession();
-        setState({ status: 'missing' });
+      if (status === 'expired' && allowExpired && session) {
+        setState({ status: 'ready', session, expired: true });
         return;
       }
-      if (session.eventId !== eventId) {
-        setState({ status: 'missing' });
-        return;
-      }
-      setState({ status: 'ready', session });
+      setState({ status: 'missing' });
     });
     return () => {
       cancelled = true;
     };
-  }, [eventId]);
+  }, [eventId, allowExpired]);
 
   return state;
 }
