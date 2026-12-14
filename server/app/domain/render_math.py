@@ -5,7 +5,10 @@ Measured AMap behaviour (M0-3 R2, TECH_PLAN section 4.2):
 - allowed zoom parameter ``z`` is 1..17, static images are at most 1024x1024;
 - ``scale=1`` maps to web-mercator zoom ``z + 1``;
 - ``scale=2`` maps to ``min(z + 2, 18)`` (pixel density caps at z=17);
-- automatic selection uses ``scale=2`` and ``z <= 16``.
+- automatic selection uses ``scale=2`` and ``z <= 16``;
+- ``size`` accepts any ``W*H`` up to 1024x1024, so the requested tile can be
+  shrunk to the padded course bbox instead of always asking for 1024x1024
+  (:func:`choose_basemap_request`).
 
 All distances in this module are metres.  Internally the bounding box is
 computed in Web-Mercator metres so the printed map is exactly square, then
@@ -148,6 +151,29 @@ class ZoomChoice:
 
 
 @dataclass(frozen=True)
+class BasemapRequest:
+    """A static-map request whose tile extent is the padded course bbox itself.
+
+    ``logical_size_px`` is the AMap ``size`` query value; AMap multiplies it by
+    ``scale``, so the returned tile covers ``logical_size_px * scale *
+    meters_per_pixel`` ground metres.  Keeping the request this small is what
+    makes the printed extent follow the route instead of the integer zoom tier.
+    """
+
+    zoom: int
+    scale: int
+    wm_zoom: int
+    meters_per_pixel: float
+    logical_size_px: int
+
+    @property
+    def pixels(self) -> int:
+        """Expected returned tile edge in pixels (``logical_size_px * scale``)."""
+
+        return self.logical_size_px * self.scale
+
+
+@dataclass(frozen=True)
 class ScaleBar:
     length_m: float
     length_px: float
@@ -246,6 +272,64 @@ def choose_zoom(
     raise NoZoomCoversBbox(
         f"no zoom in [{min_zoom}, {max_zoom}] covers bbox side {bbox.side_m:.1f} m "
         f"at {viewport_px} px (best coverage {best_coverage:.1f} m at zoom {min_zoom})"
+    )
+
+
+def choose_basemap_request(
+    bbox: MapBbox,
+    *,
+    max_logical_size_px: int = 1024,
+    scale: int = 2,
+    min_zoom: int = 1,
+    max_zoom: int = 16,
+) -> BasemapRequest:
+    """Highest zoom that still contains ``bbox`` with a tile shrunk to fit it.
+
+    A static tile is capped at ``max_logical_size_px * scale`` pixels, so at
+    every integer zoom step a maximum-size request leaves up to twice the
+    course extent of empty ground around the route.  Asking only for the
+    smallest ``size`` that still contains the padded bbox keeps the printed
+    extent on the course, without cropping the returned image: AMap draws its
+    logo and the 审图号 into the tile corners, and cropping would cut them off.
+
+    :class:`NoZoomCoversBbox` is raised when even the smallest allowed zoom
+    cannot contain the bbox.
+    """
+
+    if (
+        isinstance(max_logical_size_px, bool)
+        or not isinstance(max_logical_size_px, int)
+        or max_logical_size_px <= 0
+    ):
+        raise ValueError(
+            f"max_logical_size_px must be a positive int, got {max_logical_size_px!r}"
+        )
+    if scale not in (1, 2):
+        raise ValueError(f"scale must be 1 or 2, got {scale}")
+    if min_zoom < 1 or max_zoom > 17 or min_zoom > max_zoom:
+        raise ValueError("invalid zoom bounds")
+
+    max_pixels = max_logical_size_px * scale
+    for zoom in range(max_zoom, min_zoom - 1, -1):
+        level = wm_zoom(zoom, scale)
+        mpp = meters_per_pixel(bbox.center_lat, level)
+        if coverage_m(max_pixels, mpp) < bbox.side_m:
+            continue
+        needed_px = max(1, math.ceil(bbox.side_m / mpp - 1e-9))
+        logical = max(1, min(max_logical_size_px, math.ceil(needed_px / scale)))
+        return BasemapRequest(
+            zoom=zoom,
+            scale=scale,
+            wm_zoom=level,
+            meters_per_pixel=mpp,
+            logical_size_px=logical,
+        )
+
+    level = wm_zoom(min_zoom, scale)
+    best_coverage = coverage_m(max_pixels, meters_per_pixel(bbox.center_lat, level))
+    raise NoZoomCoversBbox(
+        f"no zoom in [{min_zoom}, {max_zoom}] covers bbox side {bbox.side_m:.1f} m "
+        f"at {max_pixels} px (best coverage {best_coverage:.1f} m at zoom {min_zoom})"
     )
 
 

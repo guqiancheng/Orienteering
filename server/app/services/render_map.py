@@ -2,10 +2,13 @@
 
 The AMap static basemap is fetched exactly once per render and reused by both
 printed maps, which is what keeps the player map and the staff map in perfect
-register while staying inside the personal-key 3 QPS budget.  The 1024 logical
-pixel request at ``scale=2`` returns a 2048 px image that is upscaled with
-LANCZOS to the 180 mm A4 map area at 300 dpi; all overlays are drawn at the
-output resolution so circles, lines and numbers stay crisp.
+register while staying inside the personal-key 3 QPS budget.  The request asks
+for the smallest ``size`` (``scale=2``) that still contains the padded course
+bbox, so the printed extent follows the route instead of the integer zoom tier;
+the returned tile is upscaled with LANCZOS to the 180 mm A4 map area at 300 dpi
+and all overlays are drawn at the output resolution so circles, lines and
+numbers stay crisp.  The tile is never cropped, which keeps the AMap logo and
+审图号 AMap draws into it intact.
 
 The module is IO-light by design: :func:`plan_basemap` is pure geometry,
 :func:`compose_map_image` turns an already-fetched basemap into a page image, and
@@ -33,10 +36,10 @@ from app.domain.render_math import (
     ScaleBar,
     box_within,
     boxes_overlap,
+    choose_basemap_request,
     choose_grid_spacing_m,
     choose_scale_bar,
     choose_scale_bar_segments,
-    choose_zoom,
     clip_segment_between_circles,
     compute_bbox,
     grid_line_positions_px,
@@ -110,6 +113,10 @@ BASEMAP_SCALE = 2
 BASEMAP_MAX_ZOOM = 16
 #: One planned fetch plus one re-plan if the service returns a smaller grid.
 BASEMAP_FETCH_ATTEMPTS = 2
+#: A tile this close to the planned extent is still accepted: the padded bbox
+#: leaves 12% of the course extent on every side, so a small rounding deficit
+#: of the returned pixel grid never hides a control or the start/finish.
+MIN_COVERAGE_RATIO = 0.95
 
 STAFF_BANNER = "工作人员专用"
 MM_PER_INCH = 25.4
@@ -157,6 +164,7 @@ class BasemapLayout:
     zoom: int
     scale: int
     wm_zoom: int
+    logical_size_px: int
     source_size_px: int
     source_meters_per_px: float
     output_size_px: int
@@ -217,49 +225,56 @@ def plan_basemap(
     logical_size_px: int = BASEMAP_LOGICAL_SIZE_PX,
     scale: int = BASEMAP_SCALE,
 ) -> BasemapLayout:
-    """Pick the highest zoom that fully contains the padded course bbox.
+    """Plan the tightest static tile that contains the padded course bbox.
 
-    ``scale=2`` doubles the returned pixel grid, so the coverage test uses the
-    expected 2048 px wide image.  If AMap ever returns a different size the
-    printed scale is recomputed from the real image in
-    :func:`_layout_for_actual_size`.
+    ``logical_size_px`` is the maximum AMap ``size`` value; the request itself
+    is shrunk to the course so the printed extent follows the route.  If AMap
+    ever returns a different pixel grid the printed scale is recomputed from
+    the real image in :func:`_layout_for_actual_size`.
     """
     if isinstance(dpi, bool) or not isinstance(dpi, int) or dpi <= 0:
         raise ValueError(f"dpi must be a positive int, got {dpi!r}")
     if not snapshot.controls:
         raise ValueError("at least one control is required to render a map")
 
-    return _plan_with_viewport(
+    return _plan_with_max_pixels(
         snapshot,
-        viewport_px=logical_size_px * scale,
+        max_pixels=logical_size_px * scale,
         scale=scale,
         dpi=dpi,
         map_size_mm=map_size_mm,
     )
 
 
-def _plan_with_viewport(
+def _plan_with_max_pixels(
     snapshot: CourseSnapshot,
     *,
-    viewport_px: int,
+    max_pixels: int,
     scale: int,
     dpi: int,
     map_size_mm: float,
 ) -> BasemapLayout:
-    """Choose the highest zoom whose ``viewport_px`` wide image contains the bbox."""
+    """Plan the highest zoom that covers the bbox within ``max_pixels`` per side."""
+
     bbox = compute_bbox(snapshot.route_points)
-    choice = choose_zoom(bbox, viewport_px, scale=scale, max_zoom=BASEMAP_MAX_ZOOM)
+    request = choose_basemap_request(
+        bbox,
+        max_logical_size_px=max(1, max_pixels // scale),
+        scale=scale,
+        max_zoom=BASEMAP_MAX_ZOOM,
+    )
     output_size_px = print_pixels(map_size_mm, dpi)
     printed_mpp = output_meters_per_pixel(
-        choice.meters_per_pixel, viewport_px, output_size_px
+        request.meters_per_pixel, request.pixels, output_size_px
     )
     return BasemapLayout(
         bbox=bbox,
-        zoom=choice.zoom,
-        scale=choice.scale,
-        wm_zoom=choice.wm_zoom,
-        source_size_px=viewport_px,
-        source_meters_per_px=choice.meters_per_pixel,
+        zoom=request.zoom,
+        scale=request.scale,
+        wm_zoom=request.wm_zoom,
+        logical_size_px=request.logical_size_px,
+        source_size_px=request.pixels,
+        source_meters_per_px=request.meters_per_pixel,
         output_size_px=output_size_px,
         printed_meters_per_px=printed_mpp,
         scale_bar=choose_scale_bar(output_size_px, printed_mpp),
@@ -269,8 +284,15 @@ def _plan_with_viewport(
 
 
 def _covers_bbox(layout: BasemapLayout, image_px: int) -> bool:
-    """Whether an ``image_px`` wide tile still contains the padded course bbox."""
-    return image_px * layout.source_meters_per_px >= layout.bbox.side_m
+    """Whether an ``image_px`` wide tile still contains the padded course bbox.
+
+    ``MIN_COVERAGE_RATIO`` absorbs the pixel-grid rounding of a real service
+    response, so a one-pixel deficit does not silently drop a whole zoom level.
+    """
+    return (
+        image_px * layout.source_meters_per_px
+        >= layout.bbox.side_m * MIN_COVERAGE_RATIO
+    )
 
 
 def _layout_for_actual_size(layout: BasemapLayout, actual_size_px: int) -> BasemapLayout:
@@ -1176,7 +1198,7 @@ def render_artifact_package(
                     layout.bbox.center_lat,
                     zoom=layout.zoom,
                     scale=layout.scale,
-                    size=BASEMAP_LOGICAL_SIZE_PX,
+                    size=layout.logical_size_px,
                 )
                 if image.image.width != image.image.height:
                     raise ValueError(
@@ -1191,10 +1213,10 @@ def render_artifact_package(
                         f"{layout.bbox.side_m:.0f} m at zoom <= {BASEMAP_MAX_ZOOM}"
                     )
                 # The service returned a smaller grid than requested: re-plan the
-                # zoom against the real pixel count before giving up.
-                layout = _plan_with_viewport(
+                # zoom and request size against the real pixel count.
+                layout = _plan_with_max_pixels(
                     snapshot,
-                    viewport_px=image.width_px,
+                    max_pixels=image.width_px,
                     scale=layout.scale,
                     dpi=dpi,
                     map_size_mm=map_size_mm,
