@@ -16,6 +16,8 @@
 
 ## 在途执行者与协作注意
 
+- 2026-12-14 GATE-V1.2 停点：负责人确认基准 aab3aba 的指南针真机横屏、锁角、磁北/真北等现场检查及双版地图实印尺量、可读性通过。设备 2203121C，APK SHA256 DA297E2B134D951A2616BC82075692FD3AEA6272397B5922A07C510CF08D4046，证据根 C:/Users/Administrator/.codex/gate-v12-evidence/master-aab3aba/。地图范围过大待 V1.2-MAP-EXTENT 修复并补验，Gate 仍待人工验收。任务工作树 C:/Users/Administrator/.codex/worktrees/v1.2-map-extent/Orienteering，执行者待负责人转发后确认，隔离根 C:/Users/Administrator/.codex/tmp/v1.2-map-extent，端口18484/15484。
+
 - 2026-12-14，横屏修复 bba8ad6 与纸面厘米修复 3e799a7 已合入，GATE-V1.2 待真机横屏与两版 PDF 实印尺量。指南针工作树、收件箱、注册及分支清理完成；地图收件箱已清，工作树仅余空根目录，删除遇 Windows 占用（Win32=32），Git 注册待清理。
 
 - `V1.2-COMPASS/R7`（已闭环合入）：开发 `934ce44`（Trae(DeepSeek)）、采纳 PASS 报告 `V1.2-COMPASS-R7-Neon-021200.md`（Neon，0严重/0一般/2 T级建议）随 merge `18783de` 合入 `master`，历史报告清理 `bf39250`，收件箱已清空，任务表登记 `1d356ca`；主控台合入后复跑 `pnpm typecheck` 与定向 Vitest 126/126 passed。工作树与分支清理核验中（户外真机指南针与真实地图试印待后续安排）。
