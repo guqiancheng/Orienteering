@@ -20,13 +20,13 @@ const rows=[
 ['报名并候赛','点<b>报名并进入候赛</b>。<br>看到<b>候赛中</b>就报好了。','<strong>报名并进入候赛</strong>'],
 ['等待出发指令','核对姓名和参赛号。<br>听到指令后点<b>开始比赛</b>。','林小溪 · 参赛号 018<em>候赛中</em><strong>开始比赛</strong>'],
 ['确认起表','点<b>确认起表</b>。<br>计时立即开始。','确认起表<strong>确认起表</strong>'],
-['按顺序拍照','找到当前打卡点。<br>点<b>拍照打卡</b>拍下点标。','<strong>拍照打卡</strong>'],
+['按顺序拍照','找到当前打卡点。<br>方向不确定时用<b>指南针</b>锁定方向。<br>点<b>拍照打卡</b>拍下点标。','<strong>拍照打卡</strong>'],
 ['检查照片','清晰就点<b>确认打卡</b>。<br>看不清就点<b>重拍</b>。','<strong>确认打卡</strong><span>重拍</span>'],
 ['检查各点照片','每个点至少确认一张照片。<br>点<b>完成打卡并停表</b>。','停表与弃权<strong>完成打卡并停表</strong>'],
 ['确认停表','点<b>确认停表</b>。<br>计时停止，照片开始上传。','确认停表<strong>确认停表</strong>']]
 function show(n){page=n;let book=n>0;art.className=book?'book':'';document.querySelectorAll('nav button').forEach((b,i)=>b.className=i===+book?'on':'')
 bar.innerHTML=book?'<button onclick="show(page-1)" '+(n===1?'disabled':'')+'>← 上一页</button> A5 · 内页 '+n+' / 5 <button onclick="show(page+1)" '+(n===5?'disabled':'')+'>下一页 →</button>':'报到处 · 60 × 90 cm'
-let title=['扫码加入比赛','扫码加入比赛','填写报名信息','等待出发','拍照打卡','到达终点'][n],tip=['扫码不成功？输入 6 位赛事码，点「查询赛事」。','扫码后会自动查询赛事，无需再点「查询赛事」。','报名成功后，请在起点等待工作人员的出发指令。','确认起表后立即计时，请听到出发指令再操作。','离开前检查照片，回头补拍可能需要重拍后续点位。','停表后不能再重拍。上传时间不计入比赛用时。'][n]
+let title=['扫码加入比赛','扫码加入比赛','填写报名信息','等待出发','拍照打卡','到达终点'][n],tip=['扫码不成功？输入 6 位赛事码，点「查询赛事」。','扫码后会自动查询赛事，无需再点「查询赛事」。','报名成功后，请在起点等待工作人员的出发指令。','确认起表前，可在候赛页展开指南针自检；确认起表后立即计时，请听到出发指令再操作。','离开前检查照片，回头补拍可能需要重拍后续点位；指南针只辅助辨向，不参与判分。','停表后不能再重拍。上传时间不计入比赛用时。'][n]
 art.innerHTML='<header>'+map+'<small>ORIENTEERING　 /　 运动员指南</small><h1>'+title+'</h1><p>'+['报名成功后，请在起点等候出发。','请使用现场提供的赛事二维码。','请使用参赛名单上的姓名。','在起点等候工作人员放行。','每到一个打卡点，重复以下操作。','停表前，请先检查所有照片。'][n]+'</p></header>'+rows.slice(book?n*2-2:0,book?n*2:4).map(([h,p,f],j)=>'<section><i>0'+(j+1)+'</i><div><h2>'+h+'</h2><p>'+p+'</p></div><figure>'+f+'</figure></section>').join('')+'<footer>'+tip+'<div><span>校园定向越野　 /　 界面示意</span><span>'+(book?'0'+n+'　／　05':'报到处　·　选手报名')+'</span></div></footer>'
 paper.textContent='@page{size:'+(book?'148mm 210mm':'600mm 900mm')+';margin:0}';fit()}
 function fit(printing=false){let h=page?1135:1200,s=printing?(page?148:600)*96/25.4/800:Math.min((innerWidth-22)/800,1);box.style.width=800*s+'px';box.style.height=h*s+'px';art.style.transform='scale('+s+')'}
