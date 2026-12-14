@@ -42,7 +42,12 @@ class Event(Base):
     gps_radius_m: Mapped[int] = mapped_column(Integer, nullable=False, default=25, server_default="25")
     admin_pin_hash: Mapped[str] = mapped_column(Text, nullable=False)
     map_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="ONLINE", server_default="ONLINE")
+    #: Static basemap parameters for ``map_mode == "ONLINE"``. ``IMAGE`` events
+    #: keep their own :class:`BaseImage` metadata so this column stays untouched.
     basemap_meta: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    #: Image-mode leg-distance label style (font size, colours, backdrop, table).
+    #: Every change is a printable edit and bumps ``course_revision``.
+    distance_style: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     total_distance_m: Mapped[float | None] = mapped_column(Float, nullable=True)
     course_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     artifact_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -67,6 +72,16 @@ class Event(Base):
         cascade="all, delete-orphan",
         overlaps="run,takeover_codes",
     )
+    base_image: Mapped[BaseImage | None] = relationship(
+        back_populates="event",
+        cascade="all, delete-orphan",
+        uselist=False,
+    )
+    survey_collections: Mapped[list[SurveyCollection]] = relationship(
+        back_populates="event",
+        cascade="all, delete-orphan",
+        order_by="SurveyCollection.created_at",
+    )
 
 
 class Checkpoint(Base):
@@ -76,6 +91,12 @@ class Checkpoint(Base):
         UniqueConstraint("event_id", "code", name="uq_checkpoints_event_code"),
         CheckConstraint("kind IN ('START', 'CONTROL', 'FINISH')", name="ck_checkpoints_kind"),
         CheckConstraint("(kind != 'CONTROL') OR (code IS NOT NULL)", name="ck_checkpoints_control_code"),
+        CheckConstraint(
+            "(image_x IS NULL AND image_y IS NULL) OR "
+            "(image_x IS NOT NULL AND image_y IS NOT NULL "
+            "AND image_x >= 0 AND image_x <= 1 AND image_y >= 0 AND image_y <= 1)",
+            name="ck_checkpoints_image_marker",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -90,8 +111,139 @@ class Checkpoint(Base):
     lng_gcj02: Mapped[float] = mapped_column(Float, nullable=False)
     lat_gcj02: Mapped[float] = mapped_column(Float, nullable=False)
     code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    #: Image-mode centre tapped on the uploaded picture, normalised to 0..1 of
+    #: the *normalised* image (EXIF already applied). Both stay NULL until the
+    #: admin marks the point; ONLINE events never write them.
+    image_x: Mapped[float | None] = mapped_column(Float, nullable=True)
+    image_y: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: Drag-to-avoid offset of the leg-distance label, in printed millimetres.
+    label_dx_mm: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    label_dy_mm: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    #: Stable client ID of the survey point this checkpoint was loaded from, so
+    #: reloading a collection keeps already-marked centres for review.
+    survey_point_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     event: Mapped[Event] = relationship(back_populates="checkpoints")
+
+
+class BaseImage(Base):
+    """Uploaded picture used by ``map_mode == "IMAGE"`` events.
+
+    Deliberately decoupled from :class:`Event.basemap_meta`: AMap basemap
+    parameters (zoom, ``wm_zoom``, bbox, scale denominator) do not apply to a
+    locally printed picture, and ONLINE events keep ``basemap_meta`` untouched.
+    """
+
+    __tablename__ = "base_images"
+    __table_args__ = (
+        UniqueConstraint("event_id", name="uq_base_images_event_id"),
+        CheckConstraint("mime_type IN ('image/jpeg', 'image/png')", name="ck_base_images_mime_type"),
+        CheckConstraint("size_bytes > 0", name="ck_base_images_size_bytes"),
+        CheckConstraint("width_px > 0 AND height_px > 0", name="ck_base_images_size_px"),
+        CheckConstraint(
+            "exif_orientation >= 1 AND exif_orientation <= 8",
+            name="ck_base_images_exif_orientation",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("events.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    storage_key: Mapped[str] = mapped_column(Text, nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: Pixel size *after* EXIF-orientation normalisation; this is the space the
+    #: editor's normalised centre coordinates (``checkpoints.image_x/y``) refer to.
+    width_px: Mapped[int] = mapped_column(Integer, nullable=False)
+    height_px: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: Raw EXIF orientation value (1..8) that was applied, kept for auditing.
+    exif_orientation: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=utc_now_ms)
+
+    event: Mapped[Event] = relationship(back_populates="base_image")
+
+
+class SurveyCollection(Base):
+    """One offline survey batch uploaded from the App for a draft event.
+
+    The row only exists once the App finished uploading, so membership is the
+    server-side "uploaded / read-only" state. ``content_sha256`` is computed
+    server-side from the normalised payload: retrying the same ``batch_id``
+    with identical content returns the stored row (idempotent), while reusing
+    the same ``batch_id`` with different content must answer ``409``.
+    """
+
+    __tablename__ = "survey_collections"
+    __table_args__ = (
+        UniqueConstraint("event_id", "batch_id", name="uq_survey_collections_event_batch"),
+        CheckConstraint("point_count >= 0", name="ck_survey_collections_point_count"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("events.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    batch_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    point_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    device_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=utc_now_ms)
+
+    event: Mapped[Event] = relationship(back_populates="survey_collections")
+    points: Mapped[list[SurveyPoint]] = relationship(
+        back_populates="collection",
+        cascade="all, delete-orphan",
+        order_by="SurveyPoint.seq",
+    )
+
+
+class SurveyPoint(Base):
+    """One WGS84 point of a survey collection.
+
+    The App only stores WGS84; the single GCJ-02 conversion happens when the
+    web admin confirms a collection into ``checkpoints`` (IMG-2).
+    """
+
+    __tablename__ = "survey_points"
+    __table_args__ = (
+        UniqueConstraint(
+            "collection_id",
+            "client_point_id",
+            name="uq_survey_points_collection_client_id",
+        ),
+        UniqueConstraint("collection_id", "seq", name="uq_survey_points_collection_seq"),
+        CheckConstraint("lng_wgs84 >= -180 AND lng_wgs84 <= 180", name="ck_survey_points_lng"),
+        CheckConstraint("lat_wgs84 >= -90 AND lat_wgs84 <= 90", name="ck_survey_points_lat"),
+        CheckConstraint("accuracy_m IS NULL OR accuracy_m >= 0", name="ck_survey_points_accuracy"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    collection_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("survey_collections.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    #: App-generated stable ID: re-collecting or re-uploading keeps it, which is
+    #: what lets a reload pair a point with its already-marked image centre.
+    client_point_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    lng_wgs84: Mapped[float] = mapped_column(Float, nullable=False)
+    lat_wgs84: Mapped[float] = mapped_column(Float, nullable=False)
+    accuracy_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    captured_at_device: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    collection: Mapped[SurveyCollection] = relationship(back_populates="points")
 
 
 class Run(Base):

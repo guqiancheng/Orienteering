@@ -710,6 +710,11 @@ export interface components {
             /** Photo Url */
             photo_url: string;
         };
+        /**
+         * BaseImageMime
+         * @enum {string}
+         */
+        BaseImageMime: "image/jpeg" | "image/png";
         /** BasemapMeta */
         BasemapMeta: {
             /** Zoom */
@@ -791,6 +796,7 @@ export interface components {
             lat_gcj02: number;
             /** Code */
             code?: string | null;
+            image_marker?: components["schemas"]["ImageMarker"] | null;
         };
         /**
          * ClockReviewDecision
@@ -923,6 +929,48 @@ export interface components {
             deleted: boolean;
             /** Event Id */
             event_id: number;
+        };
+        /**
+         * DistanceBackdrop
+         * @description Light/dark backing plate behind leg-distance labels.
+         * @enum {string}
+         */
+        DistanceBackdrop: "LIGHT" | "DARK";
+        /**
+         * DistanceStyle
+         * @description Leg-distance label style for IMAGE-mode maps.
+         *
+         *     Any change here is a printable edit and must bump ``course_revision`` in the
+         *     same transaction, so the published artifact revision keeps matching.
+         */
+        DistanceStyle: {
+            /**
+             * Font Size Pt
+             * @default 8
+             */
+            font_size_pt: number;
+            /**
+             * Color
+             * @default #111111
+             */
+            color: string;
+            /**
+             * Stroke Color
+             * @default #FFFFFF
+             */
+            stroke_color: string;
+            /**
+             * Stroke Width Px
+             * @default 2
+             */
+            stroke_width_px: number;
+            /** @default LIGHT */
+            backdrop: components["schemas"]["DistanceBackdrop"];
+            /**
+             * Show Leg Table
+             * @default true
+             */
+            show_leg_table: boolean;
         };
         /**
          * EndEventMode
@@ -1074,6 +1122,8 @@ export interface components {
             gps_radius_m: number;
             map_mode: components["schemas"]["MapMode"];
             basemap_meta?: components["schemas"]["BasemapMeta"] | null;
+            image_meta?: components["schemas"]["ImageMapMeta"] | null;
+            distance_style?: components["schemas"]["DistanceStyle"] | null;
             /** Total Distance M */
             total_distance_m?: number | null;
             /** Course Revision */
@@ -1223,6 +1273,55 @@ export interface components {
              * @default ok
              */
             status: string;
+        };
+        /**
+         * ImageMapMeta
+         * @description Normalised metadata of the uploaded picture behind ``map_mode == "IMAGE"``.
+         *
+         *     Deliberately decoupled from :class:`BasemapMeta`: zoom tiers, ``wm_zoom``,
+         *     the GCJ-02 bbox and the AMap scale denominator do not exist for a locally
+         *     printed picture, and ONLINE events never populate this schema.
+         *     ``width_px``/``height_px`` are measured after EXIF orientation is applied,
+         *     the same space :class:`ImageMarker` coordinates refer to.
+         */
+        ImageMapMeta: {
+            /** Width Px */
+            width_px: number;
+            /** Height Px */
+            height_px: number;
+            mime_type: components["schemas"]["BaseImageMime"];
+            /** Image Url */
+            image_url: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Sha256 */
+            sha256: string;
+            /** Uploaded At */
+            uploaded_at: number;
+        };
+        /**
+         * ImageMarker
+         * @description Image-mode centre of one checkpoint plus its leg-label drag offset.
+         *
+         *     ``x``/``y`` are normalised to 0..1 of the normalised image so the editor
+         *     survives zooming and re-rendering. Offsets are printed millimetres added to
+         *     the automatic leg-label position (drag-to-avoid), 0 meaning "auto".
+         */
+        ImageMarker: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /**
+             * Label Dx Mm
+             * @default 0
+             */
+            label_dx_mm: number;
+            /**
+             * Label Dy Mm
+             * @default 0
+             */
+            label_dy_mm: number;
         };
         /** IssueTakeoverCodeRequest */
         IssueTakeoverCodeRequest: {
