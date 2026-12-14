@@ -6,6 +6,8 @@ no network access is required.
 
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import replace
 
 import pytest
@@ -19,6 +21,7 @@ from app.domain.render_math import (
     boxes_overlap,
     choose_grid_spacing_m,
     choose_scale_bar_segments,
+    lnglat_to_pixel,
     printed_side_m,
 )
 from app.services import render_map
@@ -95,6 +98,30 @@ def _table_top_px(layout: render_map.BasemapLayout, dpi: int) -> int:
     return int(map_top + layout.output_size_px) + render_map._mm_to_px(
         render_map.LEG_TABLE_TOP_MM, dpi
     )
+
+
+def _composed_texts(
+    monkeypatch: pytest.MonkeyPatch,
+    snapshot: CourseSnapshot,
+    layout: render_map.BasemapLayout,
+    *,
+    dpi: int,
+    staff: bool,
+) -> list[str]:
+    """Every string drawn by :func:`compose_map_image` for one printed map."""
+
+    texts: list[str] = []
+    original = render_map._draw_text
+
+    def spy(draw, text, font, xy, **kwargs):
+        texts.append(text)
+        return original(draw, text, font, xy, **kwargs)
+
+    monkeypatch.setattr(render_map, "_draw_text", spy)
+    render_map.compose_map_image(
+        snapshot, layout, _basemap_image(), dpi=dpi, staff=staff
+    )
+    return texts
 
 
 # ---------------------------------------------------------------------------
@@ -216,6 +243,7 @@ def test_leg_distances_match_the_stored_route_total() -> None:
 
 def test_short_or_hidden_segments_get_no_distance_label() -> None:
     dpi = 72
+    layout = render_map.plan_basemap(_snapshot(4), dpi=dpi)
     bounds = Box(0.0, 0.0, 510.0, 510.0)
     legs = [RouteLeg(index=0, from_label="01", to_label="02", distance_m=12.0)]
 
@@ -223,27 +251,50 @@ def test_short_or_hidden_segments_get_no_distance_label() -> None:
         render_map._RouteVertex(x=100.0, y=100.0, radius_px=30.0, kind="control"),
         render_map._RouteVertex(x=130.0, y=100.0, radius_px=30.0, kind="control"),
     ]
-    assert render_map._place_leg_labels(legs, touching, dpi=dpi, occupied=[], bounds=bounds) == []
+    assert (
+        render_map._place_leg_labels(
+            legs,
+            touching,
+            layout=layout,
+            staff=False,
+            dpi=dpi,
+            occupied=[],
+            bounds=bounds,
+        )
+        == []
+    )
 
     # Visible but shorter than 12 mm: still skipped.
     short = [
         render_map._RouteVertex(x=100.0, y=100.0, radius_px=30.0, kind="control"),
         render_map._RouteVertex(x=150.0, y=100.0, radius_px=30.0, kind="control"),
     ]
-    assert render_map._place_leg_labels(legs, short, dpi=dpi, occupied=[], bounds=bounds) == []
+    assert (
+        render_map._place_leg_labels(
+            legs, short, layout=layout, staff=False, dpi=dpi, occupied=[], bounds=bounds
+        )
+        == []
+    )
 
     long_enough = [
         render_map._RouteVertex(x=100.0, y=100.0, radius_px=30.0, kind="control"),
         render_map._RouteVertex(x=400.0, y=100.0, radius_px=30.0, kind="control"),
     ]
     placed = render_map._place_leg_labels(
-        legs, long_enough, dpi=dpi, occupied=[], bounds=bounds
+        legs,
+        long_enough,
+        layout=layout,
+        staff=False,
+        dpi=dpi,
+        occupied=[],
+        bounds=bounds,
     )
     assert len(placed) == 1
 
 
 def test_distance_labels_never_cover_an_occupied_box() -> None:
     dpi = 72
+    layout = render_map.plan_basemap(_snapshot(4), dpi=dpi)
     bounds = Box(0.0, 0.0, 510.0, 510.0)
     vertices = [
         render_map._RouteVertex(x=100.0, y=100.0, radius_px=30.0, kind="control"),
@@ -251,13 +302,21 @@ def test_distance_labels_never_cover_an_occupied_box() -> None:
     ]
     legs = [RouteLeg(index=0, from_label="01", to_label="02", distance_m=250.0)]
 
-    first = render_map._place_leg_labels(legs, vertices, dpi=dpi, occupied=[], bounds=bounds)
+    first = render_map._place_leg_labels(
+        legs, vertices, layout=layout, staff=False, dpi=dpi, occupied=[], bounds=bounds
+    )
     assert len(first) == 1
 
     # The preferred candidate is taken: the label moves to another one.
     blocker = first[0].box
     placed = render_map._place_leg_labels(
-        legs, vertices, dpi=dpi, occupied=[blocker], bounds=bounds
+        legs,
+        vertices,
+        layout=layout,
+        staff=False,
+        dpi=dpi,
+        occupied=[blocker],
+        bounds=bounds,
     )
 
     assert len(placed) == 1
@@ -269,10 +328,76 @@ def test_distance_labels_never_cover_an_occupied_box() -> None:
     everywhere = [Box(-1000.0, -1000.0, 2000.0, 2000.0)]
     assert (
         render_map._place_leg_labels(
-            legs, vertices, dpi=dpi, occupied=everywhere, bounds=bounds
+            legs,
+            vertices,
+            layout=layout,
+            staff=False,
+            dpi=dpi,
+            occupied=everywhere,
+            bounds=bounds,
         )
         == []
     )
+
+
+# ---------------------------------------------------------------------------
+# Paper-centimetre leg distances
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dpi", [72, 300])
+def test_paper_distance_cm_follows_the_printed_scale(dpi: int) -> None:
+    snapshot = _snapshot(6)
+    layout = render_map.plan_basemap(snapshot, dpi=dpi)
+
+    for leg in render_map.route_legs(snapshot):
+        paper_cm = render_map.paper_distance_cm(leg.distance_m, layout)
+        # 1:N means one printed centimetre covers N / 100 ground metres.
+        assert paper_cm == pytest.approx(
+            leg.distance_m * 100.0 / layout.scale_denominator, rel=0.005
+        )
+        assert paper_cm > 0
+
+    # Twice the ground distance is twice the paper length at a fixed layout.
+    assert render_map.paper_distance_cm(250.0, layout) == pytest.approx(
+        2.5 * render_map.paper_distance_cm(100.0, layout)
+    )
+
+
+def test_paper_distance_cm_is_independent_of_the_render_dpi() -> None:
+    snapshot = _snapshot(6)
+    low = render_map.plan_basemap(snapshot, dpi=72)
+    high = render_map.plan_basemap(snapshot, dpi=300)
+
+    for leg in render_map.route_legs(snapshot):
+        assert render_map.paper_distance_cm(leg.distance_m, low) == pytest.approx(
+            render_map.paper_distance_cm(leg.distance_m, high), rel=1e-3
+        )
+
+
+def test_paper_centimetres_match_the_drawn_route_pixels() -> None:
+    dpi = 300
+    snapshot = _snapshot(6)
+    layout = render_map.plan_basemap(snapshot, dpi=dpi)
+    center_px = lnglat_to_pixel(
+        layout.bbox.center_lng, layout.bbox.center_lat, layout.wm_zoom
+    )
+    ratio = layout.output_size_px / layout.source_size_px
+
+    def project(lng: float, lat: float) -> tuple[float, float]:
+        px, py = lnglat_to_pixel(lng, lat, layout.wm_zoom)
+        return ((px - center_px[0]) * ratio, (py - center_px[1]) * ratio)
+
+    vertices = render_map._route_vertices(snapshot, project, dpi)
+    for leg, first, second in zip(
+        render_map.route_legs(snapshot), vertices, vertices[1:]
+    ):
+        drawn_cm = math.dist((first.x, first.y), (second.x, second.y)) * 25.4 / dpi / 10.0
+        # The label equals what a ruler measures between the printed vertices;
+        # Web-Mercator vs haversine differ by far less than 0.5%.
+        assert render_map.paper_distance_cm(leg.distance_m, layout) == pytest.approx(
+            drawn_cm, rel=0.005
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -292,6 +417,7 @@ def test_leg_table_covers_every_boundary_without_leaving_the_page(legs: int) -> 
     boxes = render_map._draw_leg_table(
         draw,
         render_map.route_legs(snapshot),
+        layout=layout,
         top_px=_table_top_px(layout, dpi),
         page_width_px=page_width,
         dpi=dpi,
@@ -324,7 +450,43 @@ def test_player_map_draws_the_leg_table_only_when_there_are_legs(
 
     cells = [text for text in texts if "→" in text]
     assert len(cells) == legs
-    assert any("分段直线距离" in text for text in texts) is (legs > 0)
+    assert any("分段纸面距离" in text for text in texts) is (legs > 0)
+
+
+def test_player_map_reports_paper_centimetres_while_staff_keeps_metres(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dpi = 72
+    snapshot = _snapshot(4)
+    layout = render_map.plan_basemap(snapshot, dpi=dpi)
+    legs = render_map.route_legs(snapshot)
+    expected_cm = [
+        f"{leg.distance_m / layout.printed_meters_per_px * 25.4 / dpi / 10.0:.1f}cm"
+        for leg in legs
+    ]
+
+    player_texts = _composed_texts(monkeypatch, snapshot, layout, dpi=dpi, staff=False)
+    staff_texts = _composed_texts(monkeypatch, snapshot, layout, dpi=dpi, staff=True)
+
+    cells = [text for text in player_texts if "→" in text]
+    assert len(cells) == len(legs)
+    for leg, expected in zip(legs, expected_cm):
+        assert f"{leg.from_label}→{leg.to_label}  {expected}" in cells
+    assert "分段纸面距离（单位：厘米）" in player_texts
+    # One decimal place, as confirmed by the owner.
+    assert all(
+        re.fullmatch(r"\d+\.\dcm", text.rsplit("  ", 1)[-1]) for text in cells
+    )
+    # On-map labels use the same unit as the table.
+    assert any(re.fullmatch(r"\d+\.\dcm", text) for text in player_texts)
+
+    # The staff map keeps real metres, its code table and no player leg table.
+    assert not any("→" in text for text in staff_texts)
+    assert not any(text.endswith("cm") for text in staff_texts)
+    staff_labels = [text for text in staff_texts if re.fullmatch(r"\d+m", text)]
+    assert staff_labels
+    assert set(staff_labels) <= {f"{leg.distance_m:.0f}m" for leg in legs}
+    assert render_map._format_leg_distance(169.4, layout, staff=True) == "169m"
 
 
 def test_player_map_never_shows_staff_codes_and_staff_keeps_the_code_table(
@@ -356,7 +518,7 @@ def test_player_map_never_shows_staff_codes_and_staff_keeps_the_code_table(
     assert render_map.STAFF_BANNER in staff_texts
     # Staff keeps the 2 x 15 code table and gets no player leg table.
     assert f"01  {snapshot.controls[0].code}" in staff_texts
-    assert not any("分段直线距离" in text for text in staff_texts)
+    assert not any("分段纸面距离" in text for text in staff_texts)
     assert any("→" in text for text in player_texts)
 
 

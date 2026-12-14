@@ -82,6 +82,9 @@ ATTRIBUTION_BAND_MM = 10.0
 MIN_LEG_LABEL_LENGTH_MM = 12.0
 LEG_LABEL_HEIGHT_MM = 3.0
 LEG_LABEL_OFFSET_MM = 2.6
+#: Player-map leg distances are printed as paper centimetres; one decimal keeps
+#: them within a 1 mm ruler reading.  The staff map keeps real metres.
+LEG_PAPER_CM_DECIMALS = 1
 
 #: Player-map leg table: 4 columns x 8 rows holds the 31-leg maximum
 #: (start + 30 controls + finish) with one spare cell.
@@ -872,10 +875,34 @@ def route_legs(snapshot: CourseSnapshot) -> list[RouteLeg]:
     ]
 
 
+def paper_distance_cm(distance_m: float, layout: BasemapLayout) -> float:
+    """Printed length of ``distance_m`` in paper centimetres.
+
+    ``layout.printed_meters_per_px`` is derived from the tile the service really
+    returned, so this is the ratio the PDF is printed at: a leg of ``d`` metres
+    spans ``d / printed_meters_per_px`` output pixels, i.e. that many
+    ``25.4 / dpi`` millimetres on paper.
+    """
+
+    if layout.printed_meters_per_px <= 0:
+        raise ValueError("printed_meters_per_px must be positive")
+    return distance_m / layout.printed_meters_per_px * MM_PER_INCH / layout.dpi / 10.0
+
+
+def _format_leg_distance(distance_m: float, layout: BasemapLayout, *, staff: bool) -> str:
+    """Player map: paper centimetres; staff map: the real distance in metres."""
+
+    if staff:
+        return f"{distance_m:.0f}m"
+    return f"{paper_distance_cm(distance_m, layout):.{LEG_PAPER_CM_DECIMALS}f}cm"
+
+
 def _place_leg_labels(
     legs: list[RouteLeg],
     vertices: list[_RouteVertex],
     *,
+    layout: BasemapLayout,
+    staff: bool,
     dpi: int,
     occupied: list[Box],
     bounds: Box,
@@ -901,7 +928,7 @@ def _place_leg_labels(
         if math.dist(clipped[0], clipped[1]) < min_length:
             continue
 
-        text = f"{leg.distance_m:.0f}m"
+        text = _format_leg_distance(leg.distance_m, layout, staff=staff)
         for candidate in segment_label_candidates(clipped[0], clipped[1], offset):
             box = _text_box(font, text, candidate, halo_px=halo)
             if not box_within(bounds, box):
@@ -930,6 +957,7 @@ def _draw_leg_table(
     draw: ImageDraw.ImageDraw,
     legs: list[RouteLeg],
     *,
+    layout: BasemapLayout,
     top_px: int,
     page_width_px: int,
     dpi: int,
@@ -944,7 +972,7 @@ def _draw_leg_table(
     column_width = (page_width_px - 2.0 * left) / LEG_TABLE_COLUMNS
     header_height = _mm_to_px(LEG_TABLE_HEADER_MM, dpi)
     row_height = _mm_to_px(LEG_TABLE_ROW_MM, dpi)
-    _draw_text(draw, "分段直线距离（单位：米）", font, (left, top_px), anchor="lm")
+    _draw_text(draw, "分段纸面距离（单位：厘米）", font, (left, top_px), anchor="lm")
 
     boxes: list[Box] = []
     capacity = LEG_TABLE_COLUMNS * LEG_TABLE_ROWS
@@ -952,7 +980,8 @@ def _draw_leg_table(
         column = index % LEG_TABLE_COLUMNS
         row = index // LEG_TABLE_COLUMNS
         xy = (left + column * column_width, top_px + header_height + row * row_height)
-        text = f"{leg.from_label}→{leg.to_label}  {leg.distance_m:.0f}m"
+        distance = _format_leg_distance(leg.distance_m, layout, staff=False)
+        text = f"{leg.from_label}→{leg.to_label}  {distance}"
         _draw_text(draw, text, font, xy, anchor="lm")
         boxes.append(_text_box(font, text, xy, anchor="lm"))
     return boxes
@@ -1034,7 +1063,15 @@ def compose_map_image(
 
     legs = route_legs(snapshot)
     blockers = [*occupied, arrow_box, attribution_box]
-    placed = _place_leg_labels(legs, vertices, dpi=dpi, occupied=blockers, bounds=map_box)
+    placed = _place_leg_labels(
+        legs,
+        vertices,
+        layout=layout,
+        staff=staff,
+        dpi=dpi,
+        occupied=blockers,
+        bounds=map_box,
+    )
     _draw_leg_labels(draw, placed, dpi=dpi)
 
     title_font = _font(str(_text_font_path()), _mm_to_px(TITLE_HEIGHT_MM, dpi))
@@ -1095,6 +1132,7 @@ def compose_map_image(
         _draw_leg_table(
             draw,
             legs,
+            layout=layout,
             top_px=table_top,
             page_width_px=canvas_width,
             dpi=dpi,
