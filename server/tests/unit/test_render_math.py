@@ -12,6 +12,7 @@ from app.domain.render_math import (
     NoZoomCoversBbox,
     box_within,
     boxes_overlap,
+    choose_basemap_request,
     choose_grid_spacing_m,
     choose_scale_bar,
     choose_scale_bar_segments,
@@ -164,6 +165,76 @@ def test_zoom_choices_are_monotonic_in_course_size() -> None:
         for span in (150.0, 400.0, 4000.0)
     }
     assert zoom_for[150.0] >= zoom_for[400.0] >= zoom_for[4000.0]
+
+
+# ---------------------------------------------------------------------------
+# Tight static-map request
+# ---------------------------------------------------------------------------
+
+
+def test_basemap_request_keeps_the_highest_zoom_and_shrinks_the_tile() -> None:
+    for span_m in (150.0, 400.0, 1000.0, 4000.0):
+        bbox = compute_bbox(course_square(span_m))
+        request = choose_basemap_request(bbox)
+        full_tile_choice = choose_zoom(bbox, 2048, scale=2, max_zoom=16)
+
+        assert request.zoom == full_tile_choice.zoom
+        assert request.scale == 2
+        assert request.wm_zoom == min(request.zoom + 2, 18)
+        assert 1 <= request.logical_size_px <= 1024
+        assert request.pixels <= 2048
+
+        covered = coverage_m(request.pixels, request.meters_per_pixel)
+        assert covered >= bbox.side_m
+        # Tight: at most one logical pixel column of extra ground on a side.
+        assert covered - bbox.side_m <= request.scale * request.meters_per_pixel + 1e-9
+
+
+def test_basemap_request_removes_the_integer_zoom_slack() -> None:
+    bbox = compute_bbox(course_square(1000.0))  # 1240 m ground side
+    request = choose_basemap_request(bbox)
+
+    covered = coverage_m(request.pixels, request.meters_per_pixel)
+    full_tile = coverage_m(2048, request.meters_per_pixel)
+    assert covered == pytest.approx(bbox.side_m, rel=0.005)
+    # The old maximum-size request would have covered far more ground.
+    assert full_tile > covered * 1.3
+    assert request.pixels < 2048
+
+
+def test_basemap_request_follows_long_thin_and_clustered_courses() -> None:
+    thin = compute_bbox([(114.300, 30.590), (114.308, 30.5901)])
+    thin_request = choose_basemap_request(thin)
+    thin_covered = coverage_m(thin_request.pixels, thin_request.meters_per_pixel)
+    # The long axis is what drives the square extent.
+    assert thin_covered == pytest.approx(thin.side_m, rel=0.005)
+
+    clustered = compute_bbox(
+        [(114.305 + 1e-5 * index, 30.593 + 1e-5 * (index % 4)) for index in range(30)]
+    )
+    clustered_request = choose_basemap_request(clustered)
+    assert clustered.side_m == pytest.approx(150.0, abs=0.01)
+    assert coverage_m(clustered_request.pixels, clustered_request.meters_per_pixel) >= 150.0
+    assert clustered_request.pixels < 1024
+
+
+def test_basemap_request_rejects_invalid_limits_and_uncoverable_courses() -> None:
+    bbox = compute_bbox(course_square(1000.0))
+    for invalid in (0, -4):
+        with pytest.raises(ValueError):
+            choose_basemap_request(bbox, max_logical_size_px=invalid)
+    with pytest.raises(ValueError):
+        choose_basemap_request(bbox, max_logical_size_px=True)
+    with pytest.raises(ValueError):
+        choose_basemap_request(bbox, scale=3)
+    with pytest.raises(ValueError):
+        choose_basemap_request(bbox, min_zoom=17, max_zoom=16)
+
+    huge = compute_bbox([(116.0, 40.0), (116.05, 40.0)])
+    with pytest.raises(NoZoomCoversBbox, match="best coverage"):
+        choose_basemap_request(huge, min_zoom=16, max_zoom=16)
+    # Allowing lower zoom levels covers the same course again.
+    assert choose_basemap_request(huge).zoom < 16
 
 
 def test_scale_denominator_rounds_to_an_integer() -> None:

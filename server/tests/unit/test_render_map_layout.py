@@ -6,13 +6,16 @@ no network access is required.
 
 from __future__ import annotations
 
+import io
 import math
 import re
 from dataclasses import replace
 
+import httpx
 import pytest
 from PIL import Image, ImageDraw
 
+from app.config import Settings
 from app.domain.geo import haversine_m
 from app.domain.render_math import (
     GRID_SPACING_CANDIDATES_M,
@@ -25,7 +28,7 @@ from app.domain.render_math import (
     printed_side_m,
 )
 from app.services import render_map
-from app.services.amap_client import StaticMapImage
+from app.services.amap_client import AmapStaticMapClient, QpsRateLimiter, StaticMapImage
 from app.services.render_map import ControlPoint, CourseSnapshot, RouteLeg
 
 EXPECTED_ARTIFACTS = {
@@ -89,6 +92,12 @@ def _basemap_image(size: int = 256) -> StaticMapImage:
     return StaticMapImage(image=image, zoom=16, scale=2, wm_zoom=18)
 
 
+def _png_bytes(size: int) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (size, size), BASEMAP_RGB).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 def _page_size(dpi: int) -> tuple[int, int]:
     return (round(210 / 25.4 * dpi), round(297 / 25.4 * dpi))
 
@@ -142,8 +151,9 @@ def test_grid_and_scale_bar_stay_consistent_with_the_printed_scale() -> None:
     assert grid.spacing_m == choose_grid_spacing_m(side_m)
     assert grid.spacing_m in GRID_SPACING_CANDIDATES_M
     assert all(0 <= position <= layout.output_size_px for position in grid.positions_px)
-    # The grid is derived from the printed extent, never from the route bbox.
-    assert side_m != pytest.approx(layout.bbox.side_m, abs=1.0) or side_m > 0
+    # The printed extent now follows the padded route bbox, and the grid and
+    # scale bar are both derived from that printed extent.
+    assert side_m == pytest.approx(layout.bbox.side_m, rel=0.01)
 
 
 def test_grid_follows_the_actual_returned_image_size() -> None:
@@ -217,8 +227,218 @@ def test_scale_bar_labels_every_tick_with_integer_metres(
 
 
 # ---------------------------------------------------------------------------
+# Printed extent follows the route
+# ---------------------------------------------------------------------------
+
+
+def _project(layout: render_map.BasemapLayout):
+    """Same projection :func:`compose_map_image` uses for the printed page."""
+
+    center_px = lnglat_to_pixel(
+        layout.bbox.center_lng, layout.bbox.center_lat, layout.wm_zoom
+    )
+    ratio = layout.output_size_px / layout.source_size_px
+
+    def project(lng: float, lat: float) -> tuple[float, float]:
+        px, py = lnglat_to_pixel(lng, lat, layout.wm_zoom)
+        return (
+            layout.output_size_px / 2.0 + (px - center_px[0]) * ratio,
+            layout.output_size_px / 2.0 + (py - center_px[1]) * ratio,
+        )
+
+    return project
+
+
+def _long_thin_snapshot() -> CourseSnapshot:
+    return CourseSnapshot(
+        event_id=2,
+        name="长条形路线",
+        course_revision=1,
+        controls=tuple(
+            ControlPoint(
+                seq=index + 1,
+                lng=116.3000 + 0.0020 * index,
+                lat=40.0000 + 0.00002 * (index % 2),
+                code=f"A{index + 3}",
+            )
+            for index in range(6)
+        ),
+        start=(116.2985, 40.0001),
+        finish=(116.3128, 39.9999),
+        total_distance_m=2130.0,
+    )
+
+
+def _dense_snapshot() -> CourseSnapshot:
+    return CourseSnapshot(
+        event_id=3,
+        name="密集小场地",
+        course_revision=1,
+        controls=tuple(
+            ControlPoint(
+                seq=index + 1,
+                lng=116.3050 + 0.00040 * (index % 6),
+                lat=40.0000 + 0.00040 * (index // 6),
+                code=f"B{index + 3}",
+            )
+            for index in range(30)
+        ),
+        start=(116.3048, 39.9998),
+        finish=(116.3055, 40.0005),
+        total_distance_m=610.0,
+    )
+
+
+@pytest.mark.parametrize("legs", [0, 2, 8, 30])
+def test_printed_extent_hugs_the_course_instead_of_the_zoom_tier(legs: int) -> None:
+    snapshot = _snapshot(legs)
+    layout = render_map.plan_basemap(snapshot, dpi=300)
+    covered = printed_side_m(layout.output_size_px, layout.printed_meters_per_px)
+
+    assert covered == pytest.approx(layout.bbox.side_m, rel=0.01)
+    # A maximum-size request would have covered more ground at the same zoom.
+    assert covered <= layout.source_size_px * layout.source_meters_per_px + 1e-6
+    assert layout.source_size_px <= 2048
+    assert layout.logical_size_px <= render_map.BASEMAP_LOGICAL_SIZE_PX
+
+    project = _project(layout)
+    margin_px = 0.01 * layout.output_size_px
+    for lng, lat in snapshot.route_points:
+        x, y = project(lng, lat)
+        assert margin_px <= x <= layout.output_size_px - margin_px
+        assert margin_px <= y <= layout.output_size_px - margin_px
+
+
+def test_integer_zoom_slack_is_removed_for_a_mid_sized_course() -> None:
+    layout = render_map.plan_basemap(_snapshot(4), dpi=300)
+    covered = printed_side_m(layout.output_size_px, layout.printed_meters_per_px)
+    full_tile = 2048 * layout.source_meters_per_px
+
+    assert covered == pytest.approx(layout.bbox.side_m, rel=0.01)
+    assert full_tile > covered * 1.3
+    assert layout.source_size_px < 2048
+
+
+def test_long_thin_and_dense_routes_stay_fully_visible() -> None:
+    for snapshot in (_long_thin_snapshot(), _dense_snapshot()):
+        layout = render_map.plan_basemap(snapshot, dpi=300)
+        covered = printed_side_m(layout.output_size_px, layout.printed_meters_per_px)
+        assert covered == pytest.approx(layout.bbox.side_m, rel=0.01)
+
+        project = _project(layout)
+        margin_px = 0.01 * layout.output_size_px
+        for lng, lat in snapshot.route_points:
+            x, y = project(lng, lat)
+            assert margin_px <= x <= layout.output_size_px - margin_px, (x, y)
+            assert margin_px <= y <= layout.output_size_px - margin_px, (x, y)
+
+
+def test_long_thin_route_fills_the_map_width() -> None:
+    snapshot = _long_thin_snapshot()
+    layout = render_map.plan_basemap(snapshot, dpi=300)
+    project = _project(layout)
+    xs = [project(lng, lat)[0] for lng, lat in snapshot.route_points]
+    ys = [project(lng, lat)[1] for lng, lat in snapshot.route_points]
+
+    # The long axis is near the padded bbox (12% of the axis on each side),
+    # while the short axis keeps a large margin because the map is square.
+    assert (max(xs) - min(xs)) / layout.output_size_px > 0.75
+    assert (max(ys) - min(ys)) / layout.output_size_px < 0.25
+
+
+def test_player_and_staff_pages_share_one_layout_and_one_tile(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[render_map.BasemapLayout, StaticMapImage]] = []
+    original = render_map.compose_map_image
+
+    def spy(snapshot, layout, basemap, *, dpi=render_map.MAP_DPI, staff=False):
+        seen.append((layout, basemap))
+        return original(snapshot, layout, basemap, dpi=dpi, staff=staff)
+
+    monkeypatch.setattr(render_map, "compose_map_image", spy)
+    render_map.render_artifact_package(
+        _snapshot(4), test_settings, dpi=72, basemap=_basemap_image()
+    )
+
+    assert len(seen) == 2
+    assert seen[0][0] == seen[1][0]
+    assert seen[0][1] is seen[1][1]
+
+
+def test_render_requests_a_tight_tile_and_keeps_it_for_both_maps(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requests: list[tuple[int, int]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        zoom = int(request.url.params["zoom"])
+        logical = int(request.url.params["size"].split("*")[0])
+        requests.append((zoom, logical))
+        return httpx.Response(
+            200, content=_png_bytes(logical * 2), headers={"content-type": "image/png"}
+        )
+
+    snapshot = _snapshot(4)
+    plan = render_map.plan_basemap(snapshot, dpi=72)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        monkeypatch.setattr(
+            render_map,
+            "AmapStaticMapClient",
+            lambda key: AmapStaticMapClient(
+                key, client=http_client, limiter=QpsRateLimiter(1000.0)
+            ),
+        )
+        package = render_map.render_artifact_package(
+            snapshot, replace(test_settings, amap_web_service_key="tight-key"), dpi=72
+        )
+
+    assert requests == [(plan.zoom, plan.logical_size_px)]
+    assert plan.source_size_px < 2048
+    meta = package.basemap_meta
+    assert meta["width_px"] == meta["height_px"] == plan.logical_size_px * 2
+    assert printed_side_m(plan.output_size_px, meta["meters_per_px"]) == pytest.approx(
+        plan.bbox.side_m, rel=0.01
+    )
+
+
+def test_a_rounding_sized_deficit_does_not_drop_a_zoom(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requests: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        logical = int(request.url.params["size"].split("*")[0])
+        requests.append(logical)
+        return httpx.Response(
+            200,
+            content=_png_bytes(logical * 2 - 2),
+            headers={"content-type": "image/png"},
+        )
+
+    snapshot = _snapshot(4)
+    plan = render_map.plan_basemap(snapshot, dpi=72)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        monkeypatch.setattr(
+            render_map,
+            "AmapStaticMapClient",
+            lambda key: AmapStaticMapClient(
+                key, client=http_client, limiter=QpsRateLimiter(1000.0)
+            ),
+        )
+        package = render_map.render_artifact_package(
+            snapshot, replace(test_settings, amap_web_service_key="rounding-key"),
+            dpi=72,
+        )
+
+    assert requests == [plan.logical_size_px]
+    assert package.basemap_meta["width_px"] == plan.logical_size_px * 2 - 2
+
+
+# ---------------------------------------------------------------------------
 # Leg distances
 # ---------------------------------------------------------------------------
+
 
 def test_leg_distances_match_the_stored_route_total() -> None:
     snapshot = _snapshot(6)
