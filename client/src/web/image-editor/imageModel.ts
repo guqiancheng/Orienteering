@@ -149,6 +149,18 @@ export function markerPayload(points: readonly ImagePoint[]): ImageMarkerInput[]
   });
 }
 
+/**
+ * Payload for the point edited in this gesture only. The backend writes every
+ * submitted item, so sending the whole page state would silently restore
+ * stale values that another open page has already saved.
+ */
+export function changedMarkerPayload(
+  points: readonly ImagePoint[],
+  changedId: number,
+): ImageMarkerInput[] {
+  return markerPayload(points.filter((point) => point.id === changedId));
+}
+
 /** Printed size of the picture fitted into the 180 mm map square. */
 export function printedSizeMm(
   widthPx: number,

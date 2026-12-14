@@ -4,7 +4,13 @@ import { Info, Save } from 'lucide-react';
 import { Button, Card } from '../../shared/ui';
 import type { CourseInput, CourseMetrics } from '../course-editor';
 import { eventDetailPath } from '../routes';
-import { getAdminEvent, updateEventCourse, type AdminEventDetail } from './adminApi';
+import {
+  clearImageDraftIntent,
+  getAdminEvent,
+  readImageDraftIntent,
+  updateEventCourse,
+  type AdminEventDetail,
+} from './adminApi';
 import { AdminLayout } from './AdminLayout';
 import { checkpointsToCourseInput, courseCenter } from './courseInput';
 import { useAdminFailure } from './useAdminFailure';
@@ -30,8 +36,13 @@ export function EventCoursePage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [onlineOverride, setOnlineOverride] = useState(false);
 
   const numericId = Number(eventId);
+
+  useEffect(() => {
+    setOnlineOverride(false);
+  }, [numericId]);
 
   const load = useCallback(async () => {
     if (!Number.isInteger(numericId) || numericId <= 0) {
@@ -87,6 +98,14 @@ export function EventCoursePage() {
 
   const isDraft = event?.status === 'DRAFT';
   const isImageMode = event?.map_mode === 'IMAGE';
+  // An IMAGE choice made at creation stays pending until the base picture is
+  // uploaded; do not let the AMap editor silently take over that draft.
+  const pendingImageDraft =
+    isDraft &&
+    !isImageMode &&
+    !onlineOverride &&
+    event !== null &&
+    readImageDraftIntent(event.id) !== null;
 
   return (
     <AdminLayout
@@ -94,7 +113,9 @@ export function EventCoursePage() {
       description={
         isImageMode
           ? '在图片底图上标注每个点位的圆心、载入采集集合并配置分段距离样式。'
-          : '按经过顺序放置起点、打卡点与终点，保存后路线版本递增。'
+          : pendingImageDraft
+            ? '创建时选择了图片制图：上传底图后进入图片编辑器。'
+            : '按经过顺序放置起点、打卡点与终点，保存后路线版本递增。'
       }
       actions={
         event ? (
@@ -124,7 +145,36 @@ export function EventCoursePage() {
         </Card>
       ) : null}
 
-      {event && isDraft ? (
+      {event && isDraft && pendingImageDraft ? (
+        <Card className="grid gap-3" aria-labelledby="image-draft-guard-title">
+          <h2 id="image-draft-guard-title" className="text-xl font-bold text-[#172E2A]">
+            该赛事创建时选择了图片制图
+          </h2>
+          <p className="text-sm leading-6">
+            尚未上传底图，图片编辑器暂不可用，本页也不会加载高德编辑器。请到赛事详情上传
+            JPG/PNG 底图；上传后赛事切换为图片制图，再回到本页标注圆心。
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => navigate(eventDetailPath(event.id))}>
+              返回赛事详情上传底图
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                clearImageDraftIntent(event.id);
+                setOnlineOverride(true);
+              }}
+            >
+              改用在线高德
+            </Button>
+          </div>
+          <p className="text-xs leading-5 text-[#465F59]">
+            「改用在线高德」会清除创建时的图片制图选择，之后按在线流程选点；仍可随时在详情页上传底图切换为图片制图。
+          </p>
+        </Card>
+      ) : null}
+
+      {event && isDraft && !pendingImageDraft ? (
         <div className="grid gap-6">
           {isImageMode ? (
             <Card className="grid gap-3">

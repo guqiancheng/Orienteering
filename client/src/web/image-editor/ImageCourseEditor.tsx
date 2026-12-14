@@ -14,6 +14,7 @@ import { formatTimestamp } from '../pages/view';
 import { DistanceStyleForm } from './DistanceStyleForm';
 import { SurveyLoadPanel } from './SurveyLoadPanel';
 import {
+  changedMarkerPayload,
   clampViewport,
   DEFAULT_DISTANCE_STYLE,
   formatPaperCm,
@@ -21,7 +22,6 @@ import {
   imagePointsFromCheckpoints,
   legLabelAnchor,
   markerAt,
-  markerPayload,
   missingMarkerLabels,
   normalizePoint,
   offsetFromDrag,
@@ -171,8 +171,10 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
   const replacePoints = (next: ImagePoint[]) => setPoints(next);
 
   const persistMarker = useCallback(
-    async (nextPoints: ImagePoint[], message: string): Promise<boolean> => {
-      const payload = markerPayload(nextPoints);
+    async (nextPoints: ImagePoint[], changedId: number, message: string): Promise<boolean> => {
+      // Submit only the point edited in this gesture; the backend writes every
+      // item, so the rest of the page state (possibly stale) must not be sent.
+      const payload = changedMarkerPayload(nextPoints, changedId);
       if (payload.length === 0) return false;
       setBusy('markers');
       setError('');
@@ -199,7 +201,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
       point.id === id ? { ...point, marker } : point,
     );
     replacePoints(next);
-    void persistMarker(next, message);
+    void persistMarker(next, id, message);
   };
 
   const handleStageClick = (mouseEvent: React.MouseEvent<HTMLDivElement>) => {
@@ -291,7 +293,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
     }
     markerDragRef.current = null;
     if (!drag.moved) return;
-    void persistMarker(pointsRef.current, `已移动${point.label}的圆心`);
+    void persistMarker(pointsRef.current, point.id, `已移动${point.label}的圆心`);
   };
 
   const startLabelDrag = (
@@ -341,7 +343,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
     }
     labelDragRef.current = null;
     if (!drag.moved) return;
-    void persistMarker(pointsRef.current, '已保存分段距离标签位置');
+    void persistMarker(pointsRef.current, legFrom.id, '已保存分段距离标签位置');
   };
 
   const replacePicture = async (file: File) => {

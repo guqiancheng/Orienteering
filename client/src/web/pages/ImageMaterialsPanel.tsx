@@ -4,11 +4,14 @@ import { ImageUp, MapPin, QrCode, RefreshCw, ScanLine } from 'lucide-react';
 import { Badge, Button, Card } from '../../shared/ui';
 import { eventCoursePath } from '../routes';
 import {
+  clearImageDraftIntent,
   fetchEventBaseImage,
+  readImageDraftIntent,
   uploadEventBaseImage,
   type AdminEventDetail,
   type RenderMode,
 } from './adminApi';
+import { buildSurveyQrPayload, isLoopbackHost } from './surveyQrPayload';
 import { useAdminFailure } from './useAdminFailure';
 import { formatTimestamp } from './view';
 
@@ -104,12 +107,20 @@ export function ImageMaterialsPanel({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const serverUrl = typeof window === 'undefined' ? '' : window.location.origin;
-  const surveyPayload = JSON.stringify({ event_id: event.id, server_url: serverUrl });
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  const hostname = typeof window === 'undefined' ? '' : window.location.hostname;
+  const surveyPayload = buildSurveyQrPayload(event.id, origin);
+  const surveyAddressOmitted = isLoopbackHost(hostname);
+  const draftIntent = isDraft && !image ? readImageDraftIntent(event.id) : null;
 
   useEffect(() => {
     setRenderMode(image?.render_mode ?? initialRenderMode);
   }, [image?.render_mode, initialRenderMode]);
+
+  useEffect(() => {
+    // The upload already switched the event to IMAGE; drop any stale intent.
+    if (event.map_mode === 'IMAGE') clearImageDraftIntent(event.id);
+  }, [event.id, event.map_mode]);
 
   useEffect(() => {
     const sha = image?.sha256;
@@ -150,6 +161,7 @@ export function ImageMaterialsPanel({
     try {
       const mode: RenderMode = image ? image.render_mode : renderMode;
       await uploadEventBaseImage(event.id, pendingFile, mode);
+      clearImageDraftIntent(event.id);
       setPendingFile(null);
       setNotice(image ? '底图已更换，请到图片编辑器复核全部圆心。' : '底图已上传，赛事已切换为图片制图。');
       await onChanged();
@@ -200,6 +212,12 @@ export function ImageMaterialsPanel({
           ? ' 上传底图会把该草稿切换为图片制图模式，现有路线点位会保留坐标但需要重新标圆心。'
           : ''}
       </p>
+
+      {draftIntent ? (
+        <p className="rounded-lg bg-[#FFF7E8] px-4 py-3 text-sm leading-6 text-[#744400]">
+          创建时选择的图片制图与「{RENDER_MODE_LABELS[draftIntent.render_mode]}」已保留：上传底图后按此出图方式启用。
+        </p>
+      ) : null}
 
       {error ? (
         <p role="alert" className="text-sm font-bold text-[#A22D25]">
@@ -350,8 +368,21 @@ export function ImageMaterialsPanel({
               </strong>
               ，再输入本赛事的 App 管理员 PIN，即可进入离线采点。
             </p>
+            {surveyAddressOmitted ? (
+              <p
+                role="status"
+                className="rounded-lg border-2 border-[#744400] bg-[#FFF0CB] px-3 py-2 text-xs leading-5 text-[#744400]"
+              >
+                当前网页通过本机回环地址打开，手机无法直接访问。二维码仅含赛事 ID，App
+                沿用已配置的服务器地址：请确认 App 服务器地址指向本机局域网地址，或改用局域网 IP
+                打开本页重新生成含地址的二维码；也可在 App 手输赛事 ID。
+              </p>
+            ) : null}
             <p className="text-xs leading-5 text-[#465F59]">
-              二维码只含赛事 ID 与当前网页地址，不含 PIN。采集集合在 App 内保存，确认上传后才会出现在图片编辑器的载入列表中。
+              {surveyAddressOmitted
+                ? '二维码仅含赛事 ID，不含 PIN 与服务器地址。'
+                : '二维码只含赛事 ID 与当前网页地址，不含 PIN。'}
+              采集集合在 App 内保存，确认上传后才会出现在图片编辑器的载入列表中。
             </p>
             <p className="flex items-center gap-2 text-xs leading-5 text-[#465F59]">
               <ScanLine size={14} aria-hidden="true" />

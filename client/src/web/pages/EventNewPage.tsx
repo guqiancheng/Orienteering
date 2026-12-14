@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Card, Field } from '../../shared/ui';
 import { WEB_ROUTES, eventDetailPath } from '../routes';
-import { createAdminEvent } from './adminApi';
+import { createAdminEvent, saveImageDraftIntent } from './adminApi';
 import { AdminLayout } from './AdminLayout';
 import { useAdminFailure } from './useAdminFailure';
 
@@ -75,6 +75,9 @@ export function EventNewPage() {
         max_runners: runners,
       });
       if (mapMode === 'IMAGE') {
+        // The create contract has no map mode; keep the choice until the base
+        // picture upload switches the event, even if the admin leaves first.
+        saveImageDraftIntent(created.id, renderMode);
         navigate(`${eventDetailPath(created.id)}?map_mode=IMAGE&render_mode=${renderMode}`, {
           replace: true,
         });

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { components } from '../../shared/api/schema';
 import {
+  changedMarkerPayload,
   clampViewport,
   imageLegs,
   imagePointsFromCheckpoints,
@@ -84,6 +85,49 @@ describe('marker payload and missing centres', () => {
     expect(markerPayload(points)).toEqual([
       { checkpoint_id: 2, x: 0.25, y: 0.5, label_dx_mm: 0, label_dy_mm: 0 },
     ]);
+  });
+});
+
+describe('changed-point marker payload', () => {
+  const stale: ImageMarker = { x: 0.1, y: 0.1, label_dx_mm: 0, label_dy_mm: 0 };
+  const points = imagePointsFromCheckpoints([
+    checkpoint(1, 'START', 0, stale),
+    checkpoint(2, 'CONTROL', 1, { x: 0.6, y: 0.7, label_dx_mm: 4, label_dy_mm: -3 }, 'A3'),
+    checkpoint(3, 'CONTROL', 2, null, 'C4'),
+    checkpoint(4, 'FINISH', 3, stale),
+  ]);
+
+  it('submits only the edited point and never the stale neighbours', () => {
+    expect(changedMarkerPayload(points, 2)).toEqual([
+      { checkpoint_id: 2, x: 0.6, y: 0.7, label_dx_mm: 4, label_dy_mm: -3 },
+    ]);
+  });
+
+  it('keeps the label offset when the centre moves', () => {
+    const moved = points.map((point) =>
+      point.id === 2 && point.marker
+        ? { ...point, marker: { ...point.marker, x: 0.8, y: 0.2 } }
+        : point,
+    );
+    expect(changedMarkerPayload(moved, 2)).toEqual([
+      { checkpoint_id: 2, x: 0.8, y: 0.2, label_dx_mm: 4, label_dy_mm: -3 },
+    ]);
+  });
+
+  it('keeps the centre when only the label offset is dragged', () => {
+    const dragged = points.map((point) =>
+      point.id === 2 && point.marker
+        ? { ...point, marker: { ...point.marker, label_dx_mm: -6, label_dy_mm: 2 } }
+        : point,
+    );
+    expect(changedMarkerPayload(dragged, 2)).toEqual([
+      { checkpoint_id: 2, x: 0.6, y: 0.7, label_dx_mm: -6, label_dy_mm: 2 },
+    ]);
+  });
+
+  it('sends nothing when the edited point has no centre yet', () => {
+    expect(changedMarkerPayload(points, 3)).toEqual([]);
+    expect(changedMarkerPayload(points, 99)).toEqual([]);
   });
 });
 

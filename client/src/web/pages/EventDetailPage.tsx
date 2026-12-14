@@ -3,7 +3,13 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Map as MapIcon, Trash2 } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import { WEB_ROUTES, eventCoursePath } from '../routes';
-import { deleteAdminEvent, getAdminEvent, type AdminEventDetail } from './adminApi';
+import {
+  clearImageDraftIntent,
+  deleteAdminEvent,
+  getAdminEvent,
+  readImageDraftIntent,
+  type AdminEventDetail,
+} from './adminApi';
 import { AdminLayout } from './AdminLayout';
 import { ArtifactPanel } from './ArtifactPanel';
 import { EventSettingsForm } from './EventSettingsForm';
@@ -59,6 +65,7 @@ export function EventDetailPage() {
     setError('');
     try {
       await deleteAdminEvent(numericId);
+      clearImageDraftIntent(numericId);
       navigate(WEB_ROUTES.EVENTS, { replace: true });
     } catch (err) {
       setError(reportFailure(err));
@@ -70,8 +77,12 @@ export function EventDetailPage() {
 
   const isDraft = event?.status === 'DRAFT';
   const checkpoints = event?.checkpoints ?? [];
+  const urlRenderMode = searchParams.get('render_mode');
+  const draftIntent = event ? readImageDraftIntent(event.id) : null;
   const initialRenderMode =
-    searchParams.get('render_mode') === 'FINISHED_MAP' ? 'FINISHED_MAP' : 'BASE_MAP';
+    urlRenderMode === 'FINISHED_MAP' || urlRenderMode === 'BASE_MAP'
+      ? urlRenderMode
+      : (draftIntent?.render_mode ?? 'BASE_MAP');
 
   return (
     <AdminLayout
