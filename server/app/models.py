@@ -138,6 +138,10 @@ class BaseImage(Base):
     __table_args__ = (
         UniqueConstraint("event_id", name="uq_base_images_event_id"),
         CheckConstraint("mime_type IN ('image/jpeg', 'image/png')", name="ck_base_images_mime_type"),
+        CheckConstraint(
+            "render_mode IN ('BASE_MAP', 'FINISHED_MAP')",
+            name="ck_base_images_render_mode",
+        ),
         CheckConstraint("size_bytes > 0", name="ck_base_images_size_bytes"),
         CheckConstraint("width_px > 0 AND height_px > 0", name="ck_base_images_size_px"),
         CheckConstraint(
@@ -155,6 +159,13 @@ class BaseImage(Base):
     storage_key: Mapped[str] = mapped_column(Text, nullable=False)
     original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
     mime_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: How the renderer draws the printed map from this picture: ``BASE_MAP``
+    #: redraws circles/codes/legs, ``FINISHED_MAP`` keeps the original picture
+    #: and overlays leg distances. Rows stored before v1.3 default to BASE_MAP;
+    #: IMG-2 keeps the value when a picture is replaced unless changed explicitly.
+    render_mode: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="BASE_MAP", server_default="BASE_MAP"
+    )
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     #: Pixel size *after* EXIF-orientation normalisation; this is the space the

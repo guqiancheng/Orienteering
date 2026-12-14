@@ -236,12 +236,16 @@ def test_image_map_contract_decoupled_from_amap_basemap(test_settings: Settings)
 
     assert schemas["MapMode"]["enum"] == ["ONLINE", "IMAGE"]
     assert schemas["BaseImageMime"]["enum"] == ["image/jpeg", "image/png"]
+    assert schemas["RenderMode"]["enum"] == ["BASE_MAP", "FINISHED_MAP"]
     assert schemas["DistanceBackdrop"]["enum"] == ["LIGHT", "DARK"]
 
     image_meta = schemas["ImageMapMeta"]["properties"]
     assert {"width_px", "height_px", "mime_type", "image_url", "size_bytes", "sha256"} <= set(
         image_meta
     )
+    assert image_meta["render_mode"]["$ref"].endswith("/RenderMode")
+    # Pictures stored before v1.3 default to the system-drawn base map.
+    assert image_meta["render_mode"]["default"] == "BASE_MAP"
     for amap_only in (
         "zoom",
         "scale",
@@ -280,10 +284,11 @@ def test_image_map_contract_decoupled_from_amap_basemap(test_settings: Settings)
 
     schema_dts = Path(__file__).resolve().parents[3] / "client" / "src" / "shared" / "api" / "schema.d.ts"
     schema_text = schema_dts.read_text(encoding="utf-8")
-    for generated in ("ImageMapMeta", "ImageMarker", "DistanceStyle", "BaseImageMime"):
+    for generated in ("ImageMapMeta", "ImageMarker", "DistanceStyle", "BaseImageMime", "RenderMode"):
         assert f"{generated}:" in schema_text, f"{generated} missing from generated schema.d.ts"
     assert 'image_meta?: components["schemas"]["ImageMapMeta"] | null;' in schema_text
     assert 'image_marker?: components["schemas"]["ImageMarker"] | null;' in schema_text
+    assert 'render_mode: components["schemas"]["RenderMode"];' in schema_text
 
     # Marker bounds and label style are the editor contract; reject off-image taps.
     assert ImageMarker(x=0.0, y=1.0).label_dx_mm == 0.0
@@ -355,6 +360,45 @@ def test_survey_collection_upload_contract_idempotency_fields() -> None:
         SurveyCollectionUploadRequest.model_validate(out_of_china)
 
 
+def test_survey_collection_components_published_in_openapi(test_settings: Settings) -> None:
+    """IMG-1 R2: survey DTOs reach OpenAPI/schema.d.ts before IMG-2 mounts routes."""
+    app = create_app(test_settings)
+    schemas = app.openapi()["components"]["schemas"]
+
+    expected = {
+        "SurveyPointInput",
+        "SurveyCollectionUploadRequest",
+        "SurveyCollectionUploadResponse",
+        "SurveyCollectionSummary",
+        "SurveyCollectionListResponse",
+        "SurveyPointResponse",
+        "SurveyCollectionDetailResponse",
+    }
+    assert expected <= set(schemas)
+
+    upload = schemas["SurveyCollectionUploadRequest"]
+    assert {"batch_id", "points"} <= set(upload["required"])
+    assert upload["properties"]["points"]["items"]["$ref"].endswith("/SurveyPointInput")
+
+    receipt = schemas["SurveyCollectionUploadResponse"]
+    assert {"batch_id", "content_sha256", "point_count", "deduplicated"} <= set(
+        receipt["properties"]
+    )
+    assert receipt["properties"]["deduplicated"]["default"] is False
+
+    listing = schemas["SurveyCollectionListResponse"]["properties"]
+    assert listing["items"]["items"]["$ref"].endswith("/SurveyCollectionSummary")
+
+    detail = schemas["SurveyCollectionDetailResponse"]["properties"]
+    assert {"batch_id", "content_sha256", "point_count"} <= set(detail)
+    assert detail["points"]["items"]["$ref"].endswith("/SurveyPointResponse")
+
+    schema_dts = Path(__file__).resolve().parents[3] / "client" / "src" / "shared" / "api" / "schema.d.ts"
+    schema_text = schema_dts.read_text(encoding="utf-8")
+    for component in expected:
+        assert f"{component}:" in schema_text, f"{component} missing from generated schema.d.ts"
+
+
 def test_image_map_and_survey_constraints(db_session: Session) -> None:
     event = Event(
         name="Image Meet",
@@ -378,6 +422,23 @@ def test_image_map_and_survey_constraints(db_session: Session) -> None:
             height_px=1600,
         )
     )
+    db_session.commit()
+
+    stored_image = db_session.execute(
+        select(BaseImage).where(BaseImage.event_id == event_id)
+    ).scalar_one()
+    assert stored_image.render_mode == "BASE_MAP"
+
+    # The persisted render mode only accepts the two v1.3 workflows.
+    stored_image.render_mode = "OTHER"
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+    stored_image = db_session.execute(
+        select(BaseImage).where(BaseImage.event_id == event_id)
+    ).scalar_one()
+    assert stored_image.render_mode == "BASE_MAP"
+    stored_image.render_mode = "FINISHED_MAP"
     db_session.commit()
 
     # One active picture per event; replacing it means updating that row.
@@ -1221,6 +1282,92 @@ def test_alembic_0002_inplace_upgrade_and_dirty_data_guard(
             assert conn.execute(text("SELECT COUNT(*) FROM takeover_codes WHERE id = 300")).scalar_one() == 1
     finally:
         eng_check.dispose()
+
+
+def test_alembic_0004_render_mode_backfill_and_roundtrip(
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url = (
+        f"sqlite:///{(test_settings.data_dir / 'upgrade_0004_render_mode.db').as_posix()}"
+    )
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    run_alembic_upgrade(database_url, "0003_image_map_survey")
+
+    engine = create_db_engine(database_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO events (id, name, admin_pin_hash, map_mode, created_at) "
+                    "VALUES (1, 'Image Meet', 'h1', 'IMAGE', 1000)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO base_images "
+                    "(id, event_id, storage_key, original_filename, mime_type, size_bytes, "
+                    "content_sha256, width_px, height_px, exif_orientation, created_at) "
+                    "VALUES (10, 1, 'events/1/base/original.png', 'campus.png', 'image/png', "
+                    "4096, :sha, 2400, 1600, 1, 1000)"
+                ),
+                {"sha": "a" * 64},
+            )
+    finally:
+        engine.dispose()
+
+    # Existing pictures are preserved and backfilled to the legacy base map.
+    run_alembic_upgrade(database_url, "head")
+    engine = create_db_engine(database_url)
+    try:
+        with engine.connect() as conn:
+            assert (
+                conn.execute(
+                    text("SELECT render_mode FROM base_images WHERE id = 10")
+                ).scalar_one()
+                == "BASE_MAP"
+            )
+            assert conn.execute(text("PRAGMA foreign_key_check")).all() == []
+        with pytest.raises(IntegrityError):
+            with engine.begin() as conn:
+                conn.execute(
+                    text("UPDATE base_images SET render_mode = 'OTHER' WHERE id = 10")
+                )
+    finally:
+        engine.dispose()
+
+    # Downgrade drops only the new column; the picture row survives.
+    run_alembic_downgrade(database_url, "0003_image_map_survey")
+    engine = create_db_engine(database_url)
+    try:
+        with engine.connect() as conn:
+            columns = {
+                row[1]
+                for row in conn.execute(text("PRAGMA table_info(base_images)")).all()
+            }
+            assert "render_mode" not in columns
+            assert (
+                conn.execute(
+                    text("SELECT COUNT(*) FROM base_images WHERE id = 10")
+                ).scalar_one()
+                == 1
+            )
+            assert conn.execute(text("PRAGMA foreign_key_check")).all() == []
+    finally:
+        engine.dispose()
+
+    run_alembic_upgrade(database_url, "head")
+    engine = create_db_engine(database_url)
+    try:
+        with engine.connect() as conn:
+            assert (
+                conn.execute(
+                    text("SELECT render_mode FROM base_images WHERE id = 10")
+                ).scalar_one()
+                == "BASE_MAP"
+            )
+    finally:
+        engine.dispose()
 
 
 def test_bundled_font_exists_and_loads_with_pillow() -> None:

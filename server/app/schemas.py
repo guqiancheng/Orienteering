@@ -140,6 +140,19 @@ class BaseImageMime(StrEnum):
     IMAGE_PNG = "image/png"
 
 
+class RenderMode(StrEnum):
+    """How the uploaded picture becomes the printed map.
+
+    ``BASE_MAP`` lets the renderer redraw control circles, codes and legs over
+    the picture; ``FINISHED_MAP`` keeps the picture as drawn and only overlays
+    leg distances. Persisted per uploaded picture so a reload or re-render can
+    restore the admin's choice.
+    """
+
+    BASE_MAP = "BASE_MAP"
+    FINISHED_MAP = "FINISHED_MAP"
+
+
 class DistanceBackdrop(StrEnum):
     """Light/dark backing plate behind leg-distance labels."""
 
@@ -216,6 +229,11 @@ class ImageMapMeta(BaseModel):
     width_px: int = Field(..., gt=0)
     height_px: int = Field(..., gt=0)
     mime_type: BaseImageMime
+    #: Printed-map style of this picture. Pictures stored before v1.3 are
+    #: backfilled to ``BASE_MAP``; IMG-2 makes the first upload choose
+    #: explicitly and keeps the stored value when the picture is replaced,
+    #: unless the admin explicitly changes it.
+    render_mode: RenderMode = RenderMode.BASE_MAP
     image_url: str
     size_bytes: int = Field(..., gt=0)
     sha256: str = Field(..., min_length=64, max_length=64)

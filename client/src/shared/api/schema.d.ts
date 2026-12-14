@@ -1290,6 +1290,8 @@ export interface components {
             /** Height Px */
             height_px: number;
             mime_type: components["schemas"]["BaseImageMime"];
+            /** @default BASE_MAP */
+            render_mode: components["schemas"]["RenderMode"];
             /** Image Url */
             image_url: string;
             /** Size Bytes */
@@ -1494,6 +1496,17 @@ export interface components {
             };
             basemap_meta: components["schemas"]["BasemapMeta"];
         };
+        /**
+         * RenderMode
+         * @description How the uploaded picture becomes the printed map.
+         *
+         *     ``BASE_MAP`` lets the renderer redraw control circles, codes and legs over
+         *     the picture; ``FINISHED_MAP`` keeps the picture as drawn and only overlays
+         *     leg distances. Persisted per uploaded picture so a reload or re-render can
+         *     restore the admin's choice.
+         * @enum {string}
+         */
+        RenderMode: "BASE_MAP" | "FINISHED_MAP";
         /** ResolveAppealRequest */
         ResolveAppealRequest: {
             decision: components["schemas"]["AppealDecision"];
@@ -1782,6 +1795,154 @@ export interface components {
          * @enum {string}
          */
         UploadState: "NONE" | "FINISHING" | "UPLOADING" | "VERIFYING" | "READY";
+        /** SurveyCollectionDetailResponse */
+        SurveyCollectionDetailResponse: {
+            /** Id */
+            id: number;
+            /** Event Id */
+            event_id: number;
+            /** Batch Id */
+            batch_id: string;
+            /**
+             * Name
+             * @default null
+             */
+            name: string | null;
+            /** Point Count */
+            point_count: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Created At */
+            created_at: number;
+            /** Points */
+            points?: components["schemas"]["SurveyPointResponse"][];
+        };
+        /** SurveyCollectionListResponse */
+        SurveyCollectionListResponse: {
+            /** Event Id */
+            event_id: number;
+            /** Items */
+            items?: components["schemas"]["SurveyCollectionSummary"][];
+        };
+        /** SurveyCollectionSummary */
+        SurveyCollectionSummary: {
+            /** Id */
+            id: number;
+            /** Event Id */
+            event_id: number;
+            /** Batch Id */
+            batch_id: string;
+            /**
+             * Name
+             * @default null
+             */
+            name: string | null;
+            /** Point Count */
+            point_count: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Created At */
+            created_at: number;
+        };
+        /**
+         * SurveyCollectionUploadRequest
+         * @description Idempotent upload of one collection.
+         *
+         *     Retrying the same ``batch_id`` with identical content returns the stored row
+         *     (``deduplicated=true``); reusing that ``batch_id`` with different content
+         *     answers ``409 SURVEY_BATCH_CONFLICT`` instead of overwriting collected data.
+         */
+        SurveyCollectionUploadRequest: {
+            /** Batch Id */
+            batch_id: string;
+            /**
+             * Name
+             * @default null
+             */
+            name: string | null;
+            /** Points */
+            points: components["schemas"]["SurveyPointInput"][];
+        };
+        /** SurveyCollectionUploadResponse */
+        SurveyCollectionUploadResponse: {
+            /** Collection Id */
+            collection_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Batch Id */
+            batch_id: string;
+            /**
+             * Name
+             * @default null
+             */
+            name: string | null;
+            /** Point Count */
+            point_count: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Created At */
+            created_at: number;
+            /**
+             * Deduplicated
+             * @default false
+             */
+            deduplicated: boolean;
+        };
+        /**
+         * SurveyPointInput
+         * @description One offline-collected point. The App stores WGS84 only.
+         */
+        SurveyPointInput: {
+            /** Client Point Id */
+            client_point_id: string;
+            /** Seq */
+            seq: number;
+            /** Lng Wgs84 */
+            lng_wgs84: number;
+            /** Lat Wgs84 */
+            lat_wgs84: number;
+            /**
+             * Accuracy M
+             * @default null
+             */
+            accuracy_m: number | null;
+            /**
+             * Captured At Device
+             * @default null
+             */
+            captured_at_device: number | null;
+            /**
+             * Note
+             * @default null
+             */
+            note: string | null;
+        };
+        /** SurveyPointResponse */
+        SurveyPointResponse: {
+            /** Client Point Id */
+            client_point_id: string;
+            /** Seq */
+            seq: number;
+            /** Lng Wgs84 */
+            lng_wgs84: number;
+            /** Lat Wgs84 */
+            lat_wgs84: number;
+            /**
+             * Accuracy M
+             * @default null
+             */
+            accuracy_m: number | null;
+            /**
+             * Captured At Device
+             * @default null
+             */
+            captured_at_device: number | null;
+            /**
+             * Note
+             * @default null
+             */
+            note: string | null;
+        };
     };
     responses: never;
     parameters: never;
