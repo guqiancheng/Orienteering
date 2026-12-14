@@ -18,6 +18,8 @@
 
 ## 在途执行者与协作注意
 
+- 2026-12-14，负责人批准清理后，V1.2-MAP-EXTENT 工作树已按清理脚本预检、执行及复核，物理目录、Git 注册与已合并分支均为 Absent；自动生成的工作树本地开发密钥及测试环境已按盘点清理。V1.2-MAP-PAPER-DISTANCE 的空目录仍有失效 Git 注册，清理脚本预检因无法读取 git-dir 失败，物理目录、注册和分支均保留，未绕过脚本。检验隔离副本仍保留。
+
 - 2026-12-14，负责人确认 GATE-V1.2 人工验收通过，任务表登记 a945a43。双区域 10 点样例基准 659ba3c，证据 C:/Users/Administrator/.codex/gate-v12-evidence/school-two-areas-10/（选手及工作人员版 PDF、PNG）；真机指南针、真实高德地图范围与两版实印检查均按负责人确认通过。历史停点按当时现场保留。
 
 - 2026-12-14，V1.2-MAP-EXTENT/R1 开发 105e63c 已合入 cc28979，采纳 PASS 报告 V1.2-MAP-EXTENT-R1-Codex-152000.md（0严重/0一般/0建议，SHA256 4F1DDDFDC6FBBA6395241AB1D2AFE9455D9E5EBA92A64EE9E66D828430D9AB92）已按收口清理；任务表登记 5b6fd29。真实高德导出及双版地图范围、比例尺和纸面距离实印补验仍待完成，GATE-V1.2 未通过。清理预检遇未放行忽略内容，工作树内 server/data/.app_secret_key 归属待核，保留整个工作树、Git 注册及分支；另保留检验隔离副本 C:/Users/Administrator/AppData/Local/Temp/extent-review-01a27369，须按清理流程核验。
