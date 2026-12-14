@@ -1,4 +1,5 @@
 import { Preferences } from '@capacitor/preferences';
+import { resolveRequestBase, surveyServerKey } from '../../../shared/api/survey';
 import type { components } from '../../../shared/api/schema';
 
 type EventStatus = components['schemas']['EventStatus'];
@@ -11,8 +12,10 @@ export interface AdminSession {
   savedAt: number;
   /** Event status at login; DRAFT routes straight to the offline survey page. */
   eventStatus: EventStatus | null;
-  /** Normalized server base URL at login; event ids are only unique per server. */
+  /** Local collection namespace, also usable offline with a legacy session. */
   serverKey: string | null;
+  /** Concrete destination used to issue this token. Legacy sessions lack this proof. */
+  issuerBaseUrl?: string | null;
 }
 
 const SESSION_KEY = 'orienteering.event_admin.session.v1';
@@ -31,6 +34,18 @@ function isSession(value: unknown): value is AdminSession {
 
 export function isSessionUsable(session: AdminSession, now = Date.now()): boolean {
   return session.expiresAt === null || session.expiresAt > now;
+}
+
+export function getSurveySessionDestination(session: AdminSession, configuredBase: string): string | null {
+  const issuer = session.issuerBaseUrl;
+  if (
+    !issuer ||
+    session.eventStatus !== 'DRAFT' ||
+    !isSessionUsable(session) ||
+    resolveRequestBase(configuredBase) !== issuer ||
+    session.serverKey !== surveyServerKey(issuer)
+  ) return null;
+  return issuer;
 }
 
 export type AdminSessionStatus = 'missing' | 'mismatch' | 'ready' | 'expired';
@@ -79,6 +94,7 @@ export async function loadAdminSession(): Promise<AdminSession | null> {
       eventStatus: parseEventStatus((parsed as { eventStatus?: unknown }).eventStatus),
       serverKey:
         typeof parsed.serverKey === 'string' && parsed.serverKey ? parsed.serverKey : null,
+      issuerBaseUrl: typeof parsed.issuerBaseUrl === 'string' ? parsed.issuerBaseUrl : null,
     };
   } catch {
     return null;

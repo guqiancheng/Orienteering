@@ -1,10 +1,8 @@
 import {
   appendSurveyPoint,
-  bindLegacySurveyCollections,
   createSurveyCollection,
   recaptureSurveyPoint,
   recoverInterruptedUpload,
-  selectSurveyCollections,
   setSurveyReferenceImage,
   type SurveyCollectionRecord,
   type SurveyCollectionsRepository,
@@ -110,10 +108,32 @@ export function setReferenceIntoLatest(
   );
 }
 
+export function selectOfflineSurveyCollections(
+  collections: readonly SurveyCollectionRecord[],
+  eventId: number | null,
+  serverKey: string | null,
+  legacyServerKey: string | null = null,
+): SurveyCollectionRecord[] {
+  return collections.filter((collection) =>
+    collection.eventId === eventId && isInOfflineScope(collection, serverKey, legacyServerKey),
+  );
+}
+
+function isInOfflineScope(
+  collection: SurveyCollectionRecord,
+  serverKey: string | null,
+  legacyServerKey: string | null = null,
+): boolean {
+  return !collection.serverKey ||
+    collection.serverKey === serverKey ||
+    collection.serverKey === legacyServerKey;
+}
+
 export interface PrepareSurveyCollectionsOptions {
   repository: SurveyWriteRepository;
   eventId: number;
-  serverKey: string;
+  serverKey: string | null;
+  legacyServerKey?: string | null;
   isUploadActive?: (collection: SurveyCollectionRecord) => boolean;
   now?: number;
 }
@@ -122,13 +142,12 @@ export interface PrepareSurveyCollectionsResult {
   collections: SurveyCollectionRecord[];
   eventCollections: SurveyCollectionRecord[];
   hadInterrupted: boolean;
-  boundLegacyCount: number;
 }
 
 /**
  * Loads collections atomically, recovers only `uploading` records that are not
- * actively running in this process, binds v1 legacy records to the active
- * server, and ensures the current event has at least one collection.
+ * actively running in this process, and ensures the current event has at
+ * least one collection. Records with unknown ownership stay unassigned.
  */
 export function prepareSurveyCollections(
   options: PrepareSurveyCollectionsOptions,
@@ -138,25 +157,23 @@ export function prepareSurveyCollections(
     let changed = false;
     let hadInterrupted = false;
 
-    const recovered = stored.map((collection) => {
+    let next = stored.map((collection) => {
       if (collection.state !== 'uploading' || isUploadActive(collection)) {
         return collection;
       }
       changed = true;
       if (
         collection.eventId === options.eventId &&
-        (collection.serverKey === null || collection.serverKey === options.serverKey)
+        isInOfflineScope(collection, options.serverKey, options.legacyServerKey)
       ) {
         hadInterrupted = true;
       }
       return recoverInterruptedUpload(collection);
     });
 
-    const bound = bindLegacySurveyCollections(recovered, options.serverKey);
-    if (bound.bound > 0) changed = true;
-
-    let next = bound.collections;
-    let eventCollections = selectSurveyCollections(next, options.eventId, options.serverKey);
+    let eventCollections = selectOfflineSurveyCollections(
+      next, options.eventId, options.serverKey, options.legacyServerKey,
+    );
     if (eventCollections.length === 0) {
       const created = createSurveyCollection(next, options.eventId, {
         serverKey: options.serverKey,
@@ -174,7 +191,6 @@ export function prepareSurveyCollections(
         collections: next,
         eventCollections,
         hadInterrupted,
-        boundLegacyCount: bound.bound,
       },
     };
   });

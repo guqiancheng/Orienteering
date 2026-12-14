@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
-import { ApiClientError } from '../../shared/api/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiClient, ApiClientError } from '../../shared/api/client';
+import type { AdminSession } from '../pages/admin/session';
 import type { SurveyUploadApi } from '../../shared/api/survey';
 import {
   INTERRUPTED_UPLOAD_NOTICE,
@@ -44,7 +45,7 @@ function createTrackedRepository(initial: SurveyCollectionRecord[]) {
   };
 }
 
-function seedCollection(serverKey: string | null = null, eventId = 9): SurveyCollectionRecord {
+function seedCollection(serverKey: string | null = SERVER_A, eventId = 9): SurveyCollectionRecord {
   const created = createSurveyCollection([], eventId, { serverKey, now: 1_000 }).collection;
   return appendSurveyPoint(
     [created],
@@ -59,6 +60,26 @@ function seedCollection(serverKey: string | null = null, eventId = 9): SurveyCol
     2_000,
   ).collections[0];
 }
+
+function adminSession(eventId = 9): AdminSession {
+  return {
+    eventId,
+    eventName: null,
+    eventStatus: 'DRAFT',
+    adminToken: 'synthetic-survey-token',
+    serverKey: SERVER_A,
+    issuerBaseUrl: SERVER_A,
+    expiresAt: null,
+    savedAt: 0,
+  };
+}
+
+const originalBase = apiClient.getBaseUrl();
+beforeEach(() => apiClient.setBaseUrl(SERVER_A));
+afterEach(() => {
+  apiClient.setBaseUrl(originalBase);
+  vi.unstubAllGlobals();
+});
 
 function okApi(eventId = 9): SurveyUploadApi {
   return {
@@ -92,9 +113,8 @@ describe('uploadSurveyCollection', () => {
     const api = okApi();
 
     const result = await uploadSurveyCollection({
-      eventId: 9,
-      token: 'tok',
-      batchId: collection.batchId,
+      target: { eventId: 9, serverKey: SERVER_A, batchId: collection.batchId },
+      session: adminSession(9),
       repository: env.repository,
       api,
       activeUploads: createActiveSurveyUploads(),
@@ -126,9 +146,8 @@ describe('uploadSurveyCollection', () => {
     };
 
     const first = await uploadSurveyCollection({
-      eventId: 9,
-      token: 'tok',
-      batchId: collection.batchId,
+      target: { eventId: 9, serverKey: SERVER_A, batchId: collection.batchId },
+      session: adminSession(9),
       repository: env.repository,
       api: failing,
       activeUploads,
@@ -143,9 +162,8 @@ describe('uploadSurveyCollection', () => {
 
     const retryApi = okApi();
     const second = await uploadSurveyCollection({
-      eventId: 9,
-      token: 'tok',
-      batchId: collection.batchId,
+      target: { eventId: 9, serverKey: SERVER_A, batchId: collection.batchId },
+      session: adminSession(9),
       repository: env.repository,
       api: retryApi,
       activeUploads,
@@ -165,9 +183,8 @@ describe('uploadSurveyCollection', () => {
     };
 
     const result = await uploadSurveyCollection({
-      eventId: 9,
-      token: 'expired',
-      batchId: collection.batchId,
+      target: { eventId: 9, serverKey: SERVER_A, batchId: collection.batchId },
+      session: adminSession(9),
       repository: env.repository,
       api,
       activeUploads: createActiveSurveyUploads(),
@@ -190,9 +207,8 @@ describe('uploadSurveyCollection', () => {
     };
 
     const result = await uploadSurveyCollection({
-      eventId: 9,
-      token: 'tok',
-      batchId: collection.batchId,
+      target: { eventId: 9, serverKey: SERVER_A, batchId: collection.batchId },
+      session: adminSession(9),
       repository: env.repository,
       api,
       activeUploads: createActiveSurveyUploads(),
@@ -206,15 +222,14 @@ describe('uploadSurveyCollection', () => {
   });
 
   it('never uploads an empty, locked or busy collection', async () => {
-    const empty = createSurveyCollection([], 9).collection;
+    const empty = createSurveyCollection([], 9, { serverKey: SERVER_A }).collection;
     const emptyEnv = createTrackedRepository([empty]);
     const api = okApi();
     const activeUploads = createActiveSurveyUploads();
 
     const emptyResult = await uploadSurveyCollection({
-      eventId: 9,
-      token: 'tok',
-      batchId: empty.batchId,
+      target: { eventId: 9, serverKey: SERVER_A, batchId: empty.batchId },
+      session: adminSession(9),
       repository: emptyEnv.repository,
       api,
       activeUploads,
@@ -224,9 +239,8 @@ describe('uploadSurveyCollection', () => {
 
     const uploaded = { ...seedCollection(), state: 'uploaded' as const };
     const lockedResult = await uploadSurveyCollection({
-      eventId: 9,
-      token: 'tok',
-      batchId: uploaded.batchId,
+      target: { eventId: 9, serverKey: SERVER_A, batchId: uploaded.batchId },
+      session: adminSession(9),
       repository: createTrackedRepository([uploaded]).repository,
       api,
       activeUploads,
@@ -235,9 +249,8 @@ describe('uploadSurveyCollection', () => {
 
     const busy = { ...seedCollection(), state: 'uploading' as const };
     const busyResult = await uploadSurveyCollection({
-      eventId: 9,
-      token: 'tok',
-      batchId: busy.batchId,
+      target: { eventId: 9, serverKey: SERVER_A, batchId: busy.batchId },
+      session: adminSession(9),
       repository: createTrackedRepository([busy]).repository,
       api,
       activeUploads,
@@ -259,10 +272,8 @@ describe('uploadSurveyCollection', () => {
     const env = createTrackedRepository([target, otherServerSameBatch, otherEventSameBatch]);
 
     const result = await uploadSurveyCollection({
-      eventId: 9,
-      serverKey: `${SERVER_A}/`,
-      token: 'tok',
-      batchId: target.batchId,
+      target: { eventId: 9, serverKey: SERVER_A, batchId: target.batchId },
+      session: adminSession(9),
       repository: env.repository,
       api: okApi(9),
       activeUploads: createActiveSurveyUploads(),
@@ -274,6 +285,73 @@ describe('uploadSurveyCollection', () => {
     expect(stored[0].state).toBe('uploaded');
     expect(stored[1].state).toBe('local');
     expect(stored[2].state).toBe('local');
+  });
+
+  it.each(['switched server', 'unverified session', 'unassigned collection', 'different event'])(
+    'keeps points local and never calls fetch with %s',
+    async (condition) => {
+      const collection = seedCollection(condition === 'unassigned collection' ? null : SERVER_A);
+      const env = createTrackedRepository([collection]);
+      const session = adminSession(condition === 'different event' ? 10 : 9);
+      if (condition === 'switched server') apiClient.setBaseUrl(SERVER_B);
+      if (condition === 'unverified session') delete session.issuerBaseUrl;
+      const fetch = vi.fn();
+      vi.stubGlobal('fetch', fetch);
+
+      const result = await uploadSurveyCollection({ target: collection, session, repository: env.repository });
+
+      expect(result.outcome).toBe('destination_blocked');
+      expect(fetch).not.toHaveBeenCalled();
+      expect(env.saves).toBe(0);
+      expect((await env.load())[0]).toEqual(collection);
+    },
+  );
+
+  it('rechecks settings after persisting the marker and retries at the original destination', async () => {
+    const collection = seedCollection();
+    const env = createTrackedRepository([collection]);
+    const settingsChanged = deferred<void>();
+    const markerSaved = deferred<void>();
+    const repository: SurveyUploadRepository = {
+      async update(mutate) {
+        const result = await env.repository.update(mutate);
+        markerSaved.resolve();
+        await settingsChanged.promise;
+        return result;
+      },
+    };
+    const fetch = vi.fn(async () => new Response(JSON.stringify({
+      collection_id: 42, point_count: 1, batch_id: collection.batchId, deduplicated: true,
+    })));
+    vi.stubGlobal('fetch', fetch);
+
+    const upload = uploadSurveyCollection({ target: collection, session: adminSession(), repository });
+    await markerSaved.promise;
+    apiClient.setBaseUrl(SERVER_B);
+    settingsChanged.resolve();
+
+    expect((await upload).outcome).toBe('destination_blocked');
+    expect(fetch).not.toHaveBeenCalled();
+    expect((await env.load())[0]).toMatchObject({ state: 'local', points: collection.points });
+
+    apiClient.setBaseUrl(SERVER_A);
+    const retry = await uploadSurveyCollection({
+      target: collection, session: adminSession(), repository: env.repository,
+    });
+    expect(retry.outcome).toBe('uploaded');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith(
+      `${SERVER_A}/api/v1/events/9/survey-collections`,
+      expect.objectContaining({
+        method: 'POST',
+        redirect: 'error',
+        headers: expect.any(Headers),
+        body: expect.stringContaining(collection.batchId),
+      }),
+    );
+    const [, request] = vi.mocked(globalThis.fetch).mock.calls[0];
+    expect(new Headers(request?.headers).get('Authorization')).toBe('Bearer synthetic-survey-token');
+    expect(JSON.parse(String(request?.body)).points).toHaveLength(1);
   });
 
   it.each([
@@ -292,10 +370,8 @@ describe('uploadSurveyCollection', () => {
 
       // Page 1 starts uploading A while the LAN response stalls.
       const uploadPromise = uploadSurveyCollection({
-        eventId: 7,
-        serverKey: SERVER_A,
-        token: 'tok-a',
-        batchId: collectionA.batchId,
+        target: { eventId: 7, serverKey: SERVER_A, batchId: collectionA.batchId },
+        session: adminSession(7),
         repository: env.repository,
         api,
         activeUploads,

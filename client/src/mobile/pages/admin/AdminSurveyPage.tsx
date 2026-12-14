@@ -19,7 +19,6 @@ import {
   Upload,
 } from 'lucide-react';
 import { apiClient } from '../../../shared/api';
-import { createSurveyUploadApi } from '../../../shared/api/survey';
 import {
   INTERRUPTED_UPLOAD_NOTICE,
   SURVEY_MAX_NOTE_LENGTH,
@@ -31,10 +30,8 @@ import {
   deleteSurveyPoint,
   getSharedSurveyCollectionsRepository,
   isSurveyCollectionEditable,
-  isSurveyCollectionOnServer,
   normalizeSurveyServerKey,
   renameSurveyCollection,
-  selectSurveyCollections,
   updateSurveyPointNote,
   type SurveyCollectionRecord,
   type SurveyCollectionState,
@@ -46,6 +43,7 @@ import {
   capturePointIntoLatest,
   createSurveyWriteLock,
   prepareSurveyCollections,
+  selectOfflineSurveyCollections,
   recapturePointIntoLatest,
   setReferenceIntoLatest,
   type SurveyWriteOutcome,
@@ -62,10 +60,12 @@ import { pickSurveyReferenceImage } from '../../survey/pickReferenceImage';
 import {
   sharedActiveSurveyUploads,
   uploadSurveyCollection,
+  getSurveyUploadDestination,
+  SURVEY_DESTINATION_BLOCKED,
   type SurveyUploadResult,
 } from '../../survey/uploadSurvey';
 import { parseEventIdParam } from './paths';
-import { clearAdminSession } from './session';
+import { clearAdminSession, getSurveySessionDestination } from './session';
 import { useAdminSession } from './useAdminSession';
 
 type BadgeTone = 'neutral' | 'success' | 'warning' | 'danger';
@@ -111,7 +111,6 @@ export default function AdminSurveyPage() {
   const sessionExpired = sessionState.status === 'ready' && sessionState.expired;
 
   const repository = getSharedSurveyCollectionsRepository();
-  const [surveyApi] = useState(() => createSurveyUploadApi(apiClient));
   const mountedRef = useRef(true);
   const loadedScopeRef = useRef<string | null>(null);
 
@@ -138,13 +137,11 @@ export default function AdminSurveyPage() {
   const [referenceWebPath, setReferenceWebPath] = useState<string | null>(null);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
 
-  const serverKey = useMemo(
-    () =>
-      sessionState.status === 'ready'
-        ? sessionState.session.serverKey ?? normalizeSurveyServerKey(apiClient.getBaseUrl())
-        : normalizeSurveyServerKey(apiClient.getBaseUrl()),
-    [sessionState],
-  );
+  const session = sessionState.status === 'ready' ? sessionState.session : null;
+  const serverKey = session?.serverKey ?? null;
+  const legacyServerKey = serverKey?.startsWith('survey-url:')
+    ? normalizeSurveyServerKey(session?.issuerBaseUrl)
+    : null;
   const writeLock = useMemo(() => createSurveyWriteLock(), []);
 
   useEffect(() => {
@@ -161,8 +158,8 @@ export default function AdminSurveyPage() {
   }, [repository]);
 
   const eventCollections = useMemo(
-    () => selectSurveyCollections(collections, eventId, serverKey),
-    [collections, eventId, serverKey],
+    () => selectOfflineSurveyCollections(collections, eventId, serverKey, legacyServerKey),
+    [collections, eventId, serverKey, legacyServerKey],
   );
   const current =
     eventCollections.find((collection) => collection.batchId === currentBatchId) ??
@@ -181,6 +178,7 @@ export default function AdminSurveyPage() {
         repository,
         eventId,
         serverKey,
+        legacyServerKey,
         isUploadActive: (collection) => sharedActiveSurveyUploads.has(collection),
       });
       if (!mountedRef.current) return;
@@ -191,7 +189,6 @@ export default function AdminSurveyPage() {
           : prepared.eventCollections[0]?.batchId ?? null,
       );
       if (prepared.hadInterrupted) setMessage(INTERRUPTED_UPLOAD_NOTICE);
-      else if (prepared.boundLegacyCount > 0) setMessage('已把旧版本机采集集合归入当前服务器。');
     } catch (error) {
       if (!mountedRef.current) return;
       setLoadError(
@@ -200,7 +197,7 @@ export default function AdminSurveyPage() {
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  }, [eventId, repository, serverKey]);
+  }, [eventId, repository, serverKey, legacyServerKey]);
 
   const scopeKey = `${serverKey}\u0000${eventId ?? ''}`;
   useEffect(() => {
@@ -379,7 +376,7 @@ export default function AdminSurveyPage() {
             result: { ok: false, reason: deleted.reason },
           };
         }
-        const remaining = selectSurveyCollections(deleted.collections, eventId, serverKey);
+        const remaining = selectOfflineSurveyCollections(deleted.collections, eventId, serverKey, legacyServerKey);
         if (remaining.length === 0) {
           const created = createSurveyCollection(deleted.collections, eventId, { serverKey });
           return {
@@ -516,22 +513,15 @@ export default function AdminSurveyPage() {
 
   const uploadCurrent = async () => {
     if (!current || current.state !== 'local' || writeBusy || writeLock.isBusy()) return;
-    if (sessionState.status !== 'ready' || sessionState.expired) return;
-    if (!isSurveyCollectionOnServer(current, serverKey)) {
-      setActionError('该采集集合属于其他服务器，不能上传到当前服务器。');
-      return;
-    }
+    if (!session) return;
     setActionError(null);
     setMessage(null);
     let result: SurveyUploadResult;
     try {
       result = await uploadSurveyCollection({
-        eventId: current.eventId,
-        serverKey,
-        token: sessionState.session.adminToken,
-        batchId: current.batchId,
+        target: { eventId: current.eventId, serverKey: current.serverKey, batchId: current.batchId },
+        session,
         repository,
-        api: surveyApi,
       });
     } catch (error) {
       if (mountedRef.current) {
@@ -581,7 +571,8 @@ export default function AdminSurveyPage() {
     return <Navigate to={MOBILE_ROUTES.ADMIN_LOGIN} replace />;
   }
 
-  const session = sessionState.session;
+  const sessionOfflineOnly = !getSurveySessionDestination(sessionState.session, apiClient.getBaseUrl());
+  const collectionOfflineOnly = current !== null && !getSurveyUploadDestination(sessionState.session, current);
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
@@ -589,10 +580,10 @@ export default function AdminSurveyPage() {
         <div className="min-w-0">
           <p className="flex items-center gap-1 text-xs font-semibold tracking-wide text-[#465F59]">
             <ShieldCheck size={14} aria-hidden="true" />
-            现场管理员 · 赛事 #{session.eventId}
+            现场管理员 · 赛事 #{sessionState.session.eventId}
           </p>
           <p className="mt-1 truncate text-sm font-bold leading-tight">
-            {session.eventName ?? `赛事 #${session.eventId}`}
+            {sessionState.session.eventName ?? `赛事 #${sessionState.session.eventId}`}
           </p>
         </div>
         <Button
@@ -614,14 +605,16 @@ export default function AdminSurveyPage() {
         </p>
       </div>
 
-      {sessionExpired ? (
+      {sessionOfflineOnly ? (
         <div className="rounded-xl border border-[#E5C07B] bg-[#FFF7E0] p-3 text-sm leading-5 text-[#744400]">
           <p className="flex items-center gap-2 font-bold">
             <TriangleAlert size={18} aria-hidden="true" />
-            登录已过期
+            {sessionExpired ? '登录已过期' : '当前会话仅可离线采点'}
           </p>
           <p className="mt-1">
-            过期只影响上传：点位仍可离线采集、修改和查看。联网重新登录后即可上传。
+            {sessionExpired
+              ? '过期只影响上传。点位仍可离线采集、修改和查看。请连接原服务器并重新登录。'
+              : SURVEY_DESTINATION_BLOCKED}
           </p>
           <Button
             className="mt-2 w-full"
@@ -983,7 +976,7 @@ export default function AdminSurveyPage() {
                       onClick={() => void uploadCurrent()}
                       disabled={
                         writeBusy ||
-                        sessionExpired ||
+                        collectionOfflineOnly ||
                         isUploadingCurrent ||
                         current.points.length === 0
                       }
@@ -991,15 +984,17 @@ export default function AdminSurveyPage() {
                       <Upload size={18} aria-hidden="true" />
                       {isUploadingCurrent
                         ? '正在上传…'
-                        : sessionExpired
-                          ? '登录已过期，重新登录后上传'
+                        : collectionOfflineOnly
+                          ? '当前不可上传'
                           : '上传本集合（需服务器可达）'}
                     </Button>
                     <p className="text-xs leading-5 text-[#465F59]">
                       {isUploadingCurrent
                         ? '正在上传，期间暂不能编辑集合或点位。失败时全部点位仍保留在本机。'
-                        : sessionExpired
-                          ? '登录已过期期间不会发起上传请求；全部点位仍完整保存在本机。'
+                        : collectionOfflineOnly
+                          ? sessionOfflineOnly
+                            ? '请核对服务器地址和登录状态。点位仍完整保存在本机。'
+                            : '此集合的服务器归属无法确认，仅可在本机使用。'
                           : '上传失败（无网、地址错误或会话过期）时，全部点位仍保留在本机；重试沿用同一批次号，不会重复建点。'}
                     </p>
                   </>

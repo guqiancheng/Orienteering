@@ -1,12 +1,12 @@
-import { isApiClientError } from '../../shared/api/client';
-import type { SurveyUploadApi } from '../../shared/api/survey';
+import { apiClient, isApiClientError } from '../../shared/api/client';
+import { surveyUploadApi, type SurveyUploadApi } from '../../shared/api/survey';
+import { getSurveySessionDestination, type AdminSession } from '../pages/admin/session';
 import {
   beginSurveyUpload,
   buildSurveyUploadPayload,
   completeSurveyUpload,
   failSurveyUpload,
   isSameSurveyCollectionTarget,
-  normalizeSurveyServerKey,
   surveyCollectionTargetKey,
   type SurveyCollectionRecord,
   type SurveyCollectionTarget,
@@ -23,6 +23,7 @@ export type SurveyUploadOutcome =
   | 'empty'
   | 'offline'
   | 'auth_expired'
+  | 'destination_blocked'
   | 'conflict'
   | 'rejected';
 
@@ -68,16 +69,28 @@ export function createActiveSurveyUploads(): ActiveSurveyUploads {
 export const sharedActiveSurveyUploads = createActiveSurveyUploads();
 
 export interface UploadSurveyCollectionOptions {
-  eventId: number;
-  /** Normalized server namespace; when omitted, matches by eventId and batchId. */
-  serverKey?: string | null;
-  token: string;
-  batchId: string;
+  target: SurveyCollectionTarget;
+  session: AdminSession;
   repository: SurveyUploadRepository;
-  api: SurveyUploadApi;
+  api?: SurveyUploadApi;
   activeUploads?: ActiveSurveyUploads;
   now?: () => number;
 }
+
+export const SURVEY_DESTINATION_BLOCKED =
+  '无法确认集合、登录会话与当前服务器属于同一地址。点位仍保存在本机，请切回原服务器或重新登录。';
+
+export function getSurveyUploadDestination(
+  session: AdminSession,
+  target: SurveyCollectionTarget,
+): string | null {
+  if (target.eventId !== session.eventId || !target.serverKey || target.serverKey !== session.serverKey) {
+    return null;
+  }
+  return getSurveySessionDestination(session, apiClient.getBaseUrl());
+}
+
+class SurveyDestinationBlocked extends Error {}
 
 function errorText(error: unknown): string {
   return error instanceof Error && error.message ? error.message : String(error);
@@ -91,6 +104,9 @@ function findTarget(
 }
 
 function classifyFailure(error: unknown): { outcome: SurveyUploadOutcome; message: string } {
+  if (error instanceof SurveyDestinationBlocked) {
+    return { outcome: 'destination_blocked', message: SURVEY_DESTINATION_BLOCKED };
+  }
   if (!isApiClientError(error)) {
     return {
       outcome: 'offline',
@@ -153,6 +169,7 @@ type BeginStep =
       started: true;
       exactTarget: SurveyCollectionTarget;
       payload: SurveyUploadPayload;
+      destination: string;
     }
   | {
       started: false;
@@ -170,12 +187,7 @@ export async function uploadSurveyCollection(
 ): Promise<SurveyUploadResult> {
   const now = options.now ?? (() => Date.now());
   const activeUploads = options.activeUploads ?? sharedActiveSurveyUploads;
-  const expectedServerKey =
-    options.serverKey === undefined
-      ? undefined
-      : options.serverKey === null
-        ? null
-        : normalizeSurveyServerKey(options.serverKey);
+  const { session, target: exactTarget, api = surveyUploadApi } = options;
 
   let acquiredTarget: SurveyCollectionTarget | null = null;
   let candidateStartCollections: SurveyCollectionRecord[] = [];
@@ -183,12 +195,7 @@ export async function uploadSurveyCollection(
 
   try {
     beginStep = await options.repository.update<BeginStep>((collections) => {
-      const target = collections.find(
-        (collection) =>
-          collection.batchId === options.batchId &&
-          collection.eventId === options.eventId &&
-          (expectedServerKey === undefined || collection.serverKey === expectedServerKey),
-      );
+      const target = findTarget(collections, exactTarget);
       if (!target) {
         return {
           collections,
@@ -219,11 +226,6 @@ export async function uploadSurveyCollection(
           },
         };
       }
-      const exactTarget: SurveyCollectionTarget = {
-        batchId: target.batchId,
-        eventId: target.eventId,
-        serverKey: target.serverKey,
-      };
       if (target.state === 'uploading' || activeUploads.has(exactTarget)) {
         return {
           collections,
@@ -235,6 +237,22 @@ export async function uploadSurveyCollection(
               collections,
               collection: target,
               message: '该采集集合正在上传，请勿重复点击。',
+            },
+          },
+        };
+      }
+      const destination = getSurveyUploadDestination(session, target);
+      if (!destination) {
+        return {
+          collections,
+          persist: false,
+          result: {
+            started: false,
+            response: {
+              outcome: 'destination_blocked',
+              collections,
+              collection: target,
+              message: SURVEY_DESTINATION_BLOCKED,
             },
           },
         };
@@ -280,6 +298,7 @@ export async function uploadSurveyCollection(
           started: true,
           exactTarget,
           payload: plan.payload,
+          destination,
         },
       };
     });
@@ -304,9 +323,13 @@ export async function uploadSurveyCollection(
     return beginStep.response;
   }
 
-  const { exactTarget, payload } = beginStep;
+  const { destination, payload } = beginStep;
   try {
-    const response = await options.api.upload(options.eventId, options.token, payload);
+    // The repository save can yield while settings change. Recheck before any network call.
+    if (getSurveyUploadDestination(session, exactTarget) !== destination) {
+      throw new SurveyDestinationBlocked();
+    }
+    const response = await api.upload(exactTarget.eventId, session.adminToken, payload, destination);
     const receipt: SurveyUploadReceipt = {
       collectionId: response.collection_id,
       contentSha256: response.content_sha256,

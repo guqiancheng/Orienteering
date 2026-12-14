@@ -214,6 +214,20 @@ describe('survey write flow', () => {
     expect(lock.tryEnter()).toBe(true);
   });
 
+  it('continues editing an unassigned collection without adopting it on server change', async () => {
+    const legacy = { ...withPoint(), serverKey: null };
+    const otherEvent = { ...seedCollection(SERVER_B, 8), serverKey: null };
+    const env = setup([legacy, otherEvent]);
+
+    for (const serverKey of [SERVER, SERVER_B]) {
+      const prepared = await prepareSurveyCollections({ repository: env.repository, eventId: 7, serverKey });
+      expect(prepared.eventCollections).toEqual([legacy]);
+    }
+    expect(env.saves()).toBe(0);
+    expect((await capturePointIntoLatest(env.repository, legacy.batchId, fix())).status).toBe('ok');
+    expect((await env.load())[0]).toMatchObject({ serverKey: null, points: expect.any(Array) });
+  });
+
   it('distinguishes active uploads from process-restart interrupted records on load', async () => {
     const activeA: SurveyCollectionRecord = { ...withPoint(), state: 'uploading' };
     const crashedB: SurveyCollectionRecord = {

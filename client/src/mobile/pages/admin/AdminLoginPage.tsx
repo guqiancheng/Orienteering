@@ -8,22 +8,20 @@ import { parseDraftSurveyQrPayload } from '../../survey/surveyQr';
 import { startQrVideoScan, type QrScanHandle } from '../../native/scanner';
 import { MOBILE_ROUTES } from '../../routes';
 import {
-  createEventAdminSession,
   describeAdminError,
-  fetchEventMonitor,
   isMockAdminApiEnabled,
-  lookupEventByCode,
+  loginEventAdmin,
 } from './api';
 import { resolveAdminLanding } from './loginRouting';
 import { adminPath, parseEventRef } from './paths';
 import {
   canResumeOfflineSurvey,
+  getSurveySessionDestination,
   isSessionUsable,
   loadAdminSession,
   saveAdminSession,
   type AdminSession,
 } from './session';
-import { normalizeSurveyServerKey } from '../../../shared/storage/surveyStore';
 
 export default function AdminLoginPage() {
   const navigate = useNavigate();
@@ -33,6 +31,7 @@ export default function AdminLoginPage() {
   const [pinError, setPinError] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [scanHint, setScanHint] = useState<string | null>(null);
+  const [savingScanServer, setSavingScanServer] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [checking, setChecking] = useState(true);
   const [scanOpen, setScanOpen] = useState(false);
@@ -44,7 +43,9 @@ export default function AdminLoginPage() {
     let cancelled = false;
     void loadAdminSession().then((session) => {
       if (cancelled) return;
-      if (session && isSessionUsable(session)) {
+      const offlineOnly = session?.eventStatus === 'DRAFT' &&
+        !getSurveySessionDestination(session, apiClient.getBaseUrl());
+      if (session && isSessionUsable(session) && !offlineOnly) {
         const landing = resolveAdminLanding(session.eventStatus);
         navigate(
           adminPath(
@@ -55,7 +56,7 @@ export default function AdminLoginPage() {
         );
         return;
       }
-      setOfflineSession(canResumeOfflineSurvey(session) ? session : null);
+      setOfflineSession(offlineOnly || canResumeOfflineSurvey(session) ? session : null);
       setChecking(false);
     });
     return () => {
@@ -81,6 +82,7 @@ export default function AdminLoginPage() {
         }
         cancelled = true;
         handle?.stop();
+        setSavingScanServer(true);
         setScanOpen(false);
         void (async () => {
           if (parsed.serverUrl) {
@@ -99,7 +101,7 @@ export default function AdminLoginPage() {
           }
           setMessage(null);
           setRefError('');
-        })();
+        })().finally(() => setSavingScanServer(false));
       },
       () => {
         if (!cancelled) {
@@ -126,33 +128,9 @@ export default function AdminLoginPage() {
     };
   }, [scanOpen, scanVideo]);
 
-  const resolveEvent = async (
-    ref: NonNullable<ReturnType<typeof parseEventRef>>,
-  ): Promise<{
-    eventId: number;
-    eventName: string | null;
-    status: 'DRAFT' | 'PUBLISHED' | 'ENDED' | null;
-  }> => {
-    if (ref.kind === 'id' && ref.eventId) {
-      return { eventId: ref.eventId, eventName: null, status: null };
-    }
-    try {
-      const event = await lookupEventByCode(ref.value);
-      return { eventId: event.event_id, eventName: event.name, status: event.status };
-    } catch (error) {
-      // 6 位纯数字既可能是赛事码，也可能是赛事 ID；仅在赛事码不存在时回退。
-      if (isApiClientError(error) && error.status === 404 && /^\d{6}$/.test(ref.value)) {
-        const fallbackId = Number(ref.value);
-        if (Number.isSafeInteger(fallbackId) && fallbackId > 0) {
-          return { eventId: fallbackId, eventName: null, status: null };
-        }
-      }
-      throw error;
-    }
-  };
-
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitting || savingScanServer) return;
     setRefError('');
     setPinError('');
     setMessage(null);
@@ -169,32 +147,13 @@ export default function AdminLoginPage() {
 
     setSubmitting(true);
     try {
-      const resolved = await resolveEvent(ref);
-      const response = await createEventAdminSession(resolved.eventId, pin.trim());
-      let status = resolved.status;
-      if (!status) {
-        try {
-          const monitor = await fetchEventMonitor(response.event_id, response.admin_token);
-          status = monitor.status;
-        } catch {
-          // Status lookup is best-effort: keep the session and fall back to the monitor.
-          status = null;
-        }
-      }
-      await saveAdminSession({
-        eventId: response.event_id,
-        eventName: resolved.eventName,
-        adminToken: response.admin_token,
-        expiresAt: response.expires_at ?? null,
-        savedAt: Date.now(),
-        eventStatus: status,
-        serverKey: normalizeSurveyServerKey(apiClient.getBaseUrl()),
-      });
-      const landing = resolveAdminLanding(status);
+      const session = await loginEventAdmin(ref, pin.trim());
+      await saveAdminSession(session);
+      const landing = resolveAdminLanding(session.eventStatus);
       navigate(
         adminPath(
           landing === 'survey' ? MOBILE_ROUTES.ADMIN_SURVEY : MOBILE_ROUTES.ADMIN_MONITOR,
-          { eventId: response.event_id },
+          { eventId: session.eventId },
         ),
         { replace: true },
       );
@@ -245,9 +204,9 @@ export default function AdminLoginPage() {
 
       {offlineSession ? (
         <Card className="p-4">
-          <p className="text-sm font-bold text-[#744400]">本机有已过期的采点会话</p>
+          <p className="text-sm font-bold text-[#744400]">本机有可继续的离线采点会话</p>
           <p className="mt-1 text-sm leading-5 text-[#465F59]">
-            赛事 #{offlineSession.eventId} 的管理员登录已过期，但本机采集集合仍在。无网时可直接继续离线采点，上传前再联网重新登录。
+            赛事 #{offlineSession.eventId} 仍可在本机继续采点。上传前请连接原服务器并重新登录。
           </p>
           <Button
             className="mt-3 w-full"
@@ -303,11 +262,11 @@ export default function AdminLoginPage() {
             maxLength={8}
             placeholder="••••••"
           />
-          <Button type="submit" disabled={submitting}>
+          <Button type="submit" disabled={submitting || savingScanServer}>
             <KeyRound size={18} aria-hidden="true" />
             {submitting ? '正在登录…' : '登录赛事管理'}
           </Button>
-          <Button variant="secondary" onClick={() => setScanOpen(true)}>
+          <Button variant="secondary" disabled={submitting || savingScanServer} onClick={() => setScanOpen(true)}>
             <QrCode size={18} aria-hidden="true" />
             扫描草稿采点码
           </Button>
