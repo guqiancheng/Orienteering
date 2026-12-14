@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Map as MapIcon, Trash2 } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import { WEB_ROUTES, eventCoursePath } from '../routes';
@@ -7,6 +7,7 @@ import { deleteAdminEvent, getAdminEvent, type AdminEventDetail } from './adminA
 import { AdminLayout } from './AdminLayout';
 import { ArtifactPanel } from './ArtifactPanel';
 import { EventSettingsForm } from './EventSettingsForm';
+import { ImageMaterialsPanel } from './ImageMaterialsPanel';
 import { useAdminFailure } from './useAdminFailure';
 import { STATUS_LABELS, formatMeters, formatTimestamp, statusTone } from './view';
 
@@ -15,6 +16,7 @@ const KIND_LABELS = { START: '起点', CONTROL: '打卡点', FINISH: '终点' } 
 export function EventDetailPage() {
   const { eventId } = useParams();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const reportFailure = useAdminFailure();
   const [event, setEvent] = useState<AdminEventDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -68,6 +70,8 @@ export function EventDetailPage() {
 
   const isDraft = event?.status === 'DRAFT';
   const checkpoints = event?.checkpoints ?? [];
+  const initialRenderMode =
+    searchParams.get('render_mode') === 'FINISHED_MAP' ? 'FINISHED_MAP' : 'BASE_MAP';
 
   return (
     <AdminLayout
@@ -108,6 +112,10 @@ export function EventDetailPage() {
                 <dd className="tracking-[0.2em]">{event.join_code ?? '发布后生成'}</dd>
               </div>
               <div>
+                <dt className="text-[#465F59]">地图模式</dt>
+                <dd>{event.map_mode === 'IMAGE' ? '图片制图' : '在线高德'}</dd>
+              </div>
+              <div>
                 <dt className="text-[#465F59]">GPS 容许误差半径</dt>
                 <dd className="tabular-nums">{event.gps_radius_m} m</dd>
               </div>
@@ -145,6 +153,15 @@ export function EventDetailPage() {
               赛事已发布或已结束，设置与路线已锁定。
             </p>
           )}
+
+          {isDraft || event.map_mode === 'IMAGE' ? (
+            <ImageMaterialsPanel
+              event={event}
+              isDraft={isDraft}
+              initialRenderMode={initialRenderMode}
+              onChanged={reload}
+            />
+          ) : null}
 
           <Card className="grid gap-4" aria-labelledby="event-course-title">
             <div className="flex flex-wrap items-center justify-between gap-3">

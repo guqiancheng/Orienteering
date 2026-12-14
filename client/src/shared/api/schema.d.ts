@@ -75,6 +75,100 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/events/{id}/base-image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload or replace the IMAGE-mode base picture (JPG/PNG, EXIF normalised)
+         * @description Store the normalised picture and atomically bump the course revision.
+         *
+         *     The real container is sniffed from magic bytes (never the file name), EXIF
+         *     orientation is applied, and decoded pixels are capped before Pillow
+         *     allocates them. Re-uploading identical bytes with the same render mode is
+         *     idempotent and does not bump ``course_revision``.
+         */
+        post: operations["uploadEventBaseImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/events/{id}/course/image-markers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set IMAGE-mode checkpoint centres and leg-label drag offsets
+         * @description Persist tapped centres (0..1 of the normalised picture) in one write.
+         *
+         *     Any real change bumps ``course_revision`` inside the same transaction, so a
+         *     stale rendered set can never be published against the moved centres.
+         */
+        put: operations["updateEventImageMarkers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/events/{id}/distance-style": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update IMAGE-mode leg-distance label style
+         * @description Store the printable label style; any real change bumps ``course_revision``.
+         */
+        put: operations["updateEventDistanceStyle"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/events/{id}/course/load-survey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Load an uploaded survey collection into the draft course
+         * @description Confirm one collection as the course: first point START, last FINISH.
+         *
+         *     This is the only place where the App's WGS84 points become GCJ-02
+         *     checkpoints. Centres already marked on a checkpoint with the same stable
+         *     ``client_point_id`` are carried over for review. A collection longer than
+         *     the printed tables (``MAX_IMAGE_SURVEY_POINTS``) is rejected before any
+         *     checkpoint is written, so both versions always list every control.
+         */
+        post: operations["loadSurveyCollection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/events/{id}/render": {
         parameters: {
             query?: never;
@@ -534,6 +628,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events/{id}/survey-collections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List uploaded offline survey collections of an event */
+        get: operations["listSurveyCollections"];
+        put?: never;
+        /**
+         * Idempotently upload one offline survey collection (WGS84 only)
+         * @description Store one App batch exactly once; retries never duplicate points.
+         *
+         *     The App keeps WGS84 only. Replaying the same ``batch_id`` with identical
+         *     content answers ``200`` with ``deduplicated=true``; reusing it with
+         *     different content answers ``409 SURVEY_BATCH_CONFLICT`` instead of
+         *     overwriting collected field data.
+         */
+        post: operations["uploadSurveyCollection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{id}/survey-collections/{collection_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one survey collection with its WGS84 points */
+        get: operations["getSurveyCollection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{id}/base-image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fetch the normalised IMAGE-mode base picture
+         * @description Serve the stored picture through the storage interface, never its path.
+         */
+        get: operations["getEventBaseImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -747,6 +904,16 @@ export interface components {
             scale_denominator: number;
         } & {
             [key: string]: unknown;
+        };
+        /** Body_uploadEventBaseImage */
+        Body_uploadEventBaseImage: {
+            /**
+             * File
+             * Format: binary
+             * @description JPG or PNG picture
+             */
+            file: string;
+            render_mode?: components["schemas"]["RenderMode"] | null;
         };
         /** Body_uploadPunchAttempt */
         Body_uploadPunchAttempt: {
@@ -1325,6 +1492,45 @@ export interface components {
              */
             label_dy_mm: number;
         };
+        /**
+         * ImageMarkerInput
+         * @description One checkpoint centre tapped on the normalised picture.
+         */
+        ImageMarkerInput: {
+            /** Checkpoint Id */
+            checkpoint_id: number;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /**
+             * Label Dx Mm
+             * @default 0
+             */
+            label_dx_mm: number;
+            /**
+             * Label Dy Mm
+             * @default 0
+             */
+            label_dy_mm: number;
+        };
+        /**
+         * ImageRenderArtifactsResponse
+         * @description IMAGE-mode render result: picture metadata replaces ``basemap_meta``.
+         */
+        ImageRenderArtifactsResponse: {
+            /** Event Id */
+            event_id: number;
+            /** Course Revision */
+            course_revision: number;
+            /** Artifact Revision */
+            artifact_revision: number;
+            /** Artifacts */
+            artifacts: {
+                [key: string]: components["schemas"]["ArtifactDescriptor"];
+            };
+            image_meta: components["schemas"]["ImageMapMeta"];
+        };
         /** IssueTakeoverCodeRequest */
         IssueTakeoverCodeRequest: {
             /** Request Id */
@@ -1399,6 +1605,14 @@ export interface components {
             ended_at?: number | null;
             /** Entries */
             entries?: components["schemas"]["LeaderboardEntry"][];
+        };
+        /**
+         * LoadSurveyCollectionRequest
+         * @description Confirm one uploaded survey collection as the draft course.
+         */
+        LoadSurveyCollectionRequest: {
+            /** Collection Id */
+            collection_id: number;
         };
         /**
          * MapMode
@@ -1730,6 +1944,124 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** SurveyCollectionDetailResponse */
+        SurveyCollectionDetailResponse: {
+            /** Id */
+            id: number;
+            /** Event Id */
+            event_id: number;
+            /** Batch Id */
+            batch_id: string;
+            /** Name */
+            name?: string | null;
+            /** Point Count */
+            point_count: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Created At */
+            created_at: number;
+            /** Points */
+            points?: components["schemas"]["SurveyPointResponse"][];
+        };
+        /** SurveyCollectionListResponse */
+        SurveyCollectionListResponse: {
+            /** Event Id */
+            event_id: number;
+            /** Items */
+            items?: components["schemas"]["SurveyCollectionSummary"][];
+        };
+        /** SurveyCollectionSummary */
+        SurveyCollectionSummary: {
+            /** Id */
+            id: number;
+            /** Event Id */
+            event_id: number;
+            /** Batch Id */
+            batch_id: string;
+            /** Name */
+            name?: string | null;
+            /** Point Count */
+            point_count: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Created At */
+            created_at: number;
+        };
+        /**
+         * SurveyCollectionUploadRequest
+         * @description Idempotent upload of one collection.
+         *
+         *     Retrying the same ``batch_id`` with identical content returns the stored row
+         *     (``deduplicated=true``); reusing that ``batch_id`` with different content
+         *     answers ``409 SURVEY_BATCH_CONFLICT`` instead of overwriting collected data.
+         */
+        SurveyCollectionUploadRequest: {
+            /** Batch Id */
+            batch_id: string;
+            /** Name */
+            name?: string | null;
+            /** Points */
+            points: components["schemas"]["SurveyPointInput"][];
+        };
+        /** SurveyCollectionUploadResponse */
+        SurveyCollectionUploadResponse: {
+            /** Collection Id */
+            collection_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Batch Id */
+            batch_id: string;
+            /** Name */
+            name?: string | null;
+            /** Point Count */
+            point_count: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Created At */
+            created_at: number;
+            /**
+             * Deduplicated
+             * @default false
+             */
+            deduplicated: boolean;
+        };
+        /**
+         * SurveyPointInput
+         * @description One offline-collected point. The App stores WGS84 only.
+         */
+        SurveyPointInput: {
+            /** Client Point Id */
+            client_point_id: string;
+            /** Seq */
+            seq: number;
+            /** Lng Wgs84 */
+            lng_wgs84: number;
+            /** Lat Wgs84 */
+            lat_wgs84: number;
+            /** Accuracy M */
+            accuracy_m?: number | null;
+            /** Captured At Device */
+            captured_at_device?: number | null;
+            /** Note */
+            note?: string | null;
+        };
+        /** SurveyPointResponse */
+        SurveyPointResponse: {
+            /** Client Point Id */
+            client_point_id: string;
+            /** Seq */
+            seq: number;
+            /** Lng Wgs84 */
+            lng_wgs84: number;
+            /** Lat Wgs84 */
+            lat_wgs84: number;
+            /** Accuracy M */
+            accuracy_m?: number | null;
+            /** Captured At Device */
+            captured_at_device?: number | null;
+            /** Note */
+            note?: string | null;
+        };
         /** UnpublishEventResponse */
         UnpublishEventResponse: {
             /** Event Id */
@@ -1767,6 +2099,20 @@ export interface components {
             /** Max Runners */
             max_runners?: number | null;
         };
+        /** UpdateImageMarkersRequest */
+        UpdateImageMarkersRequest: {
+            /** Markers */
+            markers: components["schemas"]["ImageMarkerInput"][];
+        };
+        /** UpdateImageMarkersResponse */
+        UpdateImageMarkersResponse: {
+            /** Event Id */
+            event_id: number;
+            /** Course Revision */
+            course_revision: number;
+            /** Checkpoints */
+            checkpoints?: components["schemas"]["CheckpointResponse"][];
+        };
         /** UploadAttemptResponse */
         UploadAttemptResponse: {
             /** Run Id */
@@ -1795,154 +2141,6 @@ export interface components {
          * @enum {string}
          */
         UploadState: "NONE" | "FINISHING" | "UPLOADING" | "VERIFYING" | "READY";
-        /** SurveyCollectionDetailResponse */
-        SurveyCollectionDetailResponse: {
-            /** Id */
-            id: number;
-            /** Event Id */
-            event_id: number;
-            /** Batch Id */
-            batch_id: string;
-            /**
-             * Name
-             * @default null
-             */
-            name: string | null;
-            /** Point Count */
-            point_count: number;
-            /** Content Sha256 */
-            content_sha256: string;
-            /** Created At */
-            created_at: number;
-            /** Points */
-            points?: components["schemas"]["SurveyPointResponse"][];
-        };
-        /** SurveyCollectionListResponse */
-        SurveyCollectionListResponse: {
-            /** Event Id */
-            event_id: number;
-            /** Items */
-            items?: components["schemas"]["SurveyCollectionSummary"][];
-        };
-        /** SurveyCollectionSummary */
-        SurveyCollectionSummary: {
-            /** Id */
-            id: number;
-            /** Event Id */
-            event_id: number;
-            /** Batch Id */
-            batch_id: string;
-            /**
-             * Name
-             * @default null
-             */
-            name: string | null;
-            /** Point Count */
-            point_count: number;
-            /** Content Sha256 */
-            content_sha256: string;
-            /** Created At */
-            created_at: number;
-        };
-        /**
-         * SurveyCollectionUploadRequest
-         * @description Idempotent upload of one collection.
-         *
-         *     Retrying the same ``batch_id`` with identical content returns the stored row
-         *     (``deduplicated=true``); reusing that ``batch_id`` with different content
-         *     answers ``409 SURVEY_BATCH_CONFLICT`` instead of overwriting collected data.
-         */
-        SurveyCollectionUploadRequest: {
-            /** Batch Id */
-            batch_id: string;
-            /**
-             * Name
-             * @default null
-             */
-            name: string | null;
-            /** Points */
-            points: components["schemas"]["SurveyPointInput"][];
-        };
-        /** SurveyCollectionUploadResponse */
-        SurveyCollectionUploadResponse: {
-            /** Collection Id */
-            collection_id: number;
-            /** Event Id */
-            event_id: number;
-            /** Batch Id */
-            batch_id: string;
-            /**
-             * Name
-             * @default null
-             */
-            name: string | null;
-            /** Point Count */
-            point_count: number;
-            /** Content Sha256 */
-            content_sha256: string;
-            /** Created At */
-            created_at: number;
-            /**
-             * Deduplicated
-             * @default false
-             */
-            deduplicated: boolean;
-        };
-        /**
-         * SurveyPointInput
-         * @description One offline-collected point. The App stores WGS84 only.
-         */
-        SurveyPointInput: {
-            /** Client Point Id */
-            client_point_id: string;
-            /** Seq */
-            seq: number;
-            /** Lng Wgs84 */
-            lng_wgs84: number;
-            /** Lat Wgs84 */
-            lat_wgs84: number;
-            /**
-             * Accuracy M
-             * @default null
-             */
-            accuracy_m: number | null;
-            /**
-             * Captured At Device
-             * @default null
-             */
-            captured_at_device: number | null;
-            /**
-             * Note
-             * @default null
-             */
-            note: string | null;
-        };
-        /** SurveyPointResponse */
-        SurveyPointResponse: {
-            /** Client Point Id */
-            client_point_id: string;
-            /** Seq */
-            seq: number;
-            /** Lng Wgs84 */
-            lng_wgs84: number;
-            /** Lat Wgs84 */
-            lat_wgs84: number;
-            /**
-             * Accuracy M
-             * @default null
-             */
-            accuracy_m: number | null;
-            /**
-             * Captured At Device
-             * @default null
-             */
-            captured_at_device: number | null;
-            /**
-             * Note
-             * @default null
-             */
-            note: string | null;
-        };
     };
     responses: never;
     parameters: never;
@@ -2496,6 +2694,326 @@ export interface operations {
             };
         };
     };
+    uploadEventBaseImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_uploadEventBaseImage"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageMapMeta"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    updateEventImageMarkers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateImageMarkersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateImageMarkersResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    updateEventDistanceStyle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DistanceStyle"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DistanceStyle"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    loadSurveyCollection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoadSurveyCollectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateCourseResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     renderEventArtifacts: {
         parameters: {
             query?: never;
@@ -2513,7 +3031,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RenderArtifactsResponse"];
+                    "application/json": components["schemas"]["RenderArtifactsResponse"] | components["schemas"]["ImageRenderArtifactsResponse"];
                 };
             };
             /** @description Authentication required or invalid token */
@@ -4569,6 +5087,317 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LeaderboardResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listSurveyCollections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SurveyCollectionListResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    uploadSurveyCollection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SurveyCollectionUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SurveyCollectionUploadResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description batch_id was already uploaded with different content */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getSurveyCollection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                collection_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SurveyCollectionDetailResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getEventBaseImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Normalised JPG or PNG base picture */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "image/jpeg": string;
+                    "image/png": string;
                 };
             };
             /** @description Authentication required or invalid token */

@@ -12,7 +12,12 @@ export type AdminEventDetail = components['schemas']['EventDetailResponse'];
 export type AdminEventSummary = components['schemas']['AdminEventSummary'];
 export type ArtifactName = components['schemas']['ArtifactName'];
 export type CreateEventBody = components['schemas']['CreateEventRequest'];
+export type DistanceStyle = components['schemas']['DistanceStyle'];
 export type EventStatus = components['schemas']['EventStatus'];
+export type ImageMapMeta = components['schemas']['ImageMapMeta'];
+export type ImageMarkerInput = components['schemas']['ImageMarkerInput'];
+export type RenderMode = components['schemas']['RenderMode'];
+export type SurveyCollectionSummary = components['schemas']['SurveyCollectionSummary'];
 export type UpdateCourseBody = components['schemas']['UpdateCourseRequest'];
 export type UpdateEventBody = components['schemas']['UpdateEventRequest'];
 
@@ -128,9 +133,71 @@ export function updateEventCourse(
   });
 }
 
+/** Uploads or replaces the IMAGE-mode picture; identical bytes stay idempotent. */
+export function uploadEventBaseImage(
+  eventId: number,
+  file: File,
+  renderMode?: RenderMode | null,
+): Promise<ImageMapMeta> {
+  const form = new FormData();
+  form.append('file', file, file.name || 'picture.jpg');
+  if (renderMode) form.append('render_mode', renderMode);
+  return apiClient.requestMultipart('post', '/api/v1/admin/events/{id}/base-image', form, {
+    pathParams: { id: eventId },
+  });
+}
+
+/** The base picture needs the admin bearer token, so it is fetched as a blob. */
+export function fetchEventBaseImage(eventId: number): Promise<Blob> {
+  return apiClient.fetchBinary('/api/v1/events/{id}/base-image', { pathParams: { id: eventId } });
+}
+
+export async function listSurveyCollections(
+  eventId: number,
+): Promise<SurveyCollectionSummary[]> {
+  const response = await apiClient.request('get', '/api/v1/events/{id}/survey-collections', {
+    pathParams: { id: eventId },
+  });
+  return response.items ?? [];
+}
+
+export function updateEventImageMarkers(
+  eventId: number,
+  markers: ImageMarkerInput[],
+): Promise<components['schemas']['UpdateImageMarkersResponse']> {
+  return apiClient.request('put', '/api/v1/admin/events/{id}/course/image-markers', {
+    pathParams: { id: eventId },
+    body: { markers },
+  });
+}
+
+export function updateEventDistanceStyle(
+  eventId: number,
+  style: DistanceStyle,
+): Promise<DistanceStyle> {
+  return apiClient.request('put', '/api/v1/admin/events/{id}/distance-style', {
+    pathParams: { id: eventId },
+    body: style,
+  });
+}
+
+/** Confirms an uploaded survey collection as the draft course (WGS84 → GCJ-02). */
+export function loadSurveyCollection(
+  eventId: number,
+  collectionId: number,
+): Promise<components['schemas']['UpdateCourseResponse']> {
+  return apiClient.request('post', '/api/v1/admin/events/{id}/course/load-survey', {
+    pathParams: { id: eventId },
+    body: { collection_id: collectionId },
+  });
+}
+
 export async function renderEventArtifacts(
   event: AdminEventDetail,
-): Promise<components['schemas']['RenderArtifactsResponse']> {
+): Promise<
+  | components['schemas']['RenderArtifactsResponse']
+  | components['schemas']['ImageRenderArtifactsResponse']
+> {
   if (isArtifactMockEnabled()) return mockRenderArtifacts(event);
   return apiClient.request('post', '/api/v1/admin/events/{id}/render', {
     pathParams: { id: event.id },

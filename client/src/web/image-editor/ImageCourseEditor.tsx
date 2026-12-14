@@ -1,0 +1,717 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Crosshair, Hand, ImageIcon, Maximize2, Minus, Move, Plus, Upload } from 'lucide-react';
+import { Badge, Button, Card } from '../../shared/ui';
+import {
+  fetchEventBaseImage,
+  updateEventDistanceStyle,
+  updateEventImageMarkers,
+  uploadEventBaseImage,
+  type AdminEventDetail,
+  type DistanceStyle,
+} from '../pages/adminApi';
+import { useAdminFailure } from '../pages/useAdminFailure';
+import { formatTimestamp } from '../pages/view';
+import { DistanceStyleForm } from './DistanceStyleForm';
+import { SurveyLoadPanel } from './SurveyLoadPanel';
+import {
+  clampViewport,
+  DEFAULT_DISTANCE_STYLE,
+  formatPaperCm,
+  imageLegs,
+  imagePointsFromCheckpoints,
+  legLabelAnchor,
+  markerAt,
+  markerPayload,
+  missingMarkerLabels,
+  normalizePoint,
+  offsetFromDrag,
+  paperCmBetween,
+  printedSizeMm,
+  zoomAround,
+  type ImageMarker,
+  type ImagePoint,
+  type StageSize,
+  type Viewport,
+} from './imageModel';
+
+const RENDER_MODE_LABELS: Record<'BASE_MAP' | 'FINISHED_MAP', string> = {
+  BASE_MAP: '旧底图（系统绘制点圈）',
+  FINISHED_MAP: '成品图（保留原图）',
+};
+
+const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/png'];
+
+function isAcceptedImage(file: File): boolean {
+  const type = file.type.toLowerCase();
+  if (ACCEPTED_IMAGE_TYPES.includes(type)) return true;
+  // Some Windows pickers report an empty MIME type; fall back to the extension.
+  return /\.(jpe?g|png)$/i.test(file.name);
+}
+
+interface ImageCourseEditorProps {
+  event: AdminEventDetail;
+  onChanged: () => Promise<void> | void;
+}
+
+/**
+ * IMAGE-mode course editor: mark every checkpoint centre on the uploaded
+ * picture, load an offline survey collection, style the leg-distance labels
+ * and drag them aside.  Every accepted edit is persisted immediately, so the
+ * backend bumps `course_revision` and stale artifacts can never be published.
+ */
+export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) {
+  const reportFailure = useAdminFailure();
+  const imageMeta = event.image_meta ?? null;
+  const renderMode = imageMeta?.render_mode ?? 'BASE_MAP';
+  const printed = printedSizeMm(imageMeta?.width_px ?? 0, imageMeta?.height_px ?? 0);
+
+  const [points, setPoints] = useState<ImagePoint[]>(() =>
+    imagePointsFromCheckpoints(event.checkpoints ?? []),
+  );
+  const [revision, setRevision] = useState(event.course_revision);
+  const [style, setStyle] = useState<DistanceStyle>(event.distance_style ?? DEFAULT_DISTANCE_STYLE);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imageError, setImageError] = useState('');
+  const [view, setView] = useState<Viewport>({ zoom: 1, panX: 0, panY: 0 });
+  const [panMode, setPanMode] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  // Pointermove updates state; keep the newest points for the pointerup save.
+  const pointsRef = useRef(points);
+  pointsRef.current = points;
+  const panRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    panX: number;
+    panY: number;
+    moved: boolean;
+  } | null>(null);
+  const markerDragRef = useRef<{ id: number; pointerId: number; moved: boolean } | null>(null);
+  const labelDragRef = useRef<{
+    id: number;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startMarker: ImageMarker;
+    moved: boolean;
+  } | null>(null);
+
+  const stageSize = (): StageSize => ({
+    width: stageRef.current?.offsetWidth ?? 0,
+    height: stageRef.current?.offsetHeight ?? 0,
+  });
+
+  useEffect(() => {
+    setPoints(imagePointsFromCheckpoints(event.checkpoints ?? []));
+    setRevision(event.course_revision);
+    setStyle(event.distance_style ?? DEFAULT_DISTANCE_STYLE);
+  }, [event.checkpoints, event.course_revision, event.distance_style]);
+
+  useEffect(() => {
+    const sha = imageMeta?.sha256;
+    if (!sha) {
+      setImageUrl(null);
+      setImageError('');
+      return undefined;
+    }
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setImageError('');
+    fetchEventBaseImage(event.id)
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setImageUrl(objectUrl);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setImageError(reportFailure(err));
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [event.id, imageMeta?.sha256, reportFailure]);
+
+  useEffect(() => {
+    const element = viewportRef.current;
+    if (!element) return undefined;
+    const onWheel = (nativeEvent: WheelEvent) => {
+      nativeEvent.preventDefault();
+      const rect = element.getBoundingClientRect();
+      const stage = {
+        width: stageRef.current?.offsetWidth ?? 0,
+        height: stageRef.current?.offsetHeight ?? 0,
+      };
+      setView((current) =>
+        zoomAround(
+          current,
+          nativeEvent.deltaY < 0 ? 1.15 : 1 / 1.15,
+          nativeEvent.clientX - rect.left,
+          nativeEvent.clientY - rect.top,
+          stage,
+        ),
+      );
+    };
+    element.addEventListener('wheel', onWheel, { passive: false });
+    return () => element.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const selectedPoint = points.find((point) => point.id === selectedId) ?? null;
+  const missing = missingMarkerLabels(points);
+  const markedCount = points.length - missing.length;
+  const legs = imageLegs(points);
+  const canEdit = event.status === 'DRAFT';
+
+  const replacePoints = (next: ImagePoint[]) => setPoints(next);
+
+  const persistMarker = useCallback(
+    async (nextPoints: ImagePoint[], message: string): Promise<boolean> => {
+      const payload = markerPayload(nextPoints);
+      if (payload.length === 0) return false;
+      setBusy('markers');
+      setError('');
+      try {
+        const response = await updateEventImageMarkers(event.id, payload);
+        setPoints(imagePointsFromCheckpoints(response.checkpoints ?? []));
+        setRevision(response.course_revision);
+        setNotice(`${message}，路线版本 ${response.course_revision}。`);
+        await onChanged();
+        return true;
+      } catch (err) {
+        setError(reportFailure(err));
+        await Promise.resolve(onChanged()).catch(() => undefined);
+        return false;
+      } finally {
+        setBusy('');
+      }
+    },
+    [event.id, onChanged, reportFailure],
+  );
+
+  const updateMarker = (id: number, marker: ImageMarker, message: string) => {
+    const next = pointsRef.current.map((point) =>
+      point.id === id ? { ...point, marker } : point,
+    );
+    replacePoints(next);
+    void persistMarker(next, message);
+  };
+
+  const handleStageClick = (mouseEvent: React.MouseEvent<HTMLDivElement>) => {
+    if (busy !== '' || panMode) return;
+    if (panRef.current?.moved) {
+      panRef.current = null;
+      return;
+    }
+    if (!selectedPoint) {
+      setNotice('先在右侧点位列表选择一个实地采集点，再点击图片上对应的圆心位置。');
+      return;
+    }
+    const rect = mouseEvent.currentTarget.getBoundingClientRect();
+    const { x, y } = normalizePoint(mouseEvent.clientX, mouseEvent.clientY, rect);
+    updateMarker(selectedPoint.id, markerAt(x, y, selectedPoint.marker), `已更新${selectedPoint.label}的圆心`);
+  };
+
+  const startPan = (pointerEvent: React.PointerEvent<HTMLDivElement>) => {
+    if (busy !== '' || (!panMode && pointerEvent.button !== 1)) return;
+    pointerEvent.currentTarget.setPointerCapture(pointerEvent.pointerId);
+    panRef.current = {
+      pointerId: pointerEvent.pointerId,
+      startX: pointerEvent.clientX,
+      startY: pointerEvent.clientY,
+      panX: view.panX,
+      panY: view.panY,
+      moved: false,
+    };
+  };
+
+  const movePan = (pointerEvent: React.PointerEvent<HTMLDivElement>) => {
+    const drag = panRef.current;
+    if (!drag || drag.pointerId !== pointerEvent.pointerId) return;
+    const dx = pointerEvent.clientX - drag.startX;
+    const dy = pointerEvent.clientY - drag.startY;
+    if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    setView(
+      clampViewport({ zoom: view.zoom, panX: drag.panX + dx, panY: drag.panY + dy }, stageSize()),
+    );
+  };
+
+  const endPan = (pointerEvent: React.PointerEvent<HTMLDivElement>) => {
+    const drag = panRef.current;
+    if (!drag || drag.pointerId !== pointerEvent.pointerId) return;
+    if (pointerEvent.currentTarget.hasPointerCapture(pointerEvent.pointerId)) {
+      pointerEvent.currentTarget.releasePointerCapture(pointerEvent.pointerId);
+    }
+    // Keep the flag until the click that follows this pointerup is swallowed.
+    if (!drag.moved) panRef.current = null;
+  };
+
+  const zoomBy = (factor: number) => {
+    const stage = stageSize();
+    setView((current) =>
+      zoomAround(current, factor, stage.width / 2, stage.height / 2, stage),
+    );
+  };
+
+  const resetView = () => setView({ zoom: 1, panX: 0, panY: 0 });
+
+  const startMarkerDrag = (pointerEvent: React.PointerEvent<HTMLButtonElement>, point: ImagePoint) => {
+    if (busy !== '' || panMode || !point.marker) return;
+    pointerEvent.stopPropagation();
+    pointerEvent.currentTarget.setPointerCapture(pointerEvent.pointerId);
+    setSelectedId(point.id);
+    markerDragRef.current = { id: point.id, pointerId: pointerEvent.pointerId, moved: false };
+  };
+
+  const moveMarker = (pointerEvent: React.PointerEvent<HTMLButtonElement>, point: ImagePoint) => {
+    const drag = markerDragRef.current;
+    if (!drag || drag.id !== point.id || drag.pointerId !== pointerEvent.pointerId) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    const { x, y } = normalizePoint(pointerEvent.clientX, pointerEvent.clientY, rect);
+    drag.moved = true;
+    setPoints((current) =>
+      current.map((item) =>
+        item.id === point.id ? { ...item, marker: markerAt(x, y, item.marker) } : item,
+      ),
+    );
+  };
+
+  const endMarkerDrag = (pointerEvent: React.PointerEvent<HTMLButtonElement>, point: ImagePoint) => {
+    const drag = markerDragRef.current;
+    if (!drag || drag.id !== point.id || drag.pointerId !== pointerEvent.pointerId) return;
+    if (pointerEvent.currentTarget.hasPointerCapture(pointerEvent.pointerId)) {
+      pointerEvent.currentTarget.releasePointerCapture(pointerEvent.pointerId);
+    }
+    markerDragRef.current = null;
+    if (!drag.moved) return;
+    void persistMarker(pointsRef.current, `已移动${point.label}的圆心`);
+  };
+
+  const startLabelDrag = (
+    pointerEvent: React.PointerEvent<HTMLButtonElement>,
+    legFrom: ImagePoint,
+  ) => {
+    if (busy !== '' || panMode || !legFrom.marker) return;
+    pointerEvent.stopPropagation();
+    pointerEvent.currentTarget.setPointerCapture(pointerEvent.pointerId);
+    labelDragRef.current = {
+      id: legFrom.id,
+      pointerId: pointerEvent.pointerId,
+      startX: pointerEvent.clientX,
+      startY: pointerEvent.clientY,
+      startMarker: legFrom.marker,
+      moved: false,
+    };
+  };
+
+  const moveLabel = (pointerEvent: React.PointerEvent<HTMLButtonElement>, legFrom: ImagePoint) => {
+    const drag = labelDragRef.current;
+    if (!drag || drag.id !== legFrom.id || drag.pointerId !== pointerEvent.pointerId) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    const offset = offsetFromDrag(
+      drag.startMarker,
+      { x: pointerEvent.clientX - drag.startX, y: pointerEvent.clientY - drag.startY },
+      rect,
+      printed,
+    );
+    drag.moved = true;
+    setPoints((current) =>
+      current.map((item) =>
+        item.id === legFrom.id && item.marker
+          ? { ...item, marker: { ...item.marker, ...offset } }
+          : item,
+      ),
+    );
+  };
+
+  const endLabelDrag = (pointerEvent: React.PointerEvent<HTMLButtonElement>, legFrom: ImagePoint) => {
+    const drag = labelDragRef.current;
+    if (!drag || drag.id !== legFrom.id || drag.pointerId !== pointerEvent.pointerId) return;
+    if (pointerEvent.currentTarget.hasPointerCapture(pointerEvent.pointerId)) {
+      pointerEvent.currentTarget.releasePointerCapture(pointerEvent.pointerId);
+    }
+    labelDragRef.current = null;
+    if (!drag.moved) return;
+    void persistMarker(pointsRef.current, '已保存分段距离标签位置');
+  };
+
+  const replacePicture = async (file: File) => {
+    if (!isAcceptedImage(file)) {
+      setError('仅支持 JPG 或 PNG 图片；PDF 请先转成图片再上传。');
+      return;
+    }
+    setBusy('image');
+    setError('');
+    setNotice('');
+    try {
+      await uploadEventBaseImage(event.id, file, renderMode);
+      await onChanged();
+      setNotice('底图已更换；请逐一复核全部圆心与分段距离标签。');
+    } catch (err) {
+      setError(reportFailure(err));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const saveStyle = async (next: DistanceStyle): Promise<boolean> => {
+    setBusy('style');
+    setError('');
+    setNotice('');
+    try {
+      const saved = await updateEventDistanceStyle(event.id, next);
+      setStyle(saved);
+      await onChanged();
+      setNotice('已保存分段距离样式，路线版本递增，需重新出图。');
+      return true;
+    } catch (err) {
+      setError(reportFailure(err));
+      return false;
+    } finally {
+      setBusy('');
+    }
+  };
+
+  if (!imageMeta) {
+    return (
+      <Card className="grid gap-3">
+        <h2 className="text-xl font-bold">图片路线编辑器</h2>
+        <p className="text-sm leading-6 text-[#465F59]">
+          该赛事尚未上传图片底图。请先在赛事详情上传 JPG 或 PNG 底图并选择出图方式，再回到这里标注圆心。
+        </p>
+      </Card>
+    );
+  }
+
+  const imageAspect = imageMeta.height_px / imageMeta.width_px;
+
+  return (
+    <Card className="grid gap-4" aria-labelledby="image-editor-title">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 id="image-editor-title" className="text-xl font-bold text-[#172E2A]">
+            图片路线编辑器
+          </h2>
+          <p className="mt-1 text-sm leading-6 text-[#465F59]">
+            选择实地采集点，点击图片上对应圆心；拖动标记微调，拖动分段距离字避让。所有改动立即保存。
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge>地图模式 图片制图</Badge>
+          <Badge tone="neutral">{RENDER_MODE_LABELS[renderMode]}</Badge>
+          <Badge tone="success">路线版本 {revision}</Badge>
+        </div>
+      </header>
+
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-[#465F59]">
+        <span>
+          已标圆心 <strong className="tabular-nums">{markedCount}</strong> / {points.length}
+        </span>
+        <span>
+          底图 {imageMeta.width_px}×{imageMeta.height_px} px · {imageMeta.mime_type === 'image/png' ? 'PNG' : 'JPG'}
+        </span>
+        <span>上传于 {formatTimestamp(imageMeta.uploaded_at)}</span>
+      </div>
+
+      {!canEdit ? (
+        <p className="rounded-lg bg-[#E7EEE8] px-4 py-3 text-sm leading-6">
+          赛事已发布或已结束，图片路线与圆心已锁定。
+        </p>
+      ) : null}
+
+      {error ? (
+        <p role="alert" className="text-sm font-bold text-[#A22D25]">
+          {error}
+        </p>
+      ) : null}
+      {notice ? (
+        <p role="status" className="text-sm font-bold text-[#185B48]">
+          {notice}
+        </p>
+      ) : null}
+      {imageError ? (
+        <p role="alert" className="text-sm font-bold text-[#A22D25]">
+          底图加载失败：{imageError}
+        </p>
+      ) : null}
+
+      {missing.length > 0 ? (
+        <div role="status" className="rounded-lg border-2 border-[#744400] bg-[#FFF0CB] p-4">
+          <p className="text-sm font-bold text-[#744400]">
+            还有 {missing.length} 个点位未标圆心：{missing.join('、')}
+          </p>
+          <p className="mt-1 text-sm leading-6 text-[#172E2A]">
+            配齐全部圆心前无法生成产物；服务端会拦截出图。请在右侧选中点位后点击图片上的实际圆心。
+          </p>
+        </div>
+      ) : (
+        <p className="rounded-lg bg-[#E7EEE8] px-4 py-3 text-sm leading-6">
+          全部点位已标圆心，可保存路线版本后生成产物。
+        </p>
+      )}
+
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
+        <div className="grid content-start gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div role="group" aria-label="缩放与平移" className="flex flex-wrap gap-2">
+              <Button variant="secondary" disabled={view.zoom >= 8} onClick={() => zoomBy(1.25)}>
+                <Plus size={16} aria-hidden="true" />
+                放大
+              </Button>
+              <Button variant="secondary" disabled={view.zoom <= 1} onClick={() => zoomBy(1 / 1.25)}>
+                <Minus size={16} aria-hidden="true" />
+                缩小
+              </Button>
+              <Button variant="secondary" onClick={resetView}>
+                <Maximize2 size={16} aria-hidden="true" />
+                适应窗口
+              </Button>
+              <Button
+                variant={panMode ? 'primary' : 'secondary'}
+                aria-pressed={panMode}
+                onClick={() => setPanMode((current) => !current)}
+              >
+                <Hand size={16} aria-hidden="true" />
+                平移模式
+              </Button>
+            </div>
+            <label
+              className={`ml-auto inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border-2 border-[#71867C] bg-white px-4 font-bold text-[#172E2A] hover:bg-[#E7EEE8] ${
+                busy !== '' || !canEdit ? 'pointer-events-none opacity-50' : ''
+              }`}
+            >
+              <Upload size={18} aria-hidden="true" />
+              {busy === 'image' ? '正在上传…' : '更换底图'}
+              <input
+                type="file"
+                accept="image/jpeg,image/png"
+                className="sr-only"
+                disabled={busy !== '' || !canEdit}
+                onChange={(inputEvent) => {
+                  const file = inputEvent.target.files?.[0];
+                  inputEvent.target.value = '';
+                  if (file) void replacePicture(file);
+                }}
+              />
+            </label>
+          </div>
+
+          <p className="text-xs leading-5 text-[#465F59]">
+            滚轮缩放，开启「平移模式」后拖动画布；缩放 {view.zoom.toFixed(2)}×。
+          </p>
+
+          <div
+            ref={viewportRef}
+            data-testid="image-editor-viewport"
+            className="relative overflow-hidden rounded-lg border-2 border-[#9AAA9F] bg-[#E7EEE8]"
+            style={{ touchAction: 'none', cursor: panMode ? 'grab' : selectedPoint ? 'crosshair' : 'default' }}
+          >
+            {imageUrl ? (
+              <div
+                ref={stageRef}
+                className="relative w-full origin-top-left select-none"
+                style={{
+                  transform: `translate(${view.panX}px, ${view.panY}px) scale(${view.zoom})`,
+                  transformOrigin: '0 0',
+                }}
+                onClick={handleStageClick}
+                onPointerDown={startPan}
+                onPointerMove={movePan}
+                onPointerUp={endPan}
+                onPointerCancel={endPan}
+              >
+                <img
+                  src={imageUrl}
+                  alt={`赛事 ${event.name} 的图片底图`}
+                  className="block w-full select-none"
+                  draggable={false}
+                />
+
+                <svg
+                  className="pointer-events-none absolute inset-0 h-full w-full"
+                  viewBox={`0 0 1000 ${Math.round(1000 * imageAspect)}`}
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  {legs.map(({ from, to }) => {
+                    if (!from.marker || !to.marker) return null;
+                    return (
+                      <line
+                        key={`leg-${from.id}`}
+                        x1={from.marker.x * 1000}
+                        y1={from.marker.y * 1000 * imageAspect}
+                        x2={to.marker.x * 1000}
+                        y2={to.marker.y * 1000 * imageAspect}
+                        stroke="#A626A4"
+                        strokeWidth={2}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    );
+                  })}
+                </svg>
+
+                {points.map((point) =>
+                  point.marker ? (
+                    <button
+                      key={`marker-${point.id}`}
+                      type="button"
+                      aria-label={`${point.label}的圆心，拖动可微调`}
+                      aria-pressed={point.id === selectedId}
+                      className={`absolute grid h-9 w-9 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 text-xs font-bold shadow ${
+                        point.id === selectedId
+                          ? 'border-[#AD5B00] bg-[#FFF7E8] text-[#AD5B00]'
+                          : 'border-[#A626A4] bg-white/90 text-[#70216F]'
+                      }`}
+                      style={{
+                        left: `${point.marker.x * 100}%`,
+                        top: `${point.marker.y * 100}%`,
+                        transform: `translate(-50%, -50%) scale(${1 / view.zoom})`,
+                      }}
+                      onPointerDown={(pointerEvent) => startMarkerDrag(pointerEvent, point)}
+                      onPointerMove={(pointerEvent) => moveMarker(pointerEvent, point)}
+                      onPointerUp={(pointerEvent) => endMarkerDrag(pointerEvent, point)}
+                      onPointerCancel={(pointerEvent) => endMarkerDrag(pointerEvent, point)}
+                      onClick={(clickEvent) => {
+                        clickEvent.stopPropagation();
+                        setSelectedId(point.id);
+                      }}
+                    >
+                      {point.shortLabel}
+                    </button>
+                  ) : null,
+                )}
+
+                {legs.map(({ from, to }) => {
+                  if (!from.marker || !to.marker) return null;
+                  const anchor = legLabelAnchor(from.marker, to.marker, printed);
+                  return (
+                    <button
+                      key={`label-${from.id}`}
+                      type="button"
+                      aria-label={`${from.label}到${to.label}的分段距离，拖动可避让`}
+                      className="absolute cursor-move rounded bg-white/85 px-1 text-[11px] font-bold text-[#172E2A] shadow"
+                      style={{
+                        left: `${anchor.x * 100}%`,
+                        top: `${anchor.y * 100}%`,
+                        transform: `translate(-50%, -50%) scale(${1 / view.zoom})`,
+                      }}
+                      onPointerDown={(pointerEvent) => startLabelDrag(pointerEvent, from)}
+                      onPointerMove={(pointerEvent) => moveLabel(pointerEvent, from)}
+                      onPointerUp={(pointerEvent) => endLabelDrag(pointerEvent, from)}
+                      onPointerCancel={(pointerEvent) => endLabelDrag(pointerEvent, from)}
+                      onClick={(clickEvent) => clickEvent.stopPropagation()}
+                    >
+                      {formatPaperCm(paperCmBetween(from.marker, to.marker, printed))}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="grid min-h-64 place-items-center p-6 text-sm text-[#465F59]">
+                <span className="flex items-center gap-2">
+                  <ImageIcon size={18} aria-hidden="true" />
+                  {imageError ? '底图加载失败' : '正在加载图片底图…'}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <aside aria-labelledby="image-points-title" className="grid min-w-0 content-start gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 id="image-points-title" className="text-base font-bold text-[#172E2A]">
+              点位列表（按经过顺序）
+            </h3>
+            <Badge tone={missing.length === 0 ? 'success' : 'warning'}>
+              {markedCount} / {points.length} 已标圆心
+            </Badge>
+          </div>
+
+          {selectedPoint ? (
+            <p className="rounded-lg bg-[#FFF7E8] px-3 py-2 text-sm leading-6 text-[#744400]">
+              已选中{selectedPoint.label}
+              {selectedPoint.code ? `（符号 ${selectedPoint.code}）` : ''}：点击图片上的圆心定位；拖动已有标记可微调。
+            </p>
+          ) : (
+            <p className="rounded-lg border border-dashed border-[#9AAA9F] px-3 py-2 text-sm leading-6 text-[#465F59]">
+              先选择一个点位，再点击图片上的实际圆心。
+            </p>
+          )}
+
+          {points.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-[#9AAA9F] p-4 text-sm leading-6 text-[#465F59]">
+              还没有正式点位。请先在下方载入手机采集集合，或在详情页按原流程设置路线。
+            </p>
+          ) : (
+            <ol className="grid gap-2">
+              {points.map((point) => {
+                const active = point.id === selectedId;
+                return (
+                  <li
+                    key={point.id}
+                    className={`rounded-lg border p-2 ${active ? 'border-[#AD5B00] bg-[#FFF7E8]' : 'border-[#C9D4CB] bg-white'}`}
+                  >
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-3 text-left"
+                      aria-pressed={active}
+                      onClick={() => setSelectedId(point.id)}
+                    >
+                      <span className="grid h-8 w-8 flex-none place-items-center rounded-full border-2 border-[#A626A4] text-xs font-bold text-[#70216F]">
+                        {point.shortLabel}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-bold text-[#172E2A]">
+                          {point.label}
+                          {point.code ? ` · ${point.code}` : ''}
+                        </span>
+                        <span className="block text-xs text-[#465F59]">
+                          {point.marker
+                            ? `圆心 ${(point.marker.x * 100).toFixed(1)}% / ${(point.marker.y * 100).toFixed(1)}%`
+                            : '尚未标注圆心'}
+                        </span>
+                      </span>
+                      <Badge tone={point.marker ? 'success' : 'warning'}>
+                        {point.marker ? '已标' : '待标'}
+                      </Badge>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+
+          <SurveyLoadPanel event={event} disabled={!canEdit || busy !== ''} onLoaded={async (result) => {
+            setPoints(imagePointsFromCheckpoints(result.checkpoints ?? []));
+            setRevision(result.course_revision);
+            setSelectedId(null);
+            setNotice(
+              `已确认载入采集集合：${result.control_count} 个打卡点，路线版本 ${result.course_revision}；请复核保留的圆心。`,
+            );
+            await onChanged();
+          }} />
+
+          <DistanceStyleForm style={style} disabled={!canEdit || busy !== ''} onSave={saveStyle} />
+
+          <p className="flex items-start gap-2 text-xs leading-5 text-[#465F59]">
+            <Move size={14} aria-hidden="true" />
+            分段距离字默认排在连线旁；拖动后可避让点位与图面要素。预览位置仅供定位参考，最终以服务端排版的成品图为准。
+          </p>
+          <p className="flex items-center gap-2 text-xs leading-5 text-[#465F59]">
+            <Crosshair size={14} aria-hidden="true" />
+            所有圆心与样式改动都会立即递增路线版本，发布前需重新出图。
+          </p>
+        </aside>
+      </div>
+    </Card>
+  );
+}

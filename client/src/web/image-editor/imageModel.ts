@@ -1,0 +1,287 @@
+/**
+ * Pure geometry and draft helpers of the IMAGE-mode course editor.
+ *
+ * The picture is stored normalised (0..1 of the EXIF-normalised image), so
+ * every helper here works in normalised units and only converts to printed
+ * millimetres when the backend contract requires it: leg-label drag offsets
+ * (`ImageMarker.label_dx_mm` / `label_dy_mm`) are printed millimetres, while
+ * the rendered page always fits the picture into a 180 mm square
+ * (`render_map.plan_image_layout`). Keeping the conversion pure makes the
+ * editor testable without a DOM.
+ */
+
+import type { components } from '../../shared/api/schema';
+
+type Checkpoint = components['schemas']['CheckpointResponse'];
+
+export type ImageMarker = components['schemas']['ImageMarker'];
+export type ImageMarkerInput = components['schemas']['ImageMarkerInput'];
+export type DistanceStyle = components['schemas']['DistanceStyle'];
+
+/** Printed map square used by both ONLINE and IMAGE pages (TECH_PLAN §4.3). */
+export const MAP_SIZE_MM = 180;
+/** Distance of an automatic leg label from the leg line, in printed millimetres. */
+export const LEG_LABEL_OFFSET_MM = 2.6;
+export const MIN_ZOOM = 1;
+export const MAX_ZOOM = 8;
+export const MIN_LABEL_OFFSET_MM = -100;
+export const MAX_LABEL_OFFSET_MM = 100;
+
+export type ImagePointKind = 'START' | 'CONTROL' | 'FINISH';
+
+export interface ImagePoint {
+  /** Stable checkpoint id owned by the backend. */
+  id: number;
+  kind: ImagePointKind;
+  seq: number;
+  code: string | null;
+  /** List label, e.g. `起点` / `第 3 点` / `终点`. */
+  label: string;
+  /** Printed short label used by the missing-centre warning (`起`/`03`/`终`). */
+  shortLabel: string;
+  marker: ImageMarker | null;
+}
+
+export interface ImageLeg {
+  from: ImagePoint;
+  to: ImagePoint;
+}
+
+export interface PrintedSize {
+  widthMm: number;
+  heightMm: number;
+}
+
+export interface ViewportRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface StageSize {
+  width: number;
+  height: number;
+}
+
+export interface Viewport {
+  zoom: number;
+  panX: number;
+  panY: number;
+}
+
+export const DEFAULT_DISTANCE_STYLE: DistanceStyle = {
+  font_size_pt: 8,
+  color: '#111111',
+  stroke_color: '#FFFFFF',
+  stroke_width_px: 2,
+  backdrop: 'LIGHT',
+  show_leg_table: true,
+};
+
+export function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  const result = Math.min(max, Math.max(min, value));
+  // Avoid the `-0` that `Math.max(-0, 0)` produces; it breaks strict equality.
+  return result === 0 ? 0 : result;
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+/** Ordered editor points; the printed control number follows the running order. */
+export function imagePointsFromCheckpoints(checkpoints: readonly Checkpoint[]): ImagePoint[] {
+  const ordered = [...checkpoints].sort((a, b) => a.seq - b.seq);
+  let controlIndex = 0;
+  return ordered.map((checkpoint) => {
+    const kind: ImagePointKind = checkpoint.kind;
+    let label = '打卡点';
+    let shortLabel = String(checkpoint.seq).padStart(2, '0');
+    if (kind === 'START') {
+      label = '起点';
+      shortLabel = '起';
+    } else if (kind === 'FINISH') {
+      label = '终点';
+      shortLabel = '终';
+    } else {
+      controlIndex += 1;
+      label = `第 ${controlIndex} 点`;
+    }
+    return {
+      id: checkpoint.id,
+      kind,
+      seq: checkpoint.seq,
+      code: checkpoint.code ?? null,
+      label,
+      shortLabel,
+      marker: checkpoint.image_marker ?? null,
+    };
+  });
+}
+
+export function imageLegs(points: readonly ImagePoint[]): ImageLeg[] {
+  const legs: ImageLeg[] = [];
+  for (let index = 0; index + 1 < points.length; index += 1) {
+    legs.push({ from: points[index], to: points[index + 1] });
+  }
+  return legs;
+}
+
+/** Printed labels of the points whose centre is still unmarked (backend order). */
+export function missingMarkerLabels(points: readonly ImagePoint[]): string[] {
+  return points.filter((point) => point.marker === null).map((point) => point.shortLabel);
+}
+
+/** Payload for `PUT /course/image-markers`; unmarked points are omitted. */
+export function markerPayload(points: readonly ImagePoint[]): ImageMarkerInput[] {
+  return points.flatMap((point) => {
+    if (!point.marker) return [];
+    return [
+      {
+        checkpoint_id: point.id,
+        x: point.marker.x,
+        y: point.marker.y,
+        label_dx_mm: point.marker.label_dx_mm ?? 0,
+        label_dy_mm: point.marker.label_dy_mm ?? 0,
+      },
+    ];
+  });
+}
+
+/** Printed size of the picture fitted into the 180 mm map square. */
+export function printedSizeMm(
+  widthPx: number,
+  heightPx: number,
+  mapSizeMm: number = MAP_SIZE_MM,
+): PrintedSize {
+  if (!(widthPx > 0) || !(heightPx > 0) || !(mapSizeMm > 0)) {
+    return { widthMm: 0, heightMm: 0 };
+  }
+  const scale = Math.min(mapSizeMm / widthPx, mapSizeMm / heightPx);
+  return { widthMm: widthPx * scale, heightMm: heightPx * scale };
+}
+
+export function markerAt(
+  x: number,
+  y: number,
+  previous?: ImageMarker | null,
+): ImageMarker {
+  return {
+    x: clamp(x, 0, 1),
+    y: clamp(y, 0, 1),
+    label_dx_mm: previous?.label_dx_mm ?? 0,
+    label_dy_mm: previous?.label_dy_mm ?? 0,
+  };
+}
+
+/** Pointer position → normalised picture coordinates, clamped to the picture. */
+export function normalizePoint(
+  clientX: number,
+  clientY: number,
+  rect: ViewportRect,
+): { x: number; y: number } {
+  if (!(rect.width > 0) || !(rect.height > 0)) return { x: 0, y: 0 };
+  return {
+    x: clamp((clientX - rect.left) / rect.width, 0, 1),
+    y: clamp((clientY - rect.top) / rect.height, 0, 1),
+  };
+}
+
+/** Zoom is 1..8 and pan stays inside the enlarged picture (no blank edges). */
+export function clampViewport(view: Viewport, stage: StageSize): Viewport {
+  const zoom = clamp(Number.isFinite(view.zoom) ? view.zoom : MIN_ZOOM, MIN_ZOOM, MAX_ZOOM);
+  const width = stage.width > 0 ? stage.width : 0;
+  const height = stage.height > 0 ? stage.height : 0;
+  return {
+    zoom,
+    panX: clamp(view.panX, -width * (zoom - 1), 0),
+    panY: clamp(view.panY, -height * (zoom - 1), 0),
+  };
+}
+
+/** Wheel zoom that keeps the point under the cursor fixed. */
+export function zoomAround(
+  view: Viewport,
+  factor: number,
+  pointerX: number,
+  pointerY: number,
+  stage: StageSize,
+): Viewport {
+  const zoom = Number.isFinite(view.zoom) && view.zoom > 0 ? view.zoom : MIN_ZOOM;
+  const nextZoom = clamp(zoom * factor, MIN_ZOOM, MAX_ZOOM);
+  const localX = (pointerX - view.panX) / zoom;
+  const localY = (pointerY - view.panY) / zoom;
+  return clampViewport(
+    { zoom: nextZoom, panX: pointerX - localX * nextZoom, panY: pointerY - localY * nextZoom },
+    stage,
+  );
+}
+
+/** Automatic leg-label anchor beside the leg, plus the manual drag offset. */
+export function legLabelAnchor(
+  from: ImageMarker,
+  to: ImageMarker,
+  printed: PrintedSize,
+  offsetMm: number = LEG_LABEL_OFFSET_MM,
+): { x: number; y: number } {
+  const manualX = printed.widthMm > 0 ? (from.label_dx_mm ?? 0) / printed.widthMm : 0;
+  const manualY = printed.heightMm > 0 ? (from.label_dy_mm ?? 0) / printed.heightMm : 0;
+  const baseX = (from.x + to.x) / 2 + manualX;
+  const baseY = (from.y + to.y) / 2 + manualY;
+  const dxMm = (to.x - from.x) * printed.widthMm;
+  const dyMm = (to.y - from.y) * printed.heightMm;
+  const lengthMm = Math.hypot(dxMm, dyMm);
+  if (lengthMm < 1e-6 || printed.widthMm <= 0 || printed.heightMm <= 0) {
+    return { x: clamp(baseX, 0, 1), y: clamp(baseY, 0, 1) };
+  }
+  const perpX = (-dyMm / lengthMm) * offsetMm;
+  const perpY = (dxMm / lengthMm) * offsetMm;
+  return {
+    x: clamp(baseX + perpX / printed.widthMm, 0, 1),
+    y: clamp(baseY + perpY / printed.heightMm, 0, 1),
+  };
+}
+
+/** Player-version leg length in printed centimetres (same formula as the renderer). */
+export function paperCmBetween(
+  from: ImageMarker,
+  to: ImageMarker,
+  printed: PrintedSize,
+): number {
+  const dxMm = (to.x - from.x) * printed.widthMm;
+  const dyMm = (to.y - from.y) * printed.heightMm;
+  return Math.hypot(dxMm, dyMm) / 10;
+}
+
+export function formatPaperCm(cm: number): string {
+  if (!Number.isFinite(cm) || cm <= 0) return '—';
+  return `${cm.toFixed(1)}cm`;
+}
+
+/**
+ * Converts one label drag into the stored printed-millimetre offset.
+ * `delta` is the pointer travel in displayed CSS pixels; `rect` is the
+ * displayed picture rect, so the result is independent of zoom and window size.
+ */
+export function offsetFromDrag(
+  start: Pick<ImageMarker, 'label_dx_mm' | 'label_dy_mm'>,
+  delta: { x: number; y: number },
+  rect: ViewportRect,
+  printed: PrintedSize,
+): { label_dx_mm: number; label_dy_mm: number } {
+  const normX = rect.width > 0 ? delta.x / rect.width : 0;
+  const normY = rect.height > 0 ? delta.y / rect.height : 0;
+  return {
+    label_dx_mm: clamp(
+      round1((start.label_dx_mm ?? 0) + normX * printed.widthMm),
+      MIN_LABEL_OFFSET_MM,
+      MAX_LABEL_OFFSET_MM,
+    ),
+    label_dy_mm: clamp(
+      round1((start.label_dy_mm ?? 0) + normY * printed.heightMm),
+      MIN_LABEL_OFFSET_MM,
+      MAX_LABEL_OFFSET_MM,
+    ),
+  };
+}

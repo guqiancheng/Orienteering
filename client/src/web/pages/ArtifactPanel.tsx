@@ -38,6 +38,10 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
   const isDraft = event.status === 'DRAFT';
   const isPublished = event.status === 'PUBLISHED';
   const outdated = event.artifact_revision !== event.course_revision;
+  const imageMarkersIncomplete =
+    event.map_mode === 'IMAGE'
+      ? (event.checkpoints ?? []).filter((checkpoint) => !checkpoint.image_marker).length
+      : 0;
   const joinUrl = event.join_code ? `${window.location.origin}/join?code=${event.join_code}` : null;
   const joinQrDescriptor = event.artifacts?.['join_qr.png'];
 
@@ -195,10 +199,24 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
         </p>
       ) : null}
 
+      {imageMarkersIncomplete > 0 ? (
+        <p
+          role="status"
+          data-testid="image-markers-incomplete"
+          className="rounded-lg border-2 border-[#744400] bg-[#FFF0CB] p-3 text-sm leading-6 text-[#744400]"
+        >
+          图片制图还有 {imageMarkersIncomplete}{' '}
+          个点位未标圆心，生成产物已被拦截。请到图片编辑器逐个标注圆心后再出图。
+        </p>
+      ) : null}
+
       <div className="flex flex-wrap gap-2">
         {isDraft ? (
           <>
-            <Button disabled={busy !== ''} onClick={() => void runAction('render')}>
+            <Button
+              disabled={busy !== '' || imageMarkersIncomplete > 0}
+              onClick={() => void runAction('render')}
+            >
               <RefreshCw size={18} aria-hidden="true" />
               {busy === 'render' ? '正在出图…' : '生成整套产物'}
             </Button>

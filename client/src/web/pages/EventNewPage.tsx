@@ -13,6 +13,23 @@ interface DraftErrors {
   maxRunners?: string;
 }
 
+type MapModeChoice = 'ONLINE' | 'IMAGE';
+type RenderModeChoice = 'BASE_MAP' | 'FINISHED_MAP';
+
+const MAP_MODE_OPTIONS: Array<{ value: MapModeChoice; label: string; hint: string }> = [
+  { value: 'ONLINE', label: '在线高德', hint: '用高德平面图或卫星图选点，沿用现有流程。' },
+  {
+    value: 'IMAGE',
+    label: '图片制图',
+    hint: '上传 JPG/PNG 底图，在图片上标圆心；网页全流程不加载高德。',
+  },
+];
+
+const RENDER_MODE_OPTIONS: Array<{ value: RenderModeChoice; label: string; hint: string }> = [
+  { value: 'BASE_MAP', label: '旧底图', hint: '系统在图片上绘制点圈、点号、连线与分段距离。' },
+  { value: 'FINISHED_MAP', label: '成品图', hint: '保留原图绘制成果，只叠加分段距离字样与表格。' },
+];
+
 export function EventNewPage() {
   const navigate = useNavigate();
   const reportFailure = useAdminFailure();
@@ -20,6 +37,8 @@ export function EventNewPage() {
   const [gpsRadius, setGpsRadius] = useState('25');
   const [adminPin, setAdminPin] = useState('');
   const [maxRunners, setMaxRunners] = useState('50');
+  const [mapMode, setMapMode] = useState<MapModeChoice>('ONLINE');
+  const [renderMode, setRenderMode] = useState<RenderModeChoice>('BASE_MAP');
   const [errors, setErrors] = useState<DraftErrors>({});
   const [failure, setFailure] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -55,7 +74,13 @@ export function EventNewPage() {
         admin_pin: adminPin,
         max_runners: runners,
       });
-      navigate(eventDetailPath(created.id), { replace: true });
+      if (mapMode === 'IMAGE') {
+        navigate(`${eventDetailPath(created.id)}?map_mode=IMAGE&render_mode=${renderMode}`, {
+          replace: true,
+        });
+      } else {
+        navigate(eventDetailPath(created.id), { replace: true });
+      }
     } catch (err) {
       setFailure(reportFailure(err));
     } finally {
@@ -64,7 +89,10 @@ export function EventNewPage() {
   };
 
   return (
-    <AdminLayout title="新建赛事" description="创建草稿赛事后即可进入路线编辑器选点。">
+    <AdminLayout
+      title="新建赛事"
+      description="选择地图模式并创建草稿赛事；在线高德直接进入路线编辑器，图片制图先到详情上传底图。"
+    >
       <Card className="max-w-xl">
         <form className="grid gap-4" onSubmit={onSubmit}>
           <Field
@@ -109,6 +137,58 @@ export function EventNewPage() {
             error={errors.maxRunners}
             hint="单场最多 50 名选手。"
           />
+          <fieldset className="grid gap-2">
+            <legend className="text-sm font-bold text-[#172E2A]">地图模式</legend>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {MAP_MODE_OPTIONS.map((option) => (
+                <label
+                  key={option.value}
+                  className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${
+                    mapMode === option.value
+                      ? 'border-[#185B48] bg-[#F4F6EF]'
+                      : 'border-[#9AAA9F] bg-white'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="map-mode"
+                    value={option.value}
+                    checked={mapMode === option.value}
+                    onChange={() => setMapMode(option.value)}
+                    className="mt-1 h-4 w-4"
+                  />
+                  <span>
+                    <span className="block text-sm font-bold text-[#172E2A]">{option.label}</span>
+                    <span className="block text-xs leading-5 text-[#465F59]">{option.hint}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            {mapMode === 'IMAGE' ? (
+              <fieldset className="mt-2 grid gap-2 rounded-lg border border-[#C9D4CB] p-3">
+                <legend className="px-1 text-sm font-bold text-[#172E2A]">图片出图方式</legend>
+                {RENDER_MODE_OPTIONS.map((option) => (
+                  <label key={option.value} className="flex cursor-pointer items-start gap-3">
+                    <input
+                      type="radio"
+                      name="render-mode"
+                      value={option.value}
+                      checked={renderMode === option.value}
+                      onChange={() => setRenderMode(option.value)}
+                      className="mt-1 h-4 w-4"
+                    />
+                    <span>
+                      <span className="block text-sm font-bold text-[#172E2A]">{option.label}</span>
+                      <span className="block text-xs leading-5 text-[#465F59]">{option.hint}</span>
+                    </span>
+                  </label>
+                ))}
+                <p className="text-xs leading-5 text-[#744400]">
+                  创建后请到赛事详情上传底图。图片模式不使用高德，配齐全部点位圆心前无法出图。
+                </p>
+              </fieldset>
+            ) : null}
+          </fieldset>
           {failure ? (
             <p role="alert" className="text-sm font-bold text-[#A22D25]">
               {failure}

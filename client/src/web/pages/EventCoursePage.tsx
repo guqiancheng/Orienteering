@@ -1,14 +1,23 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Save } from 'lucide-react';
+import { Info, Save } from 'lucide-react';
 import { Button, Card } from '../../shared/ui';
-import { CourseEditor, type CourseInput, type CourseMetrics } from '../course-editor';
+import type { CourseInput, CourseMetrics } from '../course-editor';
 import { eventDetailPath } from '../routes';
 import { getAdminEvent, updateEventCourse, type AdminEventDetail } from './adminApi';
 import { AdminLayout } from './AdminLayout';
 import { checkpointsToCourseInput, courseCenter } from './courseInput';
 import { useAdminFailure } from './useAdminFailure';
 import { formatMeters } from './view';
+
+// AMap and the picture editor live in separate chunks: an IMAGE-mode event
+// never downloads the AMap editor, and an ONLINE event keeps the M2-4 flow.
+const AmapCourseEditor = lazy(() =>
+  import('../course-editor').then((module) => ({ default: module.CourseEditor })),
+);
+const ImageCourseEditor = lazy(() =>
+  import('../image-editor').then((module) => ({ default: module.ImageCourseEditor })),
+);
 
 export function EventCoursePage() {
   const { eventId } = useParams();
@@ -77,11 +86,16 @@ export function EventCoursePage() {
   };
 
   const isDraft = event?.status === 'DRAFT';
+  const isImageMode = event?.map_mode === 'IMAGE';
 
   return (
     <AdminLayout
       title={event ? `路线编辑 · ${event.name}` : '路线编辑'}
-      description="按经过顺序放置起点、打卡点与终点，保存后路线版本递增。"
+      description={
+        isImageMode
+          ? '在图片底图上标注每个点位的圆心、载入采集集合并配置分段距离样式。'
+          : '按经过顺序放置起点、打卡点与终点，保存后路线版本递增。'
+      }
       actions={
         event ? (
           <Button variant="secondary" onClick={() => navigate(eventDetailPath(event.id))}>
@@ -112,36 +126,63 @@ export function EventCoursePage() {
 
       {event && isDraft ? (
         <div className="grid gap-6">
-          <Card className="grid gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm leading-6">
-                当前路线版本 <strong className="tabular-nums">{event.course_revision}</strong>
-                ，保存后需重新出图才能发布。
-              </p>
-              <Button disabled={!canSave || saving} onClick={() => void save()}>
-                <Save size={18} aria-hidden="true" />
-                {saving ? '正在保存…' : '保存路线'}
-              </Button>
-            </div>
-            {!canSave ? (
+          {isImageMode ? (
+            <Card className="grid gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <Info size={18} aria-hidden="true" />
+                <p className="text-sm leading-6">
+                  当前路线版本 <strong className="tabular-nums">{event.course_revision}</strong>
+                  。图片制图的圆心、分段样式与采集载入会在操作时立即保存并递增版本，无需再点“保存路线”。
+                </p>
+              </div>
               <p className="text-sm leading-6 text-[#744400]">
-                至少需要 1 个打卡点，且每个打卡点都要有唯一的两字符符号，才能保存。
+                图片模式不使用「保存路线」按钮：直接保存路线会清空圆心与采集点位 ID。请在本页标注或载入集合。
               </p>
-            ) : null}
-            {notice ? (
-              <p role="status" className="text-sm font-bold text-[#185B48]">
-                {notice}
-              </p>
-            ) : null}
-          </Card>
+            </Card>
+          ) : (
+            <Card className="grid gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm leading-6">
+                  当前路线版本 <strong className="tabular-nums">{event.course_revision}</strong>
+                  ，保存后需重新出图才能发布。
+                </p>
+                <Button disabled={!canSave || saving} onClick={() => void save()}>
+                  <Save size={18} aria-hidden="true" />
+                  {saving ? '正在保存…' : '保存路线'}
+                </Button>
+              </div>
+              {!canSave ? (
+                <p className="text-sm leading-6 text-[#744400]">
+                  至少需要 1 个打卡点，且每个打卡点都要有唯一的两字符符号，才能保存。
+                </p>
+              ) : null}
+              {notice ? (
+                <p role="status" className="text-sm font-bold text-[#185B48]">
+                  {notice}
+                </p>
+              ) : null}
+            </Card>
+          )}
 
-          <CourseEditor
-            key={`${event.id}:${event.course_revision}`}
-            initialCourse={checkpointsToCourseInput(event.checkpoints)}
-            gpsRadiusM={event.gps_radius_m}
-            defaultCenter={courseCenter(event.checkpoints)}
-            onChange={onEditorChange}
-          />
+          <Suspense
+            fallback={
+              <p role="status" className="text-sm leading-6 text-[#465F59]">
+                正在加载路线编辑器…
+              </p>
+            }
+          >
+            {isImageMode ? (
+              <ImageCourseEditor event={event} onChanged={load} />
+            ) : (
+              <AmapCourseEditor
+                key={`${event.id}:${event.course_revision}`}
+                initialCourse={checkpointsToCourseInput(event.checkpoints)}
+                gpsRadiusM={event.gps_radius_m}
+                defaultCenter={courseCenter(event.checkpoints)}
+                onChange={onEditorChange}
+              />
+            )}
+          </Suspense>
         </div>
       ) : null}
     </AdminLayout>
