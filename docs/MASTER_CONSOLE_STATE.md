@@ -10,14 +10,14 @@
 
 - 2026-12-12（UTC+8）负责人在 Codex 会话 `01a26986-2f54-7d72-88b5-eae54ede0c01` 下达「现在你是主控台」，该会话接替 Trae（DeepSeek-V4.1-Flash），标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
 - 2026-12-12（UTC+8），负责人批准主控台本地接管治理及会话标题规范，描述允许必要英文，合计不超过25字符。以后明确说“你现在是主控台”的会话更新本节持有人，无需二次确认。
-- 当前重点：M0–M5、GATE-0 至 GATE-5、v1.1 全部 3 项及 v1.2 两项核心功能（`V1.2-MAP-ENHANCE`、`V1.2-COMPASS`）均已闭环合入 `master`；GitHub 公开版当前为 `v1.0.0`。2026-12-14 负责人批准立项并派发 `V1.2-COMPASS-REFACTOR/R1`（`1 / 10` 活跃开发 worktree，基于 `489ea6b`），将固定 20Hz 与 JS 单侧 1500ms 看门狗规格调整并入 `V1.2-DOCS-SYNC` 待更新项；`V1.2-DOCS-SYNC` 延后至本重构任务合入并完成真机验收后再派发。
+- 当前重点：M0–M5、GATE-0 至 GATE-5、v1.1 全部 3 项及 v1.2 三项代码任务（`V1.2-MAP-ENHANCE`、`V1.2-COMPASS`、`V1.2-COMPASS-REFACTOR`）均已闭环合入 `master`；GitHub 公开版当前为 `v1.0.0`。下一步打包最新调试包开展户外真机指南针与真实地图试印验收，定型后派发 `V1.2-DOCS-SYNC`。
 
 ## 在途执行者与协作注意
 
 - `V1.2-COMPASS/R7`（已闭环合入）：开发 `934ce44`（Trae(DeepSeek)）、采纳 PASS 报告 `V1.2-COMPASS-R7-Neon-021200.md`（Neon，0严重/0一般/2 T级建议）随 merge `18783de` 合入 `master`，历史报告清理 `bf39250`，收件箱已清空，任务表登记 `1d356ca`；主控台合入后复跑 `pnpm typecheck` 与定向 Vitest 126/126 passed。工作树与分支清理核验中（户外真机指南针与真实地图试印待后续安排）。
 - `V1.2-MAP-ENHANCE/R1`（已闭环合入）：开发 `bf2dea9`、采纳 PASS 报告 `9b96ea8`（Neon，0严重/0一般/3非阻断建议 T1–T3）随 merge `266174f` 合入 `master`，临时报告清理 `8966d65`，任务表登记 `8e33d2f`；主控台合入后复跑定向 pytest 63 passed。工作树与分支清理核验中（人工真实试印待后续安排）。
-- `V1.2-COMPASS-REFACTOR/R1`（开发中）：2026-12-14 正式派发，基准 `489ea6b9320b1217094c497b6c1bb272533d9f52`，分支 `codex/v1.2-compass-refactor`，worktree `C:/Users/Administrator/.codex/worktrees/v1.2-compass-refactor/Orienteering`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.2-compass-refactor`，预留端口后端 `18485` / 前端 `15485`；方案依据 `C:/Users/Administrator/.gemini/antigravity/brain/1a5342ff-9bcc-403f-bc3a-da45ff8fdacf/compass_simplify_plan.md`（v2 定稿）。
-- `V1.2-DOCS-SYNC`（待开发，延后阻塞）：依赖 `V1.2-COMPASS-REFACTOR` 合入 `master` 并完成真机验收后再派发；已登记顺带对齐 `admin.md:35` 与 `TECH_PLAN.md:93` 的 `PUBLIC_BASE_URL` 文档口径，以及固定 20Hz / JS 单侧 1500ms 看门狗两项规格调整。
+- `V1.2-COMPASS-REFACTOR/R1`（已闭环合入）：开发 `c1dc5c3`（Trae(DeepSeek)）、采纳 PASS 报告 `V1.2-COMPASS-REFACTOR-R1-Neon-120800.md`（Neon，0严重/0一般/0建议）已合入 `master`，收件箱已清空，任务表登记 `a1f6ebf`；主控台合入后复跑 `pnpm typecheck` 与定向 Vitest 121/121 passed。工作树与分支已清理。
+- `V1.2-DOCS-SYNC`（待开发，延后阻塞）：依赖户外真机验收与试印定型后再派发；已登记顺带对齐 `admin.md:35` 与 `TECH_PLAN.md:93` 的 `PUBLIC_BASE_URL` 文档口径，以及固定 20Hz / JS 单侧 1500ms 看门狗两项规格调整。
 
 - `M5-WEB-PUBLISH/R1` 已合入（`eb7c3d1`，采纳 PASS `ae6b316`），临时报告已清理，工作树物理目录、Git 注册和分支均复核为 Absent。网页已默认走真实接口，显式开发模拟开关为 `VITE_ENABLE_ARTIFACT_MOCK=1`；主控台已完成合入后网页复验。
 
