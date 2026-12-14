@@ -18,6 +18,8 @@
 
 ## 在途执行者与协作注意
 
+- 2026-12-14，负责人确认 GATE-V1.2 人工验收通过，任务表登记 a945a43。双区域 10 点样例基准 659ba3c，证据 C:/Users/Administrator/.codex/gate-v12-evidence/school-two-areas-10/（选手及工作人员版 PDF、PNG）；真机指南针、真实高德地图范围与两版实印检查均按负责人确认通过。历史停点按当时现场保留。
+
 - 2026-12-14，V1.2-MAP-EXTENT/R1 开发 105e63c 已合入 cc28979，采纳 PASS 报告 V1.2-MAP-EXTENT-R1-Codex-152000.md（0严重/0一般/0建议，SHA256 4F1DDDFDC6FBBA6395241AB1D2AFE9455D9E5EBA92A64EE9E66D828430D9AB92）已按收口清理；任务表登记 5b6fd29。真实高德导出及双版地图范围、比例尺和纸面距离实印补验仍待完成，GATE-V1.2 未通过。清理预检遇未放行忽略内容，工作树内 server/data/.app_secret_key 归属待核，保留整个工作树、Git 注册及分支；另保留检验隔离副本 C:/Users/Administrator/AppData/Local/Temp/extent-review-01a27369，须按清理流程核验。
 
 - 2026-12-14 GATE-V1.2 停点：负责人确认基准 aab3aba 的指南针真机横屏、锁角、磁北/真北等现场检查及双版地图实印尺量、可读性通过。设备 2203121C，APK SHA256 DA297E2B134D951A2616BC82075692FD3AEA6272397B5922A07C510CF08D4046，证据根 C:/Users/Administrator/.codex/gate-v12-evidence/master-aab3aba/。地图范围过大待 V1.2-MAP-EXTENT 修复并补验，Gate 仍待人工验收。任务工作树 C:/Users/Administrator/.codex/worktrees/v1.2-map-extent/Orienteering，执行者待负责人转发后确认，隔离根 C:/Users/Administrator/.codex/tmp/v1.2-map-extent，端口18484/15484。
