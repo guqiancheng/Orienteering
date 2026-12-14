@@ -298,3 +298,93 @@ def test_load_rejects_short_foreign_and_non_draft_collections(
     )
     assert rejected.status_code == 409
     assert rejected.json()["code"] == "EVENT_NOT_DRAFT"
+
+
+def _survey_points(count: int) -> list[dict]:
+    """A straight, strictly increasing survey so every leg keeps a real length."""
+
+    return [
+        {
+            "client_point_id": f"cap-{index:04d}",
+            "seq": index,
+            "lng_wgs84": 116.3000 + 0.001 * index,
+            "lat_wgs84": 40.0000 + 0.0005 * index,
+            "accuracy_m": 5.0,
+            "captured_at_device": 1_700_000_000_000 + index * 60_000,
+            "note": None,
+        }
+        for index in range(count)
+    ]
+
+
+@pytest.mark.parametrize("point_count", [3, 32])
+def test_load_accepts_collections_that_fit_the_printed_tables(
+    client, db_session: Session, point_count: int
+) -> None:
+    headers = _admin_headers(client)
+    event_id = _create_event(client, headers)
+    uploaded = _upload(
+        client, event_id, headers, batch_id=BATCH_A, points=_survey_points(point_count)
+    )
+    assert uploaded.status_code == 201, uploaded.text
+
+    loaded = client.post(
+        f"/api/v1/admin/events/{event_id}/course/load-survey",
+        headers=headers,
+        json={"collection_id": uploaded.json()["collection_id"]},
+    )
+    assert loaded.status_code == 200, loaded.text
+    body = loaded.json()
+    assert body["control_count"] == point_count - 2
+    checkpoints = body["checkpoints"]
+    assert len(checkpoints) == point_count
+    assert checkpoints[0]["kind"] == "START"
+    assert checkpoints[-1]["kind"] == "FINISH"
+    assert all(cp["kind"] == "CONTROL" for cp in checkpoints[1:-1])
+    assert len({cp["code"] for cp in checkpoints[1:-1]}) == point_count - 2
+
+    db_session.rollback()
+    stored = db_session.query(Checkpoint).filter_by(event_id=event_id).all()
+    assert len(stored) == point_count
+
+
+def test_load_rejects_over_capacity_collection_without_half_write(
+    client, db_session: Session
+) -> None:
+    headers = _admin_headers(client)
+    event_id = _create_event(client, headers)
+    fitted = _upload(client, event_id, headers, batch_id=BATCH_A, points=POINTS)
+    assert fitted.status_code == 201, fitted.text
+    loaded = client.post(
+        f"/api/v1/admin/events/{event_id}/course/load-survey",
+        headers=headers,
+        json={"collection_id": fitted.json()["collection_id"]},
+    )
+    assert loaded.status_code == 200, loaded.text
+    revision = loaded.json()["course_revision"]
+
+    too_long = _upload(
+        client, event_id, headers, batch_id=BATCH_B, points=_survey_points(33)
+    )
+    assert too_long.status_code == 201, too_long.text
+    rejected = client.post(
+        f"/api/v1/admin/events/{event_id}/course/load-survey",
+        headers=headers,
+        json={"collection_id": too_long.json()["collection_id"]},
+    )
+    assert rejected.status_code == 422
+    assert rejected.json()["code"] == "SURVEY_COLLECTION_TOO_LONG"
+    assert rejected.json()["details"] == {
+        "point_count": 33,
+        "max_points": 32,
+        "max_controls": 30,
+    }
+
+    detail = client.get(f"/api/v1/admin/events/{event_id}", headers=headers).json()
+    assert detail["course_revision"] == revision
+    assert [cp["seq"] for cp in detail["checkpoints"]] == [0, 1, 2, 3]
+    assert detail["total_distance_m"] == loaded.json()["total_distance_m"]
+
+    db_session.rollback()
+    stored = db_session.query(Checkpoint).filter_by(event_id=event_id).all()
+    assert len(stored) == len(POINTS)

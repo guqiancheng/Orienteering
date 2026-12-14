@@ -48,6 +48,7 @@ from app.schemas import (
     UpdateCourseResponse,
     UpdateEventRequest,
 )
+from app.services.render_map import MAX_IMAGE_CONTROLS, MAX_IMAGE_SURVEY_POINTS
 from app.services.storage import (
     BaseImageDecodeError,
     BaseImagePixelLimitExceeded,
@@ -802,7 +803,9 @@ def load_survey_collection(
 
     This is the only place where the App's WGS84 points become GCJ-02
     checkpoints. Centres already marked on a checkpoint with the same stable
-    ``client_point_id`` are carried over for review.
+    ``client_point_id`` are carried over for review. A collection longer than
+    the printed tables (``MAX_IMAGE_SURVEY_POINTS``) is rejected before any
+    checkpoint is written, so both versions always list every control.
     """
 
     require_admin(request)
@@ -825,6 +828,17 @@ def load_survey_collection(
             "A loaded collection needs a start, at least one control and a finish",
             {"point_count": len(points)},
         )
+    if len(points) > MAX_IMAGE_SURVEY_POINTS:
+        raise ApiError(
+            422,
+            "SURVEY_COLLECTION_TOO_LONG",
+            "A loaded collection must fit the printed control and leg tables",
+            {
+                "point_count": len(points),
+                "max_points": MAX_IMAGE_SURVEY_POINTS,
+                "max_controls": MAX_IMAGE_CONTROLS,
+            },
+        )
 
     previous = {
         checkpoint.survey_point_id: checkpoint
@@ -843,7 +857,7 @@ def load_survey_collection(
     missing_codes = middle_codes.count(None)
     if missing_codes:
         available = [code for code in generate_codes(CODE_COUNT) if code not in taken]
-        if len(available) < missing_codes:  # 62 controls max is far below 102 codes
+        if len(available) < missing_codes:  # 30 controls max is far below 102 codes
             raise ApiError(422, "CONTROL_CODE_EXHAUSTED", "Not enough unused control codes")
         for index, code in enumerate(middle_codes):
             if code is None:

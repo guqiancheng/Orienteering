@@ -91,10 +91,17 @@ LEG_LABEL_OFFSET_MM = 2.6
 #: them within a 1 mm ruler reading.  The staff map keeps real metres.
 LEG_PAPER_CM_DECIMALS = 1
 
-#: Player-map leg table: 4 columns x 8 rows holds the 31-leg maximum
-#: (start + 30 controls + finish) with one spare cell.
+#: Player-map leg table: 4 columns x 8 rows holds the 31-leg maximum of an
+#: image course (start + 30 controls + finish) with one spare cell.
 LEG_TABLE_COLUMNS = 4
 LEG_TABLE_ROWS = 8
+#: Staff table: 2 columns x 15 rows of system control-card symbols. It is the
+#: tightest printed table, so it caps how long a loaded collection may be;
+#: ``load-survey`` rejects anything above it instead of truncating silently.
+STAFF_TABLE_COLUMNS = 2
+STAFF_TABLE_ROWS = 15
+MAX_IMAGE_CONTROLS = STAFF_TABLE_COLUMNS * STAFF_TABLE_ROWS
+MAX_IMAGE_SURVEY_POINTS = MAX_IMAGE_CONTROLS + 2
 LEG_TABLE_TOP_MM = 24.0
 LEG_TABLE_HEADER_MM = 5.0
 LEG_TABLE_ROW_MM = 6.2
@@ -946,9 +953,9 @@ def _draw_staff_table(
     row_height = _mm_to_px(4.2, dpi)
     column_x = (_mm_to_px(12.0, dpi), _mm_to_px(100.0, dpi))
     for index, control in enumerate(controls):
-        column = index // 15
-        row = index % 15
-        if column > 1:
+        column = index // STAFF_TABLE_ROWS
+        row = index % STAFF_TABLE_ROWS
+        if column >= STAFF_TABLE_COLUMNS:
             break
         _draw_text(
             draw,
@@ -1445,6 +1452,48 @@ class _ImageLabel:
     box: Box
 
 
+def _image_leg_anchors(
+    first: _RouteVertex,
+    second: _RouteVertex,
+    *,
+    clip_to_circles: bool,
+    stroke_px: float,
+    offset: float,
+) -> list[tuple[float, float]]:
+    """Anchor candidates for one leg label; the list is never empty.
+
+    ``BASE_MAP`` draws its own circles, so the label sits beside the visible
+    part of the leg. ``FINISHED_MAP`` keeps the picture as drawn and must not
+    apply the system radii. When the circles overlap, touch or coincide the
+    clipped segment collapses; the raw centre-to-centre connection (or, for two
+    identical centres, a fixed vertical offset) still places the label so no
+    leg distance is ever dropped from the page.
+    """
+
+    a = (first.x, first.y)
+    b = (second.x, second.y)
+    if clip_to_circles:
+        clipped = clip_segment_between_circles(
+            a,
+            b,
+            first.radius_px + stroke_px / 2.0,
+            second.radius_px + stroke_px / 2.0,
+        )
+        if clipped is not None:
+            a, b = clipped
+
+    candidates = segment_label_candidates(a, b, offset)
+    if candidates:
+        return candidates
+    # Coincident centres give no direction, so fall back to a fixed offset.
+    return [
+        (a[0], a[1] - offset),
+        (a[0], a[1] + offset),
+        (a[0] + offset, a[1]),
+        (a[0] - offset, a[1]),
+    ]
+
+
 def _place_image_leg_labels(
     legs: list[RouteLeg],
     vertices: list[_RouteVertex],
@@ -1454,12 +1503,17 @@ def _place_image_leg_labels(
     staff: bool,
     dpi: int,
     occupied: list[Box],
+    clip_to_circles: bool = True,
 ) -> list[_ImageLabel]:
     """Place every leg label beside its line, honouring drag offsets.
 
     Manual drag offsets are tried first; when they collide the automatic
-    anchors are used, and a final fallback keeps the label inside the map so an
-    image map never silently loses a leg distance.
+    anchors are used, and a final fallback keeps the label inside the map. One
+    label is always produced per leg, so an image map never silently loses a
+    leg distance.
+
+    ``clip_to_circles`` is disabled on ``FINISHED_MAP`` pages: the picture
+    already carries its own symbols, so only the raw connection applies.
     """
 
     font = _font(str(_text_font_path()), _image_label_font_px(style, dpi))
@@ -1471,19 +1525,16 @@ def _place_image_leg_labels(
 
     placed: list[_ImageLabel] = []
     for leg, first, second in zip(legs, vertices, vertices[1:]):
-        clipped = clip_segment_between_circles(
-            (first.x, first.y),
-            (second.x, second.y),
-            first.radius_px + stroke_px / 2.0,
-            second.radius_px + stroke_px / 2.0,
+        automatic = _image_leg_anchors(
+            first,
+            second,
+            clip_to_circles=clip_to_circles,
+            stroke_px=stroke_px,
+            offset=offset,
         )
-        if clipped is None:
-            continue
-
         text = _format_image_leg_distance(
             leg.distance_m, first, second, layout, staff=staff
         )
-        automatic = segment_label_candidates(clipped[0], clipped[1], offset)
         manual_dx = _mm_to_px(first.marker.label_dx_mm, dpi) if first.marker else 0
         manual_dy = _mm_to_px(first.marker.label_dy_mm, dpi) if first.marker else 0
         candidates: list[tuple[float, float]] = []
@@ -1670,6 +1721,7 @@ def compose_image_map(
         staff=staff,
         dpi=dpi,
         occupied=occupied,
+        clip_to_circles=render_mode == "BASE_MAP",
     )
     _draw_image_leg_labels(draw, labels, style=style, dpi=dpi)
 

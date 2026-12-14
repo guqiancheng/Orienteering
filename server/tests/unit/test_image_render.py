@@ -6,6 +6,7 @@ the image compositor runs at a reduced dpi so the suite stays fast.
 
 from __future__ import annotations
 
+import math
 from io import BytesIO
 
 import pytest
@@ -596,3 +597,144 @@ def test_style_defaults_and_from_meta() -> None:
     assert parsed.stroke_width_px == 0.0
     assert parsed.backdrop == "DARK"
     assert parsed.show_leg_table is False
+
+
+def _close_pair_snapshot(
+    start_xy: tuple[float, float] = (0.50, 0.50),
+    first_xy: tuple[float, float] = (0.50, 0.50),
+) -> CourseSnapshot:
+    """Start and first control a few millimetres apart, or exactly on top."""
+
+    return CourseSnapshot(
+        event_id=1,
+        name="近邻图片赛",
+        course_revision=3,
+        controls=(
+            ControlPoint(
+                seq=1,
+                lng=116.3002,
+                lat=40.0001,
+                code="A7",
+                marker=ImageMarkerPoint(*first_xy),
+            ),
+            ControlPoint(
+                seq=2,
+                lng=116.3080,
+                lat=40.0040,
+                code="3K",
+                marker=ImageMarkerPoint(0.80, 0.20),
+            ),
+        ),
+        start=(116.3000, 40.0000),
+        finish=(116.3100, 40.0050),
+        total_distance_m=420.0,
+        map_mode="IMAGE",
+        start_marker=ImageMarkerPoint(*start_xy),
+        finish_marker=ImageMarkerPoint(0.90, 0.10),
+    )
+
+
+def _place_labels(
+    snapshot: CourseSnapshot,
+    layout: ImagePageLayout,
+    *,
+    staff: bool = False,
+    style: LegLabelStyle | None = None,
+    clip_to_circles: bool = True,
+):
+    return render_map._place_image_leg_labels(
+        render_map.route_legs(snapshot),
+        render_map._image_vertices(snapshot, layout, 72),
+        layout=layout,
+        style=style or LegLabelStyle(),
+        staff=staff,
+        dpi=72,
+        occupied=[],
+        clip_to_circles=clip_to_circles,
+    )
+
+
+@pytest.mark.parametrize("first_xy", [(0.51, 0.50), (0.50, 0.50)])
+def test_near_or_coincident_centres_keep_every_leg_label(
+    first_xy: tuple[float, float]
+) -> None:
+    snapshot = _close_pair_snapshot((0.50, 0.50), first_xy)
+    layout = plan_image_layout((400, 400), dpi=72)
+    vertices = render_map._image_vertices(snapshot, layout, 72)
+    legs = render_map.route_legs(snapshot)
+    assert len(legs) == len(vertices) - 1 == 3
+
+    for staff in (False, True):
+        labels = _place_labels(snapshot, layout, staff=staff)
+        # Every leg keeps its distance, even where the circles overlap.
+        assert len(labels) == len(legs)
+        expected = [
+            render_map._format_image_leg_distance(
+                leg.distance_m, vertices[index], vertices[index + 1], layout, staff=staff
+            )
+            for index, leg in enumerate(legs)
+        ]
+        assert [label.text for label in labels] == expected
+        for label in labels:
+            assert render_map.box_within(layout.bounds, label.box)
+
+
+def test_finished_map_labels_ignore_the_system_circle_radii() -> None:
+    snapshot = _close_pair_snapshot((0.50, 0.50), (0.55, 0.50))
+    layout = plan_image_layout((400, 400), dpi=72)
+    vertices = render_map._image_vertices(snapshot, layout, 72)
+    offset = render_map._mm_to_px(render_map.LEG_LABEL_OFFSET_MM, 72)
+    middle_x = (vertices[0].x + vertices[1].x) / 2.0
+    middle_y = (vertices[0].y + vertices[1].y) / 2.0
+
+    # FINISHED_MAP keeps the picture as drawn: the label sits beside the raw
+    # centre-to-centre line, measured from its midpoint.
+    finished = _place_labels(snapshot, layout, clip_to_circles=False)[0]
+    assert finished.xy[0] == pytest.approx(middle_x)
+    assert finished.xy[1] == pytest.approx(middle_y + offset)
+
+    # BASE_MAP draws its own circles, so the visible leg starts on the edges and
+    # the label midpoint moves by half the radius difference.
+    clipped = _place_labels(snapshot, layout, clip_to_circles=True)[0]
+    shift = (vertices[0].radius_px - vertices[1].radius_px) / 2.0
+    assert shift > 0.5
+    assert clipped.xy[0] == pytest.approx(middle_x + shift)
+    assert clipped.xy[1] == pytest.approx(middle_y + offset)
+
+
+def test_coincident_centres_fall_back_to_a_fixed_vertical_offset() -> None:
+    snapshot = _close_pair_snapshot()
+    layout = plan_image_layout((400, 400), dpi=72)
+    vertices = render_map._image_vertices(snapshot, layout, 72)
+    offset = render_map._mm_to_px(render_map.LEG_LABEL_OFFSET_MM, 72)
+
+    label = _place_labels(snapshot, layout)[0]
+    assert label.xy[0] == pytest.approx(vertices[0].x)
+    assert label.xy[1] == pytest.approx(vertices[0].y - offset)
+    assert render_map.box_within(layout.bounds, label.box)
+
+
+@pytest.mark.parametrize("staff", [False, True])
+def test_leg_labels_are_drawn_even_with_the_leg_table_off(staff: bool) -> None:
+    snapshot = _close_pair_snapshot((0.50, 0.50), (0.504, 0.50))
+    style = LegLabelStyle(show_leg_table=False)
+    picture = Image.new("RGB", (400, 400), PICTURE_RGB)
+    layout = plan_image_layout(picture.size, dpi=72)
+    page = compose_image_map(
+        snapshot,
+        layout,
+        picture,
+        render_mode="FINISHED_MAP",
+        staff=staff,
+        style=style,
+        dpi=72,
+    )
+
+    labels = _place_labels(
+        snapshot, layout, staff=staff, style=style, clip_to_circles=False
+    )
+    assert len(labels) == 3
+    for label in labels:
+        pixel = page.getpixel((int(round(label.xy[0])), int(round(label.xy[1]))))
+        assert pixel != PICTURE_RGB, label.text
+        assert math.isfinite(label.xy[0]) and math.isfinite(label.xy[1])
