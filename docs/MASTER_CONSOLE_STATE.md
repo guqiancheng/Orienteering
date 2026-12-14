@@ -16,10 +16,12 @@
 
 ## 在途执行者与协作注意
 
+- 2026-12-14，横屏修复 bba8ad6 与纸面厘米修复 3e799a7 已合入，GATE-V1.2 待真机横屏与两版 PDF 实印尺量。指南针工作树、收件箱、注册及分支清理完成；地图收件箱已清，工作树仅余空根目录，删除遇 Windows 占用（Win32=32），Git 注册待清理。
+
 - `V1.2-COMPASS/R7`（已闭环合入）：开发 `934ce44`（Trae(DeepSeek)）、采纳 PASS 报告 `V1.2-COMPASS-R7-Neon-021200.md`（Neon，0严重/0一般/2 T级建议）随 merge `18783de` 合入 `master`，历史报告清理 `bf39250`，收件箱已清空，任务表登记 `1d356ca`；主控台合入后复跑 `pnpm typecheck` 与定向 Vitest 126/126 passed。工作树与分支清理核验中（户外真机指南针与真实地图试印待后续安排）。
 - `V1.2-MAP-ENHANCE/R1`（已闭环合入）：开发 `bf2dea9`、采纳 PASS 报告 `9b96ea8`（Neon，0严重/0一般/3非阻断建议 T1–T3）随 merge `266174f` 合入 `master`，临时报告清理 `8966d65`，任务表登记 `8e33d2f`；主控台合入后复跑定向 pytest 63 passed。工作树与分支清理核验中（人工真实试印待后续安排）。
 - `V1.2-COMPASS-REFACTOR/R1`（已闭环合入）：开发 `c1dc5c3`（Trae(DeepSeek)）、采纳 PASS 报告 `V1.2-COMPASS-REFACTOR-R1-Neon-120800.md`（Neon，0严重/0一般/0建议）已合入 `master`，收件箱已清空，任务表登记 `a1f6ebf`；主控台合入后复跑 `pnpm typecheck` 与定向 Vitest 121/121 passed。工作树与分支已清理。
-- `V1.2-DOCS-SYNC/R1` 已合入 65c6c0c，登记 689b492；采纳报告 V1.2-DOCS-SYNC-R1-Codex-133707.md 的 SHA256 为 7FF4E001382D9865200F57081A277BA779BBA289645ECD556DB5EA2594E85C23，收件箱随工作树清理；目录、注册及分支复核 Absent。外部阅读导航已更新；地图厘米距离与横屏裁切待处理；已登记顺带对齐 `admin.md:35` 与 `TECH_PLAN.md:93` 的 `PUBLIC_BASE_URL` 文档口径，以及固定 20Hz / JS 单侧 1500ms 看门狗两项规格调整。
+- `V1.2-DOCS-SYNC/R1` 已合入 65c6c0c，登记 689b492；采纳报告 V1.2-DOCS-SYNC-R1-Codex-133707.md 的 SHA256 为 7FF4E001382D9865200F57081A277BA779BBA289645ECD556DB5EA2594E85C23，收件箱随工作树清理；目录、注册及分支复核 Absent。外部阅读导航已更新；地图厘米距离与横屏裁切修复已合入，待实印尺量与真机补验；已登记顺带对齐 `admin.md:35` 与 `TECH_PLAN.md:93` 的 `PUBLIC_BASE_URL` 文档口径，以及固定 20Hz / JS 单侧 1500ms 看门狗两项规格调整。
 
 - `M5-WEB-PUBLISH/R1` 已合入（`eb7c3d1`，采纳 PASS `ae6b316`），临时报告已清理，工作树物理目录、Git 注册和分支均复核为 Absent。网页已默认走真实接口，显式开发模拟开关为 `VITE_ENABLE_ARTIFACT_MOCK=1`；主控台已完成合入后网页复验。
 
