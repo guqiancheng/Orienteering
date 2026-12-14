@@ -1,4 +1,7 @@
 import { Preferences } from '@capacitor/preferences';
+import type { components } from '../../../shared/api/schema';
+
+type EventStatus = components['schemas']['EventStatus'];
 
 export interface AdminSession {
   eventId: number;
@@ -6,6 +9,8 @@ export interface AdminSession {
   adminToken: string;
   expiresAt: number | null;
   savedAt: number;
+  /** Event status at login; DRAFT routes straight to the offline survey page. */
+  eventStatus: EventStatus | null;
 }
 
 const SESSION_KEY = 'orienteering.event_admin.session.v1';
@@ -26,6 +31,10 @@ export function isSessionUsable(session: AdminSession, now = Date.now()): boolea
   return session.expiresAt === null || session.expiresAt > now;
 }
 
+function parseEventStatus(value: unknown): EventStatus | null {
+  return value === 'DRAFT' || value === 'PUBLISHED' || value === 'ENDED' ? value : null;
+}
+
 export async function loadAdminSession(): Promise<AdminSession | null> {
   try {
     const { value } = await Preferences.get({ key: SESSION_KEY });
@@ -41,6 +50,7 @@ export async function loadAdminSession(): Promise<AdminSession | null> {
           ? parsed.expiresAt
           : null,
       savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : 0,
+      eventStatus: parseEventStatus((parsed as { eventStatus?: unknown }).eventStatus),
     };
   } catch {
     return null;

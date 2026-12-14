@@ -219,4 +219,62 @@ describe('OrienteeringApiClient', () => {
     expect(headers.get('Authorization')).toBe('Bearer run_tok');
     expect(headers.get('Content-Type')).toBeNull();
   });
+
+  it('posts JSON to a not-yet-generated path via requestUnchecked and parses ErrorResponse', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          collection_id: 3,
+          event_id: 7,
+          batch_id: 'batch-12345678',
+          name: '采集集合 1',
+          point_count: 2,
+          content_sha256: 'abc',
+          created_at: 1,
+          deduplicated: true,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    const client = new OrienteeringApiClient({
+      baseUrl: 'http://192.168.1.20:8000',
+      fetchImpl: fetchMock,
+    });
+
+    const out = await client.requestUnchecked<{ collection_id: number; deduplicated: boolean }>(
+      'post',
+      '/api/v1/events/{id}/survey-collections',
+      {
+        pathParams: { id: 7 },
+        token: 'event_admin_token',
+        body: { batch_id: 'batch-12345678', name: null, points: [] },
+      },
+    );
+
+    expect(out.collection_id).toBe(3);
+    expect(out.deduplicated).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://192.168.1.20:8000/api/v1/events/7/survey-collections');
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      batch_id: 'batch-12345678',
+      name: null,
+      points: [],
+    });
+    expect((init?.headers as Headers).get('Authorization')).toBe('Bearer event_admin_token');
+
+    const conflictFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({ code: 'SURVEY_BATCH_CONFLICT', message: 'Batch already used' }),
+        { status: 409, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    const conflictClient = new OrienteeringApiClient({ fetchImpl: conflictFetch });
+    await expect(
+      conflictClient.requestUnchecked('post', '/api/v1/events/{id}/survey-collections', {
+        pathParams: { id: 7 },
+        body: {},
+      }),
+    ).rejects.toMatchObject({ status: 409, code: 'SURVEY_BATCH_CONFLICT' });
+  });
 });

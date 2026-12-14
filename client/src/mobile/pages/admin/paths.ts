@@ -29,8 +29,8 @@ export interface EventRef {
 }
 
 /**
- * 登录页允许输入 6 位赛事码或纯数字赛事 ID。
- * 6 位字母数字优先按赛事码查询；1–5 位纯数字按赛事 ID 处理；
+ * 登录页允许输入赛事码或纯数字赛事 ID。
+ * 6 位字母数字优先按赛事码查询；1–5 位或 7–10 位纯数字按赛事 ID 处理；
  * 6 位纯数字先按赛事码查询，查询不到时由页面回退为 ID。
  */
 export function parseEventRef(raw: string): EventRef | null {
@@ -39,9 +39,11 @@ export function parseEventRef(raw: string): EventRef | null {
   if (/^[A-Z0-9]{6}$/.test(trimmed)) {
     return { kind: 'code', value: trimmed };
   }
-  if (/^\d{1,5}$/.test(trimmed)) {
+  if (/^\d{1,10}$/.test(trimmed)) {
     const eventId = Number(trimmed);
-    return eventId > 0 ? { kind: 'id', value: trimmed, eventId } : null;
+    return Number.isSafeInteger(eventId) && eventId > 0
+      ? { kind: 'id', value: trimmed, eventId }
+      : null;
   }
   return null;
 }

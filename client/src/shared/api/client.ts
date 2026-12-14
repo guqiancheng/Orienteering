@@ -86,6 +86,20 @@ export interface RequestOptions<P extends keyof paths, M extends keyof PathOpera
   signal?: AbortSignal;
 }
 
+/**
+ * Options for contract paths that are not generated into `schema.d.ts` yet.
+ * IMG-3 uses it for the offline survey upload until IMG-2 mounts the routes and
+ * regenerates the schema; callers must wrap it in a typed helper.
+ */
+export interface UncheckedRequestOptions {
+  pathParams?: Record<string, string | number>;
+  query?: Record<string, unknown>;
+  body?: unknown;
+  token?: string | null;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
 export function normalizeBaseUrl(raw: string | undefined): string {
   if (!raw) {
     return '';
@@ -245,6 +259,37 @@ export class OrienteeringApiClient {
     }
 
     return (await response.json()) as SuccessResponseOf<OperationOf<P, M>>;
+  }
+
+  /**
+   * JSON request against a path string that is not (yet) part of `schema.d.ts`.
+   * Shares URL building, auth headers and ErrorResponse parsing with `request`.
+   */
+  async requestUnchecked<T>(
+    method: HttpMethod,
+    pathTemplate: string,
+    options: UncheckedRequestOptions = {},
+  ): Promise<T> {
+    const url = this.buildUrl(pathTemplate, options.pathParams, options.query);
+    const hasBody = options.body !== undefined;
+    const headers = this.buildHeaders(options.token, options.headers, hasBody);
+
+    const response = await this.fetchImpl(url, {
+      method: String(method).toUpperCase(),
+      headers,
+      body: hasBody ? JSON.stringify(options.body) : undefined,
+      signal: options.signal,
+    });
+
+    if (!response.ok) {
+      throw await parseErrorResponse(response);
+    }
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+
+    return (await response.json()) as T;
   }
 
   async requestMultipart<P extends keyof paths, M extends keyof PathOperations<P>>(
