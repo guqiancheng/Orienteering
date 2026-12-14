@@ -1,9 +1,11 @@
-"""App event administration, takeover redemption, and ended-event history."""
+"""App event administration, takeover redemption, ended-event history,
+offline survey-collection uploads and IMAGE-mode picture access."""
 
 from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import re
 import time
 from collections import OrderedDict
@@ -12,10 +14,12 @@ from dataclasses import fields
 from threading import Lock
 from typing import Annotated, Iterator, NoReturn, TypeVar
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi.responses import FileResponse
 from itsdangerous import BadSignature, SignatureExpired
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.admin_auth import require_admin
@@ -46,7 +50,7 @@ from app.api.player import (
 from app.config import Settings
 from app.db import get_db, utc_now_ms
 from app.domain import state
-from app.models import Event, PunchAttempt, Run, TakeoverCode
+from app.models import BaseImage, Event, PunchAttempt, Run, SurveyCollection, SurveyPoint, TakeoverCode
 from app.schemas import (
     AppealSummaryItem,
     AppealsListResponse,
@@ -77,6 +81,16 @@ from app.schemas import (
     ReviewAttemptDetail,
     RunOcrRerunResponse,
     RunReviewResponse,
+    SurveyCollectionDetailResponse,
+    SurveyCollectionListResponse,
+    SurveyCollectionSummary,
+    SurveyCollectionUploadRequest,
+    SurveyCollectionUploadResponse,
+    SurveyPointResponse,
+)
+from app.services.storage import (
+    InvalidObjectKeyError,
+    LocalDiskStorage,
 )
 
 router = APIRouter(
@@ -220,6 +234,110 @@ def _event_scope(request: Request, db: Session, *, web: bool = False) -> int:
 def _require_scope(scope: int, event_id: int) -> None:
     if scope != event_id:
         raise ApiError(403, "FORBIDDEN", "Admin token is scoped to a different event")
+
+
+def _web_or_event_scope(request: Request, db: Session) -> int | None:
+    """Return the event-admin scope, or ``None`` for a Web admin bearer token."""
+
+    authorization = request.headers.get("authorization", "")
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise ApiError(401, "UNAUTHORIZED", "Admin bearer token is required")
+    try:
+        require_admin(request)
+    except ApiError as exc:
+        if exc.code == "TOKEN_EXPIRED":
+            raise
+    else:
+        return None
+    return _event_scope(request, db)
+
+
+def _require_event_access(request: Request, db: Session, event_id: int) -> None:
+    """Web admin may read any event; an event-admin token is scoped to one."""
+
+    scope = _web_or_event_scope(request, db)
+    if scope is not None:
+        _require_scope(scope, event_id)
+
+
+def _require_draft_event(event: Event) -> None:
+    if event.status == "ENDED":
+        raise ApiError(410, "EVENT_ENDED", "Event has ended")
+    if event.status != "DRAFT":
+        raise ApiError(
+            409,
+            "EVENT_NOT_DRAFT",
+            "Offline survey collections are only accepted for DRAFT events",
+        )
+
+
+def _survey_content_sha256(payload: SurveyCollectionUploadRequest) -> str:
+    """Server-side digest of the normalised payload; the idempotency/409 basis."""
+
+    canonical = {
+        "batch_id": payload.batch_id,
+        "name": payload.name.strip() if isinstance(payload.name, str) and payload.name.strip() else None,
+        "points": [
+            {
+                "client_point_id": point.client_point_id,
+                "seq": point.seq,
+                "lng_wgs84": point.lng_wgs84,
+                "lat_wgs84": point.lat_wgs84,
+                "accuracy_m": point.accuracy_m,
+                "captured_at_device": point.captured_at_device,
+                "note": point.note,
+            }
+            for point in sorted(payload.points, key=lambda item: (item.seq, item.client_point_id))
+        ],
+    }
+    encoded = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _survey_summary(collection: SurveyCollection) -> SurveyCollectionSummary:
+    return SurveyCollectionSummary(
+        id=collection.id,
+        event_id=collection.event_id,
+        batch_id=collection.batch_id,
+        name=collection.name,
+        point_count=collection.point_count,
+        content_sha256=collection.content_sha256,
+        created_at=collection.created_at,
+    )
+
+
+def _survey_upload_response(
+    collection: SurveyCollection, *, deduplicated: bool
+) -> SurveyCollectionUploadResponse:
+    return SurveyCollectionUploadResponse(
+        collection_id=collection.id,
+        event_id=collection.event_id,
+        batch_id=collection.batch_id,
+        name=collection.name,
+        point_count=collection.point_count,
+        content_sha256=collection.content_sha256,
+        created_at=collection.created_at,
+        deduplicated=deduplicated,
+    )
+
+
+def _survey_retry_or_conflict(
+    collection: SurveyCollection,
+    digest: str,
+    response: Response,
+) -> SurveyCollectionUploadResponse:
+    """Same ``batch_id``: identical content is idempotent, anything else is 409."""
+
+    if hmac.compare_digest(collection.content_sha256, digest):
+        response.status_code = status.HTTP_200_OK
+        return _survey_upload_response(collection, deduplicated=True)
+    raise ApiError(
+        409,
+        "SURVEY_BATCH_CONFLICT",
+        "This batch_id was already uploaded with different content",
+        {"collection_id": collection.id},
+    )
 
 
 def _require_published(event: Event, *, write: bool) -> None:
@@ -818,3 +936,181 @@ def get_event_leaderboard(id: int, request: Request, db: Db) -> LeaderboardRespo
             event_id=id, event_name=event.name, status=event.status, locked=event.status == "ENDED",
             ended_at=event.ended_at, entries=_leaderboard(_event_runs(db, id)),
         )
+
+
+@router.post(
+    "/events/{id}/survey-collections",
+    response_model=SurveyCollectionUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="uploadSurveyCollection",
+    summary="Idempotently upload one offline survey collection (WGS84 only)",
+    responses={
+        409: {
+            "model": ErrorResponse,
+            "description": "batch_id was already uploaded with different content",
+        }
+    },
+)
+def upload_survey_collection(
+    id: int,
+    payload: SurveyCollectionUploadRequest,
+    request: Request,
+    response: Response,
+    db: Db,
+) -> SurveyCollectionUploadResponse:
+    """Store one App batch exactly once; retries never duplicate points.
+
+    The App keeps WGS84 only. Replaying the same ``batch_id`` with identical
+    content answers ``200`` with ``deduplicated=true``; reusing it with
+    different content answers ``409 SURVEY_BATCH_CONFLICT`` instead of
+    overwriting collected field data.
+    """
+
+    _require_event_access(request, db, id)
+    event = _get_event(db, id)
+    _require_draft_event(event)
+    digest = _survey_content_sha256(payload)
+
+    existing = db.scalar(
+        select(SurveyCollection).where(
+            SurveyCollection.event_id == id,
+            SurveyCollection.batch_id == payload.batch_id,
+        )
+    )
+    if existing is not None:
+        return _survey_retry_or_conflict(existing, digest, response)
+
+    collection = SurveyCollection(
+        event_id=id,
+        batch_id=payload.batch_id,
+        name=payload.name.strip() if isinstance(payload.name, str) and payload.name.strip() else None,
+        content_sha256=digest,
+        point_count=len(payload.points),
+        created_at=utc_now_ms(),
+    )
+    collection.points = [
+        SurveyPoint(
+            client_point_id=point.client_point_id,
+            seq=point.seq,
+            lng_wgs84=point.lng_wgs84,
+            lat_wgs84=point.lat_wgs84,
+            accuracy_m=point.accuracy_m,
+            captured_at_device=point.captured_at_device,
+            note=point.note,
+        )
+        for point in payload.points
+    ]
+    db.add(collection)
+    try:
+        db.commit()
+    except IntegrityError:
+        # A concurrent retry won the UNIQUE(event_id, batch_id) race.
+        db.rollback()
+        existing = db.scalar(
+            select(SurveyCollection).where(
+                SurveyCollection.event_id == id,
+                SurveyCollection.batch_id == payload.batch_id,
+            )
+        )
+        if existing is None:
+            raise
+        return _survey_retry_or_conflict(existing, digest, response)
+    return _survey_upload_response(collection, deduplicated=False)
+
+
+@router.get(
+    "/events/{id}/survey-collections",
+    response_model=SurveyCollectionListResponse,
+    operation_id="listSurveyCollections",
+    summary="List uploaded offline survey collections of an event",
+)
+def list_survey_collections(id: int, request: Request, db: Db) -> SurveyCollectionListResponse:
+    _require_event_access(request, db, id)
+    with _read_snapshot(db):
+        _get_event(db, id)
+        rows = db.scalars(
+            select(SurveyCollection)
+            .where(SurveyCollection.event_id == id)
+            .order_by(SurveyCollection.created_at, SurveyCollection.id)
+        ).all()
+        return SurveyCollectionListResponse(
+            event_id=id, items=[_survey_summary(collection) for collection in rows]
+        )
+
+
+@router.get(
+    "/events/{id}/survey-collections/{collection_id}",
+    response_model=SurveyCollectionDetailResponse,
+    operation_id="getSurveyCollection",
+    summary="Read one survey collection with its WGS84 points",
+)
+def get_survey_collection(
+    id: int,
+    collection_id: int,
+    request: Request,
+    db: Db,
+) -> SurveyCollectionDetailResponse:
+    _require_event_access(request, db, id)
+    with _read_snapshot(db):
+        _get_event(db, id)
+        collection = db.get(SurveyCollection, collection_id)
+        if collection is None or collection.event_id != id:
+            raise ApiError(
+                404,
+                "SURVEY_COLLECTION_NOT_FOUND",
+                f"Survey collection {collection_id} was not uploaded for event {id}",
+            )
+        summary = _survey_summary(collection)
+        return SurveyCollectionDetailResponse(
+            **summary.model_dump(),
+            points=[
+                SurveyPointResponse(
+                    client_point_id=point.client_point_id,
+                    seq=point.seq,
+                    lng_wgs84=point.lng_wgs84,
+                    lat_wgs84=point.lat_wgs84,
+                    accuracy_m=point.accuracy_m,
+                    captured_at_device=point.captured_at_device,
+                    note=point.note,
+                )
+                for point in collection.points
+            ],
+        )
+
+
+@router.get(
+    "/events/{id}/base-image",
+    operation_id="getEventBaseImage",
+    summary="Fetch the normalised IMAGE-mode base picture",
+    responses={
+        200: {
+            "description": "Normalised JPG or PNG base picture",
+            "content": {
+                "image/jpeg": {"schema": {"type": "string", "format": "binary"}},
+                "image/png": {"schema": {"type": "string", "format": "binary"}},
+            },
+        }
+    },
+)
+def get_event_base_image(id: int, request: Request, db: Db) -> FileResponse:
+    """Serve the stored picture through the storage interface, never its path."""
+
+    _require_event_access(request, db, id)
+    this_event = _get_event(db, id)
+    image = db.scalar(select(BaseImage).where(BaseImage.event_id == id))
+    if image is None:
+        raise ApiError(404, "IMAGE_NOT_FOUND", f"Event {id} has no base picture")
+
+    settings: Settings = request.app.state.settings
+    storage = LocalDiskStorage(settings.data_dir)
+    try:
+        path = storage.resolve_existing_path(image.storage_key)
+    except (FileNotFoundError, InvalidObjectKeyError) as exc:
+        raise ApiError(404, "IMAGE_NOT_FOUND", "The base picture file is missing") from exc
+
+    suffix = "png" if image.mime_type == "image/png" else "jpg"
+    return FileResponse(
+        path,
+        media_type=image.mime_type,
+        filename=f"event-{this_event.id}-base-image.{suffix}",
+    )

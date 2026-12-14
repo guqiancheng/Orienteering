@@ -16,9 +16,11 @@ import time
 import uuid
 from collections.abc import AsyncIterable, Iterable
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from typing import BinaryIO, Protocol, runtime_checkable
 
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import TypeAdapter, ValidationError
 
 from app.schemas import AttemptId
@@ -132,6 +134,169 @@ def attempt_photo_object_key(
         raise InvalidObjectKeyError(f"Invalid file extension: {ext!r}")
     return validate_object_key(
         f"media/events/{eid}/runs/{rid}/attempts/{aid}.{normalized_ext}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# IMAGE-mode base picture: real-format sniffing, EXIF normalisation, limits
+# ---------------------------------------------------------------------------
+
+BASE_IMAGE_MIME_PNG = "image/png"
+BASE_IMAGE_MIME_JPEG = "image/jpeg"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+JPEG_SIGNATURE = b"\xff\xd8\xff"
+
+#: First release accepts JPG/PNG only (no PDF upload, zero new PDF dependency).
+BASE_IMAGE_MIME_TYPES: tuple[str, ...] = (BASE_IMAGE_MIME_JPEG, BASE_IMAGE_MIME_PNG)
+#: Upload size cap before decoding; keeps a single request bounded.
+MAX_BASE_IMAGE_BYTES = 20 * 1024 * 1024
+#: Decoded pixel cap; rejects decompression bombs before Pillow allocates them.
+MAX_BASE_IMAGE_PIXELS = 24_000_000
+BASE_IMAGE_JPEG_QUALITY = 92
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_EXIF_ORIENTATION_TAG = 0x0112
+
+
+class BaseImageError(ValueError):
+    """Base picture rejected by format, size, pixel or decoding checks."""
+
+
+class UnsupportedImageFormat(BaseImageError):
+    """The payload is not a real JPG/PNG stream."""
+
+
+class BaseImageTooLarge(BaseImageError):
+    """The upload exceeds :data:`MAX_BASE_IMAGE_BYTES`."""
+
+
+class BaseImagePixelLimitExceeded(BaseImageError):
+    """The decoded picture exceeds :data:`MAX_BASE_IMAGE_PIXELS`."""
+
+
+class BaseImageDecodeError(BaseImageError):
+    """The header looks right, but Pillow cannot decode a usable picture."""
+
+
+@dataclass(frozen=True)
+class NormalizedImage:
+    """A base picture normalised to upright pixels with stable bytes."""
+
+    data: bytes
+    mime_type: str
+    width_px: int
+    height_px: int
+    exif_orientation: int
+    sha256: str
+
+    @property
+    def extension(self) -> str:
+        return "png" if self.mime_type == BASE_IMAGE_MIME_PNG else "jpg"
+
+
+def sniff_image_mime(data: bytes) -> str:
+    """Return the real image MIME type from magic bytes, never the file name."""
+
+    if not isinstance(data, (bytes, bytearray)):
+        raise UnsupportedImageFormat("Image payload must be bytes")
+    if data.startswith(PNG_SIGNATURE):
+        return BASE_IMAGE_MIME_PNG
+    if data.startswith(JPEG_SIGNATURE):
+        return BASE_IMAGE_MIME_JPEG
+    raise UnsupportedImageFormat("Only JPG and PNG pictures are supported")
+
+
+def base_image_object_key(event_id: int, content_sha256: str, mime_type: str) -> str:
+    """Content-addressed key of an event's normalised base picture."""
+
+    eid = _validate_positive_id(event_id, "event_id")
+    if not isinstance(content_sha256, str) or not _SHA256_RE.fullmatch(content_sha256):
+        raise InvalidObjectKeyError(f"Invalid content sha256: {content_sha256!r}")
+    if mime_type not in BASE_IMAGE_MIME_TYPES:
+        raise InvalidObjectKeyError(f"Unsupported base image MIME type: {mime_type!r}")
+    ext = "png" if mime_type == BASE_IMAGE_MIME_PNG else "jpg"
+    return validate_object_key(f"media/events/{eid}/base-image/{content_sha256[:16]}.{ext}")
+
+
+def _read_exif_orientation(image: Image.Image) -> int:
+    try:
+        raw = image.getexif().get(_EXIF_ORIENTATION_TAG, 1)
+    except Exception:  # malformed EXIF must not fail an otherwise valid picture
+        return 1
+    if isinstance(raw, bool) or not isinstance(raw, int) or not 1 <= raw <= 8:
+        return 1
+    return raw
+
+
+def _encode_normalized(image: Image.Image, mime_type: str) -> bytes:
+    buffer = BytesIO()
+    if mime_type == BASE_IMAGE_MIME_PNG:
+        if image.mode not in {"RGB", "RGBA"}:
+            has_alpha = "A" in image.getbands() or "transparency" in image.info
+            image = image.convert("RGBA" if has_alpha else "RGB")
+        image.save(buffer, format="PNG")
+    else:
+        image.convert("RGB").save(buffer, format="JPEG", quality=BASE_IMAGE_JPEG_QUALITY)
+    return buffer.getvalue()
+
+
+def normalize_base_image(
+    data: bytes,
+    *,
+    max_bytes: int = MAX_BASE_IMAGE_BYTES,
+    max_pixels: int = MAX_BASE_IMAGE_PIXELS,
+) -> NormalizedImage:
+    """Validate a JPG/PNG upload and return bytes with EXIF orientation applied.
+
+    The declared content type and file name are ignored: the real container is
+    sniffed from magic bytes and cross-checked with Pillow. The returned
+    ``width_px``/``height_px`` describe the **normalised** pixels, which is the
+    coordinate space ``checkpoints.image_x/image_y`` refer to.
+    """
+
+    if not isinstance(data, (bytes, bytearray)):
+        raise UnsupportedImageFormat("Image payload must be bytes")
+    payload = bytes(data)
+    if not payload:
+        raise UnsupportedImageFormat("Image payload is empty")
+    if len(payload) > max_bytes:
+        raise BaseImageTooLarge(
+            f"Image is {len(payload)} bytes; the limit is {max_bytes} bytes"
+        )
+    mime_type = sniff_image_mime(payload)
+
+    try:
+        with Image.open(BytesIO(payload)) as probe:
+            detected = (probe.format or "").upper()
+            expected = {"PNG"} if mime_type == BASE_IMAGE_MIME_PNG else {"JPEG", "MPO"}
+            if detected not in expected:
+                raise BaseImageDecodeError(
+                    f"Declared {mime_type} payload decoded as {detected or 'unknown'}"
+                )
+            width, height = probe.size
+            if width <= 0 or height <= 0:
+                raise BaseImageDecodeError("Image has no usable pixel size")
+            if width * height > max_pixels:
+                raise BaseImagePixelLimitExceeded(
+                    f"Image is {width}x{height} = {width * height} px; "
+                    f"the limit is {max_pixels} px"
+                )
+            orientation = _read_exif_orientation(probe)
+            probe.load()
+            upright = ImageOps.exif_transpose(probe) or probe
+            output = _encode_normalized(upright, mime_type)
+            out_width, out_height = upright.size
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+        if isinstance(exc, BaseImageError):
+            raise
+        raise BaseImageDecodeError(f"Image cannot be decoded: {exc}") from exc
+
+    return NormalizedImage(
+        data=output,
+        mime_type=mime_type,
+        width_px=out_width,
+        height_px=out_height,
+        exif_orientation=orientation,
+        sha256=hashlib.sha256(output).hexdigest(),
     )
 
 
