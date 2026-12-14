@@ -12,7 +12,12 @@ export type AdminEventDetail = components['schemas']['EventDetailResponse'];
 export type AdminEventSummary = components['schemas']['AdminEventSummary'];
 export type ArtifactName = components['schemas']['ArtifactName'];
 export type CreateEventBody = components['schemas']['CreateEventRequest'];
+export type DistanceStyle = components['schemas']['DistanceStyle'];
 export type EventStatus = components['schemas']['EventStatus'];
+export type ImageMapMeta = components['schemas']['ImageMapMeta'];
+export type ImageMarkerInput = components['schemas']['ImageMarkerInput'];
+export type RenderMode = components['schemas']['RenderMode'];
+export type SurveyCollectionSummary = components['schemas']['SurveyCollectionSummary'];
 export type UpdateCourseBody = components['schemas']['UpdateCourseRequest'];
 export type UpdateEventBody = components['schemas']['UpdateEventRequest'];
 
@@ -49,6 +54,71 @@ export function clearAdminToken(): void {
   if (!store) return;
   store.removeItem(TOKEN_KEY);
   store.removeItem(TOKEN_EXPIRES_KEY);
+}
+
+const IMAGE_DRAFT_KEY = 'orienteering.web.image_draft.v1';
+const IMAGE_DRAFT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+export interface ImageDraftIntent {
+  render_mode: RenderMode;
+  created_at: number;
+}
+
+/**
+ * The create contract carries no map mode, so an IMAGE choice made before the
+ * base picture is uploaded lives here until the upload switches the event.
+ */
+function readImageDraftMap(): Record<string, ImageDraftIntent> {
+  const raw = storage()?.getItem(IMAGE_DRAFT_KEY);
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: Record<string, ImageDraftIntent> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!/^\d+$/.test(key)) continue;
+      if (!value || typeof value !== 'object') continue;
+      const item = value as Partial<ImageDraftIntent>;
+      if (item.render_mode !== 'BASE_MAP' && item.render_mode !== 'FINISHED_MAP') continue;
+      if (typeof item.created_at !== 'number' || !Number.isFinite(item.created_at)) continue;
+      result[key] = { render_mode: item.render_mode, created_at: item.created_at };
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function readImageDraftIntent(eventId: number): ImageDraftIntent | null {
+  if (!Number.isInteger(eventId) || eventId <= 0) return null;
+  const intent = readImageDraftMap()[String(eventId)];
+  if (!intent) return null;
+  if (Date.now() - intent.created_at > IMAGE_DRAFT_TTL_MS) {
+    clearImageDraftIntent(eventId);
+    return null;
+  }
+  return intent;
+}
+
+export function saveImageDraftIntent(eventId: number, renderMode: RenderMode): void {
+  const store = storage();
+  if (!store || !Number.isInteger(eventId) || eventId <= 0) return;
+  const map = readImageDraftMap();
+  const now = Date.now();
+  for (const key of Object.keys(map)) {
+    if (now - map[key].created_at > IMAGE_DRAFT_TTL_MS) delete map[key];
+  }
+  map[String(eventId)] = { render_mode: renderMode, created_at: now };
+  store.setItem(IMAGE_DRAFT_KEY, JSON.stringify(map));
+}
+
+export function clearImageDraftIntent(eventId: number): void {
+  const store = storage();
+  if (!store) return;
+  const map = readImageDraftMap();
+  if (!(String(eventId) in map)) return;
+  delete map[String(eventId)];
+  store.setItem(IMAGE_DRAFT_KEY, JSON.stringify(map));
 }
 
 apiClient.setTokenProvider(readAdminToken);
@@ -128,9 +198,71 @@ export function updateEventCourse(
   });
 }
 
+/** Uploads or replaces the IMAGE-mode picture; identical bytes stay idempotent. */
+export function uploadEventBaseImage(
+  eventId: number,
+  file: File,
+  renderMode?: RenderMode | null,
+): Promise<ImageMapMeta> {
+  const form = new FormData();
+  form.append('file', file, file.name || 'picture.jpg');
+  if (renderMode) form.append('render_mode', renderMode);
+  return apiClient.requestMultipart('post', '/api/v1/admin/events/{id}/base-image', form, {
+    pathParams: { id: eventId },
+  });
+}
+
+/** The base picture needs the admin bearer token, so it is fetched as a blob. */
+export function fetchEventBaseImage(eventId: number): Promise<Blob> {
+  return apiClient.fetchBinary('/api/v1/events/{id}/base-image', { pathParams: { id: eventId } });
+}
+
+export async function listSurveyCollections(
+  eventId: number,
+): Promise<SurveyCollectionSummary[]> {
+  const response = await apiClient.request('get', '/api/v1/events/{id}/survey-collections', {
+    pathParams: { id: eventId },
+  });
+  return response.items ?? [];
+}
+
+export function updateEventImageMarkers(
+  eventId: number,
+  markers: ImageMarkerInput[],
+): Promise<components['schemas']['UpdateImageMarkersResponse']> {
+  return apiClient.request('put', '/api/v1/admin/events/{id}/course/image-markers', {
+    pathParams: { id: eventId },
+    body: { markers },
+  });
+}
+
+export function updateEventDistanceStyle(
+  eventId: number,
+  style: DistanceStyle,
+): Promise<DistanceStyle> {
+  return apiClient.request('put', '/api/v1/admin/events/{id}/distance-style', {
+    pathParams: { id: eventId },
+    body: style,
+  });
+}
+
+/** Confirms an uploaded survey collection as the draft course (WGS84 → GCJ-02). */
+export function loadSurveyCollection(
+  eventId: number,
+  collectionId: number,
+): Promise<components['schemas']['UpdateCourseResponse']> {
+  return apiClient.request('post', '/api/v1/admin/events/{id}/course/load-survey', {
+    pathParams: { id: eventId },
+    body: { collection_id: collectionId },
+  });
+}
+
 export async function renderEventArtifacts(
   event: AdminEventDetail,
-): Promise<components['schemas']['RenderArtifactsResponse']> {
+): Promise<
+  | components['schemas']['RenderArtifactsResponse']
+  | components['schemas']['ImageRenderArtifactsResponse']
+> {
   if (isArtifactMockEnabled()) return mockRenderArtifacts(event);
   return apiClient.request('post', '/api/v1/admin/events/{id}/render', {
     pathParams: { id: event.id },

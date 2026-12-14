@@ -3,13 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, apiClient } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
 import {
+  clearImageDraftIntent,
   describeApiError,
   downloadEventArtifact,
   getAdminEvent,
   isArtifactMockEnabled,
   isUnauthorized,
   publishEvent,
+  readImageDraftIntent,
   renderEventArtifacts,
+  saveImageDraftIntent,
   unpublishEvent,
 } from './adminApi';
 
@@ -186,5 +189,68 @@ describe('isUnauthorized', () => {
     expect(isUnauthorized(new ApiClientError(401, 'TOKEN_EXPIRED', 'expired'))).toBe(true);
     expect(isUnauthorized(new ApiClientError(409, 'CONFLICT', 'conflict'))).toBe(false);
     expect(isUnauthorized(new Error('401'))).toBe(false);
+  });
+});
+
+describe('image draft intent', () => {
+  const KEY = 'orienteering.web.image_draft.v1';
+
+  function stubWindowStorage(): Map<string, string> {
+    const data = new Map<string, string>();
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (key: string) => data.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          data.set(key, String(value));
+        },
+        removeItem: (key: string) => {
+          data.delete(key);
+        },
+      },
+    });
+    return data;
+  }
+
+  it('keeps the create-page choice until it is cleared', () => {
+    stubWindowStorage();
+    saveImageDraftIntent(7, 'FINISHED_MAP');
+    expect(readImageDraftIntent(7)).toMatchObject({ render_mode: 'FINISHED_MAP' });
+    expect(readImageDraftIntent(8)).toBeNull();
+    clearImageDraftIntent(7);
+    expect(readImageDraftIntent(7)).toBeNull();
+  });
+
+  it('ignores corrupt storage and invalid entries', () => {
+    const data = stubWindowStorage();
+    data.set(KEY, 'not json');
+    expect(readImageDraftIntent(7)).toBeNull();
+    data.set(
+      KEY,
+      JSON.stringify({
+        7: { render_mode: 'SATELLITE', created_at: Date.now() },
+        8: { render_mode: 'BASE_MAP', created_at: 'yesterday' },
+        abc: { render_mode: 'BASE_MAP', created_at: Date.now() },
+        9: { render_mode: 'FINISHED_MAP', created_at: Date.now() },
+      }),
+    );
+    expect(readImageDraftIntent(7)).toBeNull();
+    expect(readImageDraftIntent(8)).toBeNull();
+    expect(readImageDraftIntent(9)).toMatchObject({ render_mode: 'FINISHED_MAP' });
+  });
+
+  it('drops expired intents on read and prunes them on write', () => {
+    const data = stubWindowStorage();
+    const expired = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    data.set(
+      KEY,
+      JSON.stringify({
+        7: { render_mode: 'BASE_MAP', created_at: expired },
+        8: { render_mode: 'FINISHED_MAP', created_at: expired },
+      }),
+    );
+    expect(readImageDraftIntent(7)).toBeNull();
+    saveImageDraftIntent(9, 'BASE_MAP');
+    const stored = JSON.parse(data.get(KEY) ?? '{}') as Record<string, unknown>;
+    expect(Object.keys(stored)).toEqual(['9']);
   });
 });
