@@ -1,4 +1,8 @@
 import { Preferences } from '@capacitor/preferences';
+import { resolveRequestBase, surveyServerKey } from '../../../shared/api/survey';
+import type { components } from '../../../shared/api/schema';
+
+type EventStatus = components['schemas']['EventStatus'];
 
 export interface AdminSession {
   eventId: number;
@@ -6,6 +10,12 @@ export interface AdminSession {
   adminToken: string;
   expiresAt: number | null;
   savedAt: number;
+  /** Event status at login; DRAFT routes straight to the offline survey page. */
+  eventStatus: EventStatus | null;
+  /** Local collection namespace, also usable offline with a legacy session. */
+  serverKey: string | null;
+  /** Concrete destination used to issue this token. Legacy sessions lack this proof. */
+  issuerBaseUrl?: string | null;
 }
 
 const SESSION_KEY = 'orienteering.event_admin.session.v1';
@@ -26,6 +36,46 @@ export function isSessionUsable(session: AdminSession, now = Date.now()): boolea
   return session.expiresAt === null || session.expiresAt > now;
 }
 
+export function getSurveySessionDestination(session: AdminSession, configuredBase: string): string | null {
+  const issuer = session.issuerBaseUrl;
+  if (
+    !issuer ||
+    session.eventStatus !== 'DRAFT' ||
+    !isSessionUsable(session) ||
+    resolveRequestBase(configuredBase) !== issuer ||
+    session.serverKey !== surveyServerKey(issuer)
+  ) return null;
+  return issuer;
+}
+
+export type AdminSessionStatus = 'missing' | 'mismatch' | 'ready' | 'expired';
+
+/**
+ * Expired is deliberately distinct from missing: local survey collections stay
+ * usable offline, only the upload needs a fresh server login.
+ */
+export function classifyAdminSession(
+  session: AdminSession | null,
+  eventId: number | null,
+  now = Date.now(),
+): AdminSessionStatus {
+  if (!session || eventId === null) return 'missing';
+  if (session.eventId !== eventId) return 'mismatch';
+  return isSessionUsable(session, now) ? 'ready' : 'expired';
+}
+
+/** A draft event can keep collecting offline after the admin token expired. */
+export function canResumeOfflineSurvey(
+  session: AdminSession | null,
+  now = Date.now(),
+): boolean {
+  return session !== null && session.eventStatus === 'DRAFT' && !isSessionUsable(session, now);
+}
+
+function parseEventStatus(value: unknown): EventStatus | null {
+  return value === 'DRAFT' || value === 'PUBLISHED' || value === 'ENDED' ? value : null;
+}
+
 export async function loadAdminSession(): Promise<AdminSession | null> {
   try {
     const { value } = await Preferences.get({ key: SESSION_KEY });
@@ -41,6 +91,10 @@ export async function loadAdminSession(): Promise<AdminSession | null> {
           ? parsed.expiresAt
           : null,
       savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : 0,
+      eventStatus: parseEventStatus((parsed as { eventStatus?: unknown }).eventStatus),
+      serverKey:
+        typeof parsed.serverKey === 'string' && parsed.serverKey ? parsed.serverKey : null,
+      issuerBaseUrl: typeof parsed.issuerBaseUrl === 'string' ? parsed.issuerBaseUrl : null,
     };
   } catch {
     return null;

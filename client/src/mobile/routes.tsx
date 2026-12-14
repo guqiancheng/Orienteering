@@ -16,6 +16,7 @@ import AdminLeaderboardPage from './pages/admin/AdminLeaderboardPage';
 import AdminLoginPage from './pages/admin/AdminLoginPage';
 import AdminMonitorPage from './pages/admin/AdminMonitorPage';
 import AdminRunReviewPage from './pages/admin/AdminRunReviewPage';
+import AdminSurveyPage from './pages/admin/AdminSurveyPage';
 import {
   createRaceApi,
   createUploadQueue,
@@ -38,6 +39,7 @@ export const MOBILE_ROUTES = {
   RESULT: '/result',
   SETTINGS: '/settings',
   ADMIN_LOGIN: '/admin/login',
+  ADMIN_SURVEY: '/admin/events/:eventId/survey',
   ADMIN_MONITOR: '/admin/events/:eventId/monitor',
   ADMIN_CLOCK_REVIEWS: '/admin/events/:eventId/clock-reviews',
   ADMIN_APPEALS: '/admin/events/:eventId/appeals',
@@ -54,6 +56,7 @@ export interface MobileRouteElements {
   result?: ReactNode;
   settings?: ReactNode;
   adminLogin?: ReactNode;
+  adminSurvey?: ReactNode;
   adminMonitor?: ReactNode;
   adminClockReviews?: ReactNode;
   adminAppeals?: ReactNode;
@@ -245,6 +248,7 @@ export function MobileRoutes({ elements = {} }: { elements?: MobileRouteElements
     result: <ResultPage />,
     settings: <SettingsPage />,
     adminLogin: <AdminLoginPage />,
+    adminSurvey: <AdminSurveyPage />,
     adminMonitor: <AdminMonitorPage />,
     adminClockReviews: <AdminClockReviewsPage />,
     adminAppeals: <AdminAppealsPage />,
@@ -271,6 +275,18 @@ export function MobileRoutes({ elements = {} }: { elements?: MobileRouteElements
               title="现场管理员 PIN 登录"
               route={MOBILE_ROUTES.ADMIN_LOGIN}
               owner="M4-2"
+            />
+          )
+        }
+      />
+      <Route
+        path={MOBILE_ROUTES.ADMIN_SURVEY}
+        element={
+          wired.adminSurvey ?? (
+            <MobileRoutePlaceholder
+              title="离线采集点位"
+              route={MOBILE_ROUTES.ADMIN_SURVEY}
+              owner="IMG-3"
             />
           )
         }

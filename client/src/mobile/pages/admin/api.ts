@@ -1,5 +1,8 @@
-import { apiClient, isApiClientError } from '../../../shared/api';
+import { apiClient, isApiClientError, type OrienteeringApiClient } from '../../../shared/api';
 import type { components } from '../../../shared/api/schema';
+import { createFixedDestinationClient, resolveRequestBase, surveyServerKey } from '../../../shared/api/survey';
+import type { parseEventRef } from './paths';
+import type { AdminSession } from './session';
 import { getMockAdminApi } from './mock';
 
 type EventAdminSessionResponse = components['schemas']['EventAdminSessionResponse'];
@@ -27,23 +30,24 @@ export function isMockAdminApiEnabled(): boolean {
   return import.meta.env.VITE_ADMIN_API_MOCK === 'true';
 }
 
-export function lookupEventByCode(joinCode: string): Promise<EventByCodeResponse> {
+function lookupEventByCode(joinCode: string, client: OrienteeringApiClient): Promise<EventByCodeResponse> {
   if (isMockAdminApiEnabled()) {
     return Promise.resolve(getMockAdminApi().lookupEvent(joinCode));
   }
-  return apiClient.request('get', '/api/v1/events/by-code/{join_code}', {
+  return client.request('get', '/api/v1/events/by-code/{join_code}', {
     pathParams: { join_code: joinCode },
   });
 }
 
-export function createEventAdminSession(
+function createEventAdminSession(
   eventId: number,
   pin: string,
+  client: OrienteeringApiClient,
 ): Promise<EventAdminSessionResponse> {
   if (isMockAdminApiEnabled()) {
     return Promise.resolve(getMockAdminApi().createSession(eventId, pin));
   }
-  return apiClient.request('post', '/api/v1/events/{id}/admin-session', {
+  return client.request('post', '/api/v1/events/{id}/admin-session', {
     pathParams: { id: eventId },
     body: { pin },
     token: null,
@@ -53,14 +57,72 @@ export function createEventAdminSession(
 export function fetchEventMonitor(
   eventId: number,
   token: string,
+  client = apiClient,
 ): Promise<EventMonitorResponse> {
   if (isMockAdminApiEnabled()) {
     return Promise.resolve(getMockAdminApi().getMonitor(eventId));
   }
-  return apiClient.request('get', '/api/v1/events/{id}/monitor', {
+  return client.request('get', '/api/v1/events/{id}/monitor', {
     pathParams: { id: eventId },
     token,
   });
+}
+
+export async function loginEventAdmin(
+  ref: NonNullable<ReturnType<typeof parseEventRef>>,
+  pin: string,
+): Promise<AdminSession> {
+  const baseUrl = resolveRequestBase(apiClient.getBaseUrl());
+  if (!baseUrl) throw new Error('请先在设置中填写有效的服务器地址。');
+  const client = createFixedDestinationClient(baseUrl);
+  const checkConfiguration = () => {
+    if (resolveRequestBase(apiClient.getBaseUrl()) !== baseUrl) {
+      throw new Error('登录期间服务器地址已变更，请重新登录。');
+    }
+  };
+
+  let eventId = ref.eventId;
+  let eventName: string | null = null;
+  let status: AdminSession['eventStatus'] = null;
+  if (ref.kind === 'code') {
+    try {
+      const event = await lookupEventByCode(ref.value, client);
+      eventId = event.event_id;
+      eventName = event.name;
+      status = event.status;
+    } catch (error) {
+      // A six-digit number may be an event ID. Only fall back after a 404.
+      const fallbackId = Number(ref.value);
+      if (!isApiClientError(error) || error.status !== 404 || !/^\d{6}$/.test(ref.value) || fallbackId <= 0) {
+        throw error;
+      }
+      eventId = fallbackId;
+    }
+  }
+  if (eventId === undefined) throw new Error('赛事 ID 无效。');
+
+  checkConfiguration();
+  const response = await createEventAdminSession(eventId, pin, client);
+  checkConfiguration();
+  if (!status) {
+    try {
+      const monitor = await fetchEventMonitor(response.event_id, response.admin_token, client);
+      status = monitor.status;
+    } catch {
+      // Status lookup is best-effort: keep the session and fall back to the monitor.
+    }
+  }
+  checkConfiguration();
+  return {
+    eventId: response.event_id,
+    eventName,
+    adminToken: response.admin_token,
+    expiresAt: response.expires_at ?? null,
+    savedAt: Date.now(),
+    eventStatus: status,
+    serverKey: surveyServerKey(baseUrl),
+    issuerBaseUrl: isMockAdminApiEnabled() ? null : baseUrl,
+  };
 }
 
 export function fetchClockReviews(
