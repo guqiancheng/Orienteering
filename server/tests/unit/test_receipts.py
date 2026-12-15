@@ -35,11 +35,13 @@ from app.schemas import (
     StartRunRequest,
     SubmitAppealRequest,
 )
+from app.services import verification
 from app.services.ocr import OCRResult
 from app.services.storage import (
     LocalDiskStorage,
     attempt_photo_object_key,
 )
+from app.services.verification import BackgroundVerifier
 
 START_SNAPSHOT = {
     "started_at_device": 1_700_000_000_000,
@@ -236,7 +238,7 @@ def _request(settings: Settings, token: str | None = None) -> Any:
 
 
 def _wait_worker_idle(timeout: float = 10.0) -> None:
-    verifier = player._verifier
+    verifier = verification._verifier
     assert verifier is not None
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -1425,12 +1427,12 @@ def test_event_rule_drives_verification_and_preserves_ready_results(client, db_s
     run = db_session.get(Run, run_id)
     frozen = (run.outcome, run.result_detail, run.duration_ms)
     # A duplicate verification request and arbitration OCR refresh keep the frozen decision.
-    player._verifier._verify_run(run_id)
+    verification._verifier._verify_run(run_id)
     failed = next(a for a in run.attempts if a.attempt_seq == 3)
     failed.ocr_status = "PENDING"
     db_session.commit()
     monkeypatch.setattr(player, "recognize_control_code", lambda path, code: OCRResult(ocr_code=code, ocr_raw=[]))
-    player._verifier._ocr_attempt(failed.id)
+    verification._verifier._ocr_attempt(failed.id)
     db_session.expire_all()
     run = db_session.get(Run, run_id)
     assert (run.outcome, run.result_detail, run.duration_ms) == frozen
@@ -1857,8 +1859,8 @@ def test_exit_abandon_drops_pending_verification_write_back(
             session.close()
         return "DONE", code, []
 
-    monkeypatch.setattr(player._BackgroundVerifier, "_run_ocr", racing_ocr)
-    verifier = player._BackgroundVerifier(test_settings)
+    monkeypatch.setattr(BackgroundVerifier, "_run_ocr", racing_ocr)
+    verifier = BackgroundVerifier(test_settings)
     try:
         verifier._verify_run(run.id)
     finally:
