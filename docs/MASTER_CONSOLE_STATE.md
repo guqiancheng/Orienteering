@@ -5,7 +5,7 @@
 ## 当前持有人与项目现状
 
 - **当前持有人**：2026-12-15（UTC+8）负责人在 TraeCode 会话下达「现在你是主控台」，接替前持有人（OpenCode 会话 `ses_d8820e442ffeiY3QBmei7ua2vt`），标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
-- **当前进度**：`GATE-V1.3` 已于 2026-12-15 经负责人确认通过，v1.3 全部代码任务（`IMG-1`–`IMG-4`）及验收反馈三项修复（`V1.3-CARD-STYLE`、`V1.3-APP-SURVEY-FIX`、`V1.3-WEB-IMAGE-FIX`）、后续 `V1.3-WEB-DISTANCE-FORM`、`V1.3-DOCS-SYNC`、`V1.3-RETAKE-RESUME` 与 `V1.3-RETAKE-RESUME-FIX` 均已闭环合入 `master`；随后负责人定稿的选手退出/重跑/设备复用与自动参赛号方案已入库（`5890233`），V1.4-EXIT 四项任务已登记（`d9871f5`），GATE-V1.4 人工闸门已登记（`8093e6d`）；其中 V1.4-EXIT-BACKEND 已闭环合入（merge `70199d4`，登记 `16fa687`），V1.4-EXIT-CORE R2 已提交并补登为待检验（开发 `501c28e`，收件箱已有 R2 候选 PASS 报告 `V1.4-EXIT-CORE-R2-GLM-233430.md` 待负责人选定采纳），V1.4-EXIT-UI 依赖任务1+2（待任务2合入后启动），V1.4-EXIT-DOCS 依赖任务3，GATE-V1.4 待V1.4-EXIT-UI合入并构建验收APK后开始。外部资料导航与阅读快照已同步至 `b20e2ea`。早期里程碑（M0–M5、GATE-0 至 GATE-5、v1.1、v1.2）均已闭环合入；GitHub 公开 `main` 与 tag `v1.3.0` 均已更新至孤立分支单提交 `6529b4b`；GitHub Release `v1.3.0` 已发布并上传 `Orienteering-v1.3.0-debug.apk`（6751969 bytes，SHA-256 `890C3B829F92B67E17AB76EF08AA96844375621D6E607A0DE451E9EFCC52E66E`，本地备份 `D:/Learning _projects/定向越野文档/Orienteering-v1.3.0-debug.apk`），历史 Release 保留 `v1.0.0` / `v1.2.0`。
+- **当前进度**：`GATE-V1.3` 已于 2026-12-15 经负责人确认通过，v1.3 全部代码任务（`IMG-1`–`IMG-4`）及验收反馈三项修复（`V1.3-CARD-STYLE`、`V1.3-APP-SURVEY-FIX`、`V1.3-WEB-IMAGE-FIX`）、后续 `V1.3-WEB-DISTANCE-FORM`、`V1.3-DOCS-SYNC`、`V1.3-RETAKE-RESUME` 与 `V1.3-RETAKE-RESUME-FIX` 均已闭环合入 `master`；随后负责人定稿的选手退出/重跑/设备复用与自动参赛号方案已入库（`5890233`），V1.4-EXIT 四项任务已登记（`d9871f5`），GATE-V1.4 人工闸门已登记（`8093e6d`）；其中 V1.4-EXIT-BACKEND 已闭环合入（merge `70199d4`，登记 `16fa687`），V1.4-EXIT-CORE 已闭环合入（R2，开发 `501c28e`，采纳报告 `V1.4-EXIT-CORE-R2-GLM-233430.md` PASS，merge `d362b40`，登记 `3453ea3`），当前无在途开发任务与活跃开发工作树；V1.4-EXIT-UI 前置任务1+2已满足、待派发，V1.4-EXIT-DOCS 依赖任务3，GATE-V1.4 待V1.4-EXIT-UI合入并构建验收APK后开始。外部资料导航与阅读快照已同步至 `b20e2ea`。早期里程碑（M0–M5、GATE-0 至 GATE-5、v1.1、v1.2）均已闭环合入；GitHub 公开 `main` 与 tag `v1.3.0` 均已更新至孤立分支单提交 `6529b4b`；GitHub Release `v1.3.0` 已发布并上传 `Orienteering-v1.3.0-debug.apk`（6751969 bytes，SHA-256 `890C3B829F92B67E17AB76EF08AA96844375621D6E607A0DE451E9EFCC52E66E`，本地备份 `D:/Learning _projects/定向越野文档/Orienteering-v1.3.0-debug.apk`），历史 Release 保留 `v1.0.0` / `v1.2.0`。
 
 ## 当前活跃运行现场与常用环境
 
@@ -13,7 +13,6 @@
   - JDK：`C:/Users/Administrator/.jdks/ms-21.0.10`；`ANDROID_HOME`：`C:/Users/Administrator/AppData/Local/Android/Sdk`；ADB：`C:/Users/Administrator/AppData/Local/Android/Sdk/platform-tools/adb.exe`。
   - 常用测试机：小米 17 Ultra（ADB `8ef364e5`，型号 `25128PNA1C`）、小米 12 Ultra（ADB `ca3b0b06`，型号 `2203121C`）。
   - 调试包构建流程：在 `client` 执行 `pnpm run build:mobile`、`pnpm exec cap sync android`，在 `client/android` 执行 `gradlew.bat assembleDebug`；安装前确认手机无在途拍摄/上传，禁止默认清空数据。
-- **V1.4-EXIT 在途工作树**：`C:/Users/Administrator/.codex/worktrees/v1.4-exit-core/Orienteering`（分支 `feat/v1.4-exit-core`，基准 `5890233`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.4-exit-core`，端口 18493/15493）。
 - **本地工作区注意**：`.codex-attachments/` 为用户上传附件，不属于业务开发遗留，保留且不暂存或清理。
 
 ## 待裁决与延后事项入口
