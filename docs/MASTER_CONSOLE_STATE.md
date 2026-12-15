@@ -5,14 +5,10 @@
 ## 当前持有人与项目现状
 
 - **当前持有人**：2026-12-15（UTC+8）负责人在 OpenCode 会话（`ses_d8820e442ffeiY3QBmei7ua2vt`）下达「现在你是主控台」，接替前持有人，标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
-- **当前进度**：`GATE-V1.3` 已于 2026-12-15 经负责人确认通过，v1.3 全部代码任务（`IMG-1`–`IMG-4`）及验收反馈三项修复（`V1.3-CARD-STYLE`、`V1.3-APP-SURVEY-FIX`、`V1.3-WEB-IMAGE-FIX`）均已闭环合入 `master`；当前无在途开发任务，无活跃开发 worktree。早期里程碑（M0–M5、GATE-0 至 GATE-5、v1.1、v1.2）均已闭环合入；GitHub 公开版已发布 `v1.0.0`。
+- **当前进度**：`GATE-V1.3` 已于 2026-12-15 经负责人确认通过，v1.3 全部代码任务（`IMG-1`–`IMG-4`）及验收反馈三项修复（`V1.3-CARD-STYLE`、`V1.3-APP-SURVEY-FIX`、`V1.3-WEB-IMAGE-FIX`）与后续 `V1.3-WEB-DISTANCE-FORM` 均已闭环合入 `master`；当前无在途开发任务，无活跃开发 worktree。早期里程碑（M0–M5、GATE-0 至 GATE-5、v1.1、v1.2）均已闭环合入；GitHub 公开版已发布 `v1.0.0`。
 
 ## 当前活跃运行现场与常用环境
 
-- **UI 修复临时展示环境（2026-12-15，临时环境待展示后清理）**：
-  - 展示库复制自 GATE-V1.3 验收库：`C:/Users/Administrator/.codex/gate-v13-evidence/showcase/data`（赛事 1 置为 DRAFT），后端临时监听 `192.168.31.121:18510`，登录凭据与 PIN 位于本地 `C:/Users/Administrator/.codex/gate-v13-evidence/runtime/admin-login.txt`（未入库）。
-  - 已在测试机 `ca3b0b06`（2203121C）覆盖安装带修复的调试 APK（`client/android/app/build/outputs/apk/debug/app-debug.apk`），本地新增只读采集集合副本用于展示卡片按钮。
-  - 临时展示页 `docs/reviews/inbox/ui-showcase/index.html`（忽略目录，展示结束后清理）。
 - **本机构建与真机工具链**：
   - JDK：`C:/Users/Administrator/.jdks/ms-21.0.10`；`ANDROID_HOME`：`C:/Users/Administrator/AppData/Local/Android/Sdk`；ADB：`C:/Users/Administrator/AppData/Local/Android/Sdk/platform-tools/adb.exe`。
   - 常用测试机：小米 17 Ultra（ADB `8ef364e5`，型号 `25128PNA1C`）、小米 12 Ultra（ADB `ca3b0b06`，型号 `2203121C`）。
