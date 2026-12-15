@@ -37,6 +37,8 @@ const event: AdminEventDetail = {
   state_version: 0,
   max_runners: 50,
   registered_count: 0,
+  registration_cancelled_count: 0,
+  occupied_count: 0,
   created_at: 1_700_000_000_000,
   checkpoints: [],
 };

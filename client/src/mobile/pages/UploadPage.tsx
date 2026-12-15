@@ -24,6 +24,8 @@ import {
   type UploadStatus,
 } from '../race';
 import { MOBILE_ROUTES } from '../routes';
+import { ExitRunDialog } from './ExitRunDialog';
+import { useExitFlow } from './useExitFlow';
 
 type UploadState = components['schemas']['UploadState'];
 
@@ -129,6 +131,7 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
   const navigate = useNavigate();
   const race = useStore(store.store);
   const [failure, setFailure] = useState<string | null>(null);
+  const exitFlow = useExitFlow({ handle: store, scene: 'upload' });
 
   const uploadQueue = useMemo(
     () =>
@@ -351,12 +354,58 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
         </p>
       </div>
 
+      <Card className="p-4">
+        <h2 className="text-lg font-bold">退出比赛</h2>
+        <p className="mt-2 text-base leading-6 text-[#465F59]">
+          {exitFlow.copy.level === 'strong'
+            ? '本机仍有未上传完成的比赛记录或照片。继续退出会永久删除本机未上传资料；服务器已收到的记录将按实际状态保留。'
+            : '本机记录已同步至服务器。可以退出或重跑，退出后会清空本机当前记录与照片缓存，回到空白报名页。'}
+        </p>
+        {exitFlow.error ? (
+          <div
+            role="alert"
+            className="mt-3 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+          >
+            <div className="flex items-start gap-2">
+              <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <p>{exitFlow.error}</p>
+            </div>
+            <Button
+              variant="secondary"
+              className="mt-3 w-full"
+              onClick={exitFlow.retry}
+              disabled={exitFlow.busy}
+            >
+              {exitFlow.busy ? '正在清理本机…' : '重试清理'}
+            </Button>
+          </div>
+        ) : null}
+        <Button
+          variant={exitFlow.copy.level === 'strong' ? 'danger' : 'secondary'}
+          className="mt-3 w-full"
+          onClick={exitFlow.openDialog}
+          disabled={exitFlow.busy}
+        >
+          {exitFlow.copy.openButtonLabel}
+        </Button>
+        <p className="mt-3 text-xs leading-5 text-[#465F59]">{exitFlow.copy.privacy}</p>
+      </Card>
+
       <p className="flex items-center gap-2 text-xs leading-5 text-[#465F59]">
         <Flag size={14} aria-hidden="true" />
         <span>
           {run.playerName || '未命名选手'} · 参赛号 {run.bib || '—'} · 共 {run.n} 个打卡点
         </span>
       </p>
+
+      <ExitRunDialog
+        open={exitFlow.open}
+        onOpenChange={exitFlow.setOpen}
+        copy={exitFlow.copy}
+        busy={exitFlow.busy}
+        resetKey={exitFlow.resetKey}
+        onConfirm={() => void exitFlow.confirm()}
+      />
     </main>
   );
 }

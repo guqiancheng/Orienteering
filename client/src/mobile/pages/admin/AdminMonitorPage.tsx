@@ -350,7 +350,9 @@ export default function AdminMonitorPage() {
             </div>
             {counts ? (
               <div className="mt-3 grid grid-cols-2 gap-2">
-                <CountTile label="已报名" value={counts.registered} />
+                <CountTile label="累计报名" value={counts.registered} />
+                <CountTile label="候赛取消" value={counts.registration_cancelled} />
+                <CountTile label="当前占位" value={counts.occupied} />
                 <CountTile label="已上报起表" value={counts.started_reported} />
                 <CountTile label="停表待补传" value={counts.finishing_missing} tone="warning" />
                 <CountTile label="核验中" value={counts.verifying} tone="warning" />

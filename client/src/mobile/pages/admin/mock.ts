@@ -73,6 +73,8 @@ interface MockRun {
   finishedBootId: string | null;
   startedElapsedMs: number | null;
   finishedElapsedMs: number | null;
+  /** Waiting-room cancellation: phase CLOSED, outcome null, registration_cancelled_at set. */
+  registrationCancelled: boolean;
 }
 
 interface MockAttempt {
@@ -155,6 +157,7 @@ function createRunner(
     finishedBootId: null,
     startedElapsedMs: null,
     finishedElapsedMs: null,
+    registrationCancelled: false,
     ...overrides,
   };
 }
@@ -307,6 +310,11 @@ function createState(eventId: number): MockEventState {
       durationMs: 885_000,
       uploadedCount: 4,
     }),
+    createRunner(1011, '林可', 'A11', 'CLOSED', 'NONE', {
+      lastContactAt: minutesAgo(base, 3),
+      registrationCancelled: true,
+      expectedCount: MOCK_CONTROL_CODES.length,
+    }),
   ];
 
   return {
@@ -437,8 +445,17 @@ function buildControls(attempts: MockAttempt[]): ControlResultItem[] {
 }
 
 function monitorCounts(state: MockEventState): EventMonitorResponse['counts'] {
+  const occupying = state.runs.filter(
+    (run) =>
+      run.phase === 'REGISTERED' ||
+      run.phase === 'RUNNING' ||
+      run.phase === 'FINISHING' ||
+      (run.uploadState === 'VERIFYING' && run.phase !== 'SUBMITTED' && run.phase !== 'CLOSED'),
+  ).length;
   return {
     registered: state.runs.length,
+    registration_cancelled: state.runs.filter((run) => run.registrationCancelled).length,
+    occupied: occupying,
     started_reported: state.runs.filter((run) => run.serverStartedAt !== null).length,
     finishing_missing: state.runs.filter(
       (run) => run.finishReceivedAt !== null && run.uploadState !== 'READY' && run.uploadedCount < run.expectedCount,
@@ -598,6 +615,8 @@ function leaderboard(state: MockEventState): LeaderboardResponse {
       approved_duration_ms: row.run.approvedDurationMs,
       clock_review_state: row.run.clockReviewState,
       tied,
+      started_at_device: row.run.startedAtDevice,
+      server_started_at: row.run.serverStartedAt,
     });
   });
   return {
@@ -900,6 +919,10 @@ export function getMockAdminApi(): MockAdminApi {
       let rejectedClockCount = 0;
       let autoLockedCount = 0;
       for (const run of state.runs) {
+        if (run.registrationCancelled) {
+          // Waiting-room cancellations are an explicit legal terminal state.
+          continue;
+        }
         if (body.mode === 'FORCE') {
           if (run.phase === 'REGISTERED' || run.phase === 'RUNNING') {
             run.phase = 'CLOSED';

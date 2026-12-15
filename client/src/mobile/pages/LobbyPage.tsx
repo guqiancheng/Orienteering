@@ -16,7 +16,9 @@ import { apiClient, isApiClientError } from '../../shared/api';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import { LobbyCompassCard } from '../compass';
 import { MOBILE_ROUTES } from '../routes';
+import { ExitRunDialog } from './ExitRunDialog';
 import { loadPlayerSession, savePlayerSession, type PlayerSession } from './JoinPage';
+import { useExitFlow } from './useExitFlow';
 
 /**
  * 起表仅通过 M3-2/M3-3 注入的 startRun 入口执行。未注入时保持 fail-closed：
@@ -61,6 +63,7 @@ export default function LobbyPage({
   const [startError, setStartError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [eventEnded, setEventEnded] = useState(false);
+  const exitFlow = useExitFlow({ session, scene: 'lobby' });
 
   useEffect(() => {
     if (initialSession !== undefined) return;
@@ -320,7 +323,38 @@ export default function LobbyPage({
             </Button>
           </div>
 
-          <p className="text-xs leading-5 text-[#465F59]">
+          {exitFlow.error ? (
+            <div
+              role="alert"
+              className="mt-3 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+            >
+              <div className="flex items-start gap-2">
+                <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+                <p>{exitFlow.error}</p>
+              </div>
+              <Button
+                variant="secondary"
+                className="mt-3 w-full"
+                onClick={exitFlow.retry}
+                disabled={exitFlow.busy}
+              >
+                {exitFlow.busy ? '正在清理本机…' : '重试清理'}
+              </Button>
+            </div>
+          ) : null}
+
+          <div className="mt-3 grid gap-2">
+            <Button
+              variant="secondary"
+              className="w-full"
+              onClick={exitFlow.openDialog}
+              disabled={exitFlow.busy}
+            >
+              退出候赛 / 更换选手
+            </Button>
+          </div>
+
+          <p className="mt-3 text-xs leading-5 text-[#465F59]">
             换机前请联系管理员。新手机领用取回码后，旧手机的参赛凭证立即失效，未上传的照片无法转移。
           </p>
         </>
@@ -345,6 +379,15 @@ export default function LobbyPage({
           起表后请按顺序打卡。中途弃权会立即停表，无法继续比赛。
         </p>
       </Dialog>
+
+      <ExitRunDialog
+        open={exitFlow.open}
+        onOpenChange={exitFlow.setOpen}
+        copy={exitFlow.copy}
+        busy={exitFlow.busy}
+        resetKey={exitFlow.resetKey}
+        onConfirm={() => void exitFlow.confirm()}
+      />
     </main>
   );
 }

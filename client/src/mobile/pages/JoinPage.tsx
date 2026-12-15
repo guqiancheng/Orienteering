@@ -139,15 +139,14 @@ export async function getOrCreateDeviceId(): Promise<string> {
 interface PendingJoinRequest {
   id: string;
   name: string;
-  bib: string;
 }
 
-async function getOrCreateJoinRequestId(name: string, bib: string): Promise<string> {
+async function getOrCreateJoinRequestId(name: string): Promise<string> {
   const raw = await readPreference(JOIN_REQUEST_KEY);
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as Partial<PendingJoinRequest>;
-      if (parsed.id && parsed.name === name && parsed.bib === bib) {
+      if (parsed.id && parsed.name === name) {
         return parsed.id;
       }
     } catch {
@@ -155,7 +154,7 @@ async function getOrCreateJoinRequestId(name: string, bib: string): Promise<stri
     }
   }
   const id = createUuid();
-  await Preferences.set({ key: JOIN_REQUEST_KEY, value: JSON.stringify({ id, name, bib }) });
+  await Preferences.set({ key: JOIN_REQUEST_KEY, value: JSON.stringify({ id, name }) });
   return id;
 }
 
@@ -233,13 +232,13 @@ function describeJoinError(error: unknown): string {
       return '赛事已结束，无法报名。';
     }
     if (error.status === 409) {
-      return '无法报名。请核对参赛号，或查看本机是否已有参赛记录。';
+      return '无法报名：名额可能已满或赛事状态已变化，请稍后重试或联系现场管理员。';
     }
     if (error.status === 404) {
       return '赛事不存在或已被删除，请重新查询赛事码。';
     }
     if (error.status === 422) {
-      return '姓名或参赛号不符合要求，请检查后重试。';
+      return '姓名不符合要求，请检查后重试。';
     }
     return '报名失败，请稍后重试。';
   }
@@ -260,7 +259,6 @@ export interface JoinPageProps {
   initialEvent?: EventByCode | null;
   initialCode?: string;
   initialName?: string;
-  initialBib?: string;
 }
 
 export default function JoinPage({
@@ -268,7 +266,6 @@ export default function JoinPage({
   initialEvent,
   initialCode,
   initialName,
-  initialBib,
 }: JoinPageProps = {}) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -282,9 +279,7 @@ export default function JoinPage({
     initialEvent ? { status: 'ready', event: initialEvent } : { status: 'idle' },
   );
   const [name, setName] = useState(initialName ?? '');
-  const [bib, setBib] = useState(initialBib ?? '');
   const [nameError, setNameError] = useState('');
-  const [bibError, setBibError] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
@@ -399,28 +394,20 @@ export default function JoinPage({
     if (!current || current.status !== 'PUBLISHED') return;
 
     const playerName = name.trim();
-    const playerBib = bib.trim();
-    let invalid = false;
     if (!playerName) {
       setNameError('请填写姓名。');
-      invalid = true;
+      return;
     }
-    if (!playerBib) {
-      setBibError('请填写参赛号。');
-      invalid = true;
-    }
-    if (invalid) return;
 
     setJoining(true);
     setJoinError(null);
     try {
       const deviceId = await getOrCreateDeviceId();
-      const joinRequestId = await getOrCreateJoinRequestId(playerName, playerBib);
+      const joinRequestId = await getOrCreateJoinRequestId(playerName);
       const response = await apiClient.request('post', '/api/v1/events/{id}/runs', {
         pathParams: { id: current.event_id },
         body: {
           player_name: playerName,
-          bib: playerBib,
           device_id: deviceId,
           join_request_id: joinRequestId,
         },
@@ -430,7 +417,7 @@ export default function JoinPage({
         eventId: current.event_id,
         eventName: current.name,
         playerName,
-        bib: playerBib,
+        bib: response.bib,
         runId: response.run_id,
         runToken: response.run_token,
         n: response.n,
@@ -517,7 +504,8 @@ export default function JoinPage({
             </Button>
           </div>
           <p className="mt-3 text-xs leading-5 text-[#465F59]">
-            同一赛事不能重复报名。换手机请向管理员申请取回码，在新手机的“设置”中领用。
+            如需更换选手或重跑，可进入候赛页退出候赛，或在本机参赛记录退出。
+            换手机请向管理员申请取回码，在新手机的“设置”中领用。
           </p>
         </Card>
       ) : null}
@@ -581,23 +569,11 @@ export default function JoinPage({
                   setName(event.target.value);
                   setNameError('');
                 }}
-                hint="请填写与参赛名单一致的姓名。"
+                hint="报名后系统将自动分配 3 位顺序参赛号；重名不会拦截，排行榜会通过开始时间区分。"
                 error={nameError}
                 autoComplete="name"
                 maxLength={40}
-              />
-              <Field
-                id="player-bib"
-                label="参赛号"
-                value={bib}
-                onChange={(event) => {
-                  setBib(event.target.value);
-                  setBibError('');
-                }}
-                hint="同一赛事内参赛号不能重复。"
-                error={bibError}
-                autoComplete="off"
-                maxLength={32}
+                placeholder="例如：李明"
               />
               <Button type="submit" className="w-full" disabled={joining}>
                 {joining ? '报名中…' : '报名并进入候赛'}
@@ -627,6 +603,7 @@ export default function JoinPage({
         <ShieldCheck size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
         <p>
           照片和定位用于判分、核对成绩和处理申诉。赛后管理员会按规定期限删除服务器上的原图和各点定位。
+          本机当前无其他选手的个人参赛记录与照片。
         </p>
       </div>
 

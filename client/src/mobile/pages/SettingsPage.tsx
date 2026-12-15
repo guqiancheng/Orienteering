@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -13,9 +13,12 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient, isApiClientError } from '../../shared/api';
-import { Badge, Button, Card, Dialog, Field } from '../../shared/ui';
+import { Badge, Button, Card, Dialog, Field, HoldButton } from '../../shared/ui';
+import { EXIT_LOCAL_CLEANUP_ERROR_MESSAGE, getRaceStore } from '../race';
 import { startQrVideoScan, type QrScanHandle } from '../native/scanner';
 import { MOBILE_ROUTES } from '../routes';
+import { ExitRunDialog } from './ExitRunDialog';
+import { exitCurrentRunFromPage } from './exitFlow';
 import {
   applyStoredServerUrl,
   getOrCreateDeviceId,
@@ -26,6 +29,8 @@ import {
   saveServerUrl,
   type PlayerSession,
 } from './JoinPage';
+import { buildRedeemedSession, hasLocalPlayerRecord } from './settingsFlow';
+import { useExitFlow } from './useExitFlow';
 
 export function parseTakeoverCode(rawText: string): string | null {
   const trimmed = rawText.trim();
@@ -102,6 +107,13 @@ export default function SettingsPage({
   const [scanOpen, setScanOpen] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [scanVideo, setScanVideo] = useState<HTMLVideoElement | null>(null);
+  const [takeoverOpen, setTakeoverOpen] = useState(false);
+  const [takeoverBusy, setTakeoverBusy] = useState(false);
+  const [takeoverError, setTakeoverError] = useState<string | null>(null);
+  const [takeoverResetKey, setTakeoverResetKey] = useState(0);
+  const takeoverCleanupAttemptedRef = useRef(false);
+  const exitFlow = useExitFlow({ session, scene: 'settings' });
+  const localRecordExists = hasLocalPlayerRecord(session, exitFlow.state.run !== null);
 
   useEffect(() => {
     let cancelled = false;
@@ -204,12 +216,7 @@ export default function SettingsPage({
     }
   };
 
-  const handleRedeem = async () => {
-    const code = takeoverCode.trim();
-    if (!/^\d{6}$/.test(code)) {
-      setRedeemError('请输入 6 位数字取回码。');
-      return;
-    }
+  const redeemCode = async (code: string, existingSession: PlayerSession | null) => {
     setRedeeming(true);
     setRedeemError(null);
     setRedeemedSession(null);
@@ -218,19 +225,7 @@ export default function SettingsPage({
       const response = await apiClient.request('post', '/api/v1/takeover/redeem', {
         body: { code, device_id: deviceId },
       });
-      const sameEvent = session?.eventId === response.event_id;
-      const nextSession: PlayerSession = {
-        ruleVersion: response.rule_version,
-        eventId: response.event_id,
-        eventName: sameEvent && session ? session.eventName : `赛事 #${response.event_id}`,
-        playerName: sameEvent && session ? session.playerName : '已接管',
-        bib: sameEvent && session ? session.bib : '',
-        runId: response.run_id,
-        runToken: response.run_token,
-        n: response.n,
-        started: session && session.runId === response.run_id ? session.started : false,
-        joinedAt: Date.now(),
-      };
+      const nextSession = buildRedeemedSession(response, existingSession);
       await savePlayerSession(nextSession);
       setSession(nextSession);
       setRedeemedSession(nextSession);
@@ -240,6 +235,50 @@ export default function SettingsPage({
       setRedeemError(describeTakeoverError(error));
     } finally {
       setRedeeming(false);
+    }
+  };
+
+  const handleRedeem = async () => {
+    const code = takeoverCode.trim();
+    if (!/^\d{6}$/.test(code)) {
+      setRedeemError('请输入 6 位数字取回码。');
+      return;
+    }
+    if (localRecordExists) {
+      takeoverCleanupAttemptedRef.current = false;
+      setTakeoverError(null);
+      setTakeoverResetKey((value) => value + 1);
+      setTakeoverOpen(true);
+      return;
+    }
+    await redeemCode(code, session);
+  };
+
+  const confirmTakeoverCleanup = async () => {
+    const code = takeoverCode.trim();
+    if (!/^\d{6}$/.test(code)) {
+      setTakeoverOpen(false);
+      setRedeemError('请输入 6 位数字取回码。');
+      return;
+    }
+    setTakeoverBusy(true);
+    setTakeoverError(null);
+    const sessionToApply = takeoverCleanupAttemptedRef.current ? null : session;
+    takeoverCleanupAttemptedRef.current = true;
+    try {
+      await exitCurrentRunFromPage({
+        session: sessionToApply,
+        handle: getRaceStore(),
+        navigate: null,
+      });
+      setSession(null);
+      setTakeoverOpen(false);
+      await redeemCode(code, null);
+    } catch {
+      setTakeoverError(EXIT_LOCAL_CLEANUP_ERROR_MESSAGE);
+      setTakeoverResetKey((value) => value + 1);
+    } finally {
+      setTakeoverBusy(false);
     }
   };
 
@@ -305,6 +344,40 @@ export default function SettingsPage({
             <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>前往加入比赛</Button>
           )}
         </div>
+        {localRecordExists ? (
+          <div className="mt-3 grid gap-2">
+            {exitFlow.error ? (
+              <div
+                role="alert"
+                className="rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+              >
+                <div className="flex items-start gap-2">
+                  <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  <p>{exitFlow.error}</p>
+                </div>
+                <Button
+                  variant="secondary"
+                  className="mt-3 w-full"
+                  onClick={exitFlow.retry}
+                  disabled={exitFlow.busy}
+                >
+                  {exitFlow.busy ? '正在清理本机…' : '重试清理'}
+                </Button>
+              </div>
+            ) : null}
+            <Button
+              variant={exitFlow.copy.level === 'strong' ? 'danger' : 'secondary'}
+              className="w-full"
+              onClick={exitFlow.openDialog}
+              disabled={exitFlow.busy}
+            >
+              {exitFlow.copy.openButtonLabel}
+            </Button>
+            <p className="text-xs leading-5 text-[#465F59]">
+              {exitFlow.copy.privacy}
+            </p>
+          </div>
+        ) : null}
       </Card>
 
       <Card className="p-4">
@@ -360,7 +433,8 @@ export default function SettingsPage({
               <div className="flex items-start gap-2">
                 <CheckCircle2 size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
                 <p>
-                  本机已接管参赛记录。旧手机的参赛凭证已失效，未上传的照片不会转移。
+                  本机已接管参赛记录：{redeemedSession.playerName}（参赛号 {redeemedSession.bib || '—'}）。
+                  旧手机的参赛凭证已失效，未上传的照片不会转移。
                 </p>
               </div>
               <Button className="mt-3 w-full" onClick={() => navigate(MOBILE_ROUTES.LOBBY)}>
@@ -471,6 +545,73 @@ export default function SettingsPage({
           )}
         </div>
       </Dialog>
+
+      <Dialog
+        open={takeoverOpen}
+        onOpenChange={(next) => {
+          if (!takeoverBusy) setTakeoverOpen(next);
+        }}
+        title="本机已有参赛记录"
+        description="继续领用前将先清空本机现有参赛记录与照片，再领用新的参赛记录。旧手机未上传的照片无法转移。"
+        initialFocusCancel
+        cancelLabel="取消"
+        actions={
+          takeoverError ? (
+            <Button
+              variant="danger"
+              onClick={() => void confirmTakeoverCleanup()}
+              disabled={takeoverBusy}
+            >
+              {takeoverBusy ? '正在清理本机…' : '重试清理'}
+            </Button>
+          ) : (
+            <HoldButton
+              variant="danger"
+              duration={3000}
+              disabled={takeoverBusy}
+              resetKey={takeoverResetKey}
+              onComplete={() => void confirmTakeoverCleanup()}
+            >
+              {takeoverBusy ? '正在清理本机…' : '清空本机并领用（长按 3 秒）'}
+            </HoldButton>
+          )
+        }
+      >
+        {takeoverError ? (
+          <p
+            role="alert"
+            className="rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+          >
+            {takeoverError}
+          </p>
+        ) : (
+          <div className="grid gap-3 text-base leading-6">
+            {exitFlow.copy.level === 'strong' && exitFlow.copy.warning ? (
+              <p
+                role="alert"
+                className="rounded-xl border-2 border-[#A22D25] bg-[#FBE5E0] p-3 font-bold text-[#8B251E]"
+              >
+                {exitFlow.copy.warning}
+              </p>
+            ) : null}
+            <p className="text-[#465F59]">
+              本机当前记录：{session?.playerName || exitFlow.state.run?.playerName || '未命名选手'} ·
+              参赛号 {session?.bib || exitFlow.state.run?.bib || '—'}。
+              领用后本机原有记录与照片将按退出流程清理，本机凭证仅保留新领用的记录。
+            </p>
+            <p className="text-sm text-[#465F59]">{exitFlow.copy.privacy}</p>
+          </div>
+        )}
+      </Dialog>
+
+      <ExitRunDialog
+        open={exitFlow.open}
+        onOpenChange={exitFlow.setOpen}
+        copy={exitFlow.copy}
+        busy={exitFlow.busy}
+        resetKey={exitFlow.resetKey}
+        onConfirm={() => void exitFlow.confirm()}
+      />
     </main>
   );
 }

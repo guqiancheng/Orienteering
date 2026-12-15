@@ -107,7 +107,10 @@ export function EventListPage() {
                     路线总长
                   </th>
                   <th scope="col" className="py-2 pr-4">
-                    报名 / 完赛 / 有效
+                    累计报名 / 候赛取消 / 当前占位
+                  </th>
+                  <th scope="col" className="py-2 pr-4">
+                    完赛 / 有效
                   </th>
                   <th scope="col" className="py-2 pr-4">
                     创建时间
@@ -128,7 +131,10 @@ export function EventListPage() {
                     <td className="py-3 pr-4 tabular-nums">{event.control_count}</td>
                     <td className="py-3 pr-4 tabular-nums">{formatMeters(event.total_distance_m)}</td>
                     <td className="py-3 pr-4 tabular-nums">
-                      {event.registered_count} / {event.finished_count} / {event.valid_count}
+                      {event.registered_count} / {event.registration_cancelled_count} / {event.occupied_count}
+                    </td>
+                    <td className="py-3 pr-4 tabular-nums">
+                      {event.finished_count} / {event.valid_count}
                     </td>
                     <td className="py-3 pr-4">{formatTimestamp(event.created_at)}</td>
                   </tr>

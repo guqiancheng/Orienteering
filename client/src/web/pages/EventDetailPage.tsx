@@ -131,9 +131,15 @@ export function EventDetailPage() {
                 <dd className="tabular-nums">{event.gps_radius_m} m</dd>
               </div>
               <div>
-                <dt className="text-[#465F59]">参赛容量 / 已报名</dt>
+                <dt className="text-[#465F59]">参赛容量 / 当前占位</dt>
                 <dd className="tabular-nums">
-                  {event.max_runners} / {event.registered_count}
+                  {event.max_runners} / {event.occupied_count}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[#465F59]">累计报名 / 候赛取消</dt>
+                <dd className="tabular-nums">
+                  {event.registered_count} / {event.registration_cancelled_count}
                 </dd>
               </div>
               <div>
