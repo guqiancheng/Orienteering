@@ -12,7 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { Badge, Button, Card, Dialog, HoldButton } from '../../shared/ui';
+import { Badge, Button, Card, HoldButton } from '../../shared/ui';
 import { CompassCard, CompassFullscreen, useRaceCompass } from '../compass';
 import { captureCheckpointPhoto } from '../native/camera';
 import { readClockSnapshot, type ClockSnapshot } from '../native/clock';
@@ -107,8 +107,7 @@ export default function RacePage({
   const race = useStore(store.store);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: 'success' | 'warning' | 'error'; text: string } | null>(null);
-  const [finishOpen, setFinishOpen] = useState(false);
-  const [abandonOpen, setAbandonOpen] = useState(false);
+  const [holdResetKey, setHoldResetKey] = useState(0);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [cameraBusy, setCameraBusy] = useState(false);
   const [recoveryFailed, setRecoveryFailed] = useState(false);
@@ -136,7 +135,7 @@ export default function RacePage({
     inConfirm,
     cameraBusy,
     recoveryFailed,
-    dialogOpen: finishOpen || abandonOpen,
+    dialogOpen: false,
     localStopped: race.localStopped,
     runKey: `${runId ?? ''}:${race.startSnapshot?.bootId ?? ''}:${race.startSnapshot?.elapsedMs ?? ''}`,
   });
@@ -284,19 +283,30 @@ export default function RacePage({
   }, [dispatchUi]);
 
   const handleStop = (type: FinishType) => {
-    void runAction(async () => {
-      const before = pickRaceData(store.store.getState());
-      const snapshot = await readClock();
-      store.store.getState().markFinished(type, snapshot);
+    void (async () => {
+      setBusy(true);
+      setMessage(null);
       try {
-        await store.flush();
+        const before = pickRaceData(store.store.getState());
+        // The clock snapshot is read only after the full 3-second hold completes.
+        const snapshot = await readClock();
+        store.store.getState().markFinished(type, snapshot);
+        try {
+          await store.flush();
+        } catch (error) {
+          store.store.setState(before);
+          await store.flush().catch(() => undefined);
+          throw error;
+        }
+        navigate(MOBILE_ROUTES.UPLOAD, { replace: true });
       } catch (error) {
-        store.store.setState(before);
-        await store.flush().catch(() => undefined);
-        throw error;
+        setMessage({ tone: 'error', text: describeRaceError(error) });
+        // HoldButton stays locked after completion; change resetKey so a retry starts fresh.
+        setHoldResetKey((value) => value + 1);
+      } finally {
+        setBusy(false);
       }
-      navigate(MOBILE_ROUTES.UPLOAD, { replace: true });
-    });
+    })();
   };
 
   if (!run) {
@@ -541,90 +551,42 @@ export default function RacePage({
       </Card>
 
       <Card className="p-4">
-        <h2 className="text-lg font-bold">停表与弃权</h2>
+        <h2 className="text-lg font-bold">停表与放弃比赛</h2>
         <p className="mt-2 text-base leading-6 text-[#465F59]">
-          每个点至少确认一张照片才能正常停表。停表后不能重拍，上传时间不计入用时。长按弃权会直接停表，无法撤销。
+          每个点至少确认一张照片才能正常停表。长按期间继续计时，停表时间在长按满 3 秒后读取；停表后不能重拍，上传时间不计入用时。
+          长按“放弃比赛”满 3 秒会直接停表，无法撤销。
         </p>
         <div className="mt-4 grid gap-2">
-          <Button
+          <HoldButton
             className="w-full"
-            onClick={() => setFinishOpen(true)}
+            duration={3000}
             disabled={busy || inConfirm || !canFinish}
+            resetKey={`${runId ?? ''}:${holdResetKey}`}
+            onComplete={() => handleStop('FINISHED')}
           >
             <Flag size={18} aria-hidden="true" />
-            完成打卡并停表
-          </Button>
+            完成打卡并停表（长按 3 秒）
+          </HoldButton>
           <HoldButton
             variant="danger"
             className="w-full"
-            duration={1500}
+            duration={3000}
             disabled={busy || inConfirm}
+            resetKey={`${runId ?? ''}:${holdResetKey}`}
             onComplete={() => handleStop('ABANDONED')}
           >
-            长按立即弃权
+            放弃比赛（长按 3 秒）
           </HoldButton>
-          <Button
-            variant="secondary"
-            className="w-full"
-            onClick={() => setAbandonOpen(true)}
-            disabled={busy || inConfirm}
-          >
-            弃权并停表…
-          </Button>
         </div>
         {inConfirm ? (
           <p className="mt-3 text-sm leading-6 text-[#465F59]">
-            请先确认、重拍或取消待确认的照片，再停表或弃权。
+            请先确认、重拍或取消待确认的照片，再停表或放弃比赛。
           </p>
         ) : null}
+        <p className="mt-3 text-xs leading-5 text-[#465F59]">
+          长按期间请勿松开或移出按钮；松开、滑出或切到后台都会取消。停表回执生成后可在上传页选择重跑或退出。
+        </p>
       </Card>
-
-      <Dialog
-        open={finishOpen}
-        onOpenChange={setFinishOpen}
-        title={`确认停表 · ${run.playerName || '未命名选手'} · 参赛号 ${run.bib || '—'}`}
-        description="确认后立即停止计时并开始上传，不能再打卡或重拍。请先检查各点照片。"
-        cancelLabel="再检查一下"
-        actions={
-          <Button
-            onClick={() => {
-              setFinishOpen(false);
-              handleStop('FINISHED');
-            }}
-            disabled={busy || !canFinish}
-          >
-            确认停表
-          </Button>
-        }
-      >
-        <p className="text-base leading-6 text-[#465F59]">
-          上传时间不计入比赛用时。请保留本机照片，联网后可继续上传。
-        </p>
-      </Dialog>
-
-      <Dialog
-        open={abandonOpen}
-        onOpenChange={setAbandonOpen}
-        title={`确认弃权 · ${run.playerName || '未命名选手'} · 参赛号 ${run.bib || '—'}`}
-        description="确认弃权后立即停表，不能继续打卡或重拍。弃权无法撤销，不计入排名。"
-        cancelLabel="继续比赛"
-        actions={
-          <Button
-            variant="danger"
-            onClick={() => {
-              setAbandonOpen(false);
-              handleStop('ABANDONED');
-            }}
-            disabled={busy}
-          >
-            确认弃权
-          </Button>
-        }
-      >
-        <p className="text-base leading-6 text-[#465F59]">
-          已确认的照片仍会上传，供工作人员核对。
-        </p>
-      </Dialog>
     </main>
   );
 }

@@ -14,9 +14,11 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { apiClient, isApiClientError } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
-import { Badge, Button, Card, Dialog } from '../../shared/ui';
+import { Badge, Button, Card, Dialog, HoldButton } from '../../shared/ui';
 import { MOBILE_ROUTES } from '../routes';
+import { ExitRunDialog } from './ExitRunDialog';
 import { loadPlayerSession, type PlayerSession } from './JoinPage';
+import { useExitFlow } from './useExitFlow';
 
 type RunResult = components['schemas']['RunResultResponse'];
 type ControlResult = components['schemas']['ControlResultItem'];
@@ -272,6 +274,7 @@ export default function ResultPage({
   const [photo, setPhoto] = useState<{ url: string; title: string } | null>(null);
   const [photoLoading, setPhotoLoading] = useState<string | null>(null);
   const objectUrlRef = useRef<string | null>(null);
+  const exitFlow = useExitFlow({ session, scene: 'result' });
 
   useEffect(() => {
     if (initialSession !== undefined) return;
@@ -753,6 +756,43 @@ export default function ResultPage({
               ) : null}
             </div>
           </Card>
+
+          <Card className="p-4">
+            <h2 className="text-lg font-bold">重跑或退出比赛</h2>
+            <p className="mt-2 text-base leading-6 text-[#465F59]">
+              {exitFlow.copy.level === 'strong'
+                ? '本机仍有未上传完成的比赛记录或照片。继续退出会永久删除本机未上传资料；服务器已收到的记录将按实际状态保留。'
+                : '退出后会清空本机当前记录与照片缓存，回到空白报名页；已提交的成绩会保留在服务器。'}
+            </p>
+            {exitFlow.error ? (
+              <div
+                role="alert"
+                className="mt-3 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+              >
+                <div className="flex items-start gap-2">
+                  <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  <p>{exitFlow.error}</p>
+                </div>
+                <Button
+                  variant="secondary"
+                  className="mt-3 w-full"
+                  onClick={exitFlow.retry}
+                  disabled={exitFlow.busy}
+                >
+                  {exitFlow.busy ? '正在清理本机…' : '重试清理'}
+                </Button>
+              </div>
+            ) : null}
+            <Button
+              variant={exitFlow.copy.level === 'strong' ? 'danger' : 'secondary'}
+              className="mt-3 w-full"
+              onClick={exitFlow.openDialog}
+              disabled={exitFlow.busy}
+            >
+              {exitFlow.copy.openButtonLabel}
+            </Button>
+            <p className="mt-3 text-xs leading-5 text-[#465F59]">{exitFlow.copy.privacy}</p>
+          </Card>
         </>
       ) : (
         <Card className="p-4">
@@ -764,16 +804,31 @@ export default function ResultPage({
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         title={`确认成绩 · ${result?.player_name || '未命名选手'} · 参赛号 ${result?.bib || '—'}`}
-        description="确认后将关闭这条参赛记录，不能撤销或再提交申诉。"
+        description="确认后将关闭这条参赛记录，不能撤销或再提交申诉。请长按 3 秒确认。"
+        initialFocusCancel
         actions={
-          <Button onClick={() => void handleConfirm()} disabled={submitting}>
-            {submitting ? '提交中…' : '确认成绩'}
-          </Button>
+          <HoldButton
+            duration={3000}
+            disabled={submitting}
+            resetKey={`confirm:${session?.runId ?? ''}:${confirmOpen ? 'open' : 'closed'}`}
+            onComplete={() => void handleConfirm()}
+          >
+            {submitting ? '提交中…' : '确认成绩（长按 3 秒）'}
+          </HoldButton>
         }
         cancelLabel="取消"
       >
         <p className="text-base leading-6 text-[#465F59]">请先核对各点判分和比赛用时。</p>
       </Dialog>
+
+      <ExitRunDialog
+        open={exitFlow.open}
+        onOpenChange={exitFlow.setOpen}
+        copy={exitFlow.copy}
+        busy={exitFlow.busy}
+        resetKey={exitFlow.resetKey}
+        onConfirm={() => void exitFlow.confirm()}
+      />
 
       <Dialog
         open={appealOpen}

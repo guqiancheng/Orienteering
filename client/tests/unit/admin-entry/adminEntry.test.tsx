@@ -69,7 +69,8 @@ describe('admin entry', () => {
     expect(texts.filter((text) => text === '现场管理员登录')).toHaveLength(1);
     expect(texts).toContain('报名并进入候赛');
     expect(html).toMatch(/id="player-name"/);
-    expect(html).toMatch(/id="player-bib"/);
+    expect(html).not.toMatch(/id="player-bib"/);
+    expect(texts).not.toContain('参赛号');
   });
 
   it('stays on the join page when the device already holds a run', () => {

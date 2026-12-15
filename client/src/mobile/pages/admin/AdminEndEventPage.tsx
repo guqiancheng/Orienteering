@@ -293,7 +293,7 @@ export default function AdminEndEventPage() {
       session={sessionState.session}
       active="end"
       title="关赛"
-      description="关赛后排行榜锁定，无法撤销。请先核对下方名单。核验或点标符号重新识别（补跑 OCR）未完成时无法关赛。"
+      description="关赛后排行榜锁定，无法撤销。请先核对下方名单。候赛取消的记录不占位、不计入未完成名单，也不阻塞关赛。核验或点标符号重新识别（补跑 OCR）未完成时无法关赛。"
       actions={
         <Button
           variant="secondary"

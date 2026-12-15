@@ -22,15 +22,17 @@ describe('App 管理员演示数据层', () => {
     resetMockAdminStore();
   });
 
-  it('看板按可证实状态统计，不虚构核验中或待核时', () => {
+  it('看板按可证实状态统计，区分累计报名、候赛取消与当前占位', () => {
     const monitor = api.getMonitor(1);
-    expect(monitor.counts.registered).toBe(10);
+    expect(monitor.counts.registered).toBe(11);
+    expect(monitor.counts.registration_cancelled).toBe(1);
+    expect(monitor.counts.occupied).toBe(4);
     expect(monitor.counts.started_reported).toBe(9);
     expect(monitor.counts.finishing_missing).toBe(2);
     expect(monitor.counts.ready).toBe(6);
     expect(monitor.counts.pending_clock_reviews).toBe(2);
     expect(monitor.counts.pending_appeals).toBe(2);
-    expect(monitor.runners?.length).toBe(10);
+    expect(monitor.runners?.length).toBe(11);
   });
 
   it('关赛预览分类受影响的名单，正常关赛条件未满足', () => {
@@ -119,6 +121,7 @@ describe('App 管理员演示数据层', () => {
     expect(entries[1].tied).toBe(true);
     expect(entries[2].rank).toBe(2);
     expect(entries[2].tied).toBe(true);
+    expect(entries.every((entry) => typeof entry.started_at_device === 'number')).toBe(true);
   });
 
   it('核时驳回必须填写原因并关闭记录、移出榜单', () => {

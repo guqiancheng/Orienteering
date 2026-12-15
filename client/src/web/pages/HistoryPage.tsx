@@ -4,6 +4,7 @@ import { ArrowLeft, History, RefreshCw, ShieldAlert, Trophy } from 'lucide-react
 import { Badge, Button, Card } from '../../shared/ui';
 import { apiClient } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
+import { formatLeaderboardName } from '../../shared/time';
 import { WEB_ROUTES } from '../routes';
 import { AdminLayout } from './AdminLayout';
 import { useAdminFailure } from './useAdminFailure';
@@ -109,7 +110,10 @@ export function HistoryPage() {
                     路线总长
                   </th>
                   <th scope="col" className="py-2 pr-4">
-                    报名 / 完赛 / 有效
+                    累计报名 / 候赛取消 / 当前占位
+                  </th>
+                  <th scope="col" className="py-2 pr-4">
+                    完赛 / 有效
                   </th>
                   <th scope="col" className="py-2 pr-4">
                     结束时间
@@ -130,7 +134,10 @@ export function HistoryPage() {
                     <td className="py-3 pr-4 tabular-nums">{event.control_count}</td>
                     <td className="py-3 pr-4 tabular-nums">{formatMeters(event.total_distance_m)}</td>
                     <td className="py-3 pr-4 tabular-nums">
-                      {event.registered_count} / {event.finished_count} / {event.valid_count}
+                      {event.registered_count} / {event.registration_cancelled_count} / {event.occupied_count}
+                    </td>
+                    <td className="py-3 pr-4 tabular-nums">
+                      {event.finished_count} / {event.valid_count}
                     </td>
                     <td className="py-3 pr-4">{formatTimestamp(event.ended_at)}</td>
                   </tr>
@@ -238,9 +245,21 @@ export function HistoryDetailPage() {
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[#465F59]">报名人数</dt>
+                  <dt className="text-[#465F59]">累计报名</dt>
                   <dd className="mt-0.5 text-lg font-bold tabular-nums">
                     {history.registered_count}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[#465F59]">候赛取消</dt>
+                  <dd className="mt-0.5 text-lg font-bold tabular-nums">
+                    {history.registration_cancelled_count}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[#465F59]">当前占位</dt>
+                  <dd className="mt-0.5 text-lg font-bold tabular-nums">
+                    {history.occupied_count}
                   </dd>
                 </div>
                 <div>
@@ -295,7 +314,7 @@ export function HistoryDetailPage() {
                             {entry.rank}
                           </td>
                           <th scope="row" className="py-3 pr-4 text-base font-bold">
-                            {entry.player_name}
+                            {formatLeaderboardName(entry)}
                           </th>
                           <td className="py-3 pr-4 tabular-nums">{entry.bib}</td>
                           <td className="py-3 pr-4 font-bold tabular-nums">

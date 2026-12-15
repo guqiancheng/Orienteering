@@ -3,6 +3,7 @@ import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { CheckCircle2, ListOrdered, RefreshCw, ShieldAlert, TriangleAlert, Trophy } from 'lucide-react';
 import { Badge, Button, Card } from '../../../shared/ui';
 import type { components } from '../../../shared/api/schema';
+import { formatLeaderboardName } from '../../../shared/time';
 import { MOBILE_ROUTES } from '../../routes';
 import { AdminShell } from './AdminShell';
 import { describeAdminError, fetchLeaderboard } from './api';
@@ -177,7 +178,7 @@ export default function AdminLeaderboardPage() {
                       </span>
                       <div>
                         <p className="font-bold leading-tight">
-                          {entry.player_name} · 参赛号 {entry.bib}
+                          {formatLeaderboardName(entry)} · 参赛号 {entry.bib}
                         </p>
                         <p className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-[#465F59]">
                           {entry.tied ? <Badge tone="warning">并列</Badge> : null}
