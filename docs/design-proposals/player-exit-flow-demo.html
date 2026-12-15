@@ -1,0 +1,1397 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>校园定向 · 选手退出 / 重跑交互 Demo（长按 3s 版）</title>
+  <style>
+    :root {
+      --bg: #F4F6EF;
+      --surface: #FFFFFF;
+      --text: #172E2A;
+      --muted: #465F59;
+      --primary: #185B48;
+      --primary-hover: #104636;
+      --danger: #A22D25;
+      --danger-bg: #FBE5E0;
+      --danger-border: #E3B4AC;
+      --warn: #744400;
+      --warn-bg: #FFF0CB;
+      --success: #14513C;
+      --success-bg: #D9EEE3;
+      --success-border: #B7D8C6;
+      --border: #C8D3C9;
+      --input-border: #71867C;
+      --focus: #AD5B00;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: #E6ECE4;
+      color: var(--text);
+      line-height: 1.5;
+      font-size: 15px;
+    }
+
+    .layout {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 20px;
+      display: grid;
+      grid-template-columns: 400px 1fr;
+      gap: 24px;
+      align-items: start;
+    }
+
+    @media (max-width: 920px) {
+      .layout {
+        grid-template-columns: 1fr;
+        justify-items: center;
+      }
+      .side-panel { width: 100%; max-width: 560px; }
+    }
+
+    /* Phone Shell */
+    .phone-frame {
+      width: 390px;
+      max-width: 100%;
+      background: var(--bg);
+      border: 6px solid #1E2926;
+      border-radius: 32px;
+      overflow: hidden;
+      box-shadow: 0 18px 40px rgba(23, 46, 42, 0.16);
+      position: relative;
+      min-height: 740px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .phone-statusbar {
+      background: #172E2A;
+      color: #E8F1EC;
+      padding: 8px 18px;
+      font-size: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .net-pill {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 11px;
+    }
+    .net-pill.online { background: #1E7A5D; color: #fff; }
+    .net-pill.offline { background: #B83A2F; color: #fff; }
+
+    .phone-body {
+      padding: 16px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow-y: auto;
+      max-height: 690px;
+    }
+
+    /* Shared UI */
+    .app-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      border: 2px solid var(--primary);
+      color: var(--primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+    .brand-sub {
+      font-size: 10px;
+      letter-spacing: 0.14em;
+      color: var(--muted);
+      font-weight: 700;
+      margin: 0;
+    }
+    .brand-title {
+      font-size: 17px;
+      font-weight: 800;
+      margin: 0;
+    }
+
+    .kicker {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--primary);
+      margin: 0;
+    }
+    h1.page-title {
+      font-size: 22px;
+      font-weight: 800;
+      margin: 4px 0 0;
+      line-height: 1.25;
+    }
+    .page-desc {
+      font-size: 14px;
+      color: var(--muted);
+      margin: 6px 0 0;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .badge.neutral { background: #E5ECE7; color: var(--text); }
+    .badge.success { background: var(--success-bg); color: var(--success); }
+    .badge.warning { background: var(--warn-bg); color: var(--warn); }
+    .badge.danger { background: var(--danger-bg); color: var(--danger); }
+
+    .btn {
+      position: relative;
+      overflow: hidden;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 48px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 15px;
+      font-weight: 700;
+      border: 1.5px solid transparent;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+      width: 100%;
+    }
+    .btn.hold-btn {
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    .btn:focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
+    }
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+
+    .btn-secondary {
+      background: #fff;
+      color: var(--text);
+      border-color: var(--input-border);
+    }
+    .btn-secondary:hover:not(:disabled) { background: #EEF3EE; }
+
+    .btn-danger {
+      background: var(--danger);
+      color: #fff;
+    }
+    .btn-danger:hover:not(:disabled) { background: #85221B; }
+
+    .btn-danger-outline {
+      background: #fff;
+      color: var(--danger);
+      border-color: var(--danger-border);
+    }
+    .btn-danger-outline:hover:not(:disabled) { background: var(--danger-bg); }
+
+    .btn-icon {
+      width: 46px;
+      min-height: 46px;
+      padding: 0;
+      flex-shrink: 0;
+    }
+
+    /* Hold 3s progress fill */
+    .hold-fill {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 0%;
+      pointer-events: none;
+      z-index: 0;
+    }
+    .btn-primary .hold-fill { background: rgba(255, 255, 255, 0.28); }
+    .btn-danger .hold-fill { background: rgba(255, 255, 255, 0.28); }
+    .btn-secondary .hold-fill { background: rgba(24, 91, 72, 0.18); }
+    .btn-danger-outline .hold-fill { background: rgba(162, 45, 37, 0.18); }
+    .hold-label {
+      position: relative;
+      z-index: 1;
+    }
+    .hold-hint-text {
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+      margin-top: -2px;
+    }
+
+    .btn-grid {
+      display: grid;
+      gap: 8px;
+    }
+
+    .field label {
+      display: block;
+      font-size: 14px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .field input {
+      width: 100%;
+      min-height: 46px;
+      padding: 10px 12px;
+      border: 1.5px solid var(--input-border);
+      border-radius: 8px;
+      font-size: 16px;
+      color: var(--text);
+      background: #fff;
+    }
+    .field input:focus {
+      outline: 2px solid var(--focus);
+      outline-offset: 1px;
+      border-color: var(--focus);
+    }
+    .field .hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 5px;
+    }
+
+    .notice {
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .notice.warn { background: var(--warn-bg); color: var(--warn); }
+    .notice.danger { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger-border); }
+    .notice.success { background: var(--success-bg); color: var(--success); border: 1px solid var(--success-border); }
+    .notice.info { background: #fff; color: var(--muted); border: 1px solid var(--border); }
+
+    .kv-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      background: var(--bg);
+      padding: 10px 12px;
+      border-radius: 8px;
+      margin-top: 10px;
+    }
+    .kv-label { font-size: 12px; color: var(--muted); }
+    .kv-val { font-size: 16px; font-weight: 800; margin-top: 2px; }
+
+    .big-timer {
+      font-size: 32px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      margin: 6px 0 2px;
+    }
+
+    /* Dialog overlay inside phone */
+    .modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(16, 30, 27, 0.58);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-box {
+      width: 100%;
+      background: #fff;
+      border-radius: 14px;
+      padding: 18px;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.25);
+      border: 2px solid var(--border);
+    }
+    .modal-box.strong-warn {
+      border-color: var(--danger);
+    }
+    .modal-title {
+      font-size: 18px;
+      font-weight: 800;
+      margin: 0 0 8px;
+    }
+    .modal-box.strong-warn .modal-title {
+      color: var(--danger);
+    }
+    .modal-body {
+      font-size: 14px;
+      color: var(--muted);
+      margin: 0 0 14px;
+    }
+    .modal-actions {
+      display: grid;
+      gap: 8px;
+    }
+
+    /* Right side panel */
+    .side-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .panel-card {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+      box-shadow: 0 4px 14px rgba(23, 46, 42, 0.05);
+    }
+    .panel-title {
+      font-size: 16px;
+      font-weight: 800;
+      margin: 0 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .chip-btn {
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--input-border);
+      background: #F8FAF7;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .chip-btn:hover { background: #E7F0EA; border-color: var(--primary); }
+    .chip-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .chip-btn.danger-active { background: var(--danger); color: #fff; border-color: var(--danger); }
+
+    table.board {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    table.board th, table.board td {
+      text-align: left;
+      padding: 8px 6px;
+      border-bottom: 1px solid #E5ECE7;
+    }
+    table.board th { color: var(--muted); font-weight: 700; font-size: 12px; }
+    .mono { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+    .log-list {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 13px;
+      color: var(--muted);
+      max-height: 150px;
+      overflow-y: auto;
+    }
+    .log-list li { margin-bottom: 4px; }
+
+    .step-pills {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .step-pill {
+      flex: 1;
+      text-align: center;
+      padding: 6px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .step-pill.done { background: var(--success-bg); color: var(--success); border-color: var(--success-border); }
+    .step-pill.active { border-color: var(--primary); background: #fff; color: var(--primary); }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <!-- Left: Interactive Mobile Phone Simulator -->
+    <div class="phone-frame" aria-label="选手端手机交互演示">
+      <div class="phone-statusbar">
+        <span>校园定向 App · Demo</span>
+        <span id="statusNetPill" class="net-pill online">Wi-Fi 在线</span>
+      </div>
+      <div id="phoneBody" class="phone-body"></div>
+
+      <!-- Modal -->
+      <div id="modalBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+        <div id="modalBox" class="modal-box">
+          <h2 id="modalTitle" class="modal-title"></h2>
+          <div id="modalBody" class="modal-body"></div>
+          <div id="modalActions" class="modal-actions"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Controls, Scenarios, Live Leaderboard -->
+    <div class="side-panel">
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>1. 环境开关（实时生效）</span>
+          <span style="font-size:12px;color:var(--muted);font-weight:600;">下一个分配号：<span id="nextBibBadge" class="mono">003</span></span>
+        </div>
+        <div class="chip-row">
+          <button id="toggleNetBtn" class="chip-btn active" onclick="toggleOnline()">网络：Wi-Fi 在线</button>
+          <button id="toggleEventBtn" class="chip-btn active" onclick="toggleEventStatus()">赛事：进行中 (PUBLISHED)</button>
+          <button class="chip-btn" onclick="resetDemoAll()">重置整个 Demo</button>
+        </div>
+        <p style="font-size:12px;color:var(--muted);margin:8px 0 0;">
+          操作提示：所有<strong>确认 / 退出 / 放弃</strong>类按钮均须<strong>长按 3 秒</strong>（按住进度条走满触发，中途松开取消），防止误触。
+        </p>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title">2. 一键体验典型交互场景</div>
+        <div class="chip-row">
+          <button class="chip-btn" onclick="runScenario('fresh_join')">场景 A：空白报名（免填参赛号）</button>
+          <button class="chip-btn" onclick="runScenario('lobby_exit_offline')">场景 B：候赛断线 → 依然可退出</button>
+          <button class="chip-btn" onclick="runScenario('early_abandon_online')">场景 C：中途弃权 → 立刻重跑</button>
+          <button class="chip-btn" onclick="runScenario('offline_stuck')">场景 D：无 Wi-Fi 传不上去 → 强警告放弃</button>
+          <button class="chip-btn" onclick="runScenario('finished_exit')">场景 E：已传完(未确认) → 退出/换人</button>
+          <button class="chip-btn" onclick="runScenario('event_ended')">场景 F：管理员已关赛 → 退出参加下一场</button>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>3. 实时排行榜预览（同名自动带开始时间）</span>
+          <span style="font-size:12px;color:var(--muted);font-weight:600;" id="runnerCountLabel">占名额数：2</span>
+        </div>
+        <table class="board">
+          <thead>
+            <tr>
+              <th>排名</th>
+              <th>参赛号</th>
+              <th>选手（含开始时间）</th>
+              <th>用时</th>
+              <th>状态</th>
+            </tr>
+          </thead>
+          <tbody id="leaderboardBody"></tbody>
+        </table>
+        <p style="font-size:12px;color:var(--muted);margin:10px 0 0;">
+          规则说明：前台不拦截重名；排行榜自动在姓名后附加 <code>(HH:MM)</code> 开始时间（如 <strong>李明 (11:45)</strong>、<strong>李明 (12:13)</strong>）。候赛退出与弃权记录不进入排名。
+        </p>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title">4. 本机存储与动作日志（验证数据隔离）</div>
+        <div id="localStateDump" class="notice info" style="margin-bottom:10px;font-size:12px;"></div>
+        <ul id="logList" class="log-list"></ul>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const EVENT_NAME = '2026 春季校园定向趣味赛';
+    const CONTROL_COUNT = 3;
+    const HOLD_DURATION_MS = 3000;
+
+    const state = {
+      online: true,
+      eventEnded: false,
+      serverUrl: 'https://race.campus.edu.cn',
+      nextBibNum: 3,
+      page: 'join', // join | lobby | race | upload | result | settings
+      session: null,
+      serverRuns: [
+        { bib: '001', playerName: '李明', startTimeStr: '11:45', durationMs: 754200, durationText: '12:34.2', phase: 'SUBMITTED', outcome: 'VALID', cancelled: false },
+        { bib: '002', playerName: '王芳', startTimeStr: '11:48', durationMs: 812600, durationText: '13:32.6', phase: 'CLOSED', outcome: 'VALID', cancelled: false },
+      ],
+      logs: ['Demo 初始化完成：服务器已有 001 李明 (11:45)、002 王芳 (11:48)。']
+    };
+
+    function addLog(msg) {
+      const now = new Date();
+      const t = now.toTimeString().slice(0, 8);
+      state.logs.unshift(`[${t}] ${msg}`);
+      if (state.logs.length > 30) state.logs.pop();
+    }
+
+    function fmtBib(n) {
+      return String(n).padStart(3, '0');
+    }
+
+    function nowHHMM() {
+      const d = new Date();
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    }
+
+    function toggleOnline() {
+      state.online = !state.online;
+      addLog(state.online ? '网络切换为：Wi-Fi 在线' : '网络切换为：无 Wi-Fi（离线）');
+      render();
+    }
+
+    function toggleEventStatus() {
+      state.eventEnded = !state.eventEnded;
+      addLog(state.eventEnded ? '管理员已结束本场赛事（EVENT_ENDED）' : '赛事恢复为进行中（PUBLISHED）');
+      render();
+    }
+
+    function resetDemoAll() {
+      state.online = true;
+      state.eventEnded = false;
+      state.nextBibNum = 3;
+      state.page = 'join';
+      state.session = null;
+      state.serverRuns = [
+        { bib: '001', playerName: '李明', startTimeStr: '11:45', durationMs: 754200, durationText: '12:34.2', phase: 'SUBMITTED', outcome: 'VALID', cancelled: false },
+        { bib: '002', playerName: '王芳', startTimeStr: '11:48', durationMs: 812600, durationText: '13:32.6', phase: 'CLOSED', outcome: 'VALID', cancelled: false },
+      ];
+      state.logs = ['已重置整个 Demo。'];
+      closeModal();
+      render();
+    }
+
+    // ------------------------------------------------------------------
+    // Reusable 3-second hold button controller
+    // ------------------------------------------------------------------
+    const activeHoldTimers = new Set();
+
+    function clearAllHoldTimers() {
+      activeHoldTimers.forEach((cancel) => cancel());
+      activeHoldTimers.clear();
+    }
+
+    function attachHold3s(btn, baseLabel, onConfirm) {
+      if (!btn) return;
+      const fill = btn.querySelector('.hold-fill');
+      const labelEl = btn.querySelector('.hold-label');
+      let rafId = null;
+      let startAt = null;
+      let triggered = false;
+
+      const resetVisual = (shortTap) => {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        startAt = null;
+        if (fill) fill.style.width = '0%';
+        if (labelEl) {
+          labelEl.textContent = shortTap ? `请长按 3 秒：${baseLabel}` : `${baseLabel}（长按 3 秒）`;
+        }
+        if (shortTap) {
+          setTimeout(() => {
+            if (startAt === null && labelEl) {
+              labelEl.textContent = `${baseLabel}（长按 3 秒）`;
+            }
+          }, 1200);
+        }
+      };
+
+      const cancelFn = () => resetVisual(false);
+
+      const step = (ts) => {
+        if (startAt === null) return;
+        const elapsed = ts - startAt;
+        const pct = Math.min(100, (elapsed / HOLD_DURATION_MS) * 100);
+        if (fill) fill.style.width = pct.toFixed(1) + '%';
+        const remain = Math.max(0, (HOLD_DURATION_MS - elapsed) / 1000);
+        if (labelEl) {
+          labelEl.textContent = remain > 0 ? `继续按住 ${remain.toFixed(1)}s…` : '已确认';
+        }
+        if (elapsed >= HOLD_DURATION_MS) {
+          triggered = true;
+          activeHoldTimers.delete(cancelFn);
+          resetVisual(false);
+          onConfirm();
+          return;
+        }
+        rafId = requestAnimationFrame(step);
+      };
+
+      const onDown = (e) => {
+        if (btn.disabled) return;
+        if (e.button !== undefined && e.button !== 0) return;
+        e.preventDefault();
+        triggered = false;
+        startAt = performance.now();
+        activeHoldTimers.add(cancelFn);
+        rafId = requestAnimationFrame(step);
+      };
+
+      const onUp = () => {
+        if (startAt === null) return;
+        const elapsed = performance.now() - startAt;
+        activeHoldTimers.delete(cancelFn);
+        if (!triggered) {
+          resetVisual(elapsed < 400);
+        }
+      };
+
+      btn.addEventListener('pointerdown', onDown);
+      btn.addEventListener('pointerup', onUp);
+      btn.addEventListener('pointerleave', onUp);
+      btn.addEventListener('pointercancel', onUp);
+      btn.addEventListener('keydown', (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && startAt === null && !btn.disabled) {
+          e.preventDefault();
+          triggered = false;
+          startAt = performance.now();
+          activeHoldTimers.add(cancelFn);
+          rafId = requestAnimationFrame(step);
+        }
+      });
+      btn.addEventListener('keyup', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') onUp();
+      });
+    }
+
+    function holdBtnHtml(id, cls, label, disabled = false) {
+      return `
+        <button id="${id}" type="button" class="btn hold-btn ${cls}" ${disabled ? 'disabled' : ''}>
+          <span class="hold-fill"></span>
+          <span class="hold-label">${label}（长按 3 秒）</span>
+        </button>
+      `;
+    }
+
+    function closeModal() {
+      clearAllHoldTimers();
+      document.getElementById('modalBackdrop').classList.remove('open');
+    }
+
+    function openModal({ title, bodyHtml, strongWarn = false, actions = [] }) {
+      clearAllHoldTimers();
+      const backdrop = document.getElementById('modalBackdrop');
+      const box = document.getElementById('modalBox');
+      document.getElementById('modalTitle').textContent = title;
+      document.getElementById('modalBody').innerHTML = bodyHtml;
+      box.classList.toggle('strong-warn', strongWarn);
+      const actEl = document.getElementById('modalActions');
+      actEl.innerHTML = '';
+      actions.forEach((act) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn ' + (act.cls || 'btn-secondary') + (act.hold3s ? ' hold-btn' : '');
+        if (act.hold3s) {
+          btn.innerHTML = `<span class="hold-fill"></span><span class="hold-label">${act.label}（长按 3 秒）</span>`;
+          attachHold3s(btn, act.label, () => {
+            closeModal();
+            if (act.onClick) act.onClick();
+          });
+        } else {
+          btn.textContent = act.label;
+          btn.onclick = () => {
+            closeModal();
+            if (act.onClick) act.onClick();
+          };
+        }
+        actEl.appendChild(btn);
+      });
+      backdrop.classList.add('open');
+    }
+
+    function isSafeExit(s) {
+      if (!s) return true;
+      if (!s.started && s.photos === 0) return true;
+      if (s.stopped && s.uploadComplete) return true;
+      return false;
+    }
+
+    function requestExitFlow(sourceLabel) {
+      const s = state.session;
+      if (!s) {
+        state.page = 'join';
+        render();
+        return;
+      }
+
+      if (isSafeExit(s)) {
+        const isLobby = !s.started;
+        const offlineNote = isLobby && !state.online
+          ? '<br><br><span style="color:#744400;font-weight:700;">注意：当前无网络，退出后仅清空本机记录（不阻塞退出）；联网后可重新报名。</span>'
+          : '';
+        openModal({
+          title: isLobby ? '确认退出候赛？' : '确认退出当前比赛？',
+          strongWarn: false,
+          bodyHtml: isLobby
+            ? `将清空本机 <strong>${s.playerName}（${s.bib} 号）</strong> 的候赛记录并回到报名页。${state.online ? '联网状态下将同步取消该候赛记录并释放名额。' : ''}${offlineNote}`
+            : `退出后将清空本机 <strong>${s.playerName}（${s.bib} 号）</strong> 的记录与照片缓存，回到空白报名页。<br><br>已上传的成绩不受影响；如需申诉请先在结果页操作。`,
+          actions: [
+            {
+              label: isLobby ? '确认退出候赛' : '确认退出并清空本机',
+              cls: 'btn-primary',
+              hold3s: true,
+              onClick: () => performLocalExit(sourceLabel, false),
+            },
+            { label: '取消', cls: 'btn-secondary', hold3s: false },
+          ],
+        });
+      } else {
+        openModal({
+          title: '⚠ 警告：当前记录尚未上传完成',
+          strongWarn: true,
+          bodyHtml:
+            `本机仍有 <strong>${s.playerName}（${s.bib} 号）</strong> 未上传完成的比赛记录或照片` +
+            `${!state.online ? '（当前处于无 Wi-Fi 离线状态）' : ''}` +
+            `${state.eventEnded ? '（赛事已结束，但本机仍有未传资料）' : ''}。<br><br>` +
+            `如果现在强制放弃并退出：<br>` +
+            `• 本机未上传的照片与计时将<strong>永久删除且无法找回</strong>；<br>` +
+            `• 服务器已收到的记录将按实际状态保留；退出后本机无法再查看结果或发起新申诉。<br><br>` +
+            `确定要放弃未上传资料并回到报名页吗？`,
+          actions: [
+            {
+              label: '放弃上传并退出',
+              cls: 'btn-danger',
+              hold3s: true,
+              onClick: () => performLocalExit(sourceLabel, true),
+            },
+            { label: '留在此页继续尝试上传', cls: 'btn-secondary', hold3s: false },
+          ],
+        });
+      }
+    }
+
+    function requestConfirmResultFlow() {
+      const s = state.session;
+      if (!s) return;
+      openModal({
+        title: `确认成绩 · ${s.playerName}（${s.bib} 号）`,
+        strongWarn: false,
+        bodyHtml: '确认成绩后将关闭本次记录，不可撤销或再提交申诉。请长按 3 秒确认。',
+        actions: [
+          {
+            label: '确认成绩',
+            cls: 'btn-primary',
+            hold3s: true,
+            onClick: handleConfirmResult,
+          },
+          { label: '取消', cls: 'btn-secondary', hold3s: false },
+        ],
+      });
+    }
+
+    function performLocalExit(sourceLabel, forced) {
+      const s = state.session;
+      if (s) {
+        const srv = state.serverRuns.find((r) => r.bib === s.bib);
+        if (state.online && srv) {
+          if (!s.started) {
+            srv.cancelled = true;
+            srv.phase = 'CLOSED';
+            srv.outcome = 'CANCELLED';
+            addLog(`在线退出（${sourceLabel}）：已通知后端取消候赛记录 ${s.bib} ${s.playerName}，释放名额。`);
+          } else if (forced && srv.phase !== 'SUBMITTED' && srv.phase !== 'CLOSED') {
+            srv.phase = 'CLOSED';
+            srv.outcome = 'ABANDONED';
+            addLog(`在线强退（${sourceLabel}）：已通知后端将 ${s.bib} ${s.playerName} 标为弃权关闭。`);
+          } else {
+            addLog(`安全退出（${sourceLabel}）：保留服务器已上传成绩 ${s.bib} ${s.playerName}（${srv.outcome}），清空本机缓存。`);
+          }
+        } else {
+          addLog(`离线本地清空（${sourceLabel}）：无网跳过通知，直接清空本机 ${s.bib} ${s.playerName} 会话与照片缓存。`);
+        }
+      }
+      state.session = null;
+      state.page = 'join';
+      render();
+    }
+
+    function handleJoinSubmit(e) {
+      e.preventDefault();
+      if (state.eventEnded) return;
+      const input = document.getElementById('joinNameInput');
+      const name = (input.value || '').trim();
+      if (!name) {
+        document.getElementById('joinNameErr').textContent = '请填写姓名。';
+        return;
+      }
+      if (!state.online) {
+        document.getElementById('joinNameErr').textContent = '当前无 Wi-Fi / 离线，请在有 Wi-Fi 的起点区域报名。';
+        return;
+      }
+      const bib = fmtBib(state.nextBibNum++);
+      const startTimeStr = nowHHMM();
+      const newSession = {
+        bib,
+        playerName: name,
+        startTimeStr,
+        started: false,
+        stopped: false,
+        finishType: null,
+        photos: 0,
+        uploaded: 0,
+        uploadComplete: false,
+        phase: 'REGISTERED',
+        outcome: null,
+        appealState: 'NONE',
+        durationText: '—',
+      };
+      state.session = newSession;
+      state.serverRuns.push({
+        bib,
+        playerName: name,
+        startTimeStr,
+        durationMs: null,
+        durationText: '—',
+        phase: 'REGISTERED',
+        outcome: null,
+        cancelled: false,
+      });
+      addLog(`报名成功（免填参赛号、不拦重名）：系统自动分配 ${bib} 号给「${name}」。`);
+      state.page = 'lobby';
+      render();
+    }
+
+    function handleStartRace() {
+      const s = state.session;
+      if (!s) return;
+      s.started = true;
+      s.startTimeStr = nowHHMM();
+      s.phase = 'RUNNING';
+      const srv = state.serverRuns.find((r) => r.bib === s.bib);
+      if (srv) {
+        srv.phase = 'RUNNING';
+        srv.startTimeStr = s.startTimeStr;
+      }
+      addLog(`${s.bib} ${s.playerName} 在 ${s.startTimeStr} 起表开跑。`);
+      state.page = 'race';
+      render();
+    }
+
+    function handlePunchPhoto() {
+      const s = state.session;
+      if (!s || s.photos >= CONTROL_COUNT) return;
+      s.photos += 1;
+      addLog(`${s.bib} ${s.playerName} 完成第 ${s.photos}/${CONTROL_COUNT} 点拍照打卡（暂存本机）。`);
+      render();
+    }
+
+    function handleFinish(type) {
+      const s = state.session;
+      if (!s) return;
+      s.stopped = true;
+      s.finishType = type;
+      s.phase = 'FINISHING';
+      if (type === 'ABANDONED' && s.photos === 0 && state.online && !state.eventEnded) {
+        s.uploadComplete = true;
+        s.phase = 'SUBMITTED';
+        s.outcome = 'ABANDONED';
+        const srv = state.serverRuns.find((r) => r.bib === s.bib);
+        if (srv) {
+          srv.phase = 'SUBMITTED';
+          srv.outcome = 'ABANDONED';
+        }
+        addLog(`${s.bib} ${s.playerName} 0 照片弃权，在线秒级落库 ABANDONED。`);
+      } else {
+        addLog(`${s.bib} ${s.playerName} 本机已停表（${type === 'ABANDONED' ? '弃权' : '正常完赛'}），待上传 ${s.photos} 张照片。`);
+      }
+      state.page = 'upload';
+      render();
+    }
+
+    function handleSimulateUpload() {
+      const s = state.session;
+      if (!s) return;
+      if (!state.online) {
+        addLog('上传失败：当前处于无 Wi-Fi 离线状态，等待联网重试。');
+        render();
+        return;
+      }
+      if (state.eventEnded) {
+        addLog('上传停止：管理员已结束赛事（EVENT_ENDED）。');
+        render();
+        return;
+      }
+      s.uploaded = s.photos;
+      s.uploadComplete = true;
+      s.phase = 'SUBMITTED';
+      if (s.finishType === 'ABANDONED') {
+        s.outcome = 'ABANDONED';
+        s.durationText = '弃权';
+      } else {
+        s.outcome = 'VALID';
+        const sec = 620 + Math.floor(Math.random() * 240);
+        const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+        const ss = String(sec % 60).padStart(2, '0');
+        const t = Math.floor(Math.random() * 10);
+        s.durationText = `${mm}:${ss}.${t}`;
+        s.durationMs = sec * 1000 + t * 100;
+      }
+      const srv = state.serverRuns.find((r) => r.bib === s.bib);
+      if (srv) {
+        srv.phase = 'SUBMITTED';
+        srv.outcome = s.outcome;
+        srv.durationText = s.durationText;
+        srv.durationMs = s.durationMs || null;
+      }
+      addLog(`${s.bib} ${s.playerName} 上传完成并出分（${s.outcome} ${s.durationText}），状态 SUBMITTED。`);
+      render();
+    }
+
+    function handleConfirmResult() {
+      const s = state.session;
+      if (!s) return;
+      s.phase = 'CLOSED';
+      s.appealState = 'CONFIRMED';
+      const srv = state.serverRuns.find((r) => r.bib === s.bib);
+      if (srv) srv.phase = 'CLOSED';
+      addLog(`${s.bib} ${s.playerName} 长按 3 秒确认了成绩（CLOSED）。`);
+      render();
+    }
+
+    function runScenario(key) {
+      closeModal();
+      if (key === 'fresh_join') {
+        state.online = true;
+        state.eventEnded = false;
+        state.session = null;
+        state.page = 'join';
+        addLog('进入场景 A：空白报名页，只需填姓名（可填“李明”测试重名不拦截）。');
+      } else if (key === 'lobby_exit_offline') {
+        state.online = false;
+        state.eventEnded = false;
+        const bib = fmtBib(state.nextBibNum++);
+        state.session = {
+          bib, playerName: '张伟', startTimeStr: nowHHMM(), started: false, stopped: false,
+          finishType: null, photos: 0, uploaded: 0, uploadComplete: false, phase: 'REGISTERED',
+          outcome: null, appealState: 'NONE', durationText: '—'
+        };
+        state.serverRuns.push({ bib, playerName: '张伟', startTimeStr: nowHHMM(), durationMs: null, durationText: '—', phase: 'REGISTERED', outcome: null, cancelled: false });
+        state.page = 'lobby';
+        addLog('进入场景 B：候赛未起表且此时已断网，长按 3 秒仍可安全退出清空本机。');
+      } else if (key === 'early_abandon_online') {
+        state.online = true;
+        state.eventEnded = false;
+        const bib = fmtBib(state.nextBibNum++);
+        state.session = {
+          bib, playerName: '李明', startTimeStr: '12:05', started: true, stopped: true,
+          finishType: 'ABANDONED', photos: 0, uploaded: 0, uploadComplete: true, phase: 'SUBMITTED',
+          outcome: 'ABANDONED', appealState: 'NONE', durationText: '弃权'
+        };
+        state.serverRuns.push({ bib, playerName: '李明', startTimeStr: '12:05', durationMs: null, durationText: '弃权', phase: 'SUBMITTED', outcome: 'ABANDONED', cancelled: false });
+        state.page = 'upload';
+        addLog('进入场景 C：李明中途弃权已落库，退出返回报名页即可重填“李明”重跑。');
+      } else if (key === 'offline_stuck') {
+        state.online = false;
+        state.eventEnded = false;
+        const bib = fmtBib(state.nextBibNum++);
+        state.session = {
+          bib, playerName: '赵磊', startTimeStr: '12:10', started: true, stopped: true,
+          finishType: 'FINISHED', photos: 3, uploaded: 1, uploadComplete: false, phase: 'FINISHING',
+          outcome: null, appealState: 'NONE', durationText: '—'
+        };
+        state.serverRuns.push({ bib, playerName: '赵磊', startTimeStr: '12:10', durationMs: null, durationText: '—', phase: 'FINISHING', outcome: null, cancelled: false });
+        state.page = 'upload';
+        addLog('进入场景 D：无 Wi-Fi 离线且照片未传齐，点退出触发强警告，长按 3 秒确认放弃。');
+      } else if (key === 'finished_exit') {
+        state.online = true;
+        state.eventEnded = false;
+        const bib = fmtBib(state.nextBibNum++);
+        state.session = {
+          bib, playerName: '李明', startTimeStr: '12:13', started: true, stopped: true,
+          finishType: 'FINISHED', photos: 3, uploaded: 3, uploadComplete: true, phase: 'SUBMITTED',
+          outcome: 'VALID', appealState: 'NONE', durationText: '11:58.4', durationMs: 718400
+        };
+        state.serverRuns.push({ bib, playerName: '李明', startTimeStr: '12:13', durationMs: 718400, durationText: '11:58.4', phase: 'SUBMITTED', outcome: 'VALID', cancelled: false });
+        state.page = 'result';
+        addLog('进入场景 E：李明 (12:13) 已传完并上榜（未确认成绩），可直接退出或重跑。');
+      } else if (key === 'event_ended') {
+        state.online = true;
+        state.eventEnded = true;
+        const bib = fmtBib(state.nextBibNum++);
+        state.session = {
+          bib, playerName: '陈晨', startTimeStr: '11:50', started: true, stopped: true,
+          finishType: 'FINISHED', photos: 3, uploaded: 3, uploadComplete: true, phase: 'CLOSED',
+          outcome: 'VALID', appealState: 'AUTO_LOCKED', durationText: '14:10.0', durationMs: 850000
+        };
+        state.serverRuns.push({ bib, playerName: '陈晨', startTimeStr: '11:50', durationMs: 850000, durationText: '14:10.0', phase: 'CLOSED', outcome: 'VALID', cancelled: false });
+        state.page = 'result';
+        addLog('进入场景 F：赛事已结束，依然可以退出本机记录，回到报名页参加下一场。');
+      }
+      render();
+    }
+
+    function renderHeader(title, showBackTo) {
+      return `
+        <header class="app-header">
+          <div class="brand">
+            ${showBackTo
+              ? `<button class="btn btn-secondary btn-icon" aria-label="返回" onclick="state.page='${showBackTo}';render()">←</button>`
+              : `<span class="brand-icon" aria-hidden="true">定</span>`
+            }
+            <div>
+              <p class="brand-sub">CAMPUS ORIENTEERING</p>
+              <p class="brand-title">${title}</p>
+            </div>
+          </div>
+          <button class="btn btn-secondary btn-icon" aria-label="设置" onclick="state.page='settings';render()">⚙</button>
+        </header>
+      `;
+    }
+
+    function renderPhone() {
+      clearAllHoldTimers();
+      const body = document.getElementById('phoneBody');
+      const s = state.session;
+
+      if (state.page === 'join') {
+        body.innerHTML = `
+          ${renderHeader('校园定向')}
+          <div>
+            <p class="kicker">选手端 · 加入比赛</p>
+            <h1 class="page-title">填写姓名即可参赛</h1>
+            <p class="page-desc">已识别赛事：<strong>${EVENT_NAME}</strong>（${CONTROL_COUNT} 个打卡点）。无需手输参赛号，报名后系统自动分配 3 位顺序号。</p>
+          </div>
+
+          ${state.eventEnded ? `
+            <div class="notice warn">本场赛事已结束，无法报名。可扫码加入其他进行中的赛事。</div>
+          ` : `
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <div style="font-size:12px;color:var(--muted);font-weight:700;">当前赛事</div>
+                  <div style="font-size:18px;font-weight:800;margin-top:2px;">${EVENT_NAME}</div>
+                </div>
+                <span class="badge success">可报名</span>
+              </div>
+              <form style="margin-top:14px;display:grid;gap:12px;" onsubmit="handleJoinSubmit(event)">
+                <div class="field">
+                  <label for="joinNameInput">姓名</label>
+                  <input id="joinNameInput" type="text" placeholder="例如：李明（重名不拦截）" maxlength="40" value="李明" />
+                  <div class="hint">报名后系统将自动分配 3 位顺序参赛号；排行榜将通过开始时间区分重名。</div>
+                  <div id="joinNameErr" style="color:var(--danger);font-size:13px;font-weight:700;margin-top:4px;"></div>
+                </div>
+                <button type="submit" class="btn btn-primary">报名并进入候赛</button>
+              </form>
+            </div>
+          `}
+
+          <div class="notice info">
+            <strong>局部原型提示：</strong>本机当前无其他选手的个人参赛记录与照片（原有扫码、赛事码与管理员登录入口在实际页面中均完整保留）。
+          </div>
+        `;
+        return;
+      }
+
+      if (state.page === 'lobby' && s) {
+        body.innerHTML = `
+          ${renderHeader('候赛中')}
+          <div>
+            <p class="kicker">选手端 · 候赛</p>
+            <h1 class="page-title">等候出发</h1>
+            <p class="page-desc">请核对姓名与系统分配的参赛号。如输错姓名或需更换选手，可直接退出候赛。</p>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div style="font-size:12px;color:var(--muted);font-weight:700;">当前参赛信息</div>
+                <div style="font-size:19px;font-weight:800;margin-top:2px;">${s.playerName}</div>
+              </div>
+              <span class="badge neutral">候赛中</span>
+            </div>
+            <div class="kv-grid">
+              <div>
+                <div class="kv-label">系统分配参赛号</div>
+                <div class="kv-val mono">${s.bib}</div>
+              </div>
+              <div>
+                <div class="kv-label">打卡点数量</div>
+                <div class="kv-val">${CONTROL_COUNT} 个</div>
+              </div>
+            </div>
+            ${!state.online ? `
+              <div class="notice warn" style="margin-top:10px;">
+                当前无 Wi-Fi 信号。仍可本机起表开跑，或直接退出候赛清空本机记录。
+              </div>
+            ` : ''}
+          </div>
+          <div class="btn-grid">
+            <button class="btn btn-primary" onclick="handleStartRace()" ${state.eventEnded ? 'disabled' : ''}>开始比赛（立即起表）</button>
+            <button class="btn btn-secondary" onclick="requestExitFlow('候赛页')">退出候赛 / 更换选手</button>
+          </div>
+        `;
+        return;
+      }
+
+      if (state.page === 'race' && s) {
+        const allDone = s.photos >= CONTROL_COUNT;
+        let pills = '';
+        for (let i = 1; i <= CONTROL_COUNT; i++) {
+          const cls = i <= s.photos ? 'done' : i === s.photos + 1 ? 'active' : '';
+          pills += `<div class="step-pill ${cls}">第 ${i} 点${i <= s.photos ? ' ✓' : ''}</div>`;
+        }
+        body.innerHTML = `
+          ${renderHeader('比赛中')}
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div style="font-size:12px;color:var(--muted);font-weight:700;">${s.playerName} · 参赛号 ${s.bib}</div>
+                <div class="big-timer">04:18.5</div>
+              </div>
+              <span class="badge success">计时中</span>
+            </div>
+            <div class="step-pills">${pills}</div>
+          </div>
+
+          <div class="card">
+            <div style="font-weight:800;margin-bottom:8px;">当前进度：已拍 ${s.photos} / ${CONTROL_COUNT} 个点</div>
+            <div class="btn-grid">
+              <button class="btn btn-primary" onclick="handlePunchPhoto()" ${allDone ? 'disabled' : ''}>
+                ${allDone ? '全部打卡点已拍完' : `模拟拍第 ${s.photos + 1} 点照片`}
+              </button>
+              ${holdBtnHtml('raceFinishBtn', 'btn-primary', '完成全部打卡 · 停表', !allDone)}
+            </div>
+          </div>
+
+          <div class="card" style="border-color:var(--danger-border);">
+            <div style="font-size:13px;color:var(--muted);margin-bottom:8px;">意外情况或想中途重来？可长按 3 秒放弃本轮比赛，随后退出重新报名。</div>
+            ${holdBtnHtml('raceAbandonBtn', 'btn-danger-outline', '放弃比赛')}
+          </div>
+        `;
+        attachHold3s(document.getElementById('raceFinishBtn'), '完成全部打卡 · 停表', () => handleFinish('FINISHED'));
+        attachHold3s(document.getElementById('raceAbandonBtn'), '放弃比赛', () => handleFinish('ABANDONED'));
+        return;
+      }
+
+      if (state.page === 'upload' && s) {
+        body.innerHTML = `
+          ${renderHeader('停表与上传')}
+          <div>
+            <p class="kicker">选手端 · 停表与上传</p>
+            <h1 class="page-title">${s.finishType === 'ABANDONED' ? '已弃权' : '已停表'}</h1>
+            <p class="page-desc">${s.playerName} · 参赛号 <strong class="mono">${s.bib}</strong> · 起表时间 ${s.startTimeStr}</p>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div style="font-size:12px;color:var(--muted);font-weight:700;">上传状态</div>
+                <div style="font-size:18px;font-weight:800;margin-top:2px;">
+                  ${s.uploadComplete ? '服务器已收齐' : (!state.online ? '无 Wi-Fi · 等待联网' : '待上传照片')}
+                </div>
+              </div>
+              <span class="badge ${s.uploadComplete ? 'success' : (state.online ? 'warning' : 'danger')}">
+                ${s.uploadComplete ? '已完成' : (!state.online ? '离线受阻' : `${s.uploaded}/${s.photos} 张`)}
+              </span>
+            </div>
+
+            ${!s.uploadComplete && !state.online ? `
+              <div class="notice danger" style="margin-top:10px;">
+                当前无 Wi-Fi / 无法连接服务器。请前往有 Wi-Fi 的起点/终点区域重试；若决定放弃上传，可点击下方按钮退出。
+              </div>
+            ` : ''}
+
+            ${s.uploadComplete ? `
+              <div class="notice success" style="margin-top:10px;">
+                本轮记录已同步至服务器。你可以查看成绩，或退出比赛返回报名页。
+              </div>
+            ` : ''}
+
+            <div class="btn-grid" style="margin-top:12px;">
+              ${!s.uploadComplete ? `
+                <button class="btn btn-primary" onclick="handleSimulateUpload()">
+                  ${state.online ? '立即上传全部照片' : '重试上传（当前离线）'}
+                </button>
+              ` : ''}
+              ${s.uploadComplete ? `
+                <button class="btn btn-primary" onclick="state.page='result';render()">查看成绩</button>
+                <button class="btn btn-secondary" onclick="requestExitFlow('上传页-已完成')">重跑或退出比赛</button>
+              ` : `
+                <button class="btn btn-danger-outline" onclick="requestExitFlow('上传页-未传完强退')">放弃上传并退出</button>
+              `}
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (state.page === 'result' && s) {
+        const canConfirm = s.phase === 'SUBMITTED' && s.appealState === 'NONE' && !state.eventEnded;
+        body.innerHTML = `
+          ${renderHeader('成绩对照', s.stopped ? 'upload' : 'lobby')}
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div style="font-size:12px;color:var(--muted);font-weight:700;">${s.playerName} · 参赛号 ${s.bib}</div>
+                <div class="big-timer">${s.durationText}</div>
+                <div style="font-size:12px;color:var(--muted);">开始时间 ${s.startTimeStr} · ${s.phase === 'CLOSED' ? '记录已关闭' : '已入榜（未确认也可直接退出）'}</div>
+              </div>
+              <span class="badge ${s.outcome === 'VALID' ? 'success' : 'warning'}">
+                ${s.outcome === 'VALID' ? '成绩有效' : s.outcome === 'ABANDONED' ? '已弃权' : '处理中'}
+              </span>
+            </div>
+            ${canConfirm ? `
+              <div class="btn-grid" style="margin-top:12px;">
+                <button class="btn btn-primary" onclick="requestConfirmResultFlow()">确认成绩</button>
+              </div>
+            ` : `
+              <div class="notice info" style="margin-top:12px;">
+                ${state.eventEnded ? '赛事已结束，成绩已自动锁定。' : s.appealState === 'CONFIRMED' ? '你已确认本次成绩。' : '当前状态无需确认。'}
+              </div>
+            `}
+          </div>
+
+          <div class="card">
+            <div style="font-weight:800;margin-bottom:6px;">重跑或退出比赛</div>
+            <p style="font-size:13px;color:var(--muted);margin:0 0 10px;">
+              退出后会清空本机当前记录与照片缓存，回到空白报名页；本机不再保留个人参赛资料（公开排行榜仍展示已上榜成绩）。
+            </p>
+            <button class="btn btn-secondary" onclick="requestExitFlow('结果页')">退出当前比赛</button>
+          </div>
+        `;
+        return;
+      }
+
+      if (state.page === 'settings') {
+        const backTarget = !s ? 'join' : !s.started ? 'lobby' : !s.stopped ? 'race' : 'result';
+        body.innerHTML = `
+          ${renderHeader('设置', backTarget)}
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div style="font-size:12px;color:var(--muted);font-weight:700;">本机参赛记录</div>
+                ${s
+                  ? `<div style="font-size:17px;font-weight:800;margin-top:2px;">${s.playerName} · ${s.bib} 号</div>
+                     <div style="font-size:12px;color:var(--muted);margin-top:2px;">${EVENT_NAME} · ${s.uploadComplete ? '已上传完' : (s.started ? '进行中/未传完' : '候赛中')}</div>`
+                  : `<div style="font-size:14px;color:var(--muted);margin-top:4px;">本机暂无参赛记录</div>`
+                }
+              </div>
+              <span class="badge ${s ? 'success' : 'neutral'}">${s ? s.phase : '空'}</span>
+            </div>
+            ${s ? `
+              <div class="btn-grid" style="margin-top:12px;">
+                <button class="btn ${isSafeExit(s) ? 'btn-secondary' : 'btn-danger-outline'}" onclick="requestExitFlow('设置页兜底')">
+                  ${isSafeExit(s) ? '退出当前比赛' : '强制放弃并退出'}
+                </button>
+              </div>
+            ` : `
+              <div class="btn-grid" style="margin-top:12px;">
+                <button class="btn btn-primary" onclick="state.page='join';render()">前往报名页</button>
+              </div>
+            `}
+          </div>
+
+          <div class="card">
+            <div style="font-size:12px;color:var(--muted);font-weight:700;">服务器地址（退出比赛时保留）</div>
+            <div class="mono" style="font-size:13px;margin-top:4px;">${state.serverUrl}</div>
+          </div>
+        `;
+        return;
+      }
+    }
+
+    function renderSidePanel() {
+      const netPill = document.getElementById('statusNetPill');
+      netPill.textContent = state.online ? 'Wi-Fi 在线' : '无 Wi-Fi 离线';
+      netPill.className = 'net-pill ' + (state.online ? 'online' : 'offline');
+
+      const netBtn = document.getElementById('toggleNetBtn');
+      netBtn.textContent = state.online ? '网络：Wi-Fi 在线' : '网络：无 Wi-Fi 离线';
+      netBtn.className = 'chip-btn ' + (state.online ? 'active' : 'danger-active');
+
+      const evBtn = document.getElementById('toggleEventBtn');
+      evBtn.textContent = state.eventEnded ? '赛事：已结束 (ENDED)' : '赛事：进行中 (PUBLISHED)';
+      evBtn.className = 'chip-btn ' + (state.eventEnded ? 'danger-active' : 'active');
+
+      document.getElementById('nextBibBadge').textContent = fmtBib(state.nextBibNum);
+
+      const validRuns = state.serverRuns
+        .filter((r) => !r.cancelled && r.outcome === 'VALID')
+        .sort((a, b) => (a.durationMs || 9e15) - (b.durationMs || 9e15));
+      const otherRuns = state.serverRuns.filter((r) => r.cancelled || r.outcome !== 'VALID');
+      const activeQuota = state.serverRuns.filter((r) => !r.cancelled).length;
+      document.getElementById('runnerCountLabel').textContent = `占名额数：${activeQuota}`;
+
+      const tbody = document.getElementById('leaderboardBody');
+      const rows = [];
+      validRuns.forEach((r, idx) => {
+        rows.push(`
+          <tr>
+            <td class="mono"><strong>#${idx + 1}</strong></td>
+            <td class="mono">${r.bib}</td>
+            <td><strong>${r.playerName}</strong> <span style="color:var(--muted);">(${r.startTimeStr})</span></td>
+            <td class="mono"><strong>${r.durationText}</strong></td>
+            <td><span class="badge success">${r.phase === 'CLOSED' ? '已确认' : '已入榜'}</span></td>
+          </tr>
+        `);
+      });
+      otherRuns.forEach((r) => {
+        const label = r.cancelled ? '候赛退出(不占额)' : r.outcome === 'ABANDONED' ? '已弃权' : r.phase;
+        rows.push(`
+          <tr style="opacity:0.65;">
+            <td class="mono">—</td>
+            <td class="mono">${r.bib}</td>
+            <td>${r.playerName} <span style="color:var(--muted);">(${r.startTimeStr})</span></td>
+            <td class="mono">${r.durationText}</td>
+            <td><span class="badge neutral">${label}</span></td>
+          </tr>
+        `);
+      });
+      tbody.innerHTML = rows.join('');
+
+      const dump = document.getElementById('localStateDump');
+      if (!state.session) {
+        dump.innerHTML = `<strong>本机缓存状态：</strong><span style="color:var(--success);font-weight:700;">已清空（干净空白态）</span> · 保留 serverUrl=<code>${state.serverUrl}</code>`;
+      } else {
+        const s = state.session;
+        dump.innerHTML = `<strong>本机缓存状态：</strong>持有 <code>${s.bib} ${s.playerName}</code> · phase=<code>${s.phase}</code> · 本地照片=<code>${s.photos}张</code> · 退出确认类型=<code>${isSafeExit(s) ? '常规确认(长按3s)' : '强警告(长按3s)'}</code>`;
+      }
+
+      document.getElementById('logList').innerHTML = state.logs.map((l) => `<li>${l}</li>`).join('');
+    }
+
+    function render() {
+      renderPhone();
+      renderSidePanel();
+    }
+
+    render();
+  </script>
+</body>
+</html>
