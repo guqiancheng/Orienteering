@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Input } from '../../shared/ui';
 import type { DistanceStyle } from './imageModel';
 
@@ -65,21 +65,37 @@ export function DistanceStyleForm({
   onSaveTextStyle,
   onSaveLegTable,
 }: DistanceStyleFormProps) {
+  const { font_size_pt, stroke_width_px, color, stroke_color, backdrop } = style;
+
   const [textDraft, setTextDraft] = useState<TextStyleDraft>(() => textDraftOf(style));
   const [textSaving, setTextSaving] = useState(false);
   const [textError, setTextError] = useState('');
 
   const [legTableBusy, setLegTableBusy] = useState(false);
   const [legTableError, setLegTableError] = useState('');
+  const [legTableSuccess, setLegTableSuccess] = useState(false);
   // Tracks whether the checkbox should visually revert on save failure.
   const [legTablePending, setLegTablePending] = useState<boolean | null>(null);
+  // Last show_leg_table value this form saved itself, so the echo of its own
+  // save is not mistaken for an external change.
+  const legTableAckRef = useRef<boolean | null>(null);
 
+  // Only the five saved text fields re-sync the draft: an auto-saved leg-table
+  // toggle (which also refreshes `style`) must not wipe unsaved text edits.
   useEffect(() => {
-    setTextDraft(textDraftOf(style));
+    setTextDraft({ font_size_pt, stroke_width_px, color, stroke_color, backdrop });
     setTextError('');
+  }, [font_size_pt, stroke_width_px, color, stroke_color, backdrop]);
+
+  // show_leg_table changed elsewhere (another page / reload): drop the local
+  // leg-table feedback. The echo of this form's own save is skipped.
+  useEffect(() => {
+    if (legTableAckRef.current !== null && legTableAckRef.current === style.show_leg_table) return;
+    legTableAckRef.current = null;
     setLegTableError('');
+    setLegTableSuccess(false);
     setLegTablePending(null);
-  }, [style]);
+  }, [style.show_leg_table]);
 
   const patchText = (values: Partial<TextStyleDraft>) => {
     setTextDraft((current) => ({ ...current, ...values }));
@@ -105,15 +121,18 @@ export function DistanceStyleForm({
     // Optimistic update + rollback on failure.
     setLegTablePending(checked);
     setLegTableError('');
+    setLegTableSuccess(false);
     setLegTableBusy(true);
+    legTableAckRef.current = null;
     const accepted = await onSaveLegTable(checked);
     setLegTableBusy(false);
-    if (!accepted) {
-      setLegTableError('底表设置保存失败，请稍后重试。');
-      setLegTablePending(null);
+    if (accepted) {
+      legTableAckRef.current = checked;
+      setLegTableSuccess(true);
     } else {
-      setLegTablePending(null);
+      setLegTableError('底表设置保存失败，请稍后重试。');
     }
+    setLegTablePending(null);
   };
 
   const legTableDisplayValue = legTablePending !== null ? legTablePending : style.show_leg_table;
@@ -251,6 +270,10 @@ export function DistanceStyleForm({
         </p>
         {legTableBusy ? (
           <p className="text-xs font-bold text-[#185B48]">正在保存底表设置…</p>
+        ) : legTableSuccess ? (
+          <p className="text-xs font-bold text-[#185B48]">
+            已保存底表设置；重新生成整套产物后生效。
+          </p>
         ) : legTableError ? (
           <p role="alert" className="text-xs font-bold text-[#A22D25]">
             {legTableError}
