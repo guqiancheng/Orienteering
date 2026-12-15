@@ -1,0 +1,362 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useStore } from 'zustand';
+import {
+  CheckCircle2,
+  CloudUpload,
+  Flag,
+  MapPin,
+  RefreshCw,
+  ShieldAlert,
+  Timer,
+} from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { apiClient, isApiClientError } from '../../shared/api';
+import type { components } from '../../shared/api/schema';
+import { Badge, Button, Card } from '../../shared/ui';
+import {
+  conflictingUploadAttempts,
+  createRaceApi,
+  createUploadQueue,
+  getRaceStore,
+  type RaceApi,
+  type RaceStoreHandle,
+  type UploadQueue,
+  type UploadStatus,
+} from '../race';
+import { MOBILE_ROUTES } from '../routes';
+
+type UploadState = components['schemas']['UploadState'];
+
+export interface UploadPageProps {
+  store?: RaceStoreHandle;
+  /** Shared queue from the app wiring; a page-local queue is created when omitted. */
+  queue?: UploadQueue;
+  api?: RaceApi;
+}
+
+function formatTime(ms: number | null | undefined): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '—';
+  return new Intl.DateTimeFormat('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date(ms));
+}
+
+/**
+ * 统一走 ErrorResponse 的 code / message 通用分支；409 / 503 只保留通用提示，
+ * 不为任何单一状态码写专用分支。
+ */
+function describeFailure(error: unknown): string {
+  if (isApiClientError(error)) {
+    if (error.status === 409) {
+      return `上传记录不一致，请联系现场管理员核对。详情：${error.message || '请停止重试并联系工作人员核对'}。`;
+    }
+    if (error.status === 503) {
+      return `服务器暂时不可用，请稍后重试。详情：${error.message || '稍后自动重试'}。`;
+    }
+    return error.message ? `上传失败，请联系现场管理员。详情：${error.message}` : `上传失败，请联系现场管理员核对参赛记录。`;
+  }
+  if (error instanceof Error && error.message) {
+    return `上传失败，请检查网络后重试。详情：${error.message}`;
+  }
+  return '网络异常，请检查连接后重试。';
+}
+
+function uploadStateText(state: UploadState): string {
+  if (state === 'NONE') return '未收到停表回执';
+  if (state === 'FINISHING') return '已收到停表回执';
+  if (state === 'UPLOADING') return '照片上传中';
+  if (state === 'VERIFYING') return '核验中';
+  return '已出分';
+}
+
+function queueStatusText(status: UploadStatus): {
+  text: string;
+  tone: 'neutral' | 'success' | 'warning' | 'danger';
+  badge: string;
+} {
+  switch (status) {
+    case 'running':
+      return { text: '正在上传照片…', tone: 'neutral', badge: '上传中' };
+    case 'waiting':
+      return {
+        text: '网络或服务器暂不可用，稍后自动重试（最长间隔 30 秒）。',
+        tone: 'warning',
+        badge: '待重试',
+      };
+    case 'complete':
+      return { text: '上传完成。点“查看成绩”可查看核验进度或成绩。', tone: 'success', badge: '已收齐' };
+    case 'event_ended':
+      return {
+        text: '赛事已结束，已停止上传。本机照片与参赛凭证已保留。',
+        tone: 'warning',
+        badge: '已停止',
+      };
+    case 'conflict':
+      return {
+        text: '上传记录不一致，已停止自动重试。本机照片已保留，请联系工作人员核对。',
+        tone: 'danger',
+        badge: '已停止',
+      };
+    case 'auth_failed':
+      return {
+        text: '参赛凭证已失效。请在设置页用管理员签发的取回码领用，或联系工作人员。',
+        tone: 'danger',
+        badge: '已停止',
+      };
+    case 'rejected':
+      return { text: '上传未成功，已停止自动重试。请联系现场管理员核对。', tone: 'danger', badge: '已停止' };
+    default:
+      return { text: '上传尚未完成，请联网后点“重试上传”。', tone: 'neutral', badge: '待上传' };
+  }
+}
+
+const TERMINAL_UPLOAD_STATUSES: ReadonlySet<UploadStatus> = new Set([
+  'complete',
+  'event_ended',
+  'conflict',
+  'auth_failed',
+  'rejected',
+]);
+
+/**
+ * 停表回执与集中上传页（docs/PRD.md §3、docs/TECH_PLAN.md §4.5）。
+ * 上传顺序、幂等重试、退避与终态判定全部由 M3-2 队列负责，本页只展示双态与进度。
+ */
+export default function UploadPage({ store = getRaceStore(), queue, api }: UploadPageProps = {}) {
+  const navigate = useNavigate();
+  const race = useStore(store.store);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const uploadQueue = useMemo(
+    () =>
+      queue ??
+      createUploadQueue({
+        store: store.store,
+        api: api ?? createRaceApi(apiClient),
+        ready: store.ready,
+      }),
+    [api, queue, store],
+  );
+
+  const terminalStatus = TERMINAL_UPLOAD_STATUSES.has(race.upload.status);
+
+  useEffect(() => {
+    if (!race.localStopped || terminalStatus) {
+      return;
+    }
+    let cancelled = false;
+    void uploadQueue.start().catch((error: unknown) => {
+      if (!cancelled) {
+        setFailure(describeFailure(error));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [race.localStopped, terminalStatus, uploadQueue]);
+
+  const run = race.run;
+  const receipt = race.receipt;
+  const expected = race.expectedAttemptIds ?? [];
+  const expectedIds = new Set(expected);
+  const expectedAttempts = race.attempts.filter((attempt) => expectedIds.has(attempt.id));
+  const uploadedCount = expectedAttempts.filter(
+    (attempt) => attempt.uploadState === 'uploaded',
+  ).length;
+  const conflicts = conflictingUploadAttempts(race);
+  const missing = receipt?.missing ?? [];
+  const status = queueStatusText(race.upload.status);
+
+  const handleRetry = () => {
+    setFailure(null);
+    void uploadQueue.start().catch((error: unknown) => setFailure(describeFailure(error)));
+    uploadQueue.nudge();
+  };
+
+  if (!run) {
+    return (
+      <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
+        <div>
+          <p className="text-sm font-semibold text-[#185B48]">选手端 · 上传</p>
+          <h1 className="mt-1 text-2xl font-bold leading-tight">本机还没有参赛记录</h1>
+        </div>
+        <Card className="p-4">
+          <p className="text-base leading-6 text-[#465F59]">
+            请先扫描赛事二维码或输入赛事码报名，再开始比赛。
+          </p>
+          <Button className="mt-4 w-full" onClick={() => navigate(MOBILE_ROUTES.JOIN)}>
+            去报名
+          </Button>
+        </Card>
+      </main>
+    );
+  }
+
+  if (!race.localStopped) {
+    return (
+      <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
+        <div>
+          <p className="text-sm font-semibold text-[#185B48]">选手端 · 上传</p>
+          <h1 className="mt-1 text-2xl font-bold leading-tight">本机尚未停表</h1>
+        </div>
+        <Card className="p-4">
+          <p className="text-base leading-6 text-[#465F59]">
+            请返回打卡页停表。停表或弃权后，本机会记录停表时间并开始上传。
+          </p>
+          <Button className="mt-4 w-full" onClick={() => navigate(MOBILE_ROUTES.RACE)}>
+            返回打卡页
+          </Button>
+        </Card>
+      </main>
+    );
+  }
+
+  return (
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
+      <header className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span
+            aria-hidden="true"
+            className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#185B48] text-[#185B48]"
+          >
+            <MapPin size={22} />
+          </span>
+          <div>
+            <p className="text-xs font-semibold tracking-[0.18em] text-[#465F59]">
+              CAMPUS ORIENTEERING
+            </p>
+            <p className="text-lg font-bold leading-tight">校园定向</p>
+          </div>
+        </div>
+        <Badge tone={receipt ? 'success' : 'warning'} className="shrink-0 whitespace-nowrap">
+          {receipt ? '已收到停表回执' : '本机已停表'}
+        </Badge>
+      </header>
+
+      <div>
+        <p className="text-sm font-semibold text-[#185B48]">选手端 · 停表与上传</p>
+        <h1 className="mt-1 text-2xl font-bold leading-tight">
+          {race.finishType === 'ABANDONED' ? '已弃权' : '已停表'}
+        </h1>
+        <p className="mt-2 text-base leading-6 text-[#465F59]">
+          上传耗时不计入比赛用时。请尽快联网，确保关赛前上传完成。
+        </p>
+      </div>
+
+      <Card className="p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold tracking-wide text-[#465F59]">停表状态</p>
+            <h2 className="mt-1 text-xl font-bold leading-tight">
+              {receipt ? '已收到停表回执' : '本机已停表'}
+            </h2>
+          </div>
+          <Badge tone={receipt ? 'success' : 'warning'}>
+            {race.finishType === 'ABANDONED' ? '弃权' : '正常停表'}
+          </Badge>
+        </div>
+        <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-[#F4F6EF] p-3 text-sm">
+          <div>
+            <dt className="text-[#465F59]">本机停表时间</dt>
+            <dd className="mt-0.5 text-lg font-bold">{formatTime(race.finishSnapshot?.wallClockMs)}</dd>
+          </div>
+          <div>
+            <dt className="text-[#465F59]">回执接收时间</dt>
+            <dd className="mt-0.5 text-lg font-bold">
+              {receipt ? formatTime(receipt.finishReceivedAt) : '—'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[#465F59]">服务器记录</dt>
+            <dd className="mt-0.5 font-bold">{receipt ? uploadStateText(receipt.uploadState) : '待确认'}</dd>
+          </div>
+          <div>
+            <dt className="text-[#465F59]">待补传照片</dt>
+            <dd className="mt-0.5 font-bold">{receipt ? `${missing.length} 张` : '—'}</dd>
+          </div>
+        </dl>
+        {!receipt ? (
+          <p className="mt-3 text-sm leading-6 text-[#465F59]">
+            尚未收到服务器停表回执。请检查网络和下方上传状态。重试不会改变本机停表时间。
+          </p>
+        ) : null}
+      </Card>
+
+      <Card className="p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold tracking-wide text-[#465F59]">照片上传</p>
+            <h2 className="mt-1 text-xl font-bold leading-tight">
+              {uploadedCount} / {expected.length}
+            </h2>
+          </div>
+          <Badge tone={status.tone}>{status.badge}</Badge>
+        </div>
+
+        <p className="mt-3 text-base leading-6 text-[#465F59]">{status.text}</p>
+
+        {race.upload.lastError ? (
+          <p className="mt-2 text-sm leading-6 text-[#465F59]">
+            上次失败详情（供管理员核对）：{race.upload.lastError}
+          </p>
+        ) : null}
+        {conflicts.length > 0 ? (
+          <p className="mt-2 text-sm leading-6 text-[#8B251E]">
+            有 {conflicts.length} 张照片与服务器记录冲突，已停止自动重试，请联系工作人员核对。
+          </p>
+        ) : null}
+        {race.upload.nextRetryAt ? (
+          <p className="mt-2 text-sm leading-6 text-[#465F59]">
+            预计 {formatTime(race.upload.nextRetryAt)} 自动重试。
+          </p>
+        ) : null}
+
+        {failure ? (
+          <div
+            role="alert"
+            className="mt-3 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+          >
+            <div className="flex items-start gap-2">
+              <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <p>{failure}</p>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="mt-4 grid gap-2">
+          {race.upload.status === 'idle' || race.upload.status === 'waiting' ? (
+            <Button className="w-full" onClick={handleRetry}>
+              <RefreshCw size={18} aria-hidden="true" />
+              重试上传
+            </Button>
+          ) : null}
+          <Button variant="secondary" className="w-full" onClick={() => navigate(MOBILE_ROUTES.RESULT)}>
+            <Timer size={18} aria-hidden="true" />
+            查看成绩
+          </Button>
+        </div>
+      </Card>
+
+      <div className="flex items-start gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-xs leading-5 text-[#465F59]">
+        {race.upload.status === 'complete' ? (
+          <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
+        ) : (
+          <CloudUpload size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
+        )}
+        <p>
+          停表后本机保留全部照片与参赛凭证。请勿清除应用数据或卸载 App，直到成绩核对完成。
+        </p>
+      </div>
+
+      <p className="flex items-center gap-2 text-xs leading-5 text-[#465F59]">
+        <Flag size={14} aria-hidden="true" />
+        <span>
+          {run.playerName || '未命名选手'} · 参赛号 {run.bib || '—'} · 共 {run.n} 个打卡点
+        </span>
+      </p>
+    </main>
+  );
+}

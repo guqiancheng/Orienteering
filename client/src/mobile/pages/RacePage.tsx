@@ -1,0 +1,621 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useStore } from 'zustand';
+import {
+  Camera,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Flag,
+  MapPin,
+  RotateCcw,
+  ShieldAlert,
+  XCircle,
+} from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Badge, Button, Card, Dialog, HoldButton } from '../../shared/ui';
+import { CompassCard, CompassFullscreen, useRaceCompass } from '../compass';
+import { captureCheckpointPhoto } from '../native/camera';
+import { readClockSnapshot, type ClockSnapshot } from '../native/clock';
+import { getPhotoWebPath } from '../native/files';
+import { createLocationWatchSession, getBestRecentFix } from '../native/location';
+import {
+  attemptsForSeq,
+  beginCapture,
+  cancelPendingCapture,
+  canFinishRun,
+  confirmPendingCapture,
+  getRaceStore,
+  latestAttempt,
+  pickRaceData,
+  RaceStoreError,
+  type AttemptGps,
+  type FinishType,
+  type RaceStoreHandle,
+} from '../race';
+import { MOBILE_ROUTES } from '../routes';
+
+export interface RacePageProps {
+  store?: RaceStoreHandle;
+  readClock?: () => Promise<ClockSnapshot>;
+  /** Best recent fix read when the runner taps Confirm; null leaves OCR as the only check. */
+  readGps?: () => Promise<AttemptGps | null>;
+  capturePhoto?: (attemptId: string) => Promise<{ photoFile: string; mimeType: string }>;
+  resolvePhotoUrl?: (photoFile: string) => Promise<string>;
+}
+
+async function readBestAttemptGps(): Promise<AttemptGps | null> {
+  const fix = await getBestRecentFix();
+  if (!fix) {
+    return null;
+  }
+  const fixTime =
+    typeof fix.receivedAt === 'number' && fix.receivedAt > 0 ? fix.receivedAt : fix.timestamp;
+  return {
+    lng: fix.lng,
+    lat: fix.lat,
+    accuracy: fix.accuracy,
+    fixAgeMs: Math.max(0, Date.now() - fixTime),
+    provider: fix.provider,
+  };
+}
+
+function describeRaceError(error: unknown): string {
+  if (error instanceof RaceStoreError) {
+    switch (error.code) {
+      case 'SEQ_LOCKED':
+        return '该点位尚未解锁，请先按顺序完成前面的点位。';
+      case 'PENDING_CAPTURE_ACTIVE':
+        return '已有待确认的照片，请先确认、重拍或取消。';
+      case 'ALREADY_FINISHED':
+        return '本机已停表，无法继续打卡。';
+      case 'RUN_NOT_STARTED':
+        return '尚未起表，请先在候赛页开始比赛。';
+      case 'NO_RUN':
+        return '本机还没有参赛记录。';
+      case 'PHOTO_NOT_PERSISTED':
+        return '照片尚未保存到本机，请重拍。';
+      case 'NO_PENDING_CAPTURE':
+        return '没有待确认的照片。';
+      case 'FINISHED_REQUIRES_ALL_CONTROLS':
+        return '还有点位未打卡，暂时不能停表。';
+      default:
+        return '操作未成功，请重试。';
+    }
+  }
+  const text = error instanceof Error ? error.message : String(error);
+  if (text.includes('CAMERA_PERMISSION_DENIED')) {
+    return '相机权限被拒绝，请在系统设置中允许后重试。';
+  }
+  if (/cancel/i.test(text)) {
+    return '已取消拍照，停留在当前点位。';
+  }
+  return '操作未成功，请检查相机与存储空间后重试。';
+}
+
+/**
+ * 顺序打卡页（docs/PRD.md §3、docs/TECH_PLAN.md §4.5）。
+ * 相机拉起、落盘、确认采定位与解锁全部走 M3-2 引擎，本页只负责界面与交互。
+ */
+export default function RacePage({
+  store = getRaceStore(),
+  readClock = readClockSnapshot,
+  readGps = readBestAttemptGps,
+  capturePhoto = captureCheckpointPhoto,
+  resolvePhotoUrl = getPhotoWebPath,
+}: RacePageProps = {}) {
+  const navigate = useNavigate();
+  const race = useStore(store.store);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [finishOpen, setFinishOpen] = useState(false);
+  const [abandonOpen, setAbandonOpen] = useState(false);
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [cameraBusy, setCameraBusy] = useState(false);
+  const [recoveryFailed, setRecoveryFailed] = useState(false);
+  const expandButtonRef = useRef<HTMLButtonElement>(null);
+
+  const run = race.run;
+  const runId = run?.runId ?? null;
+  const pending = race.pendingCapture;
+  const inConfirm = pending !== null;
+  const seq = race.currentSeq;
+  const n = run?.n ?? 0;
+  const attemptsHere = attemptsForSeq(race, seq);
+  const latest = latestAttempt(race, seq);
+  const started = race.startSnapshot !== null;
+  const canFinish = canFinishRun(race);
+  const covered = new Set(race.attempts.map((attempt) => attempt.seq)).size;
+  const canGoPrev = !inConfirm && !race.localStopped && seq > 1;
+  const canGoNext = !inConfirm && !race.localStopped && seq < race.unlockedThrough;
+
+  // The compass hook stays mounted for the whole page lifetime: hiding the card
+  // while a photo is pending may only pause the sensors, never drop the lock.
+  const compass = useRaceCompass({
+    hasRun: run !== null,
+    started,
+    inConfirm,
+    cameraBusy,
+    recoveryFailed,
+    dialogOpen: finishOpen || abandonOpen,
+    localStopped: race.localStopped,
+    runKey: `${runId ?? ''}:${race.startSnapshot?.bootId ?? ''}:${race.startSnapshot?.elapsedMs ?? ''}`,
+  });
+  const { applyFix: applyCompassFix, dispatchLockEvent, dispatchUi } = compass;
+
+  useEffect(() => {
+    if (race.localStopped) {
+      navigate(MOBILE_ROUTES.UPLOAD, { replace: true });
+    }
+  }, [navigate, race.localStopped]);
+
+  const previewFile = pending?.photoFile ?? latest?.photoFile ?? null;
+  useEffect(() => {
+    if (!previewFile) {
+      setPhotoUrl(null);
+      return;
+    }
+    let cancelled = false;
+    resolvePhotoUrl(previewFile)
+      .then((url) => {
+        if (!cancelled) setPhotoUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setPhotoUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewFile, resolvePhotoUrl]);
+
+  // Hold the foreground location listener for the whole active check-in flow:
+  // ask on first use, then start once; release on leaving the page or stopping the run.
+  useEffect(() => {
+    if (runId === null || !started || race.localStopped) {
+      return;
+    }
+    const session = createLocationWatchSession((fix) => {
+      // A real fix arriving mid-race switches the compass to true north automatically.
+      applyCompassFix(fix);
+    });
+    void session.start();
+    return () => {
+      void session.stop();
+    };
+  }, [runId, started, race.localStopped, applyCompassFix]);
+
+  const runAction = useCallback(async (action: () => Promise<void>) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await action();
+    } catch (error) {
+      setMessage(describeRaceError(error));
+      if (error instanceof RaceStoreError && error.code === 'PHOTO_NOT_PERSISTED') {
+        setRecoveryFailed(true);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const handleNavigate = (target: number) => {
+    void runAction(async () => {
+      store.store.getState().navigate(target);
+      await store.flush();
+      // Manually switching the control invalidates the locked direction.
+      dispatchLockEvent('manual-navigate');
+    });
+  };
+
+  const handleCapture = () => {
+    void runAction(async () => {
+      setRecoveryFailed(false);
+      setCameraBusy(true);
+      try {
+        await beginCapture(seq, {
+          store: store.store,
+          readClock,
+          capturePhoto,
+          flush: store.flush,
+        });
+      } finally {
+        setCameraBusy(false);
+      }
+    });
+  };
+
+  const handleConfirm = () => {
+    void runAction(async () => {
+      await confirmPendingCapture({
+        store: store.store,
+        readClock,
+        readGps,
+        flush: store.flush,
+      });
+      setRecoveryFailed(false);
+      // Confirmed check-in (including the last point and single-point events) clears the lock.
+      dispatchLockEvent('confirm-success');
+    });
+  };
+
+  const handleRetake = () => {
+    void runAction(async () => {
+      setRecoveryFailed(false);
+      await cancelPendingCapture({ store: store.store, flush: store.flush, reason: 'retake' });
+      // A retake keeps the locked direction.
+      dispatchLockEvent('retake');
+      setCameraBusy(true);
+      try {
+        await beginCapture(seq, {
+          store: store.store,
+          readClock,
+          capturePhoto,
+          flush: store.flush,
+        });
+      } finally {
+        setCameraBusy(false);
+      }
+    });
+  };
+
+  const handleCancelPending = () => {
+    void runAction(async () => {
+      await cancelPendingCapture({ store: store.store, flush: store.flush, reason: 'cancelled' });
+      setRecoveryFailed(false);
+      // Cancelling the photo keeps the locked direction.
+      dispatchLockEvent('cancel-capture');
+    });
+  };
+
+  // Stable identities: the fullscreen overlay must not re-bind its back-button
+  // listener on every heading frame the page re-renders for.
+  const handleCloseFullscreen = useCallback(() => {
+    dispatchUi('close-fullscreen');
+    // Closing the overlay keeps the locked direction.
+    dispatchLockEvent('close-fullscreen');
+    setTimeout(() => expandButtonRef.current?.focus(), 0);
+  }, [dispatchUi, dispatchLockEvent]);
+
+  const handleToggleKeepAwake = useCallback(() => {
+    dispatchUi('toggle-keep-awake');
+  }, [dispatchUi]);
+
+  const handleStop = (type: FinishType) => {
+    void runAction(async () => {
+      const before = pickRaceData(store.store.getState());
+      const snapshot = await readClock();
+      store.store.getState().markFinished(type, snapshot);
+      try {
+        await store.flush();
+      } catch (error) {
+        store.store.setState(before);
+        await store.flush().catch(() => undefined);
+        throw error;
+      }
+      navigate(MOBILE_ROUTES.UPLOAD, { replace: true });
+    });
+  };
+
+  if (!run) {
+    return (
+      <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
+        <div>
+          <p className="text-sm font-semibold text-[#185B48]">选手端 · 打卡</p>
+          <h1 className="mt-1 text-2xl font-bold leading-tight">本机还没有参赛记录</h1>
+        </div>
+        <Card className="p-4">
+          <p className="text-base leading-6 text-[#465F59]">
+            请先扫描赛事二维码或输入赛事码报名，再开始比赛。
+          </p>
+          <div className="mt-4 grid gap-2">
+            <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>去报名</Button>
+            <Button variant="secondary" onClick={() => navigate(MOBILE_ROUTES.LOBBY)}>
+              返回候赛
+            </Button>
+          </div>
+        </Card>
+      </main>
+    );
+  }
+
+  return (
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
+      <header className="flex items-center justify-between gap-3">
+        <Button
+          variant="secondary"
+          className="h-12 px-3"
+          aria-label="上一个打卡点"
+          disabled={!canGoPrev || busy}
+          onClick={() => handleNavigate(seq - 1)}
+        >
+          <ChevronLeft size={20} aria-hidden="true" />
+          上一个
+        </Button>
+        <div className="text-center">
+          <p className="text-xs font-semibold tracking-[0.18em] text-[#465F59]">打卡点</p>
+          <p className="text-2xl font-bold leading-tight">
+            {seq} <span className="text-base font-semibold text-[#465F59]">/ {n}</span>
+          </p>
+        </div>
+        <Button
+          variant="secondary"
+          className="h-12 px-3"
+          aria-label="下一个打卡点"
+          disabled={!canGoNext || busy}
+          onClick={() => handleNavigate(seq + 1)}
+        >
+          下一个
+          <ChevronRight size={20} aria-hidden="true" />
+        </Button>
+      </header>
+
+      <p className="flex items-start gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-sm leading-6 text-[#465F59]">
+        <MapPin size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
+        <span>离开前请确认照片清晰，回头补拍后，后续点可能需要依次重拍。</span>
+      </p>
+
+      {message ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+        >
+          <div className="flex items-start gap-2">
+            <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <p>{message}</p>
+          </div>
+        </div>
+      ) : null}
+
+      {compass.plan.card !== 'hidden' ? (
+        <CompassCard
+          mode={compass.plan.card === 'fullscreen' ? 'inline' : compass.plan.card}
+          reading={compass.reading}
+          availability={compass.availability}
+          shownHeading={compass.shownHeading}
+          shownLock={compass.shownLock}
+          displayAngle={compass.displayAngle}
+          guidance={compass.guidance}
+          canLock={compass.canLock}
+          keepAwake={compass.ui.keepAwake}
+          interactionPaused={compass.plan.interactionPaused}
+          onToggleLock={compass.toggleLock}
+          onCollapse={() => {
+            dispatchUi('collapse');
+            dispatchLockEvent('collapse');
+          }}
+          onExpand={() => dispatchUi('expand')}
+          onOpenFullscreen={() => dispatchUi('open-fullscreen')}
+          onToggleKeepAwake={() => dispatchUi('toggle-keep-awake')}
+          expandButtonRef={expandButtonRef}
+        />
+      ) : null}
+
+      {compass.ui.fullscreen && compass.plan.card === 'fullscreen' ? (
+        <CompassFullscreen
+          reading={compass.reading}
+          availability={compass.availability}
+          shownHeading={compass.shownHeading}
+          shownLock={compass.shownLock}
+          displayAngle={compass.displayAngle}
+          guidance={compass.guidance}
+          canLock={compass.canLock}
+          keepAwake={compass.ui.keepAwake}
+          onToggleLock={compass.toggleLock}
+          onToggleKeepAwake={handleToggleKeepAwake}
+          onClose={handleCloseFullscreen}
+        />
+      ) : null}
+
+      {!started ? (
+        <Card className="p-4">
+          <h2 className="text-lg font-bold">尚未起表</h2>
+          <p className="mt-2 text-base leading-6 text-[#465F59]">
+            打卡前需要先在候赛页点击“开始比赛”起表。
+          </p>
+          <Button className="mt-4 w-full" onClick={() => navigate(MOBILE_ROUTES.LOBBY)}>
+            返回候赛
+          </Button>
+        </Card>
+      ) : inConfirm && pending ? (
+        <Card className="p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold tracking-wide text-[#465F59]">待确认</p>
+              <h1 className="mt-1 text-xl font-bold leading-tight">第 {pending.seq} 点照片</h1>
+            </div>
+            <Badge tone="warning">未确认</Badge>
+          </div>
+
+          {photoUrl ? (
+            <img
+              src={photoUrl}
+              alt={`第 ${pending.seq} 点待确认照片`}
+              className="mt-3 w-full rounded-lg border border-[#C8D3C9] object-cover"
+              onError={() => setPhotoUrl(null)}
+            />
+          ) : (
+            <p className="mt-3 rounded-lg bg-[#F4F6EF] p-3 text-base leading-6 text-[#465F59]">
+              {pending.photoFile
+                ? '照片已保存到本机，正在生成预览。'
+                : '照片还未保存到本机。请稍等，若仍无预览，可取消后重拍。'}
+            </p>
+          )}
+
+          <p className="mt-3 text-sm leading-6 text-[#465F59]">
+            确认打卡时会获取当前位置。照片和记录保存后才能解锁下一点。若定位无效，系统会识别照片中的点标符号。
+          </p>
+
+          <div className="mt-4 grid gap-2">
+            <Button
+              className="w-full"
+              onClick={handleConfirm}
+              disabled={busy || !pending.photoFile}
+            >
+              <CheckCircle2 size={18} aria-hidden="true" />
+              {busy ? '处理中…' : '确认打卡'}
+            </Button>
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="secondary" onClick={handleRetake} disabled={busy}>
+                <RotateCcw size={18} aria-hidden="true" />
+                重拍
+              </Button>
+              <Button variant="secondary" onClick={handleCancelPending} disabled={busy}>
+                <XCircle size={18} aria-hidden="true" />
+                取消
+              </Button>
+            </div>
+          </div>
+        </Card>
+      ) : (
+        <Card className="p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold tracking-wide text-[#465F59]">当前点位</p>
+              <h1 className="mt-1 text-xl font-bold leading-tight">第 {seq} 点</h1>
+              <p className="mt-1 text-sm text-[#465F59]">
+                {attemptsHere.length > 0 ? `已拍 ${attemptsHere.length} 次` : '尚未拍摄'}
+              </p>
+            </div>
+            <Badge tone={attemptsHere.length > 0 ? 'success' : 'neutral'}>
+              {attemptsHere.length > 0 ? '已拍' : '待拍'}
+            </Badge>
+          </div>
+
+          {photoUrl ? (
+            <img
+              src={photoUrl}
+              alt={`第 ${seq} 点最近一次照片`}
+              className="mt-3 w-full rounded-lg border border-[#C8D3C9] object-cover"
+              onError={() => setPhotoUrl(null)}
+            />
+          ) : null}
+
+          <Button className="mt-4 w-full" onClick={handleCapture} disabled={busy}>
+            <Camera size={18} aria-hidden="true" />
+            {busy ? '处理中…' : attemptsHere.length > 0 ? '重拍本点' : '拍照打卡'}
+          </Button>
+          <p className="mt-3 text-sm leading-6 text-[#465F59]">
+            重拍会保留之前的打卡记录。若拍照失败，请检查相机权限和存储空间，再拍一次。
+          </p>
+        </Card>
+      )}
+
+      <Card className="p-4">
+        <h2 className="text-lg font-bold">打卡进度</h2>
+        <p className="mt-1 text-sm text-[#465F59]">
+          已拍 {covered} / {n} 个点位，最多解锁到第 {race.unlockedThrough} 点。
+        </p>
+        <ol className="mt-3 grid grid-cols-5 gap-2" aria-label="点位状态">
+          {Array.from({ length: n }, (_, index) => index + 1).map((item) => {
+            const done = race.attempts.some((attempt) => attempt.seq === item);
+            const unlocked = item <= race.unlockedThrough;
+            return (
+              <li
+                key={item}
+                aria-current={item === seq ? 'step' : undefined}
+                className={`rounded-lg border px-2 py-2 text-center text-sm ${
+                  item === seq
+                    ? 'border-[#185B48] bg-[#D9EEE3] font-bold text-[#14513C]'
+                    : done
+                      ? 'border-[#C8D3C9] bg-white text-[#172E2A]'
+                      : unlocked
+                        ? 'border-[#C8D3C9] bg-[#F4F6EF] text-[#465F59]'
+                        : 'border-dashed border-[#C8D3C9] bg-[#F4F6EF] text-[#465F59] opacity-70'
+                }`}
+              >
+                <span className="block text-base font-bold">{item}</span>
+                <span className="block text-xs">{done ? '已拍' : unlocked ? '可拍' : '未解锁'}</span>
+              </li>
+            );
+          })}
+        </ol>
+      </Card>
+
+      <Card className="p-4">
+        <h2 className="text-lg font-bold">停表与弃权</h2>
+        <p className="mt-2 text-base leading-6 text-[#465F59]">
+          每个点至少确认一张照片才能正常停表。停表后不能重拍，上传时间不计入用时。长按弃权会直接停表，无法撤销。
+        </p>
+        <div className="mt-4 grid gap-2">
+          <Button
+            className="w-full"
+            onClick={() => setFinishOpen(true)}
+            disabled={busy || inConfirm || !canFinish}
+          >
+            <Flag size={18} aria-hidden="true" />
+            完成打卡并停表
+          </Button>
+          <HoldButton
+            variant="danger"
+            className="w-full"
+            duration={1500}
+            disabled={busy || inConfirm}
+            onComplete={() => handleStop('ABANDONED')}
+          >
+            长按立即弃权
+          </HoldButton>
+          <Button
+            variant="secondary"
+            className="w-full"
+            onClick={() => setAbandonOpen(true)}
+            disabled={busy || inConfirm}
+          >
+            弃权并停表…
+          </Button>
+        </div>
+        {inConfirm ? (
+          <p className="mt-3 text-sm leading-6 text-[#465F59]">
+            请先确认、重拍或取消待确认的照片，再停表或弃权。
+          </p>
+        ) : null}
+      </Card>
+
+      <Dialog
+        open={finishOpen}
+        onOpenChange={setFinishOpen}
+        title={`确认停表 · ${run.playerName || '未命名选手'} · 参赛号 ${run.bib || '—'}`}
+        description="确认后立即停止计时并开始上传，不能再打卡或重拍。请先检查各点照片。"
+        cancelLabel="再检查一下"
+        actions={
+          <Button
+            onClick={() => {
+              setFinishOpen(false);
+              handleStop('FINISHED');
+            }}
+            disabled={busy || !canFinish}
+          >
+            确认停表
+          </Button>
+        }
+      >
+        <p className="text-base leading-6 text-[#465F59]">
+          上传时间不计入比赛用时。请保留本机照片，联网后可继续上传。
+        </p>
+      </Dialog>
+
+      <Dialog
+        open={abandonOpen}
+        onOpenChange={setAbandonOpen}
+        title={`确认弃权 · ${run.playerName || '未命名选手'} · 参赛号 ${run.bib || '—'}`}
+        description="确认弃权后立即停表，不能继续打卡或重拍。弃权无法撤销，不计入排名。"
+        cancelLabel="继续比赛"
+        actions={
+          <Button
+            variant="danger"
+            onClick={() => {
+              setAbandonOpen(false);
+              handleStop('ABANDONED');
+            }}
+            disabled={busy}
+          >
+            确认弃权
+          </Button>
+        }
+      >
+        <p className="text-base leading-6 text-[#465F59]">
+          已确认的照片仍会上传，供工作人员核对。
+        </p>
+      </Dialog>
+    </main>
+  );
+}
