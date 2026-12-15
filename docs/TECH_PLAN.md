@@ -12,8 +12,9 @@
 | 前端 | **单个** Vite + React 18 + TypeScript + Tailwind 工程 `client/`，构建开关 `VITE_TARGET=web|mobile` 选择路由树；mobile 产物用 Capacitor 打包成 Android APK |
 | 后端 | Python 3.10+ / FastAPI / SQLAlchemy 2.0 + Alembic / SQLite（WAL，`busy_timeout=5000`，`foreign_keys=ON`）/ Pillow / RapidOCR（`rapidocr-onnxruntime`）/ httpx |
 | 契约同步 | FastAPI 自动生成 OpenAPI → `openapi-typescript` 生成前端类型，**禁止手写 DTO 类型** |
-| 坐标系 | 管理员点位按高德 **GCJ-02** 存储；手机原始 **WGS-84** 原样存储，**只在后端**转换为 GCJ-02 后再算距离 |
-| 打印地图 | 后端调用高德**静态地图 API**，选手图与布点图共用同一次底图响应（见 §4.2），Pillow 在 300 dpi 画布上叠加矢量图层 |
+| 坐标系 | 管理员点位按高德 **GCJ-02** 存储；手机原始 **WGS-84**（含选手打卡与 App 离线采点）原样存储，**只在后端**转换为 GCJ-02（打卡判分时或网页确认载入采集集合写入 `checkpoints` 时唯一一次转换） |
+| 打印地图 | 在线高德模式由后端调用高德**静态地图 API**（选手图与布点图共用同一次底图响应）；v1.3 起支持 `IMAGE` 模式（旧底图 `BASE_MAP` / 成品图 `FINISHED_MAP`），直接读取服务端校验并 EXIF 归一化的 JPG/PNG 底图，全流程不加载高德；Pillow 在 300 dpi 画布上叠加矢量图层 |
+| 离线采点 | v1.3 起，App 管理员在草稿态（`DRAFT`）登录直接进入离线采点页；本地三态持久化（`local` / `uploading` / `uploaded`），不自动联网；同 `batch_id` 幂等上传重试、同 ID 异内容返 `409` |
 | 顺序判定 | 保留所有拍照尝试（UI 表现为“覆盖”），后端用按 `attempt_seq` 推进的贪心链判定严格顺序，防止“先跑后补拍”作弊 |
 | 离线指南针 | Android 原生 `NativeCompassPlugin`（`TYPE_ROTATION_VECTOR` 优先，加速度+磁场兜底）→ 单例传感器流 + 引用计数，桥接固定 **20 Hz**，JS 单侧 **1500 ms** 看门狗；磁北为基准，有效非模拟定位才修正真北；纯离线，不参与判分 |
 | 部署 | 私人使用可采用可信 LAN 和调试包。公网访问使用可信 HTTPS，release 签名构建按实际分发需要启用 |
@@ -40,18 +41,21 @@ Orienteering/
 │  │  │  ├─ api/              client.ts（fetch 封装、鉴权头、错误映射）+ schema.d.ts（生成，勿手改）
 │  │  │  ├─ geo/haversine.ts  前端实时总距离
 │  │  │  ├─ codes/            点标符号生成 + 校验（与后端规则一致）
+│  │  │  ├─ storage/          离线采点集合与只读参考图本地持久化（v1.3）
 │  │  │  └─ ui/               按钮、卡片、对话框、长按按钮等基础组件
 │  │  ├─ web/                 管理员制图网页
 │  │  │  ├─ routes.tsx       M1-1 建立并冻结网页路由表
-│  │  │  ├─ amap/             JS API 加载器、安全密钥配置
-│  │  │  ├─ course-editor/    选点 / 拖拽 / 插入 / 删除 / 实时距离
-│  │  │  └─ pages/            赛事列表、赛事详情（产物与发布）、历史复盘
+│  │  │  ├─ amap/             JS API 加载器、安全密钥配置（仅 ONLINE 模式加载）
+│  │  │  ├─ course-editor/    高德在线选点 / 拖拽 / 插入 / 删除 / 实时距离
+│  │  │  ├─ image-editor/     无高德图片制图编辑器（按 map_mode 懒加载，v1.3）
+│  │  │  └─ pages/            赛事列表、赛事详情（底图/产物与发布）、历史复盘
 │  │  └─ mobile/
 │  │     ├─ routes.tsx       M1-1 建立并冻结 App 路由表
 │  │     ├─ native/           camera.ts、location.ts、files.ts、scanner.ts、compass.ts（只封装原生能力）
 │  │     ├─ compass/          指南针会话、表盘、锁定与转向提示、全屏表盘、页面状态矩阵
+│  │     ├─ survey/           草稿采点二维码解析、写入流与幂等上传（v1.3）
 │  │     ├─ race/             raceStore（状态 + 持久化）、uploadQueue（集中上传 + 重试）
-│  │     └─ pages/            加入、候赛、比赛、上传、结果、管理员（PIN/监控/仲裁/排行榜）、设置
+│  │     └─ pages/            加入、候赛、比赛、上传、结果、管理员（PIN/离线采点/监控/仲裁/排行榜）、设置
 │  └─ tests/                  unit/（vitest）、e2e/（playwright，重型）
 └─ server/
    ├─ pyproject.toml          uv 管理依赖
@@ -87,8 +91,8 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 
 | 变量 | 作用 |
 | --- | --- |
-| `AMAP_WEB_SERVICE_KEY` | 后端调用静态地图 API（高德“Web服务”类型 Key） |
-| `VITE_AMAP_JS_KEY` / `VITE_AMAP_SECURITY_CODE` | 前端 JS API（高德“Web端”类型 Key，与 Web 服务 Key 分开配置，安全密钥仅供本地调试，正式版经生产代理） |
+| `AMAP_WEB_SERVICE_KEY` | 后端调用静态地图 API（高德“Web服务”类型 Key）；仅 `ONLINE` 模式需要，`IMAGE` 模式不读取 |
+| `VITE_AMAP_JS_KEY` / `VITE_AMAP_SECURITY_CODE` | 前端 JS API（高德“Web端”类型 Key，与 Web 服务 Key 分开配置，安全密钥仅供本地调试，正式版经生产代理）；仅 `ONLINE` 模式需要，`IMAGE` 模式不加载高德 |
 | `ADMIN_PASSWORD` | 网页管理端登录口令（本地演示用单管理员） |
 | `APP_SECRET_KEY` | 签名与派生密钥。本地演示可自动生成并持久化开发默认值，正式部署必须配置强随机值，供同一部署的重启或进程复用 |
 | `REVIEW_WINDOW_SECONDS` | 查看与申诉窗口，正整数，默认 120 秒 |
@@ -118,10 +122,11 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 | join_code | text UNIQUE NULL | 6 位赛事码，发布时生成（字符集同样排除易混字符） |
 | gps_radius_m | int | GPS 容许误差半径，默认 25，允许范围 5–100 |
 | admin_pin_hash | text | App 管理员 PIN（scrypt 哈希） |
-| map_mode | text | `ONLINE`（v1）/ `IMAGE`（P2 预留） |
-| basemap_meta | json NULL | 出图参数：zoom、中心点、实际返回图幅宽高、每像素米数、bbox、dpi、比例尺分母 N |
+| map_mode | text | `ONLINE` / `IMAGE`（v1.3 已落地无高德图片制图） |
+| basemap_meta | json NULL | 仅 `ONLINE` 模式使用的出图参数：zoom、中心点、实际返回图幅宽高、每像素米数、bbox、dpi、比例尺分母 N；与 `IMAGE` 模式元数据解耦 |
+| distance_style | json NULL | `IMAGE` 模式分段距离文字样式（字号、文字/描边色、描边宽、浅/深衬底）与选手版底表开关；变更递增 `course_revision` |
 | total_distance_m | real NULL | 各路线段长度之和，独立于地图外接框边长 |
-| course_revision | int DEFAULT 1 | 草稿中影响打印内容的编辑均递增，包括赛事标题、点位、符号、起终点 |
+| course_revision | int DEFAULT 1 | 草稿中影响打印内容的编辑均递增，包括赛事标题、点位、符号、起终点，以及 `IMAGE` 模式的换图、改圆心、改距离样式、拖标签、载入采集集合 |
 | artifact_revision | int NULL | 已登记的整套产物版本 |
 | artifacts_meta | json NULL | 整套 `map_player` / `map_staff` / `cards` 的路径、状态与版本 |
 | state_version | int DEFAULT 0 | 影响关赛预览的变动在同一事务内递增，见 §5.3 |
@@ -138,6 +143,9 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 | seq | int | CONTROL 为 1..n；START 为 0；FINISH 为 n+1 |
 | lng_gcj02 / lat_gcj02 | real | |
 | code | text NULL | CONTROL 必填，2 位符号 |
+| image_x / image_y | real NULL | `IMAGE` 模式归一化圆心坐标（`0..1`，对应 EXIF 归一化后的底图）；未标注前为 NULL，`ONLINE` 模式不写 |
+| label_dx_mm / label_dy_mm | real DEFAULT 0 | `IMAGE` 模式分段距离标签的拖动避让偏移（印刷毫米） |
+| survey_point_id | text NULL | 来源采集点的稳定 `client_point_id`，重载采集集合时用于保留已标圆心 |
 
 约束：`UNIQUE(event_id, seq)`、`UNIQUE(event_id, code)`。
 
@@ -211,7 +219,24 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 
 六位码按签发请求确定性派生，保持前导零，并将派生与查验摘要使用不同的 HMAC 用途标识。重试可重算未过期、未消费的原码，无须保存明文。码摘要冲突时签发返回 `409` 并要求使用新 `request_id`，不得覆盖原码。匿名领用须限流。
 
-> P2 预留 `base_images` 与 `survey_tracks`。迁移 MySQL 时 UTC 毫秒整数映射为 `BIGINT`，媒体保持稳定对象键并通过存储接口读写。
+### 2.6 `base_images` 图片制图底图（v1.3）
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| id / event_id | int PK / int FK UNIQUE | 每场 `IMAGE` 赛事绑定一张当前底图，与 `events.basemap_meta` 解耦 |
+| storage_key / original_filename | text / text | 存储层稳定对象键 / 原始文件名 |
+| mime_type | text | 仅允许 `image/jpeg` / `image/png` |
+| render_mode | text | `BASE_MAP`（旧底图，系统绘圈/号/线）/ `FINISHED_MAP`（成品图，保留原图仅叠分段距离） |
+| size_bytes / content_sha256 | int / text | 文件字节数与 SHA-256 摘要 |
+| width_px / height_px | int | EXIF 方向归一化后的像素宽高，与 `checkpoints.image_x/y` 对应 |
+| exif_orientation / created_at | int / int | 原始 EXIF 方向值（1..8）与上传时间 |
+
+### 2.7 `survey_collections` 与 `survey_points` 离线采集集合（v1.3）
+
+- **`survey_collections`**：`id`、`event_id`、`batch_id`（`UNIQUE(event_id, batch_id)`）、`name`（可选，≤ 100 字符）、`content_sha256`（规范化载荷摘要，用于幂等去重与冲突检测）、`point_count`、`device_id`、`created_at`。记录在 App 上传成功并确认回执后创建，服务端存在即表示已上传/只读。
+- **`survey_points`**：`id`、`collection_id`、`client_point_id`（`UNIQUE(collection_id, client_point_id)`，重采/重传保持稳定）、`seq`（`UNIQUE(collection_id, seq)`）、`lng_wgs84` / `lat_wgs84`（原样保存 WGS-84）、`accuracy_m`、`captured_at_device`、`note`。
+
+> P2 预留逐点统计与自动轨迹配准（`survey_tracks`）。迁移 MySQL 时 UTC 毫秒整数映射为 `BIGINT`，媒体保持稳定对象键并通过存储接口读写。
 
 ---
 
@@ -299,6 +324,7 @@ stateDiagram-v2
 - **指北箭头**：13 mm 箭头配浅色圆角衬底（不透明度约 215），自动选择不压住线路、标注和底部的角落，箭头与“北”字指向图幅正北。线的端点截断、序号避让和分段标注均复用 `render_math` 的几何函数。
 - 每次 render 先读取 `course_revision` 和对应内容快照，分别写入本次生成的独立路径。仅当三件全成功时，在短事务用 `WHERE course_revision = :rev` 原子登记 `artifact_revision`、`artifacts_meta` 与 `basemap_meta`。版本变更时回报冲突，旧请求的文件不能覆盖新版的文件。publish 在同一事务强校验 `artifact_revision == course_revision` 且三件齐全。
 - 校准使用高德静态图 markers，比例误差 <= 1.5 px、角点总误差 <= 3.0 px，按实测投影校准偏差。Gate 0 对校准图 100% 实印尺量。
+- **图片制图模式（`map_mode=IMAGE`，v1.3）**：仅接收 JPG/PNG，服务端校验真实格式、执行 EXIF 方向归一化并限制最大解码像素；全流程不请求高德。出图前强校验全部点位已配齐归一化圆心（`image_x/image_y`），未配齐即拦截出图。`BASE_MAP` 在底图上绘制点圈、圈外序号与连线；`FINISHED_MAP` 保留原图并按 `distance_style`（字号、文字/描边色、描边宽度、浅/深衬底）与 `label_dx_mm/label_dy_mm` 拖动偏移叠加分段距离字样。选手版按最终 PDF 实际输出尺寸显示纸面厘米（1 位小数），底部分段表由独立开关控制；工作人员版显示实地米数并固定印点标卡 2 位符号与布点对照表；`cards.pdf` 与现有打卡/OCR 流程完全复用。换图、改圆心、改距离样式、拖标签、载入采集集合均在同事务递增 `course_revision` 并纳入快照，沿用 `artifact_revision == course_revision` 防误发布校验。
 
 ### 4.3 点标符号与卡片拼版（`domain/codes.py`、`shared/codes/`、`services/render_cards.py`）
 
@@ -351,7 +377,14 @@ stateDiagram-v2
 - **页面状态矩阵**：未报名、未起表、已停表、待确认照片、照片恢复失败时隐藏卡片并停止传感器；相机拉起期间保留占位区域并暂停传感器，避免页面跳动；停表/弃权确认弹窗打开或相机占用时暂停交互；正常打卡期间内联显示，可切换为收起条或全屏。保持亮屏与传感器会话同生命周期，收起或进入后台自动关闭。
 - **赛前自检**：候赛页“赛前指南针自检与校准”默认收起且不启动传感器；展开后显示表盘、磁北/真北、精度等级与“画 8 字校准、取下磁吸壳”提示。
 - **无障碍与显示**：表盘为 `role="img"` 并提供当前朝向文本；锁定状态、警告和转向提示使用状态文本与颜色双重表达；全屏覆盖层为模态对话框，支持 Android 返回键和 Escape 关闭，关闭后焦点回到“放大”按钮。
-- **横屏布局**：全屏指南针支持横屏双列布局，空间不足时可滚动查看表盘与操作按钮。横竖切换保留锁角，真机补验待完成。
+- **横屏布局**：全屏指南针支持横屏双列布局，空间不足时可滚动查看表盘与操作按钮。横竖切换保留锁角（已于 GATE-V1.2 完成户外真机验收）。
+
+### 4.7 App 离线采点与无高德图片编辑器（v1.3，`mobile/survey/`、`shared/storage/`、`web/image-editor/`）
+
+- **草稿分流与离线继续**：App 管理员通过「数字赛事 ID / 赛事码 + PIN」或扫描网页草稿采点二维码登录。草稿态（`DRAFT`）赛事登录后直接进入离线采点页（`/admin/events/:eventId/survey`）；若本机已有草稿采点会话（含会话过期或断网），登录页提供「离线继续采点」入口。
+- **采集集合与本机持久化**：顶部一行折叠式「采集集合」切换/新建列表；单集合上限 `SURVEY_MAX_POINTS = 64`，备注上限 500 字符。支持可选只读参考图（复制保存在 `Directory.Data/survey-reference/`，仅本机对照，不上传）。点位列表在 UI 上按 `seq` 倒序显示（新采在前），未上传集合每张点位卡片底部横排「重采 / 备注 / 删除」按钮；存储与上传载荷仍保持正序 `seq` 与稳定 `client_point_id`。
+- **离线三态与幂等上传**：集合全程本地持久化、不自动联网，严格区分 `local`（未上传·本机保存）/ `uploading`（上传中）/ `uploaded`（已上传·只读）三态。无网、地址错误或 401 登录过期时均保留全部本机数据；手动联网上传沿用同一 `batch_id` 实现幂等重试（服务端同内容返回 200 去重，同 `batch_id` 异内容返回 `409`）。上传成功收到回执后锁定为只读，如需修改须点击「复制为新集合」（生成新 `batch_id`）。
+- **无高德图片编辑器**：`EventCoursePage` 按 `map_mode` 条件懒加载高德编辑器或图片编辑器，图片模式全程 0 条高德请求。网页端在同草稿内下拉选择已上传采集集合并点击「确认载入」才写入正式 `checkpoints`（服务端唯一一次 WGS-84 → GCJ-02 转换，保留同 `survey_point_id` 已标圆心并提示复核）。工具栏统一面板等宽排列；未载入点位、尚有缺项与全部配齐三态清晰区分；画布按已保存样式预览分段距离标签并支持拖动避让。「分段距离样式」表单分上下两块：文字样式点击「保存距离样式」保存，底表开关勾选即自动保存，两条路径互不覆盖。
 
 ---
 
@@ -372,7 +405,11 @@ stateDiagram-v2
 | POST | `/admin/events` | `{name, gps_radius_m, admin_pin}` → 新建草稿 |
 | GET / PATCH / DELETE | `/admin/events/{id}` | 修改和删除限 DRAFT，打印内容变更递增 `course_revision` |
 | PUT | `/admin/events/{id}/course` | 限 DRAFT。校验 `{start?, controls:[{lng,lat,code}], finish?}`，返回 `total_distance_m` 与 `course_revision` |
-| POST | `/admin/events/{id}/render` | 限 DRAFT。渲染整套三件并按版本原子登记，返回 `artifact_revision`、产物下载地址、`basemap_meta`。课程版本变更返 `409` |
+| POST | `/admin/events/{id}/base-image` | 限 DRAFT（v1.3）。上传/替换 JPG 或 PNG 底图或切换 `render_mode`（`BASE_MAP`/`FINISHED_MAP`），校验真实格式与 EXIF 归一化，切为 `IMAGE` 模式并递增 `course_revision` |
+| PUT | `/admin/events/{id}/course/image-markers` | 限 DRAFT 且 `IMAGE` 模式（v1.3）。保存点位归一化圆心 `image_x/image_y` 与标签偏移 `label_dx_mm/label_dy_mm`，递增 `course_revision` |
+| PUT | `/admin/events/{id}/distance-style` | 限 DRAFT 且 `IMAGE` 模式（v1.3）。保存分段距离文字样式或选手版底表开关，递增 `course_revision` |
+| POST | `/admin/events/{id}/course/load-survey` | 限 DRAFT（v1.3）。确认载入已上传采集集合写入 `checkpoints`（服务端唯一一次 WGS-84 → GCJ-02 转换），保留同 `survey_point_id` 已标圆心并递增 `course_revision` |
+| POST | `/admin/events/{id}/render` | 限 DRAFT。渲染整套三件并按版本原子登记，返回 `artifact_revision`、产物下载地址、`basemap_meta`（`ONLINE`）或图片元数据（`IMAGE`，未配齐圆心拦截）。课程版本变更返 `409` |
 | POST | `/admin/events/{id}/publish` | DRAFT 且 `artifact_revision == course_revision`、三件齐全才发布，生成 `join_code` 和二维码。同一已发布版本重试返回原发布结果 |
 | POST | `/admin/events/{id}/unpublish` | 仅从 PUBLISHED 撤回到 DRAFT，且尚无报名 |
 | GET | `/admin/events/{id}/artifacts/{name}` | 下载 `map_player.png/pdf`、`map_staff.png/pdf`、`cards.pdf`、`join_qr.png`。工作人员图及卡片限本赛事授权管理人员 |
@@ -411,6 +448,10 @@ stateDiagram-v2
 | GET | `/events/{id}/end-preview` | PUBLISHED，返回未上报停表、停表缺件、核验中、待核时、待申诉、还在查看申诉窗口的分类名单及计数，并在同一快照返回 `state_version` 和 `pending_reruns`（READY 记录下 `ocr_status=PENDING` 的仲裁补跑数，含排队与执行中） |
 | POST | `/events/{id}/end` | PUBLISHED，提交 `expected_state_version`、正常/强制模式及每类受影响名单的处置确认。单事务先复查 `upload_state=VERIFYING` 和 `pending_reruns > 0`，任一成立即返回 `409 VERIFICATION_IN_PROGRESS`，提示稍候数秒，后台处理完成后刷新预览。再核对版本、名单、模式条件和处置确认，冲突返 `409`。强制关赛有待核时名单时必须显式提交 `reject_pending_clock_reviews: true`，否则返 `409`。原子写各记录最终结果、赛事 ENDED 和 `ended_at`，已结束返 `410 EVENT_ENDED` |
 | GET | `/events/{id}/leaderboard` | 按 §3.3 的成绩与核时状态筛选，按 `approved_duration_ms ?? duration_ms` 升序（同用时并列）。ENDED 后返回锁定榜单 |
+| POST | `/events/{id}/survey-collections` | 限 DRAFT（v1.3）。App 管理员上传离线采集集合（WGS-84 点位与 `batch_id`）；同 `batch_id` 同内容幂等返回 `200` 去重，异内容返 `409` |
+| GET | `/events/{id}/survey-collections` | 限草稿/网页或赛事管理员（v1.3）。查询该赛事已上传的采集集合列表 |
+| GET | `/events/{id}/survey-collections/{collection_id}` | 限网页或赛事管理员（v1.3）。查询单个已上传采集集合及点位明细 |
+| GET | `/events/{id}/base-image` | 限网页或赛事管理员（v1.3）。鉴权读取已上传的归一化底图原图，供图片编辑器展示 |
 
 `state_version` 在所有影响关赛预览的写事务内递增，包括新报名、上报开始、停表回执、收件进度及核验出分、选手确认和申诉、仲裁、核时、放弃及补跑 OCR 进入和退出 `PENDING`。同内容重试无状态变化，版本保持原值。
 
@@ -511,7 +552,7 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 | 高德 Key 类型配错（Web 端 Key 与 Web服务 Key 不能混用） | 1.3 节已区分；M0 两个 Key 都要实测 |
 | 小场地底图放大后发虚 | 叠加图层在 300 dpi 直接绘制，保证圈、线、字清晰；底图发虚不影响相对位置 |
 | OCR 误识 | 字符集规避易混字符 + 多角度旋转重试 + GPS 二选一兜底 + 人工申诉 |
-| 选手版地图分段距离单位 | 选手版路线旁及底表显示按 PDF 实际输出尺寸换算的纸面厘米（保留一位小数），工作人员版路线旁仍显示实际米数。按 100% 实际大小打印并尺量，实印补验待完成。 |
+| 选手版地图分段距离单位 | 选手版路线旁及底表显示按 PDF 实际输出尺寸换算的纸面厘米（保留一位小数），工作人员版路线旁仍显示实际米数（已于 GATE-V1.2 完成 100% 实际大小实印尺量验收） |
 
 ### 7.3 指南针与传感器
 
@@ -521,7 +562,7 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 | 页面切换或全屏导致重复启动、速率争抢 | 全局单例传感器流 + 引用计数，固定 20 Hz；最后释放才停流；旧 generation 的迟到帧丢弃 |
 | 后台、相机或弹窗期间读数过期仍显示对准 | 原生后台强制停流；JS 单侧 1500 ms 看门狗撤回；不可靠时转向提示暂停，不以颜色单独表达 |
 | 磁北与纸面图正北偏差 | 仅用有效非模拟定位修正真北并标注；定位失效回到磁北并提示偏差；锁定目标按磁北存储 |
-| 全屏指南针横屏布局 | 全屏指南针支持横屏双列布局，空间不足时可滚动查看表盘与操作按钮。真机补验待完成。 |
+| 全屏指南针横屏布局 | 全屏指南针支持横屏双列布局，空间不足时可滚动查看表盘与操作按钮（已于 GATE-V1.2 完成真机横竖屏与锁角验收） |
 
 ### 7.4 计时与并发
 
@@ -545,3 +586,4 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 9. **指南针看门狗**：合并原生与 JS 双看门狗为 JS 单侧 **1500 ms** 新鲜度看门狗；原生只保留降级双流守卫。
 10. **指南针会话**：全局单例传感器流 + 引用计数，首个会话启动、最后一个释放停止；后台强制停流，回前台仅由仍需要读数的页面恢复。
 11. **比赛地图参考增强**：正北参考网格、分段距离标注、路线分段表与指北箭头衬底作为 v1.2 增补；选手版路线旁及底表显示按 PDF 实际输出尺寸换算的纸面厘米（保留一位小数），工作人员版路线旁仍显示实际米数。
+12. **无高德图片制图与 App 离线采点（v1.3）**：图片模式仅接收 JPG/PNG 并与高德 `basemap_meta` 解耦，全流程不加载高德；App 离线采点仅存 WGS-84，网页确认载入采集集合时由服务端唯一一次转换为 GCJ-02；集合本地三态持久化与同 `batch_id` 幂等上传，已上传只读需复制编辑；旧底图/成品图共用标圆心拦截出图流程，分段距离文字样式与选手版底表开关独立保存、互不覆盖。
