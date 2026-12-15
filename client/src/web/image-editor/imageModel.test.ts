@@ -4,6 +4,8 @@ import type { components } from '../../shared/api/schema';
 import {
   changedMarkerPayload,
   clampViewport,
+  DEFAULT_DISTANCE_STYLE,
+  imageCourseStatus,
   imageLegs,
   imagePointsFromCheckpoints,
   legLabelAnchor,
@@ -12,6 +14,7 @@ import {
   normalizePoint,
   offsetFromDrag,
   paperCmBetween,
+  previewLabelStyle,
   printedSizeMm,
   zoomAround,
   type ImageMarker,
@@ -85,6 +88,12 @@ describe('marker payload and missing centres', () => {
     expect(markerPayload(points)).toEqual([
       { checkpoint_id: 2, x: 0.25, y: 0.5, label_dx_mm: 0, label_dy_mm: 0 },
     ]);
+  });
+
+  it('reports empty, incomplete and ready states from the real markers', () => {
+    expect(imageCourseStatus([])).toBe('EMPTY');
+    expect(imageCourseStatus(points)).toBe('MISSING');
+    expect(imageCourseStatus(points.filter((point) => point.id === 2))).toBe('READY');
   });
 });
 
@@ -174,6 +183,35 @@ describe('printed geometry', () => {
     const from: ImageMarker = { x: 0.2, y: 0.5, label_dx_mm: 0, label_dy_mm: 0 };
     const to: ImageMarker = { x: 0.8, y: 0.5, label_dx_mm: 0, label_dy_mm: 0 };
     expect(paperCmBetween(from, to, printed)).toBeCloseTo(10.8, 6);
+  });
+
+  it('maps the saved label style onto the preview at picture scale', () => {
+    const printed = printedSizeMm(1800, 900); // 180 mm wide
+    const style = {
+      ...DEFAULT_DISTANCE_STYLE,
+      font_size_pt: 18,
+      stroke_width_px: 4,
+      color: '#FEDCBA',
+      stroke_color: '#123456',
+      backdrop: 'DARK' as const,
+      show_leg_table: false,
+    };
+    const preview = previewLabelStyle(style, printed, 360);
+    expect(preview.fontPx).toBeCloseTo(18 * (25.4 / 72) * 2, 6);
+    expect(preview.strokePx).toBeCloseTo(4 * 2 / (300 / 25.4), 6);
+    expect(preview.padPx).toBeCloseTo(1.6, 6);
+    expect(preview.backgroundColor).toBe('#202020');
+    expect(preview.borderColor).toBe('#6E6E6E');
+    expect(preview.color).toBe('#FEDCBA');
+    expect(preview.strokeColor).toBe('#123456');
+  });
+
+  it('falls back to a light plate and zero sizes before the picture is measured', () => {
+    const preview = previewLabelStyle(DEFAULT_DISTANCE_STYLE, printedSizeMm(1800, 900), 0);
+    expect(preview.fontPx).toBe(0);
+    expect(preview.strokePx).toBe(0);
+    expect(preview.backgroundColor).toBe('#FFFFFF');
+    expect(preview.borderColor).toBe('#969696');
   });
 });
 
