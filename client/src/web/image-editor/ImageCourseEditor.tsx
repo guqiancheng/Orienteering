@@ -384,15 +384,52 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
     }
   };
 
-  const saveStyle = async (next: DistanceStyle): Promise<boolean> => {
+  const saveTextStyle = async (nextText: Omit<DistanceStyle, 'show_leg_table'>): Promise<boolean> => {
     setBusy('style');
     setError('');
     setNotice('');
     try {
-      const saved = await updateEventDistanceStyle(event.id, next);
+      // Merge the already-saved leg-table value so the sibling draft can never
+      // clobber this one's untouched field.
+      const payload: DistanceStyle = {
+        font_size_pt: nextText.font_size_pt,
+        stroke_width_px: nextText.stroke_width_px,
+        color: nextText.color,
+        stroke_color: nextText.stroke_color,
+        backdrop: nextText.backdrop,
+        show_leg_table: style.show_leg_table,
+      };
+      const saved = await updateEventDistanceStyle(event.id, payload);
       setStyle(saved);
       await onChanged();
-      setNotice('已保存分段距离样式，画布预览已更新；路线版本递增，需重新生成整套产物。');
+      setNotice('已保存分段距离文字样式，画布预览已更新；路线版本递增，需重新生成整套产物。');
+      return true;
+    } catch (err) {
+      setError(reportFailure(err));
+      return false;
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const saveLegTable = async (show: boolean): Promise<boolean> => {
+    setBusy('style');
+    setError('');
+    setNotice('');
+    try {
+      // Merge the already-saved text-style fields so this single-field edit
+      // can never roll back an uncommitted text-style draft.
+      const payload: DistanceStyle = {
+        font_size_pt: style.font_size_pt,
+        stroke_width_px: style.stroke_width_px,
+        color: style.color,
+        stroke_color: style.stroke_color,
+        backdrop: style.backdrop,
+        show_leg_table: show,
+      };
+      const saved = await updateEventDistanceStyle(event.id, payload);
+      setStyle(saved);
+      await onChanged();
       return true;
     } catch (err) {
       setError(reportFailure(err));
@@ -753,15 +790,20 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
             await onChanged();
           }} />
 
-          <DistanceStyleForm style={style} disabled={!canEdit || busy !== ''} onSave={saveStyle} />
+          <DistanceStyleForm
+            style={style}
+            disabled={!canEdit || busy !== ''}
+            onSaveTextStyle={saveTextStyle}
+            onSaveLegTable={saveLegTable}
+          />
 
           <p className="flex items-start gap-2 text-xs leading-5 text-[#465F59]">
             <Move size={14} aria-hidden="true" />
-            分段距离字默认排在连线旁；拖动后可避让点位与图面要素。画布按已保存样式预览字号、文字/描边颜色、描边宽度与衬底；选手版底部分段表开关仅影响生成产物，不显示在画布中。预览位置仅供定位参考，最终以服务端排版的成品图为准。
+            分段距离字默认排在连线旁；拖动后可避让点位与图面要素。画布按已保存样式预览字号、文字/描边颜色、描边宽度与衬底；选手版底部分段表开关在右侧「分段距离样式」方框底部，仅影响生成产物，不显示在画布中。预览位置仅供定位参考，最终以服务端排版的成品图为准。
           </p>
           <p className="flex items-center gap-2 text-xs leading-5 text-[#465F59]">
             <Crosshair size={14} aria-hidden="true" />
-            所有圆心与样式改动都会立即保存并递增路线版本，发布前需重新生成整套产物。
+            所有圆心与底表开关改动立即保存，文字样式需点击「保存距离样式」；每次保存都会递增路线版本，发布前需重新生成整套产物。
           </p>
         </aside>
       </div>
