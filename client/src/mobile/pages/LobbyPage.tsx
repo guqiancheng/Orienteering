@@ -246,7 +246,7 @@ export default function LobbyPage({
                   className="mt-0.5 shrink-0 text-[#185B48]"
                   aria-hidden="true"
                 />
-                <span>回头补拍较早的点位后，后续点可能需要依次重拍。</span>
+                <span>{session?.ruleVersion === 'RETAKE_V2' ? '比赛中可返回已拍过的点位补拍，停表后不能补拍。' : '本赛事使用旧版顺序核验规则，补拍前请检查后续点位记录。'}</span>
               </li>
               <li className="flex items-start gap-2">
                 <Camera

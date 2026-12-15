@@ -1051,6 +1051,7 @@ export interface components {
         };
         /** ControlResultItem */
         ControlResultItem: {
+            first_attempt?: components["schemas"]["AttemptSummary"] | null;
             /** Seq */
             seq: number;
             /** Expected Code */
@@ -1268,6 +1269,7 @@ export interface components {
         };
         /** EventByCodeResponse */
         EventByCodeResponse: {
+            rule_version?: components["schemas"]["RuleVersion"];
             /** Event Id */
             event_id: number;
             /** Name */
@@ -1278,6 +1280,7 @@ export interface components {
         };
         /** EventDetailResponse */
         EventDetailResponse: {
+            rule_version?: components["schemas"]["RuleVersion"];
             /** Id */
             id: number;
             /** Name */
@@ -1562,6 +1565,7 @@ export interface components {
         };
         /** JoinRunResponse */
         JoinRunResponse: {
+            rule_version?: components["schemas"]["RuleVersion"];
             /** Run Id */
             run_id: number;
             /** Run Token */
@@ -1687,6 +1691,7 @@ export interface components {
         };
         /** RedeemTakeoverResponse */
         RedeemTakeoverResponse: {
+            rule_version?: components["schemas"]["RuleVersion"];
             /** Event Id */
             event_id: number;
             /** Run Id */
@@ -1787,6 +1792,11 @@ export interface components {
                 [key: string]: unknown;
             } | unknown[] | null;
         };
+        /**
+         * RuleVersion
+         * @enum {string}
+         */
+        RuleVersion: "LEGACY" | "RETAKE_V2";
         /** RunActionResponse */
         RunActionResponse: {
             /** Run Id */
@@ -1820,6 +1830,7 @@ export interface components {
         RunPhase: "REGISTERED" | "RUNNING" | "FINISHING" | "SUBMITTED" | "CLOSED";
         /** RunResultResponse */
         RunResultResponse: {
+            rule_version?: components["schemas"]["RuleVersion"];
             /** Run Id */
             run_id: number;
             /** Event Id */
@@ -1870,6 +1881,7 @@ export interface components {
         };
         /** RunReviewResponse */
         RunReviewResponse: {
+            rule_version?: components["schemas"]["RuleVersion"];
             /** Run Id */
             run_id: number;
             /** Event Id */
@@ -1933,6 +1945,7 @@ export interface components {
         };
         /** StartRunResponse */
         StartRunResponse: {
+            rule_version?: components["schemas"]["RuleVersion"];
             /** Run Id */
             run_id: number;
             phase: components["schemas"]["RunPhase"];

@@ -296,6 +296,7 @@ def get_event_by_code(join_code: str, db: Session = Depends(get_db)) -> EventByC
         name=event.name,
         status=event.status,
         control_count=_control_count(db, event.id),
+        rule_version=event.rule_version,
     )
 
 
@@ -343,7 +344,7 @@ def join_event_run(
                 raise ApiError(
                     409, "JOIN_CONFLICT", "Stored run token is inconsistent, contact staff"
                 )
-            return JoinRunResponse(run_id=existing.id, run_token=token, n=_control_count(db, id))
+            return JoinRunResponse(run_id=existing.id, run_token=token, n=_control_count(db, id), rule_version=event.rule_version)
 
         if _control_count(db, id) < 1:
             raise ApiError(409, "EVENT_NOT_READY", "Event has no published controls")
@@ -394,7 +395,7 @@ def join_event_run(
         _bump_state_version(db, id)
         db.commit()
 
-    return JoinRunResponse(run_id=run.id, run_token=token, n=_control_count(db, id))
+    return JoinRunResponse(run_id=run.id, run_token=token, n=_control_count(db, id), rule_version=event.rule_version)
 
 
 @router.post(
@@ -424,6 +425,7 @@ def start_run(
             _bump_state_version(db, run.event_id)
             db.commit()
             return StartRunResponse(
+                rule_version=_get_event(db, run.event_id).rule_version,
                 run_id=run.id,
                 phase=run.phase,
                 server_started_at=run.server_started_at,
@@ -433,6 +435,7 @@ def start_run(
         # a late start report can never move the record back to RUNNING.
         if run.started_boot_id is not None and _start_snapshot_matches(run, payload):
             return StartRunResponse(
+                rule_version=_get_event(db, run.event_id).rule_version,
                 run_id=run.id,
                 phase=run.phase,
                 server_started_at=run.server_started_at or run.finish_received_at or utc_now_ms(),
@@ -917,6 +920,7 @@ def get_run_result(
     )
 
     return RunResultResponse(
+        rule_version=_get_event(db, run.event_id).rule_version,
         run_id=run.id,
         event_id=run.event_id,
         player_name=run.player_name,
@@ -1058,6 +1062,7 @@ def _build_result_detail(
         latest = attempts_by_id.get(int(control.latest.attempt_id)) if control.latest else None
         item = ControlResultItem(
             seq=control.seq,
+            first_attempt=_attempt_summary(attempts_by_id[int(control.first.attempt_id)]) if control.first else None,
             expected_code=codes.get(control.seq),
             passed=control.passed,
             failure_reason=control.failure_reason,
@@ -1294,6 +1299,7 @@ class _BackgroundVerifier:
                     finished=ClockPoint(run.finished_boot_id, run.finished_elapsed_ms or 0),
                     attempts=scoring_attempts,
                     finish_type=run.finish_type,
+                    rule_version=session.get(Event, run.event_id).rule_version,
                 )
 
                 now = utc_now_ms()

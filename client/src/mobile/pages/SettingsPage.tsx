@@ -220,6 +220,7 @@ export default function SettingsPage({
       });
       const sameEvent = session?.eventId === response.event_id;
       const nextSession: PlayerSession = {
+        ruleVersion: response.rule_version,
         eventId: response.event_id,
         eventName: sameEvent && session ? session.eventName : `赛事 #${response.event_id}`,
         playerName: sameEvent && session ? session.playerName : '已接管',

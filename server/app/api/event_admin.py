@@ -583,6 +583,7 @@ def redeem_takeover_code(payload: RedeemTakeoverRequest, request: Request, db: D
         run.device_id = payload.device_id
         code.consumed_at = now
         response = RedeemTakeoverResponse(
+            rule_version=_get_event(db, run.event_id).rule_version,
             event_id=event.id, run_id=run.id, run_token=token, n=_control_count(db, event.id),
         )
         db.commit()
@@ -685,7 +686,8 @@ def get_run_review(id: int, request: Request, db: Db) -> RunReviewResponse:
                 if recorded is not None:
                     setattr(control, name, summaries.get(recorded.attempt_id))
             controls.append(control)
-        return _run_view(RunReviewResponse, run, controls=controls, attempts=attempts)
+        return _run_view(RunReviewResponse, run, controls=controls, attempts=attempts,
+                         rule_version=_get_event(db, run.event_id).rule_version)
 
 
 @router.post(

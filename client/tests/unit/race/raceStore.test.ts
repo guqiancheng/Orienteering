@@ -382,3 +382,61 @@ describe('raceStore persistence', () => {
     expect(state.deviceId).toBe(deviceId);
   });
 });
+
+
+describe('RETAKE_V2 progress recovery', () => {
+  it('restores the original frontier after retake confirmation across cold start', async () => {
+    const h = await createStore();
+    joinRun(h, 5);
+    h.store.setState({ event: { ...h.store.getState().event!, ruleVersion: 'RETAKE_V2' } });
+    h.store.getState().startRun(clock(0));
+    expectStoreError(() => h.store.getState().reserveCapture(3, clock(100)), 'SEQ_LOCKED');
+    for (let seq = 1; seq <= 4; seq++) capture(h, seq, seq * 1000);
+    const original = [...h.store.getState().attempts];
+    h.store.getState().navigate(3);
+    const p = h.store.getState().reserveCapture(3, clock(6000));
+    h.store.getState().stagePendingPhoto({ attemptId: p.attemptId, photoFile: 'retake.jpg' });
+    await h.flush();
+    const restored = await createStore(h.storage);
+    expect(restored.store.getState().view).toBe('confirm');
+    expect(restored.store.getState().retakeReturnSeq).toBe(5);
+    restored.store.getState().completeCapture({ attemptId: p.attemptId, gps: null, snapshot: clock(7000) });
+    expect(restored.store.getState().currentSeq).toBe(5);
+    expect(restored.store.getState().unlockedThrough).toBe(5);
+    expect(restored.store.getState().attempts.slice(0, 4)).toEqual(original);
+    expect(restored.store.getState().startSnapshot).toEqual(clock(0));
+    capture(restored, 5, 8000);
+    restored.store.getState().markFinished('FINISHED', clock(9000));
+    expectStoreError(() => restored.store.getState().reserveCapture(3, clock(10000)), 'ALREADY_FINISHED');
+    expectStoreError(() => restored.store.getState().navigate(3), 'ALREADY_FINISHED');
+  });
+
+  it('returns to the pre-retake current point and preserves cancellation recovery', async () => {
+    const h = await createStore();
+    joinRun(h, 5);
+    h.store.setState({ event: { ...h.store.getState().event!, ruleVersion: 'RETAKE_V2' } });
+    h.store.getState().startRun(clock(0));
+    for (let seq = 1; seq <= 4; seq++) capture(h, seq, seq * 1000);
+    h.store.getState().navigate(3);
+    h.store.getState().navigate(5);
+    h.store.getState().navigate(4);
+    h.store.getState().navigate(2);
+    const p = h.store.getState().reserveCapture(2, clock(6000));
+    h.store.getState().discardPendingCapture(p.attemptId);
+    capture(h, 2, 7000);
+    expect(h.store.getState().currentSeq).toBe(5);
+  });
+
+  it('old persisted events keep legacy navigation without a rule marker', async () => {
+    const h = await createStore();
+    joinRun(h, 5);
+    h.store.getState().startRun(clock(0));
+    for (let seq = 1; seq <= 4; seq++) capture(h, seq, seq * 1000);
+    h.store.getState().navigate(3);
+    capture(h, 3, 6000);
+    expect(h.store.getState().currentSeq).toBe(4);
+    const data = normalizeRaceData({ ...h.store.getState(), retakeReturnSeq: undefined });
+    expect(data.retakeReturnSeq).toBeNull();
+    expect(data.attempts).toHaveLength(5);
+  });
+});

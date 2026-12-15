@@ -154,6 +154,7 @@ export function pickRaceData(state: RaceData): RaceData {
     localStopped: state.localStopped,
     expectedAttemptIds: state.expectedAttemptIds,
     receipt: state.receipt,
+    retakeReturnSeq: state.retakeReturnSeq,
     currentSeq: state.currentSeq,
     unlockedThrough: state.unlockedThrough,
     attempts: state.attempts,
@@ -356,6 +357,10 @@ export function normalizeRaceData(persisted: unknown, nowMs: number = Date.now()
     attempts,
     pendingCapture,
     unlockedThrough,
+    retakeReturnSeq: partial.event?.ruleVersion === 'RETAKE_V2' &&
+      typeof partial.retakeReturnSeq === 'number' && Number.isInteger(partial.retakeReturnSeq) &&
+      partial.retakeReturnSeq >= 1 && partial.retakeReturnSeq <= unlockedThrough
+        ? partial.retakeReturnSeq : null,
     currentSeq,
     view,
     nextAttemptSeq:
@@ -524,6 +529,9 @@ export function createRaceStore(options: RaceStoreOptions = {}): RaceStoreHandle
           if (!pending || pending.attemptId !== input.attemptId) {
             throw new RaceStoreError('NO_PENDING_CAPTURE');
           }
+          if (state.localStopped) {
+            throw new RaceStoreError('ALREADY_FINISHED');
+          }
           const photoFile = input.photoFile || pending.photoFile;
           if (!photoFile) {
             throw new RaceStoreError('PHOTO_NOT_PERSISTED');
@@ -553,9 +561,14 @@ export function createRaceStore(options: RaceStoreOptions = {}): RaceStoreHandle
           );
           // Confirming a point advances to the next unlocked point; confirming
           // the frontier keeps the user there until they leave the course view.
-          const currentSeq = Math.min(pending.seq + 1, unlockedThrough);
+          const isRetake = state.event?.ruleVersion === 'RETAKE_V2' &&
+            state.attempts.some((a) => a.seq === pending.seq);
+          const currentSeq = isRetake
+            ? (state.retakeReturnSeq ?? unlockedThrough)
+            : Math.min(pending.seq + 1, unlockedThrough);
 
           set({
+            retakeReturnSeq: null,
             attempts: [...state.attempts, attempt],
             pendingCapture: null,
             unlockedThrough,
@@ -597,7 +610,12 @@ export function createRaceStore(options: RaceStoreOptions = {}): RaceStoreHandle
           if (seq > state.unlockedThrough) {
             throw new RaceStoreError('SEQ_LOCKED', `seq ${seq} is not unlocked yet`);
           }
-          set({ currentSeq: seq, view: 'race', updatedAtWallMs: now() });
+          const retakeReturnSeq = state.event?.ruleVersion === 'RETAKE_V2'
+            ? seq < state.currentSeq
+              ? (state.retakeReturnSeq ?? state.currentSeq)
+              : seq >= (state.retakeReturnSeq ?? state.unlockedThrough) ? null : state.retakeReturnSeq
+            : null;
+          set({ currentSeq: seq, retakeReturnSeq, view: 'race', updatedAtWallMs: now() });
         },
 
         markFinished(type, snapshot): void {

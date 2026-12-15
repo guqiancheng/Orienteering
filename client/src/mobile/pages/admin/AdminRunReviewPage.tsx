@@ -379,16 +379,23 @@ export default function AdminRunReviewPage() {
                       {describeFailure(control.failure_reason)}
                     </p>
                   ) : null}
+                  {control.first_attempt ? (
+                    <p className="mt-2 text-sm leading-6 text-[#465F59]">
+                      首次到访为第 {control.first_attempt.attempt_seq} 次尝试，按首次确认顺序判定。
+                      {control.adopted_attempt && control.adopted_attempt.attempt_id !== control.first_attempt.attempt_id
+                        ? '本点采用补拍核验结果，不改变其他点的原记录。' : ''}
+                    </p>
+                  ) : null}
                   {control.adopted_attempt ? (
                     <p className="mt-2 text-sm text-[#465F59]">
                       判分采用第 {control.adopted_attempt.attempt_seq} 次尝试。
                     </p>
                   ) : null}
-                  {control.latest_attempt &&
-                  control.adopted_attempt &&
-                  control.latest_attempt.attempt_id !== control.adopted_attempt.attempt_id ? (
+                  {control.latest_attempt ? (
                     <p className="mt-1 text-sm text-[#465F59]">
-                      最后重拍为第 {control.latest_attempt.attempt_seq} 次尝试。
+                      最后一次重拍记录：第 {control.latest_attempt.attempt_seq} 次尝试
+                      {control.latest_attempt.attempt_id === control.adopted_attempt?.attempt_id
+                        ? '（已被判分采用）。' : '（未被判分采用）。'}
                     </p>
                   ) : null}
                   {control.status_text ? (

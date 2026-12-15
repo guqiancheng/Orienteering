@@ -424,6 +424,7 @@ function buildControls(attempts: MockAttempt[]): ControlResultItem[] {
       expected_code: code,
       passed: adopted !== null,
       failure_reason: adopted ? null : 'NOT_PASSED',
+      first_attempt: seqAttempts[0] ? toAttemptSummary(seqAttempts[0]) : null,
       adopted_attempt: adopted ? toAttemptSummary(adopted) : null,
       latest_attempt: latest ? toAttemptSummary(latest) : null,
       status_text: adopted
@@ -632,6 +633,7 @@ export function getMockAdminApi(): MockAdminApi {
         throw mockError(404, 'EVENT_NOT_FOUND', '未找到对应赛事。');
       }
       return {
+        rule_version: 'RETAKE_V2',
         event_id: 1,
         name: MOCK_EVENT_NAME,
         status: 'PUBLISHED',
@@ -729,6 +731,7 @@ export function getMockAdminApi(): MockAdminApi {
       const run = findRun(state, runId);
       const attempts = ensureAttempts(state, run);
       return {
+        rule_version: 'RETAKE_V2',
         run_id: run.runId,
         event_id: state.eventId,
         player_name: run.playerName,
