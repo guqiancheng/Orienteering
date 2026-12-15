@@ -20,7 +20,7 @@
 
 - 2026-12-12（UTC+8）负责人在 Codex 会话 `01a26986-2f54-7d72-88b5-eae54ede0c01` 下达「现在你是主控台」，该会话接替 Trae（DeepSeek-V4.1-Flash），标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
 - 2026-12-12（UTC+8），负责人批准主控台本地接管治理及会话标题规范，描述允许必要英文，合计不超过25字符。以后明确说“你现在是主控台”的会话更新本节持有人，无需二次确认。
-- 当前重点：`GATE-V1.3` 已于 2026-12-15 经负责人确认通过，v1.3 全部代码任务闭环合入；验收反馈另立的 `V1.3-CARD-STYLE`、`V1.3-APP-SURVEY-FIX` 已检验通过并合入，`V1.3-WEB-IMAGE-FIX` 已有开发提交 `fc65fec` 待检验（不影响 Gate 结论）。早期里程碑（M0–M5、GATE-0 至 GATE-5、v1.1、v1.2）均已闭环合入；GitHub 公开版曾发布 `v1.0.0`。
+- 当前重点：`GATE-V1.3` 已于 2026-12-15 经负责人确认通过，v1.3 全部代码任务闭环合入；验收反馈另立的 `V1.3-CARD-STYLE`、`V1.3-APP-SURVEY-FIX`、`V1.3-WEB-IMAGE-FIX` 三项修复任务均已检验通过并合入，当前无在途开发任务。早期里程碑（M0–M5、GATE-0 至 GATE-5、v1.1、v1.2）均已闭环合入；GitHub 公开版曾发布 `v1.0.0`。
 
 ## GATE-V1.3 人工验收现场
 
@@ -36,6 +36,7 @@
 - 2026-12-15 负责人确认版本 14 成品图打印核对通过，并确认 GATE-V1.3 人工验收通过；同时要求修复验收反馈的界面、文案与点标卡样式问题，明确不影响 GATE-V1.3 通过结论。任务表已登记 GATE-V1.3 已通过（`db880e4`）；新增 `V1.3-WEB-IMAGE-FIX`、`V1.3-APP-SURVEY-FIX`、`V1.3-CARD-STYLE` 三项修复任务并从 master `db880e4` 创建独立 worktree/分支，登记为开发中（`3343e14`），已生成正式派发模板。
 - 2026-12-15 负责人批准 `V1.3-CARD-STYLE/R1` 合入。预检通过：基准 `db880e4f4ac727d95a8ce7300c5cd3c564e8ff7b`，开发 `0adf5c8c87aa4a1a0c475c1cccbf39997b0777b2`，采纳 PASS 报告 `V1.3-CARD-STYLE-R1-DeepSeek-142308.md`（核验者 DeepSeek，0严重/0一般/0建议，SHA256 `AF4A9371953A5CDAE3D37159EF77AD8B2984036E4EBB16F7FE2BB6E24CC6EEBF`），5 个文件均在授权路径内、无任务表/共享契约/历史报告；已以 `--no-ff` 合入 master（merge `64da8f6`），主控台复跑 `pytest tests/unit/test_render_cards.py -q` 13 passed。任务表登记 `06f4c81` 并同步 Excel。收件箱报告已清除，工作树按清理脚本预检/执行/只读复核均 Success（PhysicalStatus Absent / RegistrationStatus Absent / BranchStatus Absent），已合并分支 `fix/v1.3-card-style` 删除。外部阅读导航已更新至版本 `64da8f6` 并同步管理员指南说明。
 - 2026-12-15 负责人批准 `V1.3-APP-SURVEY-FIX/R1` 合入。预检通过：基准 `db880e4f4ac727d95a8ce7300c5cd3c564e8ff7b`，开发 `5bd80bdf3c269d466d6284bb54544d75a3246c3a`，采纳 PASS 报告 `V1.3-APP-SURVEY-FIX-R1-DeepSeek-142447.md`（核验者 DeepSeek，0严重/0一般/0建议，SHA256 `8716CD845C1DD15445D86D9C37FAC8CA9F703EC4F2CFAF7D7563D4BDCEFC221C`），仅改 `client/src/mobile/pages/admin/AdminSurveyPage.tsx` 且在授权范围内、无任务表/共享契约/历史报告；已以 `--no-ff` 合入 master（merge `b91a803`），主控台复跑 `pnpm typecheck` 通过、定向 Vitest 4 文件 44 项通过。任务表登记 `6d6d966` 并同步 Excel；收件箱报告已清除，工作树按清理脚本预检/执行/只读复核均 Success（PhysicalStatus Absent / RegistrationStatus Absent / BranchStatus Absent），已合并分支 `fix/v1.3-app-survey` 删除。当前仅余 `V1.3-WEB-IMAGE-FIX` 开发中（分支 `fix/v1.3-web-image-editor` 已有 R1 提交 `fc65fec`，工作树 clean，待独立检验）。
+- 2026-12-15 负责人批准 `V1.3-WEB-IMAGE-FIX/R1` 合入。预检通过：基准 `db880e4f4ac727d95a8ce7300c5cd3c564e8ff7b`，开发 `fc65fec8ffd6e8d08cbb3ecd53aa9ff139c61e3b`，采纳 PASS 报告 `V1.3-WEB-IMAGE-FIX-R1-Neon-142540.md`（核验者 Neon，0严重/0一般/0建议，SHA256 `D4A2236947643CEAC48ACC73A6CFA48800FF45734B8FAAFA39C72E525EED80E6`），7 个文件均在授权范围内、无任务表/共享契约/历史报告；已以 `--no-ff` 合入 master（merge `245343f`），主控台复跑 `pnpm typecheck` 通过、定向 Vitest `imageModel.test.ts` 19 项通过、`pnpm build:web` 通过。任务表登记 `662dea3` 并同步 Excel；收件箱报告已清除，工作树按清理脚本预检/执行/只读复核均 Success（PhysicalStatus Absent / RegistrationStatus Absent / BranchStatus Absent），已合并分支 `fix/v1.3-web-image-editor` 删除。外部阅读导航已更新至版本 `245343f`，管理员指南说明与图 20/21 已同步。至此验收反馈三项修复任务全部闭环，当前无在途开发任务。
 
 ## 在途执行者与协作注意
 
