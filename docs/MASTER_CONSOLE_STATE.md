@@ -22,7 +22,7 @@
 
 ## 在途执行者与协作注意
 
-- 2026-12-15：负责人批准清理 V1.2-MAP-PAPER-DISTANCE 残留后，主控台在 master 执行 `git worktree prune`，移除失效 worktree 注册 `C:/Users/Administrator/.codex/worktrees/v1.2-map-paper-distance/Orienteering`（gitdir 指向不存在位置），并执行 `git branch -d codex/v1.2-map-paper-distance`（`10f0388`，已为 master 祖先）；复核 `git worktree list` 仅余主目录、分支已删除。物理目录与检验隔离副本位于宿主机 C: 盘，本会话 Linux 沙箱无 PowerShell 与 C: 访问权限，未执行 `scripts/cleanup_worktree.ps1` 预检/执行/复核，残留现场待宿主机侧按 skill §C 处理。
+- 2026-12-15：负责人批准清理 V1.2-MAP-PAPER-DISTANCE 残留。主控台在 master 执行 `git worktree prune` 移除失效 worktree 注册 `C:/Users/Administrator/.codex/worktrees/v1.2-map-paper-distance/Orienteering`（gitdir 指向不存在位置），并执行 `git branch -d codex/v1.2-map-paper-distance`（`10f0388`，已为 master 祖先）。宿主机侧核实残留物理目录为空（条目 0），写入外部证据 `C:/Users/Administrator/.codex/tmp/v1.2-map-paper-distance-cleanup/evidence.json` 后，按 `scripts/cleanup_worktree.ps1` 预检 Success（PhysicalStatus Ready / RegistrationStatus Absent）、执行 Success（PhysicalStatus Absent / RegistrationStatus Absent / BranchStatus NotRequested）、只读复核 Success（PhysicalStatus Absent / RegistrationStatus Absent）；物理目录、Git 注册与分支均复核 Absent。检验隔离副本是否仍存在待核实。
 
 - 2026-12-14，`IMG-4/R2`（开发 `284a06e`，基准 `c36234b`，采纳 PASS 报告 `IMG-4-R2-Neon-221800.md`，Neon，0严重/0一般/3 T级建议不阻断，SHA256 `5050ECE0774C57FEC68C6AE71BC4718E456A6F021F5268922AF7560C12031765`）已合入 `master`（merge `4c844cf`），任务表登记 `0902ac7`；收件箱报告与已盘点忽略项随 `cleanup_worktree.ps1` 预检、执行与只读复核一并清理，物理目录、Git 注册与已合并分支 `feat/img-4-web-editor` 均复核为 `Absent`；外部阅读导航 `D:/Learning _projects/定向越野文档/我的定向越野资料导航.md` 已同步管理员指南说明与版本。至此 `v1.3` 全部 4 项代码任务（`IMG-1`–`IMG-4`）均已闭环合入 `master`。
 
