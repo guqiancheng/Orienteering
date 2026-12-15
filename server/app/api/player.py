@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import logging
 import queue
+import re
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -31,9 +32,10 @@ from fastapi import (
     status,
 )
 from pydantic import ValidationError
-from sqlalchemy import func, select, text, update
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.sql import ColumnElement
 
 from app.api.errors import ApiError, COMMON_ERROR_RESPONSES
 from app.config import Settings
@@ -41,13 +43,14 @@ from app.db import create_db_engine, create_session_factory, get_db, utc_now_ms
 from app.domain.geo import distance_wgs84_to_gcj02_m, wgs84_to_gcj02
 from app.domain.scoring import Attempt as ScoringAttempt
 from app.domain.scoring import ClockPoint, ScoreResult, score_run
-from app.domain.state import RunState, can_appeal, can_confirm
+from app.domain.state import ABANDONED, RunState, apply_exit, can_appeal, can_confirm
 from app.models import Checkpoint, Event, PunchAttempt, Run
 from app.schemas import (
     AttemptId,
     AttemptSummary,
     ControlResultItem,
     EventByCodeResponse,
+    ExitRunRequest,
     FinishIntentRequest,
     FinishIntentResponse,
     FinishType,
@@ -78,8 +81,45 @@ PLAYER_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 router = APIRouter(tags=["player"], responses=PLAYER_ERROR_RESPONSES)
 
-#: A record counts as active while the same device may still be working on it.
+#: A record counts as active for takeover while the player may still work on it.
 _ACTIVE_PHASES: tuple[str, ...] = ("REGISTERED", "RUNNING", "FINISHING", "SUBMITTED")
+
+#: Phases that occupy one ``max_runners`` seat. Scored (SUBMITTED) and every
+#: CLOSED record (waiting-list cancellation, abandonment, force-end) free it.
+_OCCUPYING_PHASES: tuple[str, ...] = ("REGISTERED", "RUNNING", "FINISHING")
+
+#: Only an ASCII digit run is a legacy sequence number; ``A01``/``12A``/``1e3``
+#: are left alone and never parsed.
+_NUMERIC_BIB = re.compile(r"[0-9]+")
+
+
+def occupied_run_clause() -> ColumnElement[bool]:
+    """Seats currently taken: an occupying phase, or a verification in flight.
+
+    SUBMITTED results and every CLOSED record (waiting-list cancellation,
+    abandonment, force-end) never occupy a seat, even if a stale upload state
+    still says VERIFYING.
+    """
+
+    return or_(
+        Run.phase.in_(_OCCUPYING_PHASES),
+        and_(Run.upload_state == "VERIFYING", Run.phase.notin_(("SUBMITTED", "CLOSED"))),
+    )
+
+
+def is_occupied(*, phase: str, upload_state: str) -> bool:
+    """Python mirror of :func:`occupied_run_clause` for loaded rows."""
+
+    return phase in _OCCUPYING_PHASES or (
+        upload_state == "VERIFYING" and phase not in ("SUBMITTED", "CLOSED")
+    )
+
+
+def _next_bib(bibs: list[str]) -> str:
+    """Next sequential bib: max of the strictly numeric bibs + 1, at least 3 digits."""
+
+    numeric = [int(bib) for bib in bibs if _NUMERIC_BIB.fullmatch(bib)]
+    return f"{(max(numeric) + 1) if numeric else 1:03d}"
 
 #: Bounded dispatcher capacity; overflow stays persisted and is retried by the sweep.
 _VERIFY_QUEUE_SIZE = 64
@@ -320,7 +360,8 @@ def join_event_run(
         event = _get_event(db, id)
         _require_published(event)
 
-        # Idempotent replay is checked before capacity / uniqueness (TECH_PLAN §5.2).
+        # Idempotent replay is checked before capacity / uniqueness (TECH_PLAN §5.2)
+        # and returns the original record with its original bib.
         existing = db.scalar(
             select(Run).where(Run.event_id == id, Run.join_request_id == payload.join_request_id)
         )
@@ -331,11 +372,7 @@ def join_event_run(
                     "TOKEN_REISSUED",
                     "This join request was superseded by a takeover code",
                 )
-            if (
-                existing.player_name != payload.player_name
-                or existing.bib != payload.bib
-                or existing.device_id != payload.device_id
-            ):
+            if existing.player_name != payload.player_name or existing.device_id != payload.device_id:
                 raise ApiError(
                     409, "JOIN_CONFLICT", "Join request content does not match the original"
                 )
@@ -344,40 +381,32 @@ def join_event_run(
                 raise ApiError(
                     409, "JOIN_CONFLICT", "Stored run token is inconsistent, contact staff"
                 )
-            return JoinRunResponse(run_id=existing.id, run_token=token, n=_control_count(db, id), rule_version=event.rule_version)
+            return JoinRunResponse(
+                run_id=existing.id,
+                run_token=token,
+                n=_control_count(db, id),
+                rule_version=event.rule_version,
+                bib=existing.bib,
+            )
 
         if _control_count(db, id) < 1:
             raise ApiError(409, "EVENT_NOT_READY", "Event has no published controls")
 
-        registered = int(
-            db.scalar(select(func.count(Run.id)).where(Run.event_id == id)) or 0
+        occupied = int(
+            db.scalar(select(func.count(Run.id)).where(Run.event_id == id, occupied_run_clause()))
+            or 0
         )
-        if registered >= event.max_runners:
-            raise ApiError(409, "EVENT_FULL", f"Event already has {registered} runners")
+        if occupied >= event.max_runners:
+            raise ApiError(409, "EVENT_FULL", f"Event already has {occupied} runners")
 
-        if db.scalar(select(Run.id).where(Run.event_id == id, Run.bib == payload.bib)) is not None:
-            raise ApiError(409, "BIB_TAKEN", f"Bib {payload.bib!r} is already registered")
-
-        if (
-            db.scalar(
-                select(Run.id).where(
-                    Run.event_id == id,
-                    Run.device_id == payload.device_id,
-                    Run.phase.in_(_ACTIVE_PHASES),
-                )
-            )
-            is not None
-        ):
-            raise ApiError(
-                409,
-                "DEVICE_ALREADY_ACTIVE",
-                "This device already has an active run for the event",
-            )
+        # The bib is derived inside the same write transaction that inserts the
+        # row, so concurrent registrations cannot pick the same number.
+        bib = _next_bib(list(db.scalars(select(Run.bib).where(Run.event_id == id)).all()))
 
         run = Run(
             event_id=id,
             player_name=payload.player_name,
-            bib=payload.bib,
+            bib=bib,
             join_request_id=payload.join_request_id,
             device_id=payload.device_id,
             token_hash="pending",
@@ -395,7 +424,60 @@ def join_event_run(
         _bump_state_version(db, id)
         db.commit()
 
-    return JoinRunResponse(run_id=run.id, run_token=token, n=_control_count(db, id), rule_version=event.rule_version)
+    return JoinRunResponse(
+        run_id=run.id, run_token=token, n=_control_count(db, id), rule_version=event.rule_version, bib=bib
+    )
+
+
+@router.post(
+    "/runs/{id}/exit",
+    response_model=RunActionResponse,
+    operation_id="exitRun",
+    summary="Exit a run explicitly: cancel an unstarted registration or abandon the run",
+)
+def exit_run(
+    id: int,
+    payload: ExitRunRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> RunActionResponse:
+    """Apply the player's exit intent once; later calls replay the stored state.
+
+    A change closes the run under the write lock, so it is ordered against the
+    last photo upload and the background verification write-back. Once the
+    event has ended the record is frozen and the caller only clears its device.
+    """
+    with _write_transaction(db):
+        run = _get_run(db, id)
+        _require_run_token(request, run)
+        _require_published(_get_event(db, run.event_id))
+
+        current = RunState(
+            phase=run.phase,
+            outcome=run.outcome,
+            upload_state=run.upload_state,
+            finish_type=run.finish_type,
+            registration_cancelled_at=run.registration_cancelled_at,
+        )
+        now = utc_now_ms()
+        updated, changed = apply_exit(
+            current, payload.intent.value, now=now, started_boot_id=run.started_boot_id
+        )
+        if not changed:
+            return _result_action(run)
+
+        run.phase = updated.phase
+        run.outcome = updated.outcome
+        run.finish_type = updated.finish_type
+        run.upload_state = updated.upload_state
+        run.registration_cancelled_at = updated.registration_cancelled_at
+        run.last_contact_at = now
+        if updated.outcome == ABANDONED:
+            run.duration_ms = None
+            run.result_ready_at = run.result_ready_at or now
+        _bump_state_version(db, run.event_id)
+        db.commit()
+        return _result_action(run)
 
 
 @router.post(
@@ -1161,7 +1243,11 @@ class _BackgroundVerifier:
             run_ids = session.scalars(
                 select(Run.id)
                 .join(Event, Event.id == Run.event_id)
-                .where(Run.upload_state == "VERIFYING", Event.status == "PUBLISHED")
+                .where(
+                    Run.upload_state == "VERIFYING",
+                    Run.phase == "FINISHING",
+                    Event.status == "PUBLISHED",
+                )
             ).all()
             for run_id in run_ids:
                 self.submit("verify", int(run_id))
@@ -1172,6 +1258,7 @@ class _BackgroundVerifier:
                 .where(
                     PunchAttempt.ocr_status == "PENDING",
                     Run.upload_state == "READY",
+                    Run.phase != "CLOSED",
                     Event.status == "PUBLISHED",
                 )
             ).all()
@@ -1219,7 +1306,13 @@ class _BackgroundVerifier:
             event = session.get(Event, run.event_id)
             if event is None or event.status != "PUBLISHED":
                 return
-            if run.upload_state != "VERIFYING" or run.finish_type is None:
+            # A run closed by exit never reopens: verification only applies to a
+            # run still in FINISHING with its verification in flight.
+            if (
+                run.phase != "FINISHING"
+                or run.upload_state != "VERIFYING"
+                or run.finish_type is None
+            ):
                 return
             if run.started_boot_id is None or run.finished_boot_id is None:
                 return
@@ -1251,7 +1344,12 @@ class _BackgroundVerifier:
                 )
                 if event_status != "PUBLISHED":
                     return
-                if run.upload_state != "VERIFYING" or run.finish_type is None:
+                if (
+                    run.phase != "FINISHING"
+                    or run.upload_state != "VERIFYING"
+                    or run.finish_type is None
+                ):
+                    # Closed by exit before the write-back: drop the result.
                     return
                 if run.started_boot_id is None or run.finished_boot_id is None:
                     return
@@ -1341,6 +1439,9 @@ class _BackgroundVerifier:
             event = session.get(Event, run.event_id)
             if event is None or event.status != "PUBLISHED":
                 return
+            # A record closed by exit keeps its stored evidence untouched.
+            if run.phase == "CLOSED":
+                return
             if run.upload_state != "READY" or attempt.ocr_status != "PENDING":
                 return
 
@@ -1361,6 +1462,8 @@ class _BackgroundVerifier:
                 if attempt is None or run is None:
                     return
                 if session.scalar(select(Event.status).where(Event.id == run.event_id)) != "PUBLISHED":
+                    return
+                if run.phase == "CLOSED":
                     return
                 if run.upload_state != "READY" or attempt.ocr_status != "PENDING":
                     return

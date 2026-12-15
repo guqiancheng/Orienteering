@@ -339,6 +339,9 @@ class Run(Base):
     incomplete_upload_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     result_ready_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     result_detail: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    #: UTC ms of a waiting-list cancellation (``phase=CLOSED``, ``outcome=None``).
+    #: The row and its bib are kept; ``NULL`` for every other record.
+    registration_cancelled_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     event: Mapped[Event] = relationship(back_populates="runs")
     attempts: Mapped[list[PunchAttempt]] = relationship(

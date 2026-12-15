@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.api.admin_auth import ADMIN_ERROR_RESPONSES, require_admin
 from app.api.errors import ApiError
+from app.api.player import occupied_run_clause
 from app.config import Settings
 from app.db import get_db, utc_now_ms
 from app.domain.codes import (
@@ -168,12 +169,15 @@ def _require_draft(event: Event) -> None:
         raise ApiError(409, "EVENT_NOT_DRAFT", "Only DRAFT events can be modified")
 
 
-def _run_counts(db: Session, event_ids: list[int]) -> dict[int, tuple[int, int, int]]:
-    """Map event id -> (registered, finished, valid) runner counts.
+def _run_counts(db: Session, event_ids: list[int]) -> dict[int, tuple[int, int, int, int, int]]:
+    """Map event id -> (registered, registration_cancelled, occupied, finished, valid).
 
-    ``finished`` counts the finish receipt ``finish_type == 'FINISHED'`` and stays
-    independent of ``upload_state`` (result-ready progress), so an abandoned run
-    that already has a result is not counted as finished.
+    ``registered`` is the cumulative number of registrations;
+    ``registration_cancelled`` the runs closed before start; ``occupied`` the
+    seats currently taken (the registration capacity rule). ``finished`` counts
+    the finish receipt ``finish_type == 'FINISHED'`` and stays independent of
+    ``upload_state`` (result-ready progress), so an abandoned run that already
+    has a result is not counted as finished.
     """
     if not event_ids:
         return {}
@@ -181,13 +185,18 @@ def _run_counts(db: Session, event_ids: list[int]) -> dict[int, tuple[int, int, 
         select(
             Run.event_id,
             func.count(Run.id),
+            func.sum(case((Run.registration_cancelled_at.is_not(None), 1), else_=0)),
+            func.sum(case((occupied_run_clause(), 1), else_=0)),
             func.sum(case((Run.finish_type == "FINISHED", 1), else_=0)),
             func.sum(case((Run.outcome == "VALID", 1), else_=0)),
         )
         .where(Run.event_id.in_(event_ids))
         .group_by(Run.event_id)
     ).all()
-    return {int(row[0]): (int(row[1]), int(row[2] or 0), int(row[3] or 0)) for row in rows}
+    return {
+        int(row[0]): tuple(int(value or 0) for value in row[1:])
+        for row in rows
+    }
 
 
 def _control_counts(db: Session, event_ids: list[int]) -> dict[int, int]:
@@ -232,8 +241,10 @@ def _ordered_checkpoints(db: Session, event_id: int) -> list[Checkpoint]:
     )
 
 
-def _event_summary(event: Event, counts: tuple[int, int, int], control_count: int) -> AdminEventSummary:
-    registered, finished, valid = counts
+def _event_summary(
+    event: Event, counts: tuple[int, int, int, int, int], control_count: int
+) -> AdminEventSummary:
+    registered, registration_cancelled, occupied, finished, valid = counts
     return AdminEventSummary(
         id=event.id,
         name=event.name,
@@ -248,6 +259,8 @@ def _event_summary(event: Event, counts: tuple[int, int, int], control_count: in
         state_version=event.state_version,
         max_runners=event.max_runners,
         registered_count=registered,
+        registration_cancelled_count=registration_cancelled,
+        occupied_count=occupied,
         finished_count=finished,
         valid_count=valid,
         created_at=event.created_at,
@@ -287,7 +300,9 @@ def _event_artifacts(event: Event) -> dict[ArtifactName, ArtifactDescriptor]:
 
 
 def _event_detail(db: Session, event: Event) -> EventDetailResponse:
-    registered, _, _ = _run_counts(db, [event.id]).get(event.id, (0, 0, 0))
+    registered, registration_cancelled, occupied, _, _ = _run_counts(db, [event.id]).get(
+        event.id, (0, 0, 0, 0, 0)
+    )
     image = _base_image(db, event.id)
     return EventDetailResponse(
         rule_version=event.rule_version,
@@ -307,6 +322,8 @@ def _event_detail(db: Session, event: Event) -> EventDetailResponse:
         state_version=event.state_version,
         max_runners=event.max_runners,
         registered_count=registered,
+        registration_cancelled_count=registration_cancelled,
+        occupied_count=occupied,
         created_at=event.created_at,
         published_at=event.published_at,
         ended_at=event.ended_at,
@@ -339,7 +356,7 @@ def list_admin_events(
         items=[
             _event_summary(
                 event,
-                run_counts.get(event.id, (0, 0, 0)),
+                run_counts.get(event.id, (0, 0, 0, 0, 0)),
                 control_counts.get(event.id, 0),
             )
             for event in events

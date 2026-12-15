@@ -44,12 +44,15 @@ from app.api.player import (
     _missing_ids,
     _write_transaction,
     derive_run_token,
+    is_occupied,
+    occupied_run_clause,
     queue_ocr_rerun,
     token_digest,
 )
 from app.config import Settings
 from app.db import get_db, utc_now_ms
 from app.domain import state
+from app.domain.state import is_registration_cancelled
 from app.models import BaseImage, Event, PunchAttempt, Run, SurveyCollection, SurveyPoint, TakeoverCode
 from app.schemas import (
     AppealSummaryItem,
@@ -398,6 +401,16 @@ def _clock_pending(run: Run) -> bool:
     return run.outcome == "VALID" and run.clock_review_state == "PENDING"
 
 
+def _registration_cancelled_count(runs: list[Run]) -> int:
+    return sum(is_registration_cancelled(_run_state(run)) for run in runs)
+
+
+def _occupied_count(runs: list[Run]) -> int:
+    """Seats currently taken (same rule as registration capacity)."""
+
+    return sum(is_occupied(phase=run.phase, upload_state=run.upload_state) for run in runs)
+
+
 def _run_state(run: Run, *, uploaded: int = 0, expected: int = 0) -> state.RunState:
     return state.RunState(
         **{name: getattr(run, name) for name in _STATE_FIELDS},
@@ -451,6 +464,9 @@ def _end_preview(
         review_window_seconds=window_seconds,
     )
     for run in runs:
+        if is_registration_cancelled(_run_state(run)):
+            # Closed before start: a terminal record that needs no disposition.
+            continue
         uploaded, expected = _progress(run)
         item = _run_view(EndPreviewRunner, run, uploaded_count=uploaded, expected_count=expected)
         if run.phase in ("REGISTERED", "RUNNING"):
@@ -459,7 +475,7 @@ def _end_preview(
             preview.incomplete_upload.append(item)
         if run.upload_state == "VERIFYING":
             preview.verifying.append(item)
-        if run.upload_state == "READY":
+        if run.phase != "CLOSED" and run.upload_state == "READY":
             preview.pending_reruns += sum(attempt.ocr_status == "PENDING" for attempt in run.attempts)
         if _clock_pending(run):
             preview.pending_clock_reviews.append(item)
@@ -537,6 +553,8 @@ def get_admin_event_history(id: int, request: Request, db: Db) -> EventHistoryRe
             total_distance_m=event.total_distance_m, control_count=_control_count(db, id),
             published_at=event.published_at, ended_at=event.ended_at,
             registered_count=len(runs),
+            registration_cancelled_count=_registration_cancelled_count(runs),
+            occupied_count=_occupied_count(runs),
             finished_count=sum(run.finish_type == "FINISHED" for run in runs),
             valid_count=sum(run.outcome == "VALID" for run in runs), leaderboard=_leaderboard(runs),
         )
@@ -569,14 +587,6 @@ def redeem_takeover_code(payload: RedeemTakeoverRequest, request: Request, db: D
         run = _get_run(db, code.run_id)
         if run.phase not in _ACTIVE_PHASES:
             raise ApiError(409, "RUN_NOT_ACTIVE", "Run is no longer active")
-        other_run = db.scalar(
-            select(Run.id).where(
-                Run.event_id == event.id, Run.device_id == payload.device_id,
-                Run.id != run.id, Run.phase.in_(_ACTIVE_PHASES),
-            ).limit(1)
-        )
-        if other_run is not None:
-            raise ApiError(409, "DEVICE_ALREADY_ACTIVE", "Device already has an active run in this event")
         run.token_version += 1
         token = derive_run_token(settings, event.id, run.id, run.token_version)
         run.token_hash = token_digest(token)
@@ -585,6 +595,7 @@ def redeem_takeover_code(payload: RedeemTakeoverRequest, request: Request, db: D
         response = RedeemTakeoverResponse(
             rule_version=_get_event(db, run.event_id).rule_version,
             event_id=event.id, run_id=run.id, run_token=token, n=_control_count(db, event.id),
+            player_name=run.player_name, bib=run.bib,
         )
         db.commit()
         return response
@@ -617,7 +628,11 @@ def get_event_monitor(id: int, request: Request, db: Db) -> EventMonitorResponse
     with _read_snapshot(db):
         event = _get_event(db, id)
         runs = _event_runs(db, id, with_attempts=True)
-        counts = EventMonitorCounts(registered=len(runs))
+        counts = EventMonitorCounts(
+            registered=len(runs),
+            registration_cancelled=_registration_cancelled_count(runs),
+            occupied=_occupied_count(runs),
+        )
         items = []
         for run in runs:
             uploaded, expected = _progress(run)
@@ -891,6 +906,9 @@ def end_event(id: int, payload: EndEventRequest, request: Request, db: Db) -> En
 
         auto_locked = 0
         for run in runs:
+            if is_registration_cancelled(_run_state(run)):
+                # Waiting-list cancellations are terminal and need no disposition.
+                continue
             uploaded, expected = _progress(run)
             updated = _run_state(run, uploaded=uploaded, expected=expected)
             if payload.mode == "FORCE":

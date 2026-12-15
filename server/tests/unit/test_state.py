@@ -5,11 +5,15 @@ from __future__ import annotations
 import pytest
 
 from app.domain.state import (
+    ABANDON,
+    ABANDONED,
     APPEAL_ACCEPTED,
     APPEAL_APPEALED,
     APPEAL_AUTO_LOCKED,
     APPEAL_CONFIRMED,
+    APPEAL_NONE,
     APPEAL_REJECTED,
+    CANCEL_REGISTRATION,
     CLOCK_APPROVED,
     CLOCK_NONE,
     CLOCK_PENDING,
@@ -20,12 +24,14 @@ from app.domain.state import (
     LeaderboardCandidate,
     RunState,
     apply_clock_review,
+    apply_exit,
     apply_force_end,
     auto_lock,
     can_appeal,
     can_confirm,
     confirm_run,
     effective_duration_ms,
+    is_registration_cancelled,
     mark_clock_pending_if_needed,
     needs_clock_review,
     rank_leaderboard,
@@ -387,3 +393,77 @@ def test_approved_clock_review_without_any_duration_is_not_rankable() -> None:
         ]
     )
     assert [row.run_id for row in rows] == [2]
+
+
+def test_exit_cancels_only_an_unstarted_registration() -> None:
+    registered = RunState(phase="REGISTERED")
+    cancelled, changed = apply_exit(
+        registered, CANCEL_REGISTRATION, now=123, started_boot_id=None
+    )
+    assert changed
+    assert (cancelled.phase, cancelled.outcome, cancelled.finish_type) == ("CLOSED", None, None)
+    assert cancelled.registration_cancelled_at == 123
+    assert cancelled.upload_state == "NONE"
+    assert is_registration_cancelled(cancelled)
+
+    # A late start report prevents a downgrade to a waiting-list cancellation.
+    started_but_unreported = registered
+    unchanged, changed = apply_exit(
+        started_but_unreported, CANCEL_REGISTRATION, now=123, started_boot_id="boot-1"
+    )
+    assert not changed and unchanged == registered
+
+    running = RunState(phase="RUNNING")
+    unchanged, changed = apply_exit(
+        running, CANCEL_REGISTRATION, now=123, started_boot_id="boot-1"
+    )
+    assert not changed and unchanged == running
+
+    # Replaying on a terminal record is a no-op for both intents.
+    closed, changed = apply_exit(
+        cancelled, CANCEL_REGISTRATION, now=456, started_boot_id=None
+    )
+    assert not changed and closed == cancelled
+    closed, changed = apply_exit(closed, ABANDON, now=456, started_boot_id=None)
+    assert not changed and closed == cancelled
+
+
+def test_exit_abandon_closes_active_phases_and_keeps_submitted_results() -> None:
+    for phase in ("REGISTERED", "RUNNING", "FINISHING"):
+        state = RunState(
+            phase=phase,
+            upload_state="VERIFYING" if phase == "FINISHING" else "NONE",
+            finish_type="FINISHED" if phase == "FINISHING" else None,
+        )
+        abandoned, changed = apply_exit(state, ABANDON, now=789, started_boot_id=None)
+        assert changed
+        assert (abandoned.phase, abandoned.outcome, abandoned.finish_type) == (
+            "CLOSED", ABANDONED, ABANDONED,
+        )
+        assert abandoned.upload_state == "READY"
+        assert abandoned.registration_cancelled_at is None
+
+    submitted = submitted_valid()
+    unchanged, changed = apply_exit(submitted, ABANDON, now=789, started_boot_id="boot-1")
+    assert not changed and unchanged == submitted
+
+    confirmed = RunState(
+        phase="CLOSED", outcome=VALID, appeal_state=APPEAL_CONFIRMED, duration_ms=50_000
+    )
+    unchanged, changed = apply_exit(confirmed, ABANDON, now=789, started_boot_id="boot-1")
+    assert not changed and unchanged == confirmed
+
+
+def test_end_transitions_skip_waiting_list_cancellations() -> None:
+    cancelled = RunState(
+        phase="CLOSED",
+        outcome=None,
+        registration_cancelled_at=1_700_000_000_000,
+        appeal_state=APPEAL_NONE,
+    )
+    assert apply_force_end(cancelled) == cancelled
+    assert auto_lock(cancelled) == cancelled
+    assert is_registration_cancelled(cancelled)
+
+    with pytest.raises(TransitionNotAllowed):
+        apply_exit(RunState(phase="REGISTERED"), "SOMETHING_ELSE", now=1, started_boot_id=None)

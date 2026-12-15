@@ -48,8 +48,9 @@ def new_event(db, *, status="PUBLISHED"):
 
 
 def new_run(db, settings, event, bib, **options):
+    player_name = options.pop("player_name", f"Runner {bib}")
     run = Run(
-        event_id=event.id, bib=bib, player_name=f"Runner {bib}", device_id=f"device-{bib}",
+        event_id=event.id, bib=bib, player_name=player_name, device_id=f"device-{bib}",
         join_request_id=f"join-{bib}", token_hash="", **options,
     )
     db.add(run)
@@ -169,13 +170,15 @@ def test_appeal_and_clock_decisions_preserve_state_and_rank(
     ]
 
 
-def test_takeover_idempotence_device_conflict_and_atomic_redemption(
+def test_takeover_idempotence_device_reuse_and_atomic_redemption(
     app_client, db_session, test_settings,
 ):
     event = new_event(db_session)
     headers = event_bearer(test_settings, event)
-    run, old_player = new_run(db_session, test_settings, event, "1")
-    new_run(db_session, test_settings, event, "2")
+    run, old_player = new_run(
+        db_session, test_settings, event, "1", player_name="Real Runner One"
+    )
+    other, _ = new_run(db_session, test_settings, event, "2")
     issue = f"{API}/events/{event.id}/runs/{run.id}/takeover-code"
     redeem = f"{API}/takeover/redeem"
     request = {"request_id": "transfer-one"}
@@ -185,24 +188,37 @@ def test_takeover_idempotence_device_conflict_and_atomic_redemption(
     code = issued.json()["code"]
     assert code.isascii() and code.isdigit() and len(code) == 6
     assert issued.json()["qr_payload"] == code
-    assert app_client.post(
-        redeem, json={"code": code, "device_id": "device-2"},
-    ).json()["code"] == "DEVICE_ALREADY_ACTIVE"
 
+    # The redeeming device already has its own active run, which no longer blocks reuse.
+    redeemed = app_client.post(redeem, json={"code": code, "device_id": "device-2"})
+    assert redeemed.status_code == 200
+    body = redeemed.json()
+    assert (body["run_id"], body["player_name"], body["bib"], body["n"]) == (
+        run.id, "Real Runner One", "1", 1,
+    )
+    player_result = f"{API}/runs/{run.id}/result"
+    assert app_client.get(player_result, headers=old_player).status_code == 401
+    assert app_client.get(player_result, headers=bearer(body["run_token"])).status_code == 200
+    assert app_client.post(redeem, json={"code": code, "device_id": "device-3"}).status_code == 409
+
+    # A second code still redeems atomically when two devices race for it.
+    second_issue = app_client.post(
+        f"{API}/events/{event.id}/runs/{other.id}/takeover-code",
+        headers=headers, json={"request_id": "transfer-two"},
+    )
+    second_code = second_issue.json()["code"]
     barrier = Barrier(2)
 
     def claim(device):
         barrier.wait(timeout=5)
-        return app_client.post(redeem, json={"code": code, "device_id": device})
+        return app_client.post(redeem, json={"code": second_code, "device_id": device})
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         claims = list(pool.map(claim, ["replacement-1", "replacement-2"]))
     assert sorted(response.status_code for response in claims) == [200, 409]
     winner = next(response.json() for response in claims if response.status_code == 200)
-    assert winner["n"] == 1 and winner["run_id"] == run.id
-    player_result = f"{API}/runs/{run.id}/result"
-    assert app_client.get(player_result, headers=old_player).status_code == 401
-    assert app_client.get(player_result, headers=bearer(winner["run_token"])).status_code == 200
+    assert winner["n"] == 1 and winner["run_id"] == other.id
+    assert (winner["player_name"], winner["bib"]) == ("Runner 2", "2")
     assert app_client.post(issue, headers=headers, json=request).status_code == 409
     db_session.expire_all()
     persisted = db_session.scalar(select(TakeoverCode).where(TakeoverCode.run_id == run.id))
@@ -416,3 +432,230 @@ def test_rerun_and_normal_end_cannot_both_commit(
         assert end_response.json()["code"] == "VERIFICATION_IN_PROGRESS"
         assert rerun_response.status_code == 202
         assert (event.status, attempt.ocr_status, run.appeal_state) == ("PUBLISHED", "PENDING", "NONE")
+
+
+def test_same_device_multiple_rounds_then_takeover_returns_real_identity(
+    app_client, db_session, test_settings,
+):
+    event = new_event(db_session)
+    headers = event_bearer(test_settings, event)
+    join_url = f"{API}/events/{event.id}/runs"
+    first = app_client.post(
+        join_url,
+        json={"player_name": "Alice", "device_id": "dev-reuse", "join_request_id": "join-round-001"},
+    )
+    assert first.status_code == 201 and first.json()["bib"] == "001"
+    first_body = first.json()
+    cancelled = app_client.post(
+        f"{API}/runs/{first_body['run_id']}/exit",
+        headers=bearer(first_body["run_token"]),
+        json={"intent": "CANCEL_REGISTRATION"},
+    )
+    assert cancelled.status_code == 200 and cancelled.json()["phase"] == "CLOSED"
+
+    second = app_client.post(
+        join_url,
+        json={"player_name": "Bob", "device_id": "dev-reuse", "join_request_id": "join-round-002"},
+    )
+    assert second.status_code == 201 and second.json()["bib"] == "002"
+    second_body = second.json()
+    abandoned = app_client.post(
+        f"{API}/runs/{second_body['run_id']}/exit",
+        headers=bearer(second_body["run_token"]),
+        json={"intent": "ABANDON"},
+    )
+    assert abandoned.status_code == 200
+    assert abandoned.json()["outcome"] == "ABANDONED"
+
+    third = app_client.post(
+        join_url,
+        json={"player_name": "Carol", "device_id": "dev-reuse", "join_request_id": "join-round-003"},
+    )
+    assert third.status_code == 201
+    third_body = third.json()
+    assert third_body["bib"] == "003"
+
+    issued = app_client.post(
+        f"{API}/events/{event.id}/runs/{third_body['run_id']}/takeover-code",
+        headers=headers, json={"request_id": "reuse-transfer"},
+    )
+    assert issued.status_code == 200
+    redeemed = app_client.post(
+        f"{API}/takeover/redeem",
+        json={"code": issued.json()["code"], "device_id": "fresh-device"},
+    )
+    assert redeemed.status_code == 200
+    redeemed_body = redeemed.json()
+    assert (redeemed_body["run_id"], redeemed_body["player_name"], redeemed_body["bib"]) == (
+        third_body["run_id"], "Carol", "003",
+    )
+    result_url = f"{API}/runs/{third_body['run_id']}/result"
+    assert app_client.get(result_url, headers=bearer(third_body["run_token"])).status_code == 401
+    result = app_client.get(result_url, headers=bearer(redeemed_body["run_token"]))
+    assert result.status_code == 200
+    assert (result.json()["player_name"], result.json()["bib"]) == ("Carol", "003")
+
+
+def test_run_counts_distinguish_registered_cancelled_and_occupied(
+    app_client, db_session, test_settings,
+):
+    event = new_event(db_session)
+    event_headers = event_bearer(test_settings, event)
+    new_run(db_session, test_settings, event, "1", phase="CLOSED", registration_cancelled_at=111)
+    new_run(db_session, test_settings, event, "2")
+    new_run(db_session, test_settings, event, "3", phase="RUNNING")
+    new_run(
+        db_session, test_settings, event, "4", phase="FINISHING", upload_state="VERIFYING",
+        finish_type="FINISHED", expected_attempt_ids=["att-1"],
+    )
+    new_run(
+        db_session, test_settings, event, "5", phase="SUBMITTED", upload_state="READY",
+        outcome="VALID", duration_ms=1000, finish_type="FINISHED", result_ready_at=1,
+    )
+    new_run(
+        db_session, test_settings, event, "6", phase="CLOSED", upload_state="READY",
+        outcome="ABANDONED", finish_type="ABANDONED",
+    )
+
+    monitor = app_client.get(f"{API}/events/{event.id}/monitor", headers=event_headers).json()
+    assert (monitor["counts"]["registered"], monitor["counts"]["registration_cancelled"],
+            monitor["counts"]["occupied"]) == (6, 1, 3)
+
+    web = bearer(issue_admin_token(test_settings)[0])
+    listing = app_client.get(f"{API}/admin/events", headers=web).json()["items"]
+    item = next(entry for entry in listing if entry["id"] == event.id)
+    assert (item["registered_count"], item["registration_cancelled_count"],
+            item["occupied_count"]) == (6, 1, 3)
+    detail = app_client.get(f"{API}/admin/events/{event.id}", headers=web).json()
+    assert (detail["registered_count"], detail["registration_cancelled_count"],
+            detail["occupied_count"]) == (6, 1, 3)
+
+    history_event = new_event(db_session)
+    history_event.status = "ENDED"
+    db_session.commit()
+    new_run(
+        db_session, test_settings, history_event, "1", phase="CLOSED",
+        registration_cancelled_at=222,
+    )
+    new_run(
+        db_session, test_settings, history_event, "2", phase="CLOSED", upload_state="READY",
+        outcome="VALID", duration_ms=2000, finish_type="FINISHED", result_ready_at=1,
+    )
+    new_run(
+        db_session, test_settings, history_event, "3", phase="CLOSED", upload_state="READY",
+        outcome="ABANDONED", finish_type="ABANDONED",
+    )
+    history = app_client.get(f"{API}/admin/events/{history_event.id}/history", headers=web).json()
+    assert (history["registered_count"], history["registration_cancelled_count"],
+            history["occupied_count"], history["finished_count"], history["valid_count"]) == (
+        3, 1, 0, 1, 1,
+    )
+
+
+def test_end_skips_cancelled_registrations_and_abandoned_clears_verifying(
+    app_client, db_session, test_settings,
+):
+    normal_event = new_event(db_session)
+    normal_headers = event_bearer(test_settings, normal_event)
+    cancelled, _ = new_run(
+        db_session, test_settings, normal_event, "1", phase="CLOSED",
+        registration_cancelled_at=333,
+    )
+    preview = app_client.get(f"{API}/events/{normal_event.id}/end-preview", headers=normal_headers).json()
+    assert preview["not_finished"] == [] and preview["can_normal_end"]
+    ended = app_client.post(
+        f"{API}/events/{normal_event.id}/end", headers=normal_headers,
+        json={"mode": "NORMAL", "expected_state_version": 0},
+    )
+    assert ended.status_code == 200 and ended.json()["auto_locked_count"] == 0
+    db_session.expire_all()
+    assert (cancelled.phase, cancelled.outcome, cancelled.registration_cancelled_at,
+            cancelled.appeal_state) == ("CLOSED", None, 333, "NONE")
+
+    force_event = new_event(db_session)
+    force_headers = event_bearer(test_settings, force_event)
+    force_cancelled, _ = new_run(
+        db_session, test_settings, force_event, "1", phase="CLOSED",
+        registration_cancelled_at=444,
+    )
+    active, _ = new_run(db_session, test_settings, force_event, "2", phase="RUNNING")
+    force_preview = app_client.get(
+        f"{API}/events/{force_event.id}/end-preview", headers=force_headers
+    ).json()
+    assert [item["run_id"] for item in force_preview["not_finished"]] == [active.id]
+    forced = app_client.post(
+        f"{API}/events/{force_event.id}/end", headers=force_headers,
+        json={"mode": "FORCE", "expected_state_version": 0, "confirm_dnf_run_ids": [active.id]},
+    )
+    assert forced.status_code == 200
+    db_session.expire_all()
+    assert (active.phase, active.outcome) == ("CLOSED", "DNF")
+    assert (force_cancelled.phase, force_cancelled.outcome,
+            force_cancelled.registration_cancelled_at) == ("CLOSED", None, 444)
+
+    verifying_event = new_event(db_session)
+    verifying_headers = event_bearer(test_settings, verifying_event)
+    verifying, player_headers = new_run(
+        db_session, test_settings, verifying_event, "3", phase="FINISHING",
+        upload_state="VERIFYING", finish_type="FINISHED",
+        expected_attempt_ids=["attempt-1"], started_at_device=1, started_boot_id="boot-1",
+        started_elapsed_ms=1, finished_at_device=2, finished_boot_id="boot-1",
+        finished_elapsed_ms=2, finish_received_at=2,
+    )
+    new_attempt(db_session, verifying, ocr_status="PENDING")
+    before = app_client.get(
+        f"{API}/events/{verifying_event.id}/end-preview", headers=verifying_headers
+    ).json()
+    assert len(before["verifying"]) == 1 and not before["can_force_end"]
+    exit_response = app_client.post(
+        f"{API}/runs/{verifying.id}/exit", headers=player_headers, json={"intent": "ABANDON"},
+    )
+    assert exit_response.status_code == 200
+    assert exit_response.json() == {
+        "run_id": verifying.id, "phase": "CLOSED", "outcome": "ABANDONED",
+        "appeal_state": "NONE",
+    }
+    db_session.expire_all()
+    assert (verifying.phase, verifying.outcome, verifying.finish_type,
+            verifying.upload_state, verifying.result_detail) == (
+        "CLOSED", "ABANDONED", "ABANDONED", "READY", None,
+    )
+    after = app_client.get(
+        f"{API}/events/{verifying_event.id}/end-preview", headers=verifying_headers
+    ).json()
+    assert after["verifying"] == [] and after["pending_reruns"] == 0
+    assert after["can_normal_end"]
+    finished = app_client.post(
+        f"{API}/events/{verifying_event.id}/end", headers=verifying_headers,
+        json={"mode": "NORMAL", "expected_state_version": after["state_version"]},
+    )
+    assert finished.status_code == 200
+
+
+def test_leaderboard_exposes_start_time_and_keeps_old_results(
+    app_client, db_session, test_settings,
+):
+    event = new_event(db_session)
+    headers = event_bearer(test_settings, event)
+    old_run, _ = new_run(
+        db_session, test_settings, event, "1", phase="SUBMITTED", upload_state="READY",
+        outcome="VALID", duration_ms=4000, finish_type="FINISHED", result_ready_at=1,
+        result_detail={"historical": True},
+    )
+    new_run(
+        db_session, test_settings, event, "2", phase="SUBMITTED", upload_state="READY",
+        outcome="VALID", duration_ms=5000, finish_type="FINISHED", result_ready_at=1,
+        started_at_device=1_700_000_000_123, server_started_at=1_700_000_002_000,
+    )
+    board = app_client.get(f"{API}/events/{event.id}/leaderboard", headers=headers)
+    assert board.status_code == 200
+    entries = board.json()["entries"]
+    assert [(row["bib"], row["rank"], row["effective_duration_ms"]) for row in entries] == [
+        ("1", 1, 4000), ("2", 2, 5000),
+    ]
+    assert entries[0]["started_at_device"] is None
+    assert entries[0]["server_started_at"] is None
+    assert entries[1]["started_at_device"] == 1_700_000_000_123
+    assert entries[1]["server_started_at"] == 1_700_000_002_000
+    db_session.expire_all()
+    assert db_session.get(Run, old_run.id).result_detail == {"historical": True}
