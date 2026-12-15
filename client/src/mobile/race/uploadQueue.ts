@@ -239,10 +239,13 @@ export class UploadQueue {
 
   /** Runs until the queue is complete or hits a terminal contract error. */
   start(): Promise<void> {
+    // A new session may call start() while the previous loop is still awaiting
+    // an in-flight request: reset the stop flag so that loop re-captures the
+    // current session instead of exiting once the stale request settles.
+    this.stopped = false;
     if (this.running) {
       return this.running;
     }
-    this.stopped = false;
     this.running = this.loop().finally(() => {
       this.running = null;
     });
@@ -271,15 +274,22 @@ export class UploadQueue {
         }
       }
       // The ticket is issued after hydration so it carries the rehydrated runId.
-      if (!session) {
+      // Refresh it when the session changed while this loop was waiting.
+      if (!session || !isSessionCurrent(this.store, session)) {
         session = captureSession(this.store);
       }
       const result = await this.syncSession(session);
       if (!isSessionCurrent(this.store, session)) {
         // The run was exited or replaced while a request was in flight: drop
         // every pending write instead of landing it on the new session.
-        this.stopped = true;
-        return;
+        if (this.stopped) {
+          return;
+        }
+        // A new session called start() while the old request was in flight:
+        // re-capture the current session and keep syncing instead of exiting.
+        session = null;
+        failures = 0;
+        continue;
       }
       if (this.stopped) {
         this.setStatus('idle', { nextRetryAt: null });

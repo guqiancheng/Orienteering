@@ -331,4 +331,69 @@ describe('uploadQueue late callbacks after exit', () => {
     expect(calls.start).toBe(1);
     expect(newSessionSnapshot(handle)).toEqual(before);
   });
+
+  it('re-arms a running loop for the next session while the old request is still in flight', async () => {
+    resetSessionGenerationForTests();
+    const { handle } = await createFinishedRun();
+    const finish = deferred<FinishIntentResponse>();
+    const startCalls: { runId: number; token: string }[] = [];
+    const finishCalls: number[] = [];
+    const api: RaceApi = {
+      async start(runId, token) {
+        startCalls.push({ runId, token });
+        return {};
+      },
+      finishIntent(runId) {
+        finishCalls.push(runId);
+        return finish.promise;
+      },
+      async uploadAttempt() {
+        return { upload_state: 'FINISHING', missing: [] };
+      },
+    };
+    const queue = createUploadQueue({
+      store: handle.store,
+      api,
+      readPhoto: async () => fakePhoto(),
+      now: () => T0,
+    });
+
+    const running = queue.start();
+    await flushMicrotasks();
+    expect(finishCalls).toEqual([42]);
+
+    // Exit freezes the old queue and invalidates the old session while finish-intent hangs.
+    queue.stop();
+    handle.store.getState().invalidateSession();
+    await handle.clearPersisted();
+
+    // The next player joins and starts a new run before the old request settles.
+    handle.store.getState().applyJoinResult({
+      event: { eventId: 2, name: 'New Event', controlCount: 1 },
+      run: { runId: 99, runToken: 'new-token', playerName: 'Han Mei', bib: '008', n: 1 },
+      joinRequestId: 'join-req-2',
+    });
+    handle.store.getState().startRun(clock(0));
+    await handle.flush();
+
+    const restarted = queue.start();
+    expect(restarted).toBe(running);
+
+    // Settling the old request must drop its receipt but still sync run 99 (start report included).
+    finish.resolve(receipt());
+    await restarted;
+    await flushMicrotasks();
+
+    expect(finishCalls).toEqual([42]);
+    expect(startCalls).toEqual([
+      { runId: 42, token: 'run-token-1' },
+      { runId: 99, token: 'new-token' },
+    ]);
+    const state = handle.store.getState();
+    expect(state.run?.runId).toBe(99);
+    expect(state.startReported).toBe(true);
+    expect(state.receipt).toBeNull();
+    expect(state.attempts).toEqual([]);
+    expect(state.upload.lastError).toBeNull();
+  });
 });

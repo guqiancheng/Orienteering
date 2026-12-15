@@ -68,7 +68,8 @@ export interface ExitCurrentRunOptions extends ExitCleanupDeps {
 export interface ExitCurrentRunResult {
   runId: number | null;
   photoFiles: string[];
-  notified: boolean;
+  /** True when an exit request was attempted (online with a run token); not a server acknowledgement. */
+  notifyAttempted: boolean;
 }
 
 export interface ResumeCleanupOptions extends ExitCleanupDeps {
@@ -242,13 +243,13 @@ async function runExit(options: ExitCurrentRunOptions): Promise<ExitCurrentRunRe
   const runId = run?.runId ?? previous?.runId ?? null;
 
   // 2. Best-effort server notification; failures never block local exit.
-  let notified = false;
+  let notifyAttempted = false;
   const shouldNotify =
     options.notifyServer !== false && run !== null && Boolean(run.runToken) && isOnline();
   if (shouldNotify && run) {
+    notifyAttempted = true;
     try {
       await notifyExit(run.runId, run.runToken, options.intent, timeoutMs);
-      notified = true;
     } catch {
       // Network error, timeout, 410 or any server refusal never blocks local exit.
     }
@@ -294,7 +295,7 @@ async function runExit(options: ExitCurrentRunOptions): Promise<ExitCurrentRunRe
   // 6. Route back to the blank join page.
   navigate?.('/join', { replace: true });
 
-  return { runId, photoFiles, notified };
+  return { runId, photoFiles, notifyAttempted };
 }
 
 /**

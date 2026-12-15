@@ -185,7 +185,7 @@ describe('exitCurrentRun', () => {
 
     const expectedFiles = [...statePhotos, pendingPhoto as string, ORPHAN_PHOTO];
     expect(notifyExit).toHaveBeenCalledWith(42, 'run-token-1', 'CANCEL_REGISTRATION', 2500);
-    expect(result.notified).toBe(true);
+    expect(result.notifyAttempted).toBe(true);
     expect(result.runId).toBe(42);
     expect(result.photoFiles).toEqual(expectedFiles);
     expect(deleted).toEqual(expectedFiles);
@@ -271,7 +271,7 @@ describe('exitCurrentRun', () => {
       isOnline: () => false,
     });
     expect(notifyExit).not.toHaveBeenCalled();
-    expect(result.notified).toBe(false);
+    expect(result.notifyAttempted).toBe(false);
     expect(navigate).toHaveBeenCalledWith('/join', { replace: true });
     expect(handle.store.getState().run).toBeNull();
     expect(prefs.data.has(PENDING_CLEANUP_KEY)).toBe(false);
@@ -281,7 +281,7 @@ describe('exitCurrentRun', () => {
     const prefs = basePreferences();
     const handle = await createJoinedRun(prefs);
     const navigate = vi.fn();
-    await exitCurrentRun({
+    const result = await exitCurrentRun({
       handle,
       intent: 'ABANDON',
       preferences: prefs,
@@ -293,6 +293,7 @@ describe('exitCurrentRun', () => {
       navigate,
       isOnline: () => true,
     });
+    expect(result.notifyAttempted).toBe(true);
     expect(navigate).toHaveBeenCalledWith('/join', { replace: true });
     expect(handle.store.getState().run).toBeNull();
   });

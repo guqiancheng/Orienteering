@@ -114,7 +114,10 @@ export function createHoldController(
 
   return {
     isHolding: () => timer !== null,
-    /** True after a completed hold until the next gesture calls `unlock()`. */
+    /**
+     * True after a completed hold until the caller explicitly calls `unlock()`
+     * (HoldButton does so when `resetKey` changes or a new instance mounts).
+     */
     isLocked: () => locked,
     unlock() {
       locked = false;

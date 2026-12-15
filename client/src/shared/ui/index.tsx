@@ -72,6 +72,9 @@ export function Dialog({ open, onOpenChange, title, description, children, actio
  * monotonic clock; the progress bar is visual only). Release, drag-out,
  * pointercancel, lost capture, blur, tab/app background, dialog close, `disabled`
  * and a `resetKey` change all cancel without completing, and nothing resumes.
+ * After a completed hold the instance stays locked until `resetKey` changes or
+ * the component remounts; a retry flow that keeps the same instance must change
+ * `resetKey`, remount, or provide a separate retry control.
  * Holding for 3 s is the only confirmation path; no single-tap bypass exists
  * (known TalkBack/switch-control limitation, by product decision).
  */
