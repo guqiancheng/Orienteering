@@ -11,9 +11,9 @@ import {
   XCircle,
 } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../../shared/ui';
-import { apiClient } from '../../../shared/api';
 import type { components } from '../../../shared/api/schema';
 import { MOBILE_ROUTES } from '../../routes';
+import { fetchPhotoBlob } from '../../session/media';
 import { AdminShell } from './AdminShell';
 import {
   describeAdminError,
@@ -43,15 +43,6 @@ type RunReview = components['schemas']['RunReviewResponse'];
 type ReviewAttempt = components['schemas']['ReviewAttemptDetail'];
 type ControlResult = components['schemas']['ControlResultItem'];
 type AppealDecision = components['schemas']['AppealDecision'];
-
-async function fetchPhotoBlob(url: string, token: string): Promise<Blob> {
-  if (/^https?:\/\//i.test(url)) {
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    if (!response.ok) throw new Error(`无法读取照片，请稍后重试。请求详情：HTTP ${response.status}`);
-    return response.blob();
-  }
-  return apiClient.fetchBinary(url, { token });
-}
 
 function AttemptFacts({ attempt }: { attempt: ReviewAttempt }) {
   return (
