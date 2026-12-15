@@ -3,7 +3,7 @@
 *{box-sizing:border-box}body{margin:0;background:#e4e9e5;color:#172e2a;font:16px/1.5 "Microsoft YaHei",sans-serif}nav,aside{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;padding:14px}nav{background:#fff}button{font:inherit;border:0;border-radius:7px;padding:9px 15px;background:#eef2ed;color:#185b48;cursor:pointer}button.on{background:#185b48;color:white}aside{font-size:14px}main{margin:auto;position:relative;box-shadow:0 12px 34px #14352a22}article{width:800px;height:1200px;background:#fff;transform-origin:top left;position:absolute;overflow:hidden}
 header{height:222px;background:#103f34;color:white;padding:38px 54px;position:relative;overflow:hidden}svg{position:absolute;right:0;top:0}small{font:bold 16px Arial;letter-spacing:3px;color:#c0e3cc}h1{font-size:58px;letter-spacing:3px;margin:12px 0 3px;line-height:1.3}header p{margin:0;font-size:20px;color:#e2eee6}
 section{height:213px;margin:0 51px;display:grid;grid-template-columns:73px 1fr 253px;align-items:center;border-bottom:1px solid #d9e2da;position:relative}section:before{content:"";position:absolute;left:24px;top:50%;height:101%;border-left:2px solid #a626a4}section:last-of-type:before{display:none}i{position:relative;width:50px;height:50px;color:#942392;font:bold normal 23px/44px Arial;text-align:center;background:white;border:3px solid;border-radius:50%;box-shadow:0 0 0 7px white}section:last-of-type i{outline:2px solid;outline-offset:4px}
-h2{font-size:31px;margin:0 0 10px;color:#185b48}p{margin:4px 0;font-size:20px}b{color:#185b48}figure{margin:0;padding:15px 18px 13px;background:#f3f6ef;border:1px solid #d5dfd4;border-radius:14px;font-size:16px;line-height:1.7}figure span,figure strong{display:block;text-align:center;border-radius:7px;padding:6px 0;margin:6px 0;background:white;border:1px solid #71867c}figure strong{color:white;background:#185b48;border-color:#185b48;position:relative}strong:before{content:"➜";position:absolute;left:-35px;color:#ad5000;font-size:32px;top:-7px;text-shadow:0 0 3px white}strong.alt{background:white;color:#185b48}footer{height:126px;padding:25px 54px;background:#f1f5ed;font-size:20px}footer div{display:flex;justify-content:space-between;margin-top:14px;color:#52675d;font-size:15px}
+h2{font-size:31px;margin:0 0 10px;color:#185b48}p{margin:4px 0;font-size:20px}b{color:#185b48}figure{margin:0;padding:15px 18px 13px;background:#f3f6ef;border:1px solid #d5dfd4;border-radius:14px;font-size:16px;line-height:1.7}figure span,figure strong{display:block;text-align:center;border-radius:7px;padding:6px 0;margin:6px 0;background:white;border:1px solid #71867c}figure strong{color:white;background:#185b48;border-color:#185b48;position:relative}strong:before{content:"➜";position:absolute;left:-35px;color:#ad5000;font-size:32px;top:-7px;text-shadow:0 0 3px white}strong.alt{background:white;color:#185b48}footer{height:126px;padding:25px 54px;background:#f1f5ed;font-size:18px}footer div{display:flex;justify-content:space-between;margin-top:14px;color:#52675d;font-size:15px}
 .book{height:1135px}.book section{height:392px;grid-template-columns:78px 1fr 283px}.book header{height:225px}.book h2{font-size:32px}.book p{font-size:23px;line-height:1.8}.book figure{font-size:20px;padding:24px}.book footer{font-size:19px}.book section:before{display:none}em{display:block;font-style:normal;color:#185b48;font-weight:bold;background:#d9efda;padding:5px 10px;border-radius:6px;margin:8px 0}.hint{text-align:center;color:#476157;font-size:14px;margin:18px 10px}button:disabled{opacity:.4;cursor:default}
 @media print{nav,aside,.hint{display:none}body{background:white}main{box-shadow:none;margin:0}}
 </style><style id="paper"></style>
@@ -16,18 +16,18 @@ const map='<svg width="260" height="225" viewBox="0 0 260 225" fill="none">'+Arr
 const rows=[
 ['扫描赛事码','在 App 里点<b>扫描二维码</b>。<br>把赛事二维码对准取景框。','赛事码<span>查询赛事</span><strong class="alt">扫描二维码</strong>'],
 ['核对赛事','核对比赛名称。<br>确认显示<b>已发布 · 可报名</b>。','请核对赛事信息<br><b>校园定向体验赛</b><em>已发布 · 可报名</em>'],
-['填写参赛信息','按参赛名单填写<b>姓名</b>。<br>输入自己的<b>参赛号</b>。','姓名<span>林小溪</span>参赛号<span>018</span>'],
+['填写参赛信息','按参赛名单只填写<b>姓名</b>。<br>系统自动分配 3 位顺序参赛号。','姓名<span>林小溪</span><em>自动分配 3 位参赛号</em>'],
 ['报名并候赛','点<b>报名并进入候赛</b>。<br>看到<b>候赛中</b>就报好了。','<strong>报名并进入候赛</strong>'],
-['等待出发指令','核对姓名和参赛号。<br>听到指令后点<b>开始比赛</b>。','林小溪 · 参赛号 018<em>候赛中</em><strong>开始比赛</strong>'],
+['等待出发指令','核对姓名和系统分配的参赛号。<br>听到指令后点<b>开始比赛</b>。','林小溪 · 参赛号 018<em>候赛中</em><strong>开始比赛</strong>'],
 ['确认起表','点<b>确认起表</b>。<br>计时立即开始。','确认起表<strong>确认起表</strong>'],
 ['按顺序拍照','找到当前打卡点。<br>方向不确定时用<b>指南针</b>锁定方向。<br>点<b>拍照打卡</b>拍下点标。','<strong>拍照打卡</strong>'],
 ['检查照片','清晰就点<b>确认打卡</b>。<br>看不清就点<b>重拍</b>。','<strong>确认打卡</strong><span>重拍</span>'],
-['检查各点照片','每个点至少确认一张照片。<br>点<b>完成打卡并停表</b>。','停表与弃权<strong>完成打卡并停表</strong>'],
-['确认停表','点<b>确认停表</b>。<br>计时停止，照片开始上传。','确认停表<strong>确认停表</strong>']]
+['检查各点照片','每个点至少确认一张照片。<br>长按<b>完成打卡并停表</b> 3 秒。','停表与放弃比赛<strong>完成打卡并停表（长按 3 秒）</strong>'],
+['确认停表','按住满 3 秒直接停表。<br>中途松开或滑出即取消。','确认停表<strong>按住 3 秒直接停表</strong>']]
 function show(n){page=n;let book=n>0;art.className=book?'book':'';document.querySelectorAll('nav button').forEach((b,i)=>b.className=i===+book?'on':'')
 bar.innerHTML=book?'<button onclick="show(page-1)" '+(n===1?'disabled':'')+'>← 上一页</button> A5 · 内页 '+n+' / 5 <button onclick="show(page+1)" '+(n===5?'disabled':'')+'>下一页 →</button>':'报到处 · 60 × 90 cm'
-let title=['扫码加入比赛','扫码加入比赛','填写报名信息','等待出发','拍照打卡','到达终点'][n],tip=['扫码不成功？输入 6 位赛事码，点「查询赛事」。','扫码后会自动查询赛事，无需再点「查询赛事」。','报名成功后，请在起点等待工作人员的出发指令。','确认起表前，可在候赛页展开指南针自检；确认起表后立即计时，请听到出发指令再操作。','离开前检查照片，回头补拍可能需要重拍后续点位；指南针只辅助辨向，不参与判分。','停表后不能再重拍。上传时间不计入比赛用时。'][n]
-art.innerHTML='<header>'+map+'<small>ORIENTEERING　 /　 运动员指南</small><h1>'+title+'</h1><p>'+['报名成功后，请在起点等候出发。','请使用现场提供的赛事二维码。','请使用参赛名单上的姓名。','在起点等候工作人员放行。','每到一个打卡点，重复以下操作。','停表前，请先检查所有照片。'][n]+'</p></header>'+rows.slice(book?n*2-2:0,book?n*2:4).map(([h,p,f],j)=>'<section><i>0'+(j+1)+'</i><div><h2>'+h+'</h2><p>'+p+'</p></div><figure>'+f+'</figure></section>').join('')+'<footer>'+tip+'<div><span>校园定向越野　 /　 界面示意</span><span>'+(book?'0'+n+'　／　05':'报到处　·　选手报名')+'</span></div></footer>'
+let title=['扫码加入比赛','扫码加入比赛','填写报名信息','等待出发','拍照打卡','到达终点'][n],tip=['扫码失败可输赛事码；自动分配参赛号；停表/退出/确认成绩长按3秒。','扫码后会自动查询赛事，无需再点「查询赛事」。','系统自动分配 3 位顺序参赛号，请在起点等待出发指令。','可在候赛页展开指南针自检；换人或重跑可退出候赛（长按 3 秒确认）。','离开前检查照片，回头补拍可能需要重拍后续点位；指南针只辅助辨向，不参与判分。','停表需长按 3 秒，松开即取消；停表后不能再重拍，上传时间不计入比赛用时。'][n]
+art.innerHTML='<header>'+map+'<small>ORIENTEERING　 /　 运动员指南</small><h1>'+title+'</h1><p>'+['报名成功后，请在起点等候出发。','请使用现场提供的赛事二维码。','只需填写姓名，系统会自动分配参赛号。','在起点等候工作人员放行。','每到一个打卡点，重复以下操作。','停表前，请先检查所有照片。'][n]+'</p></header>'+rows.slice(book?n*2-2:0,book?n*2:4).map(([h,p,f],j)=>'<section><i>0'+(j+1)+'</i><div><h2>'+h+'</h2><p>'+p+'</p></div><figure>'+f+'</figure></section>').join('')+'<footer>'+tip+'<div><span>校园定向越野　 /　 界面示意</span><span>'+(book?'0'+n+'　／　05':'报到处　·　选手报名')+'</span></div></footer>'
 paper.textContent='@page{size:'+(book?'148mm 210mm':'600mm 900mm')+';margin:0}';fit()}
 function fit(printing=false){let h=page?1135:1200,s=printing?(page?148:600)*96/25.4/800:Math.min((innerWidth-22)/800,1);box.style.width=800*s+'px';box.style.height=h*s+'px';art.style.transform='scale('+s+')'}
 onresize=()=>fit();onbeforeprint=()=>fit(true);onafterprint=()=>fit();onkeydown=e=>{if(page&&e.key==='ArrowRight'&&page<5)show(page+1);else if(page>1&&e.key==='ArrowLeft')show(page-1)};show(location.hash==='#book'?1:0)
@@ -35,16 +35,16 @@ onresize=()=>fit();onbeforeprint=()=>fit(true);onafterprint=()=>fit();onkeydown=
 <script>
 const help=[
 ['扫码打不开','检查手机能否连接赛事服务器；扫码失败可输入 6 位赛事码，点「查询赛事」。','相机打不开','在系统设置允许 App 使用相机，再返回重试；仍失败请联系工作人员。','赛事无法报名','未发布时等待管理员发布后报名；赛事已结束则无法报名，请联系工作人员。'],
-['参赛号重复','核对参赛号和本机已有参赛记录；已经报名时返回原记录，换手机请找管理员。','姓名或参赛号填错','先联系工作人员核对，不要另填一个号码重复报名。','手机故障或换机','请管理员签发取回码，在新手机「设置」页领用；旧手机未上传的照片无法恢复。'],
+['想退出候赛或换人','在候赛页点「退出候赛 / 更换选手」，在弹窗内长按 3 秒确认；退出后回到报名页，可重新填写姓名或重跑。退出前请确认记录与照片不再需要保留。','姓名填错','退出当前记录后重新填写正确姓名即可；重名不会被拦截，系统会自动分配不同参赛号。','手机故障或换机','请管理员签发取回码，在新手机「设置」页领用；新手机已有记录会先确认清理，旧手机未上传的照片无法恢复。'],
 ['网络异常','起表失败不一定表示未计时：本机可能已开始计时。先核对界面起表状态；提示本机已起表但状态未保存时，联网后点「核对起表状态」；仍无法继续请联系工作人员，不要盲目重复起表。','意外重启','返回 App 核对状态；若成绩页提示等待管理员核时，请交由工作人员处理。','没有听到出发指令','留在候赛页；点「确认起表」后立即计时。'],
 ['照片模糊或拍错','未确认时点「重拍」；已经确认时返回该点，点「重拍本点」。','需要重拍较早的点','按界面提示依次重拍后续点；离开前检查照片，保持打卡顺序完整。','相机或存储异常','检查相机权限和剩余空间，回到当前点重试；不要清除 App 数据。'],
-['停表后断网','恢复网络后在上传页点「重试上传」；重试不会改变本机停表时间。','回执或照片未传齐','「本机已停表」仅表示本机停止计时；检查是否已收到停表回执及照片上传进度。','上传记录冲突','自动重试会停止，请联系工作人员；成绩核对前不要卸载 App 或清除数据。'],
-['判分无效，想申诉','在逐点对照中核对照片和原因；若为普通打卡判分无效，点「提交申诉」。','怎样填写理由','说明具体点位及判分疑问，点「提交申诉」后等待处理，再用「刷新成绩」查看结果。','没有申诉按钮','待核时须等管理员处理，核时完成前不能确认成绩；核时驳回、弃权及未上报停表不进入成绩有效申诉。确认成绩后不能再申诉。']
+['停表后断网','停表需长按 3 秒，松开或滑出即取消；恢复网络后在上传页点「重试上传」，重试不会改变本机停表时间。','回执或照片未传齐','「本机已停表」仅表示本机停止计时；本机还有未上传资料时退出会强警告并永久删除，请先尽量传齐。','上传记录冲突','自动重试会停止，请联系工作人员；成绩核对前不要卸载 App 或清除数据。'],
+['判分无效，想申诉','仅普通打卡判分无效时可点「提交申诉」；待核时先等管理员处理，核时驳回、弃权、未完赛及确认成绩后不能申诉。','怎样填写理由','说明具体点位及判分疑问，点「提交申诉」后等待处理，再用「刷新成绩」查看结果。','重跑或退出比赛','页面底部可点「重跑或退出比赛」，弹窗内长按 3 秒确认；本机未上传资料会永久删除，退出后无法再查看本次成绩。']
 ];
-rows.push(['核对逐点成绩','点<b>刷新成绩</b>。<br>检查用时、照片与判分。','<strong>刷新成绩</strong>'],['确认或申诉','核对无误再<b>确认成绩</b>。<br>有判分疑问先<b>提交申诉</b>。','<strong>确认成绩</strong><span>提交申诉</span>']);
+rows.push(['核对逐点成绩','点<b>刷新成绩</b>。<br>检查用时、照片与判分。','<strong>刷新成绩</strong>'],['确认或申诉','核对无误再<b>确认成绩</b>（长按 3 秒）。<br>有判分疑问先<b>提交申诉</b>。','<strong>确认成绩（长按 3 秒）</strong><span>提交申诉</span>']);
 const originalShow=show;
 show=function(n){originalShow(Math.min(n,5));page=n;if(n===0)return;
-if(n===6){art.querySelector('h1').textContent='核对成绩';art.querySelector('header p').textContent='确认前，请先核对用时和逐点判分。';art.querySelectorAll('section').forEach(x=>x.remove());art.querySelector('footer').insertAdjacentHTML('beforebegin',rows.slice(10,12).map(([h,p,f],j)=>'<section><i>0'+(j+1)+'</i><div><h2>'+h+'</h2><p>'+p+'</p></div><figure>'+f+'</figure></section>').join(''));art.querySelector('footer').innerHTML='确认成绩后不能撤销或申诉。<div><span>运动员参赛指南 · 界面示意</span><span>06 / 06</span></div>'}
+if(n===6){art.querySelector('h1').textContent='核对成绩';art.querySelector('header p').textContent='确认前，请先核对用时和逐点判分。';art.querySelectorAll('section').forEach(x=>x.remove());art.querySelector('footer').insertAdjacentHTML('beforebegin',rows.slice(10,12).map(([h,p,f],j)=>'<section><i>0'+(j+1)+'</i><div><h2>'+h+'</h2><p>'+p+'</p></div><figure>'+f+'</figure></section>').join(''));art.querySelector('footer').innerHTML='确认成绩后不能撤销或申诉；停表、确认成绩与退出/重跑均须长按 3 秒。<div><span>运动员参赛指南 · 界面示意</span><span>06 / 06</span></div>'}
 art.querySelector('footer').insertAdjacentHTML('beforebegin','<div class="help"><h3>遇到这些情况怎么办？</h3>'+Array.from({length:3},(_,j)=>'<p><b>'+help[n-1][j*2]+'　</b>'+help[n-1][j*2+1]+'</p>').join('')+'</div>');
 bar.innerHTML='<button onclick="show(page-1)" '+(n===1?'disabled':'')+'>← 上一页</button> A5 · 内页 '+n+' / 6 <button onclick="show(page+1)" '+(n===6?'disabled':'')+'>下一页 →</button>';
 art.querySelector('footer div span:last-child').textContent='0'+n+' / 06';fit();
