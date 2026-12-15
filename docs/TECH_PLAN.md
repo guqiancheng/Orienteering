@@ -16,6 +16,7 @@
 | 打印地图 | 在线高德模式由后端调用高德**静态地图 API**（选手图与布点图共用同一次底图响应）；v1.3 起支持 `IMAGE` 模式（旧底图 `BASE_MAP` / 成品图 `FINISHED_MAP`），直接读取服务端校验并 EXIF 归一化的 JPG/PNG 底图，全流程不加载高德；Pillow 在 300 dpi 画布上叠加矢量图层 |
 | 离线采点 | v1.3 起，App 管理员在草稿态（`DRAFT`）登录直接进入离线采点页；本地三态持久化（`local` / `uploading` / `uploaded`），不自动联网；同 `batch_id` 幂等上传重试、同 ID 异内容返 `409` |
 | 顺序判定 | 赛事固化 `rule_version`；LEGACY 保留贪心通过链，RETAKE_V2 以首次确认判断顺序、独立采纳各点最早通过记录，保留全部尝试 |
+| 报名与退出（v1.4） | 报名免填参赛号，单事务内分配 3 位纯数字顺序号；容量按当前占位（`REGISTERED/RUNNING/FINISHING`）计算。选手可自助退出候赛/重跑，离线仅清本机；高风险确认（退出/放弃/停表/确认成绩）统一长按 3 秒直接执行 |
 | 离线指南针 | Android 原生 `NativeCompassPlugin`（`TYPE_ROTATION_VECTOR` 优先，加速度+磁场兜底）→ 单例传感器流 + 引用计数，桥接固定 **20 Hz**，JS 单侧 **1500 ms** 看门狗；磁北为基准，有效非模拟定位才修正真北；纯离线，不参与判分 |
 | 部署 | 私人使用可采用可信 LAN 和调试包。公网访问使用可信 HTTPS，release 签名构建按实际分发需要启用 |
 
@@ -155,9 +156,9 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | id / event_id | int PK / int FK | |
-| player_name / bib | text | 姓名 / 参赛号，`UNIQUE(event_id, bib)` |
+| player_name / bib | text | 姓名 / 参赛号（v1.4 起由服务端自动分配 3 位纯数字顺序号，至少 3 位，按赛事内已有严格数字参赛号最大值 +1），`UNIQUE(event_id, bib)`；旧赛事的 `A01` 等非纯数字历史参赛号保持原值，不参与纯数字序列解析，参赛号永不回收 |
 | join_request_id | text | 本机首次报名生成并持久化，`UNIQUE(event_id, join_request_id)` |
-| device_id | text | 安装 UUID，仅用于同赛事防止同机产生并行活跃记录 |
+| device_id | text | 安装 UUID；v1.4 起仅记录最近领用/报名设备，不再用于同赛事同机互斥限制，支持同一设备退出或换人后多轮参赛 |
 | token_hash | text | 持久化令牌摘要用于快速查验。本机以持久化的 `run_token` 续传，换机走接管流程 |
 | token_version | int DEFAULT 1 | 接管码成功领用时在同事务递增并更新 `token_hash` |
 | phase | text | `REGISTERED / RUNNING / FINISHING / SUBMITTED / CLOSED` |
@@ -179,9 +180,12 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 | finish_received_at | int NULL | 服务端收到停表回执的时间 |
 | incomplete_upload_reason | text NULL | 强制关赛时记录缺件及处置原因 |
 | result_ready_at | int NULL | 首次出分的服务端时间，用于计算查看与申诉窗口 |
+| registration_cancelled_at | int NULL | v1.4（Alembic `0006_run_registration_cancelled_at`）：选手未起表退出候赛取消的时间（UTC ms）。该记录保留 `phase=CLOSED`、`outcome=NULL`，参赛号不回收，不占容量、不计入关赛未完成名单、不阻塞关赛 |
 | result_detail | json NULL | 逐点判定快照，含判分采用的尝试、最后一次重拍记录；新规则另含首次到访 first_attempt |
 
 选手令牌由 `HMAC-SHA256(APP_SECRET_KEY, f"run:{event_id}:{run_id}:{token_version}")` 确定性派生。首次报名响应丢失时，同一 `join_request_id` 和同一报名内容仅在 `token_version == 1` 时返回完全相同的原令牌。领用接管码后 `token_version > 1`，旧报名键重发返回 `409 TOKEN_REISSUED`，见 §5.2。
+
+容量占位口径（v1.4）：仅 `phase IN ('REGISTERED','RUNNING','FINISHING')`，或 `upload_state='VERIFYING'` 且 `phase NOT IN ('SUBMITTED','CLOSED')` 的记录占用名额。`SUBMITTED`、全部 `CLOSED`（含候赛取消、弃权/退出关闭、关赛收口）均不占位。报名容量检查、幂等重放、参赛号生成与记录插入在同一 SQLite `BEGIN IMMEDIATE` 短写事务内完成（先取写锁再 `expire_all()` 重读），防止并发报名或退出/领用竞争造成重复编号或超员。
 
 ### 2.4 `punch_attempts` 拍照打卡尝试（记录只追加，证据按核验流程更新）
 
@@ -273,10 +277,15 @@ stateDiagram-v2
   REGISTERED --> CLOSED: 关赛标记 DNF
   RUNNING --> CLOSED: 关赛标记 DNF
   FINISHING --> CLOSED: 强制关赛时仅处置尚有缺件的记录
+  REGISTERED --> CLOSED: 候赛退出 CANCEL_REGISTRATION（写 registration_cancelled_at）
+  REGISTERED --> CLOSED: 退出/重跑 ABANDON（outcome=ABANDONED）
+  RUNNING --> CLOSED: 退出/重跑 ABANDON（outcome=ABANDONED）
+  FINISHING --> CLOSED: 退出/重跑 ABANDON（outcome=ABANDONED）
 ```
 
 - `upload_state` 从 `NONE` 进入 `FINISHING`（停表回执入库）、`UPLOADING`（开始收到照片）、`VERIFYING`（全部收齐）、`READY`（出分）。空清单只允许用于未拍任何点直接弃权，在回执事务中直接写 `phase=SUBMITTED`、`upload_state=READY`、`outcome=ABANDONED` 与 `result_ready_at`。最后一件到齐时直接进入 `VERIFYING`。
 - 成功完成按判定写入 `VALID` 或 `INVALID`，主动放弃且完成收件写入 `ABANDONED`。只有关赛时的 `REGISTERED / RUNNING` 记为 `DNF`。强制关赛时，已停表但缺件记为 `INCOMPLETE_UPLOAD`，保留回执和原因。存在 `upload_state=VERIFYING` 或 `pending_reruns > 0` 时，正常和强制关赛均返回 `409 VERIFICATION_IN_PROGRESS`。关赛后后台任务不得写回成绩或仲裁证据。
+- **v1.4 退出转换（`domain/state.py::apply_exit`）**：`CANCEL_REGISTRATION` 仅关闭服务端尚未见起表且 `started_boot_id IS NULL` 的 `REGISTERED` 记录，写 `registration_cancelled_at`、`phase=CLOSED`、`outcome=NULL`；迟到的起表上报不得把已取消记录降级或覆盖。`ABANDON` 关闭 `REGISTERED / RUNNING / FINISHING`，写 `outcome=ABANDONED`、`finish_type=ABANDONED`、`upload_state=READY`、`duration_ms=NULL` 与 `result_ready_at`（若空），使在途核验直接失效且不阻塞关赛。`SUBMITTED` 与 `CLOSED` 记录保持原结果并幂等返回，不递增 `state_version`；退出与最后一张照片上传、后台核验写回通过 `BEGIN IMMEDIATE` 串行；核验/补跑写回事务内复核记录未被退出关闭（`CLOSED` 丢弃写回，保持证据原样），已删除/关闭记录不重开。
 - 选手端写请求收到 `410 EVENT_ENDED` 后停止重试并保留本地凭据。
 
 ### 3.3 申诉、核时与关赛
@@ -296,8 +305,8 @@ stateDiagram-v2
 - `ABANDONED / DNF` 及核时最终驳回均不进入普通成绩申诉。`VALID + clock_anomaly=true` 直接进入 `clock_review_state=PENDING`，无需 `APPEALED` 前态。仲裁将无效改为有效且有时钟异常时也进入待核时，并保留 `phase=SUBMITTED`，直到核时完成。
 - 待核时的选手结果页显示“等待管理员核时”，不展示未核准排名用时。确认请求返回 `409 CLOCK_REVIEW_PENDING`。核时批准在同一事务写 `clock_review_state=APPROVED` 和 `approved_duration_ms`，保留 `outcome=VALID`。申诉仍为 `NONE` 时允许选手确认，已经过申诉仲裁的记录结束核时后关闭。
 - 核时最终驳回同事务写 `clock_review_state=REJECTED`、`outcome=INVALID`、`phase=CLOSED`、`appeal_state=REJECTED` 及 `clock_review_note`，移出榜单。
-- 榜单仅纳入 `outcome=VALID AND clock_review_state IN ('NONE', 'APPROVED')` 的记录，按 `approved_duration_ms ?? duration_ms` 升序，同用时并列，关赛后锁定。
-- 正常关赛须等缺件、核验、补跑 OCR、待核时及待申诉清零。查看与申诉窗口从 `result_ready_at` 起计 `REVIEW_WINDOW_SECONDS`（默认 120 秒）。强制关赛根据预览名单确认每类处置，仍有待核时记录须显式确认统一驳回移出榜单，并按 §5.3 执行同一核时驳回状态转换。
+- 榜单仅纳入 `outcome=VALID AND clock_review_state IN ('NONE', 'APPROVED')` 的记录，按 `approved_duration_ms ?? duration_ms` 升序，同用时并列，关赛后锁定。v1.4 起 `LeaderboardEntry` 增加 `started_at_device` 与 `server_started_at`（可空，兼容历史记录）；展示层统一由 `shared/time.ts::formatLeaderboardName` 生成 `姓名 (HH:MM)`（Asia/Shanghai 固定 UTC+8，缺失或非法设备起表时间显示 `姓名 (开始时间未知)`），用于区分同名选手，不把时间拼接进存储/导出用的 `player_name`。
+- 正常关赛须等缺件、核验、补跑 OCR、待核时及待申诉清零。查看与申诉窗口从 `result_ready_at` 起计 `REVIEW_WINDOW_SECONDS`（默认 120 秒）。强制关赛根据预览名单确认每类处置，仍有待核时记录须显式确认统一驳回移出榜单，并按 §5.3 执行同一核时驳回状态转换。v1.4 起 `registration_cancelled_at IS NOT NULL` 的候赛取消记录在关赛预览与关赛事务中整体跳过：不占位、不计入未收到停表回执等未完成名单、不阻塞正常关赛；离线退出未达服务器的遗留 `REGISTERED/RUNNING/FINISHING` 记录仍按强制关赛规则收口。
 
 ---
 
@@ -350,6 +359,7 @@ stateDiagram-v2
 3. 临时文件原子 rename 到本次上传的稳定对象键后，短事务写入 `punch_attempts`，并发关赛后拒绝提交。最后一件在该事务置 `upload_state=VERIFYING`，提交后由进程内单写协调的有界执行器取件。主流程收齐后按 `finish_type` 分流，`ABANDONED` 直接判弃权，`FINISHED` 执行 `score_run`。启动时扫描 `runs.upload_state=VERIFYING` 及 `punch_attempts.ocr_status=PENDING` 两类未完任务。后者按所属 run 区分主核验与已 `READY` 记录的仲裁补跑，避免给同一尝试重复排队。清理孤儿临时文件及无引用的残留文件。核验和补跑写回均须在写事务内复查 `events.status=PUBLISHED`，关赛后禁止更新成绩或 `punch_attempts` 仲裁证据。
 4. 先算 `gps_pass`。GPS 通过默认置 `SKIPPED_GPS_PASS`，结果文案“GPS 已通过，未执行 OCR”。GPS 未通过置 `PENDING` 并执行 OCR，成功记录 `DONE`（含未识别到匹配项），执行失败置 `FAILED`。管理员补跑时先入库置 `PENDING` 再排队，排队和执行中均保持该状态。M3-1 提供主核验与补跑共用的调度入口，M4-1 通过该入口提交补跑任务。有界队列满时保留持久化待处理状态，空出容量后继续取件。推理使用单实例与有界任务队列，在 SQLite 写事务之外执行。
 5. OCR 沿用 R2 验证口径。按 EXIF 校正方向、长边压缩至 <= 1280 px，执行 BGR 通道转换。对 102 字符集做规范化精确匹配，处理 `NO\d+` 等标签粘连。正向未命中时尝试 90° / 270° / 180°。经验置信度门槛为 0.50，后续实拍校准。
+6. v1.4 退出并发：主核验与补跑 OCR 写回均在 `BEGIN IMMEDIATE` 事务内复查 `events.status=PUBLISHED` 且记录未被退出关闭；已 `phase=CLOSED` 的记录保持既有证据与结果，不重开、不写回成绩，`VERIFYING` 陈旧状态不会阻塞关赛（占位查询同时排除 `SUBMITTED/CLOSED`）。启动恢复只扫描仍未关闭且处于 `FINISHING / VERIFYING` 的记录。
 
 **纯函数 `score_run`**
 
@@ -390,6 +400,17 @@ stateDiagram-v2
 - **离线三态与幂等上传**：集合全程本地持久化、不自动联网，严格区分 `local`（未上传·本机保存）/ `uploading`（上传中）/ `uploaded`（已上传·只读）三态。无网、地址错误或 401 登录过期时均保留全部本机数据；手动联网上传沿用同一 `batch_id` 实现幂等重试（服务端同内容返回 200 去重，同 `batch_id` 异内容返回 `409`）。上传成功收到回执后锁定为只读，如需修改须点击「复制为新集合」（生成新 `batch_id`）。
 - **无高德图片编辑器**：`EventCoursePage` 按 `map_mode` 条件懒加载高德编辑器或图片编辑器，图片模式全程 0 条高德请求。网页端在同草稿内下拉选择已上传采集集合并点击「确认载入」才写入正式 `checkpoints`（服务端唯一一次 WGS-84 → GCJ-02 转换，保留同 `survey_point_id` 已标圆心并提示复核）。工具栏统一面板等宽排列；未载入点位、尚有缺项与全部配齐三态清晰区分；画布按已保存样式预览分段距离标签并支持拖动避让。「分段距离样式」表单分上下两块：文字样式点击「保存距离样式」保存，底表开关勾选即自动保存，两条路径互不覆盖。
 
+### 4.8 自助退出/重跑、自动顺序号与长按防误触（v1.4，`mobile/race/exitRun.ts`、`mobile/pages/exitFlow.ts`、`shared/ui`）
+
+- **报名与身份**：`JoinRunRequest` 仅接收 `{player_name, device_id, join_request_id}`，响应 `JoinRunResponse` 返回服务端生成的 `bib`（3 位纯数字顺序号，重名允许）；客户端只提交姓名，不用旧本地会话来推断新记录的身份。`RedeemTakeoverResponse` 返回服务端记录的真实 `player_name / bib / n / run_token`，客户端 `settingsFlow.ts::buildRedeemedSession` 直接采用；跨机领用时若本机无同赛事会话，赛事名按响应 `event_id` 回退显示为“赛事 #id”，姓名与参赛号仍取服务端真实值。领用不再检查目标设备是否已有其他活跃记录。
+- **统一退出清理顺序（`exitCurrentRun`）**：①冻结：停止并停掉全部上传队列、递增 `sessionGeneration` 使在途异步回调失效；②需要通知服务器时（未处于“已停表 + 已收到回执 + 上传队列 complete”终态，即候赛退出或停表未收齐）且在线并持有 run token，短超时尽力调用 `POST /runs/{id}/exit`，网络错误/超时/410/服务端拒绝均不阻塞本机退出；③先收集本机全部照片路径并写入独立持久化键 `orienteering.player.pending_cleanup.v1`；④清理 `raceStore`、`PlayerSession` 与 `join_request`（禁止 `Preferences.clear()` 或清空整个 `Directory.Data`），存储异常原样上报供重试；⑤逐张删除照片，全部成功后移除 `pending_cleanup`；⑥路由替换到空白 `/join`。
+- **崩溃恢复**：应用启动时在读取业务状态前执行 `resumePendingCleanup`；若发现 `pending_cleanup` 记录，先再次清理会话/状态并删除记录中的照片，全部成功才移除该键；清理失败保留记录并在下次启动重试，不展示旧选手记录。
+- **退出意图与警告分级**：`exitFlow.ts` 纯函数根据本地状态判定：未起表且无本地照片的候赛记录（`CANCEL_REGISTRATION`），或已停表 + 已收到服务端回执 + 上传队列 `complete`（不发送退出通知，仅清本机）为常规确认；其余（存在未上传照片、未收到回执或上传未收齐）为红色边框强警告，明确“永久删除且无法找回”，`eventEnded` 不豁免强警告。离线时在两档弹窗追加黄色提示“当前无网络，退出后仅清空本机记录，不阻塞退出”。`getExitIntent` 依据 `startSnapshot/localStopped` 选择 `CANCEL_REGISTRATION` 或 `ABANDON`。
+- **入口与文案**：候赛页“退出候赛 / 更换选手”、上传页与结果页“重跑或退出比赛”（强警告时“放弃上传并退出”）、设置页“退出本机记录”（强警告时“放弃并退出本机记录”）。设置页领用时若本机已有参赛记录，先弹“本机已有参赛记录”清理确认，长按 3 秒清空本机后继续领用（且失败可重试清理）。
+- **长按 3 秒交互（`shared/ui/HoldButton` + `hold-controller.ts`）**：最终确认统一按住满 3 秒直接执行：退出/放弃弹窗最终确认、比赛页“完成打卡并停表”“放弃比赛”、结果页“确认成绩”。仅主指针主按键可触发；应用局部 `touch-action`/`user-select` 防止滚动与选择干扰；`pointerup / pointercancel / pointerleave或移出按钮边界 / lostpointercapture / blur / visibilitychange(hidden) / 第二指针按下 / disabled / resetKey 变化 / Escape` 立即取消且不续算；长按期间用单调时钟判定完成与整秒倒计时（3/2/1），不依赖定时器提前触发；按钮保留普通键盘 Space/Enter 长按路径，并屏蔽 contextmenu 与普通 click。确认起表、确认打卡、提交申诉仍为普通点击。已知限制：长按对 TalkBack/开关控制的用户不友好，无单击旁路，需他人协助完成；详见 `docs/DESIGN.md`。
+- **退出确认弹窗**：共享 `ExitRunDialog` 组件，使用 Radix Dialog（焦点约束、Escape/遮罩关闭仅在非 busy 时允许），`initialFocusCancel` 默认聚焦取消/留在此页；常规档中性边框、强警告档 4px 红框 + 红色警告框；弹窗内容依次为标题、说明、警告（强档）、离线提示（如有）、后续影响说明（退出后本机无法再查看本次结果或发起新申诉，已提交申诉与待核时仍由管理员处理）、隐私说明（“本机当前无其他选手的个人参赛记录与照片。”）。清理失败关闭弹窗页内展示“重试清理”，并递增 `resetKey` 解锁长按按钮避免卡死。
+- **页面接线**：`RacePage`、`UploadPage`、`ResultPage`、`SettingsPage`、`LobbyPage` 使用 `useExitFlow`；`routes.tsx` 注册退出导航器并在启动时执行残留清理；`JoinPage` 报名表单移除参赛号输入并提示自动分配 3 位顺序号；排行榜与历史页使用共享 `formatLeaderboardName` 展示 `姓名 (HH:MM)` / `姓名 (开始时间未知)`。
+
 ---
 
 ## 5. REST API 契约（前缀 `/api/v1`）
@@ -405,7 +426,7 @@ stateDiagram-v2
 | 方法 | 路径 | 允许状态与行为 |
 | --- | --- | --- |
 | POST | `/admin/login` | `{password}` → `{token}` |
-| GET | `/admin/events?status=` | 管理列表及参赛、完赛和有效人数 |
+| GET | `/admin/events?status=` | 管理列表及 `registered_count / registration_cancelled_count / occupied_count / finished_count / valid_count` 统计（v1.4 增加候赛取消与当前占位；`occupied_count` 按当前占位口径） |
 | POST | `/admin/events` | `{name, gps_radius_m, admin_pin}` → 新建草稿 |
 | GET / PATCH / DELETE | `/admin/events/{id}` | 修改和删除限 DRAFT，打印内容变更递增 `course_revision` |
 | PUT | `/admin/events/{id}/course` | 限 DRAFT。校验 `{start?, controls:[{lng,lat,code}], finish?}`，返回 `total_distance_m` 与 `course_revision` |
@@ -417,22 +438,23 @@ stateDiagram-v2
 | POST | `/admin/events/{id}/publish` | DRAFT 且 `artifact_revision == course_revision`、三件齐全才发布，生成 `join_code` 和二维码。同一已发布版本重试返回原发布结果 |
 | POST | `/admin/events/{id}/unpublish` | 仅从 PUBLISHED 撤回到 DRAFT，且尚无报名 |
 | GET | `/admin/events/{id}/artifacts/{name}` | 下载 `map_player.png/pdf`、`map_staff.png/pdf`、`cards.pdf`、`join_qr.png`。工作人员图及卡片限本赛事授权管理人员 |
-| GET | `/admin/events/{id}/history` | 已结束赛事的最终排行榜摘要。网页历史列表使用 `/admin/events?status=ENDED`，逐点统计列入 P2 |
+| GET | `/admin/events/{id}/history` | 已结束赛事的最终排行榜摘要，返回 `registered_count / registration_cancelled_count / occupied_count / finished_count / valid_count` 及 `leaderboard`（条目含 `started_at_device`、`server_started_at`）。网页历史列表使用 `/admin/events?status=ENDED`，逐点统计列入 P2 |
 
 ### 5.2 App 选手
 
 | 方法 | 路径 | 允许状态、重试与错误 |
 | --- | --- | --- |
 | GET | `/events/by-code/{join_code}` | 返回 `{event_id, name, status, control_count}` |
-| POST | `/events/{id}/runs` | `{player_name, bib, device_id, join_request_id}` → `{run_id, run_token, n}`。单事务检查 PUBLISHED、参赛号唯一、人数低于 `max_runners`（默认 50）、同机无并行活跃记录。对已有高熵 `join_request_id`，先查 `token_version`，已换发则返回 `409 TOKEN_REISSUED`。版本仍为 1 且报名内容相同则按 §2.3 派生并返回完全相同的原令牌。报名内容不符、参赛号冲突、满员或同机已有活跃记录返回 `409`。幂等查验先于容量和唯一性检查 |
+| POST | `/events/{id}/runs` | `{player_name, device_id, join_request_id}` → `{run_id, run_token, n, bib, rule_version}`（v1.4 移除请求中的 `bib`，服务端自动分配 3 位纯数字顺序号，重名不拦截）。在单条 `BEGIN IMMEDIATE` 事务内检查 PUBLISHED、参赛控制点数、当前占位数低于 `max_runners`（默认 50）并按赛事内严格数字参赛号最大值 +1 生成 `bib` 后插入；不再检查同机活跃记录。对已有高熵 `join_request_id`：先于容量检查按幂等重放，`token_version != 1` 返回 `409 TOKEN_REISSUED`，内容相同且版本为 1 时按 §2.3 派生并返回完全相同的原令牌与**原参赛号**；内容不符返回 `409 JOIN_CONFLICT`；满员返回 `409 EVENT_FULL`。 |
 | POST | `/runs/{id}/start` | `{started_at_device, started_boot_id, started_elapsed_ms}`，REGISTERED → RUNNING。相同起表快照重试成功（含随后由停表回执补录的快照），不一致或不允许的状态返 `409` |
 | POST | `/runs/{id}/finish-intent` | 首次请求限 REGISTERED/RUNNING，提交 `{type: FINISHED\|ABANDONED, started_at_device, started_boot_id, started_elapsed_ms, finished_at_device, finished_boot_id, finished_elapsed_ms, expected_attempt_ids}`。在回执短事务持久化 `finish_type`、清单及起止快照，返回 `finish_received_at`、`upload_state` 和 `missing`。清单出现重复 ID，或 FINISHED 的清单为空或少于 `n`，返回 `422`。ABANDONED 且清单为空时同事务同步置 `phase=SUBMITTED`、`upload_state=READY`、`outcome=ABANDONED`。PUBLISHED 下原请求可重发，`finish_type`、清单、起止快照相同则返回原回执及当前缺件，任一变化或与已入库起表快照不符返 `409` |
-| PUT | `/runs/{id}/attempts/{client_attempt_id}` | 首次上传限 FINISHING 且 ID 在冻结清单。multipart 含 `seq, attempt_seq, captured_at_device, captured_boot_id, captured_elapsed_ms, lng, lat, accuracy, gps_fix_age_ms, gps_provider, photo`。同内容重传返回 `200`（含收齐后重传），ID 不在清单、未有回执或内容冲突返 `409` |
+| PUT | `/runs/{id}/attempts/{client_attempt_id}` | 首次上传限 FINISHING 且 ID 在冻结清单。multipart 含 `seq, attempt_seq, captured_at_device, captured_boot_id, captured_elapsed_ms, lng, lat, accuracy, gps_fix_age_ms, gps_provider, photo`。同内容重传返回 `200`（含收齐后重传），ID 不在清单、未有回执、内容冲突或记录已关闭返 `409` |
+| POST | `/runs/{id}/exit` | v1.4。选手 Bearer 提交 `{intent: CANCEL_REGISTRATION \| ABANDON}`。单事务（`BEGIN IMMEDIATE`）校验令牌与 PUBLISHED，按 §3.2 `apply_exit` 关闭记录并递增 `state_version`，返回 `{run_id, phase, outcome, appeal_state}`。结果按幂等重试：重复调用或记录已 `SUBMITTED/CLOSED` 时返回当前存储状态且不递增版本；意图与当前阶段不适用时保持不变并返回当前状态。赛事已结束返回 `410 EVENT_ENDED`（选手端仍会清空本机） |
 | GET | `/runs/{id}/result` | 核验完成后返回 outcome、核时状态与逐点对照（含采用尝试、最后重拍和 OCR 状态）。有可展示用时的记录返回 `duration_ms`、`approved_duration_ms`（如有）。`clock_review_state=PENDING` 时显示“等待管理员核时”，不返回未核准排名用时。核时已驳回时展示最终裁决，未出分时返回收件进度 |
 | POST | `/runs/{id}/confirm` | `clock_review_state=PENDING` 时返回 `409 CLOCK_REVIEW_PENDING`。否则 SUBMITTED 且申诉为 NONE 时置 CONFIRMED 并关闭参赛记录。同操作重试成功，互斥状态冲突返 `409` |
 | POST | `/runs/{id}/appeal` | SUBMITTED 且 `outcome=INVALID`、`appeal_state=NONE` 的普通判分记录才可提交 `{reason}`。核时驳回为最终裁决。相同申诉重试成功，与主动确认或已冻结状态冲突返 `409` |
 | GET | `/runs/{id}/attempts/{attempt_id}/photo` | 本人结果对照或本赛事管理员仲裁可读，按清理时限保留 |
-| POST | `/takeover/redeem` | 匿名限流，凭扫码或手输的 `{code, device_id}` 领用。单事务校验码未过期、未消费、赛事 PUBLISHED、参赛记录仍活跃且目标设备在同赛事无其他活跃记录。递增 `runs.token_version`、更新 `token_hash` 与 `device_id`、写入 `consumed_at`，原子吊销旧令牌，返回 `{event_id, run_id, run_token, n}`。已消费返 `409`，过期返 `410 TAKEOVER_CODE_EXPIRED` |
+| POST | `/takeover/redeem` | 匿名限流，凭扫码或手输的 `{code, device_id}` 领用。单事务校验码未过期、未消费、赛事 PUBLISHED、参赛记录仍活跃（v1.4 起不再限制目标设备已有其他活跃记录，支持同设备多轮与换回）。递增 `runs.token_version`、更新 `token_hash` 与 `device_id`、写入 `consumed_at`，原子吊销旧令牌，返回 `{event_id, run_id, run_token, n, player_name, bib, rule_version}`（真实姓名与参赛号由服务端记录返回）。已消费返 `409 TAKEOVER_CODE_CONSUMED`，过期返 `410 TAKEOVER_CODE_EXPIRED` |
 
 ### 5.3 App 赛事管理员
 
@@ -441,7 +463,7 @@ stateDiagram-v2
 | 方法 | 路径 | 允许状态、重试与错误 |
 | --- | --- | --- |
 | POST | `/events/{id}/admin-session` | `{pin}` → `{admin_token}` |
-| GET | `/events/{id}/monitor` | 每 5 秒轮询。仅返回已报名、已上报开始、最后联系时间、已停表待补图、核验中、已出结果等可证实状态 |
+| GET | `/events/{id}/monitor` | 每 5 秒轮询。返回 `state_version`、统计 `counts`（`registered` 累计报名、`registration_cancelled` 候赛取消、`occupied` 当前占位、`started_reported`、`finishing_missing`、`verifying`、`ready`、`pending_clock_reviews`、`pending_appeals`）与可证实记录卡片（含最后联系时间、服务器记录、已上传张数等） |
 | GET | `/events/{id}/appeals` | 待处理申诉列表 |
 | GET | `/runs/{id}/review` | 本赛事管理员可查看仲裁对照 |
 | POST | `/runs/{id}/appeal/resolve` | PUBLISHED 且 APPEALED 时处理 `{decision: ACCEPT\|REJECT, note}`。相同裁决重试成功，冲突返 `409` |
@@ -449,15 +471,15 @@ stateDiagram-v2
 | GET | `/events/{id}/clock-reviews` | 本赛事 `clock_review_state=PENDING` 的有效成绩列表 |
 | POST | `/runs/{id}/clock-review` | PUBLISHED，限 `outcome=VALID` 且 `clock_review_state=PENDING`。APPROVED 须提供 `approved_duration_ms`，同事务写核准值及 `clock_review_state=APPROVED`，保留 VALID。REJECTED 须提供 `clock_review_note`，同事务置 `clock_review_state=REJECTED`、`outcome=INVALID`、`phase=CLOSED`、`appeal_state=REJECTED` 并写说明。核时记录操作人。同裁决重试成功，冲突返 `409` |
 | POST | `/events/{id}/runs/{run_id}/takeover-code` | 赛事管理员 Bearer 携带 `request_id` 签发，限 PUBLISHED 下本赛事活跃参赛记录。返回 6 位取回码 `code`、接管二维码载荷 `qr_payload` 与 `expires_at`。相同 `request_id` 复用未过期且未消费的原码，已消费或过期的签发请求键返回 `409`，重新签发须使用新请求键。二维码携带与手输相同的码值，最终由 `POST /takeover/redeem` 领用 |
-| GET | `/events/{id}/end-preview` | PUBLISHED，返回未上报停表、停表缺件、核验中、待核时、待申诉、还在查看申诉窗口的分类名单及计数，并在同一快照返回 `state_version` 和 `pending_reruns`（READY 记录下 `ocr_status=PENDING` 的仲裁补跑数，含排队与执行中） |
-| POST | `/events/{id}/end` | PUBLISHED，提交 `expected_state_version`、正常/强制模式及每类受影响名单的处置确认。单事务先复查 `upload_state=VERIFYING` 和 `pending_reruns > 0`，任一成立即返回 `409 VERIFICATION_IN_PROGRESS`，提示稍候数秒，后台处理完成后刷新预览。再核对版本、名单、模式条件和处置确认，冲突返 `409`。强制关赛有待核时名单时必须显式提交 `reject_pending_clock_reviews: true`，否则返 `409`。原子写各记录最终结果、赛事 ENDED 和 `ended_at`，已结束返 `410 EVENT_ENDED` |
-| GET | `/events/{id}/leaderboard` | 按 §3.3 的成绩与核时状态筛选，按 `approved_duration_ms ?? duration_ms` 升序（同用时并列）。ENDED 后返回锁定榜单 |
+| GET | `/events/{id}/end-preview` | PUBLISHED，返回未上报停表、停表缺件、核验中、待核时、待申诉、还在查看申诉窗口的分类名单及计数，并在同一快照返回 `state_version` 和 `pending_reruns`（READY 记录下 `ocr_status=PENDING` 的仲裁补跑数，含排队与执行中）。v1.4 起候赛取消记录被整体跳过，不计入任一名单且不阻塞关赛 |
+| POST | `/events/{id}/end` | PUBLISHED，提交 `expected_state_version`、正常/强制模式及每类受影响名单的处置确认。单事务先复查 `upload_state=VERIFYING` 和 `pending_reruns > 0`，任一成立即返回 `409 VERIFICATION_IN_PROGRESS`，提示稍候数秒，后台处理完成后刷新预览。再核对版本、名单、模式条件和处置确认，冲突返 `409`。强制关赛有待核时名单时必须显式提交 `reject_pending_clock_reviews: true`，否则返 `409`。原子写各记录最终结果、赛事 ENDED 和 `ended_at`，已结束返 `410 EVENT_ENDED`；v1.4 起候赛取消记录在关赛事务中保持原状、不参与 DNF/锁定/计数处置 |
+| GET | `/events/{id}/leaderboard` | 按 §3.3 的成绩与核时状态筛选，按 `approved_duration_ms ?? duration_ms` 升序（同用时并列）。ENDED 后返回锁定榜单。v1.4 起每条 `LeaderboardEntry` 含可空 `started_at_device` / `server_started_at`，前端据此展示 `姓名 (HH:MM)` 或 `姓名 (开始时间未知)` |
 | POST | `/events/{id}/survey-collections` | 限 DRAFT（v1.3）。App 管理员上传离线采集集合（WGS-84 点位与 `batch_id`）；同 `batch_id` 同内容幂等返回 `200` 去重，异内容返 `409` |
 | GET | `/events/{id}/survey-collections` | 限草稿/网页或赛事管理员（v1.3）。查询该赛事已上传的采集集合列表 |
 | GET | `/events/{id}/survey-collections/{collection_id}` | 限网页或赛事管理员（v1.3）。查询单个已上传采集集合及点位明细 |
 | GET | `/events/{id}/base-image` | 限网页或赛事管理员（v1.3）。鉴权读取已上传的归一化底图原图，供图片编辑器展示 |
 
-`state_version` 在所有影响关赛预览的写事务内递增，包括新报名、上报开始、停表回执、收件进度及核验出分、选手确认和申诉、仲裁、核时、放弃及补跑 OCR 进入和退出 `PENDING`。同内容重试无状态变化，版本保持原值。
+`state_version` 在所有影响关赛预览的写事务内递增，包括新报名、上报开始、停表回执、收件进度及核验出分、选手确认和申诉、仲裁、核时、退出（候赛取消 `CANCEL_REGISTRATION`、放弃 `ABANDON`）及补跑 OCR 进入和退出 `PENDING`。同内容重试或已关闭记录的幂等退出无状态变化，版本保持原值。
 
 正常关赛在同一事务复查缺件、待核时、待申诉和查看申诉窗口。强制关赛按预览逐类确认，保留缺件回执与原因，未处理申诉按确认处置维持原判。已显式确认的待核时名单在关赛事务内统一写 `clock_review_state=REJECTED`、`outcome=INVALID`、`phase=CLOSED`、`appeal_state=REJECTED` 和驳回说明，移出榜单。关赛冻结剩余 `appeal_state=NONE` 的记录为 `AUTO_LOCKED`。
 
@@ -510,7 +532,8 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 | `test_codes.py` | 格式（1 字母 + 1 数字）、字符集、唯一性；n = 30 时可生成；非法符号被拒绝 |
 | `test_render_math.py` | 150 m / 400 m / 4 km 三档外接框的 zoom 选择；经纬度 ↔ 像素往返；比例尺取整；截断后的线段端点落在圆周上 |
 | `test_scoring.py` | **复杂场景**：GPS 合格且跳过 OCR → 通过；GPS 漂移但 OCR 合格 → 通过；两者都失败 → 无效；漏点；1→3→2 后补拍 → 无效；跑到后面再回头重拍、原尝试仍有效 → 有效；同开机周期墙钟跳变与跨开机周期核时 |
-| `test_state.py` | 确认后不能再申诉；只有 INVALID 能申诉；裁决结果；关赛区分 DNF 和 INCOMPLETE_UPLOAD，NONE 转 AUTO_LOCKED；核准用时排序及并列名次 |
+| `test_state.py` | 确认后不能再申诉；只有 INVALID 能申诉；裁决结果；关赛区分 DNF 和 INCOMPLETE_UPLOAD，NONE 转 AUTO_LOCKED；核准用时排序及并列名次；v1.4 退出转换（未起表候赛取消、已起表/停表弃权关闭、SUBMITTED/CLOSED 幂等保持、迟到起表不降级） |
+| `test_receipts.py` / `test_event_admin.py`（v1.4 增补） | 自动顺序号严格纯数字递增与重名允许、退出/领用/上传/核验竞争下终态不被覆盖、`VERIFYING` 已关闭不占位不阻塞关赛、候赛取消跳过关赛预览/事务；`HoldButton.test.ts`、`client/tests/unit/exit/exitFlow.test.ts`、`client/tests/unit/race/exitRun.test.ts` 覆盖长按取消矩阵、两档警告/意图判定、清理顺序与 `pending_cleanup` 恢复 |
 | `test_artifact_revision.py` / `test_receipts.py` | 并发版本过期时拒绝回写和发布，停表类型与清单变更拒绝、零照片弃权同步出分、重复回执不改清单、不匹配的上传不覆盖原件 |
 | `test_ocr_match.py` | 用伪造的 OCR 输出测试规范化与命中规则（不加载模型） |
 | `client/tests/unit` | `haversine.ts`（共用 fixture）、`codes`、`raceStore` 导航与追加重拍规则、`uploadQueue` 的缺件补传、幂等重试、409 冲突与 410 停传（mock fetch） |
@@ -574,6 +597,8 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 | --- | --- |
 | 手机时钟不准 | 同开机周期取单调时钟差，跨开机周期进入待核时；墙钟仅用于展示 |
 | 50 人同时上传 | 先秒级写停表回执，后收照片。短写事务和有界后台任务隔离，执行 50 人仿真压测 |
+| 离线退出遗留占位与并发核验 | 本机退出永远不阻塞，服务端尽力通知；联网时 `POST /runs/{id}/exit` 与上传/核验写回通过 `BEGIN IMMEDIATE` 串行并检查终态，已关闭记录不被写回覆盖，遗留记录由管理员关赛预览与强制关赛按未完赛/未完传收口；候赛取消单独标记并从占位与关赛名单剔除 |
+| 长按 3 秒的可达性与误触 | 仅主指针、局部 `touch-action`、失焦/切后台/移出即取消，普通点击无效；已知无法兼容 TalkBack/开关控制的单击辅助操作，由现场工作人员或他人协助完成，确认为产品已接受的边界 |
 
 ---
 
@@ -591,3 +616,4 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 10. **指南针会话**：全局单例传感器流 + 引用计数，首个会话启动、最后一个释放停止；后台强制停流，回前台仅由仍需要读数的页面恢复。
 11. **比赛地图参考增强**：正北参考网格、分段距离标注、路线分段表与指北箭头衬底作为 v1.2 增补；选手版路线旁及底表显示按 PDF 实际输出尺寸换算的纸面厘米（保留一位小数），工作人员版路线旁仍显示实际米数。
 12. **无高德图片制图与 App 离线采点（v1.3）**：图片模式仅接收 JPG/PNG 并与高德 `basemap_meta` 解耦，全流程不加载高德；App 离线采点仅存 WGS-84，网页确认载入采集集合时由服务端唯一一次转换为 GCJ-02；集合本地三态持久化与同 `batch_id` 幂等上传，已上传只读需复制编辑；旧底图/成品图共用标圆心拦截出图流程，分段距离文字样式与选手版底表开关独立保存、互不覆盖。
+13. **自动顺序号、自助退出与长按确认（v1.4）**：报名免填参赛号，服务端在 `BEGIN IMMEDIATE` 事务内分配 3 位纯数字顺序号且重名不拦截；容量只按当前占位（`REGISTERED/RUNNING/FINISHING` 与未关闭的 `VERIFYING`）计算，候赛取消与全部 `CLOSED` 不占位；同一设备可退出候赛后换人报名或重跑，离线退出只清本机；`CANCEL_REGISTRATION` 仅限未起表候赛，`ABANDON` 关闭未提交记录并置 `ABANDONED`，已提交结果保持；高风险最终确认统一长按 3 秒直接执行且无单击旁路，已知无障碍限制被接受；排行榜展示层以 `姓名 (HH:MM)`（Asia/Shanghai，缺失为 `开始时间未知`）区分同名，存储的 `player_name` 不改写。
