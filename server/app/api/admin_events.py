@@ -8,18 +8,15 @@ course (the single WGS84 -> GCJ-02 conversion).
 
 from __future__ import annotations
 
-import hashlib
-import secrets
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import case, delete, func, select, text, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.api.admin_auth import ADMIN_ERROR_RESPONSES, require_admin
 from app.api.errors import ApiError
-from app.api.player import occupied_run_clause
 from app.config import Settings
 from app.db import get_db, utc_now_ms
 from app.domain.codes import (
@@ -49,7 +46,13 @@ from app.schemas import (
     UpdateCourseResponse,
     UpdateEventRequest,
 )
+from app.services.admin_pin import hash_admin_pin as _hash_admin_pin
+from app.services.db_locking import lock_event_row as _lock_event_row
 from app.services.render_map import MAX_IMAGE_CONTROLS, MAX_IMAGE_SURVEY_POINTS
+from app.services.run_helpers import (
+    get_event as _get_event,
+    occupied_run_clause,
+)
 from app.services.storage import (
     BaseImageDecodeError,
     BaseImagePixelLimitExceeded,
@@ -61,17 +64,7 @@ from app.services.storage import (
     normalize_base_image,
 )
 
-#: App admin PIN hashing parameters (scrypt, TECH_PLAN section 2.1).
-_PIN_SCRYPT_N = 2**14
-_PIN_SCRYPT_R = 8
-_PIN_SCRYPT_P = 1
-_PIN_SCRYPT_MAXMEM = 64 * 1024 * 1024
-
 router = APIRouter(tags=["admin-events"], responses=ADMIN_ERROR_RESPONSES)
-
-#: Serialise event-row writes without SELECT-then-UPDATE races on SQLite, which
-#: has no row locks and runs plain reads in autocommit mode.
-_WRITE_LOCK_STATEMENT = text("UPDATE events SET id = id WHERE id = :event_id")
 
 
 class ImageMarkerInput(BaseModel):
@@ -107,13 +100,6 @@ class LoadSurveyCollectionRequest(BaseModel):
     collection_id: int = Field(..., ge=1)
 
 
-def _lock_event_row(db: Session, event_id: int) -> None:
-    """Start the write transaction and drop stale reads of the event row."""
-
-    db.execute(_WRITE_LOCK_STATEMENT, {"event_id": event_id})
-    db.expire_all()
-
-
 def image_map_meta(event_id: int, image: BaseImage) -> ImageMapMeta:
     """Public metadata of an event's normalised base picture."""
 
@@ -140,28 +126,6 @@ def _distance_style(event: Event) -> DistanceStyle | None:
         return DistanceStyle.model_validate(event.distance_style)
     except ValueError:
         return None
-
-
-def _hash_admin_pin(pin: str) -> str:
-    """Hash the event admin PIN so the plaintext is never persisted."""
-    salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(
-        pin.encode("utf-8"),
-        salt=salt,
-        n=_PIN_SCRYPT_N,
-        r=_PIN_SCRYPT_R,
-        p=_PIN_SCRYPT_P,
-        maxmem=_PIN_SCRYPT_MAXMEM,
-        dklen=32,
-    )
-    return f"scrypt${_PIN_SCRYPT_N}${_PIN_SCRYPT_R}${_PIN_SCRYPT_P}${salt.hex()}${digest.hex()}"
-
-
-def _get_event(db: Session, event_id: int) -> Event:
-    event = db.get(Event, event_id)
-    if event is None:
-        raise ApiError(404, "EVENT_NOT_FOUND", f"Event {event_id} not found")
-    return event
 
 
 def _require_draft(event: Event) -> None:

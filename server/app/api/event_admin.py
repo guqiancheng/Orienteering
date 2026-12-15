@@ -23,30 +23,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.admin_auth import require_admin
-from app.api.admin_events import (
-    _PIN_SCRYPT_MAXMEM,
-    _PIN_SCRYPT_N,
-    _PIN_SCRYPT_P,
-    _PIN_SCRYPT_R,
-)
 from app.api.errors import ApiError, COMMON_ERROR_RESPONSES
 from app.api.media import (
     EVENT_ADMIN_TOKEN_TTL_SECONDS,
     _event_admin_serializer,
     issue_event_admin_token,
-)
-from app.api.player import (
-    _ACTIVE_PHASES,
-    _attempt_summary,
-    _control_count,
-    _get_event,
-    _get_run,
-    _missing_ids,
-    _write_transaction,
-    derive_run_token,
-    is_occupied,
-    queue_ocr_rerun,
-    token_digest,
 )
 from app.config import Settings
 from app.db import get_db, utc_now_ms
@@ -90,10 +71,23 @@ from app.schemas import (
     SurveyCollectionUploadResponse,
     SurveyPointResponse,
 )
+from app.services.admin_pin import verify_admin_pin as _verify_pin
+from app.services.db_locking import write_transaction as _write_transaction
+from app.services.run_helpers import (
+    ACTIVE_PHASES as _ACTIVE_PHASES,
+    control_count as _control_count,
+    get_event as _get_event,
+    get_run as _get_run,
+    is_occupied,
+    missing_ids as _missing_ids,
+)
+from app.services.run_results import attempt_summary as _attempt_summary
+from app.services.run_tokens import derive_run_token, token_digest
 from app.services.storage import (
     InvalidObjectKeyError,
     LocalDiskStorage,
 )
+from app.services.verification import queue_ocr_rerun
 
 router = APIRouter(
     tags=["event-admin"],
@@ -156,25 +150,6 @@ def _limits(request: Request) -> _AttemptLimits:
         if not hasattr(request.app.state, "event_admin_limits"):
             request.app.state.event_admin_limits = _AttemptLimits()
         return request.app.state.event_admin_limits
-
-
-def _verify_pin(encoded: str, pin: str) -> bool:
-    try:
-        scheme, n, r, p, salt_hex, digest_hex = encoded.split("$")
-        if (scheme, n, r, p) != (
-            "scrypt", str(_PIN_SCRYPT_N), str(_PIN_SCRYPT_R), str(_PIN_SCRYPT_P),
-        ):
-            return False
-        salt, digest = bytes.fromhex(salt_hex), bytes.fromhex(digest_hex)
-        if len(salt) != 16 or len(digest) != 32:
-            return False
-        candidate = hashlib.scrypt(
-            pin.encode(), salt=salt, n=_PIN_SCRYPT_N, r=_PIN_SCRYPT_R,
-            p=_PIN_SCRYPT_P, maxmem=_PIN_SCRYPT_MAXMEM, dklen=32,
-        )
-        return hmac.compare_digest(candidate, digest)
-    except ValueError:
-        return False
 
 
 def _wrong_role_or_invalid(request: Request, db: Session, token: str) -> NoReturn:
