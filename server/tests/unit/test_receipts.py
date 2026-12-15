@@ -29,6 +29,7 @@ from app.db import create_session_factory, utc_now_ms
 from app.domain.geo import gcj02_to_wgs84
 from app.models import Checkpoint, Event, PunchAttempt, Run
 from app.schemas import (
+    ExitRunRequest,
     FinishIntentRequest,
     JoinRunRequest,
     StartRunRequest,
@@ -116,7 +117,6 @@ def _join(
     event_id: int,
     *,
     name: str = "Alice",
-    bib: str = "101",
     device: str = "dev-1",
     join_request_id: str = "join-00000001",
 ):
@@ -124,7 +124,6 @@ def _join(
         f"/api/v1/events/{event_id}/runs",
         json={
             "player_name": name,
-            "bib": bib,
             "device_id": device,
             "join_request_id": join_request_id,
         },
@@ -136,6 +135,14 @@ def _joined_run(client: TestClient, event_id: int, **kwargs: Any) -> tuple[int, 
     assert response.status_code == 201, response.text
     body = response.json()
     return body["run_id"], body["run_token"]
+
+
+def _exit(client: TestClient, run_id: int, token: str, intent: str):
+    return client.post(
+        f"/api/v1/runs/{run_id}/exit",
+        headers=_auth(token),
+        json={"intent": intent},
+    )
 
 
 def _finish_payload(
@@ -293,37 +300,49 @@ def test_join_registration_atomic_validation_and_idempotency(
     assert first.status_code == 201
     body = first.json()
     assert body["n"] == 2
+    assert body["bib"] == "001"
     assert len(body["run_token"]) == 64
     run_id, token = body["run_id"], body["run_token"]
 
     replay = _join(client, event.id)
     assert replay.status_code == 201
-    assert replay.json() == {"rule_version": "LEGACY", "run_id": run_id, "run_token": token, "n": 2}
+    assert replay.json() == {
+        "rule_version": "LEGACY",
+        "run_id": run_id,
+        "run_token": token,
+        "n": 2,
+        "bib": "001",
+    }
     stored_run = db_session.get(Run, run_id)
     assert stored_run is not None
     assert stored_run.token_hash == hashlib.sha256(token.encode("utf-8")).hexdigest()
     assert stored_run.token_hash != token
 
-    changed = _join(client, event.id, bib="999")
+    changed = _join(client, event.id, name="Different")
     assert changed.status_code == 409
     assert changed.json()["code"] == "JOIN_CONFLICT"
 
-    other_bib = _join(client, event.id, bib="101", join_request_id="join-00000002", device="dev-2")
-    assert other_bib.status_code == 409
-    assert other_bib.json()["code"] == "BIB_TAKEN"
-
-    same_device = _join(
-        client, event.id, bib="102", join_request_id="join-00000003", device="dev-1"
+    # Duplicate names are allowed and get their own sequential bibs.
+    same_name = _join(
+        client, event.id, join_request_id="join-00000002", device="dev-2"
     )
-    assert same_device.status_code == 409
-    assert same_device.json()["code"] == "DEVICE_ALREADY_ACTIVE"
+    assert same_name.status_code == 201
+    assert same_name.json()["bib"] == "002"
+
+    # The same device may register another run without an active-run lock.
+    same_device = _join(
+        client, event.id, join_request_id="join-00000003", device="dev-1"
+    )
+    assert same_device.status_code == 201
+    assert same_device.json()["run_id"] != run_id
+    assert same_device.json()["bib"] == "003"
 
     small = _make_event(db_session, join_code="FULL01", max_runners=1)
     assert (
-        _join(client, small.id, device="dev-a", bib="201", join_request_id="join-0000000a").status_code
+        _join(client, small.id, device="dev-a", join_request_id="join-0000000a").status_code
         == 201
     )
-    full = _join(client, small.id, device="dev-b", bib="202", join_request_id="join-0000000b")
+    full = _join(client, small.id, device="dev-b", join_request_id="join-0000000b")
     assert full.status_code == 409
     assert full.json()["code"] == "EVENT_FULL"
 
@@ -422,7 +441,7 @@ def test_start_and_finish_receipt_contract(client: TestClient, db_session: Sessi
 
     # Offline start: the receipt backfills the snapshot, and the later start report replays.
     offline_id, offline_token = _joined_run(
-        client, event.id, bib="102", join_request_id="join-offline", device="dev-offline"
+        client, event.id, join_request_id="join-offline", device="dev-offline"
     )
     offline_receipt = client.post(
         f"/api/v1/runs/{offline_id}/finish-intent",
@@ -488,7 +507,7 @@ def test_zero_photo_abandonment_scores_immediately(
 
     # Progress view for a finished run that has not uploaded anything yet.
     pending_id, pending_token = _joined_run(
-        client, event.id, bib="103", join_request_id="join-pending", device="dev-pending"
+        client, event.id, join_request_id="join-pending", device="dev-pending"
     )
     pending_headers = _auth(pending_token)
     pending_receipt = client.post(
@@ -670,7 +689,7 @@ def test_conflict_run_rejects_uploads_and_mismatched_receipts(
 
     # A receipt carrying a different start snapshot than the stored start is rejected.
     second_id, second_token = _joined_run(
-        client, event.id, bib="104", join_request_id="join-second", device="dev-second"
+        client, event.id, join_request_id="join-second", device="dev-second"
     )
     second_headers = _auth(second_token)
     client.post(f"/api/v1/runs/{second_id}/start", headers=second_headers, json=START_SNAPSHOT)
@@ -851,7 +870,6 @@ def test_concurrent_joins_never_exceed_capacity(
     def attempt(suffix: str) -> Any:
         payload = JoinRunRequest(
             player_name=f"Runner {suffix}",
-            bib=f"90{suffix}",
             device_id=f"dev-{suffix}",
             join_request_id=f"join-race-{suffix}",
         )
@@ -875,7 +893,7 @@ def test_same_join_request_concurrently_replays_the_same_run(
 ) -> None:
     event = _make_event(db_session, join_code="RACE02")
     payload = JoinRunRequest(
-        player_name="Alice", bib="101", device_id="dev-1", join_request_id="join-same-key"
+        player_name="Alice", device_id="dev-1", join_request_id="join-same-key"
     )
     barrier = threading.Barrier(2, timeout=5.0)
 
@@ -890,11 +908,12 @@ def test_same_join_request_concurrently_replays_the_same_run(
     assert all(isinstance(result, player.JoinRunResponse) for result in results)
     assert len({result.run_id for result in results}) == 1
     assert len({result.run_token for result in results}) == 1
+    assert {result.bib for result in results} == {"001"}
     db_session.expire_all()
     assert db_session.query(Run).filter(Run.event_id == event.id).count() == 1
 
 
-def test_same_device_concurrently_gets_one_active_run(
+def test_same_device_concurrently_gets_distinct_runs_with_sequential_bibs(
     client: TestClient, db_session: Session, db_engine: Engine, test_settings: Settings
 ) -> None:
     event = _make_event(db_session, join_code="RACE03")
@@ -903,7 +922,6 @@ def test_same_device_concurrently_gets_one_active_run(
     def attempt(suffix: str) -> Any:
         payload = JoinRunRequest(
             player_name=f"Runner {suffix}",
-            bib=f"91{suffix}",
             device_id="dev-shared",
             join_request_id=f"join-device-{suffix}",
         )
@@ -914,10 +932,9 @@ def test_same_device_concurrently_gets_one_active_run(
         futures = [pool.submit(attempt, s) for s in ("a", "b")]
         results = [future.result(timeout=20) for future in futures]
 
-    accepted = [result for result in results if isinstance(result, player.JoinRunResponse)]
-    rejected = [result for result in results if isinstance(result, ApiError)]
-    assert len(accepted) == 1
-    assert [error.code for error in rejected] == ["DEVICE_ALREADY_ACTIVE"]
+    assert all(isinstance(result, player.JoinRunResponse) for result in results)
+    assert len({result.run_id for result in results}) == 2
+    assert {result.bib for result in results} == {"001", "002"}
 
 
 def test_concurrent_finish_receipts_store_one_receipt(
@@ -1426,3 +1443,434 @@ def test_event_rule_drives_verification_and_preserves_ready_results(client, db_s
         evidence = next(a for a in review.json()["attempts"] if a["attempt_id"] == first["attempt_id"])
         assert first["ocr_status"] == evidence["ocr_status"] == "DONE"
         assert first["ocr_pass"] == evidence["ocr_pass"] is True
+
+
+# ---------------------------------------------------------------------------
+# V1.4: explicit exit, capacity by occupancy, auto bib
+# ---------------------------------------------------------------------------
+
+
+def test_exit_cancel_registration_is_terminal_and_idempotent(
+    client: TestClient, db_session: Session
+) -> None:
+    event = _make_event(db_session)
+    response = _join(client, event.id)
+    assert response.status_code == 201
+    body = response.json()
+    run_id, token = body["run_id"], body["run_token"]
+    db_session.expire_all()
+    before_version = db_session.get(Event, event.id).state_version
+    assert before_version == 1
+
+    cancelled = _exit(client, run_id, token, "CANCEL_REGISTRATION")
+    assert cancelled.status_code == 200
+    assert cancelled.json() == {
+        "run_id": run_id,
+        "phase": "CLOSED",
+        "outcome": None,
+        "appeal_state": "NONE",
+    }
+    db_session.expire_all()
+    stored = db_session.get(Run, run_id)
+    assert stored is not None
+    assert (stored.phase, stored.outcome, stored.finish_type, stored.upload_state) == (
+        "CLOSED", None, None, "NONE",
+    )
+    assert stored.registration_cancelled_at is not None
+    cancelled_at = stored.registration_cancelled_at
+    assert db_session.get(Event, event.id).state_version == before_version + 1
+
+    replay = _exit(client, run_id, token, "CANCEL_REGISTRATION")
+    assert replay.status_code == 200
+    assert replay.json() == cancelled.json()
+    db_session.expire_all()
+    assert db_session.get(Run, run_id).registration_cancelled_at == cancelled_at
+    assert db_session.get(Event, event.id).state_version == before_version + 1
+
+    abandon_closed = _exit(client, run_id, token, "ABANDON")
+    assert abandon_closed.status_code == 200
+    assert abandon_closed.json() == cancelled.json()
+    db_session.expire_all()
+    assert db_session.get(Event, event.id).state_version == before_version + 1
+    assert db_session.get(Run, run_id).outcome is None
+
+    invalid = _exit(client, run_id, token, "UNKNOWN")
+    assert invalid.status_code == 422
+    assert invalid.json()["code"] == "VALIDATION_ERROR"
+    assert client.post(
+        f"/api/v1/runs/{run_id}/exit", json={"intent": "ABANDON"}
+    ).status_code == 401
+    assert _exit(client, run_id, "0" * 64, "ABANDON").status_code == 401
+
+    event.status = "ENDED"
+    db_session.commit()
+    ended = _exit(client, run_id, token, "ABANDON")
+    assert ended.status_code == 410
+    assert ended.json()["code"] == "EVENT_ENDED"
+
+
+def test_exit_offline_start_abandon_and_running_never_downgraded(
+    client: TestClient, db_session: Session
+) -> None:
+    event = _make_event(db_session)
+    offline_id, offline_token = _joined_run(
+        client, event.id, join_request_id="join-offline-exit", device="dev-offline-exit"
+    )
+    db_session.expire_all()
+    version = db_session.get(Event, event.id).state_version
+    abandoned = _exit(client, offline_id, offline_token, "ABANDON")
+    assert abandoned.status_code == 200
+    assert abandoned.json()["phase"] == "CLOSED"
+    assert abandoned.json()["outcome"] == "ABANDONED"
+    db_session.expire_all()
+    stored = db_session.get(Run, offline_id)
+    assert stored is not None
+    assert (stored.phase, stored.outcome, stored.finish_type, stored.upload_state) == (
+        "CLOSED", "ABANDONED", "ABANDONED", "READY",
+    )
+    assert stored.registration_cancelled_at is None
+    assert db_session.get(Event, event.id).state_version == version + 1
+    replay = _exit(client, offline_id, offline_token, "ABANDON")
+    assert replay.status_code == 200
+    assert db_session.get(Event, event.id).state_version == version + 1
+
+    running_id, running_token = _joined_run(
+        client, event.id, join_request_id="join-running-exit", device="dev-running-exit"
+    )
+    started = client.post(
+        f"/api/v1/runs/{running_id}/start", headers=_auth(running_token), json=START_SNAPSHOT
+    )
+    assert started.status_code == 200
+    db_session.expire_all()
+    running_version = db_session.get(Event, event.id).state_version
+    cancelled = _exit(client, running_id, running_token, "CANCEL_REGISTRATION")
+    assert cancelled.status_code == 200
+    assert cancelled.json() == {
+        "run_id": running_id,
+        "phase": "RUNNING",
+        "outcome": None,
+        "appeal_state": "NONE",
+    }
+    db_session.expire_all()
+    stored_running = db_session.get(Run, running_id)
+    assert stored_running.phase == "RUNNING"
+    assert stored_running.registration_cancelled_at is None
+    assert db_session.get(Event, event.id).state_version == running_version
+
+    closed = _exit(client, running_id, running_token, "ABANDON")
+    assert closed.status_code == 200 and closed.json()["phase"] == "CLOSED"
+    db_session.expire_all()
+    assert db_session.get(Event, event.id).state_version == running_version + 1
+
+    submitted_id, submitted_token = _joined_run(
+        client, event.id, join_request_id="join-submitted-exit", device="dev-submitted-exit"
+    )
+    client.post(
+        f"/api/v1/runs/{submitted_id}/start",
+        headers=_auth(submitted_token), json=START_SNAPSHOT,
+    )
+    receipt = client.post(
+        f"/api/v1/runs/{submitted_id}/finish-intent",
+        headers=_auth(submitted_token), json=_finish_payload("ABANDONED", []),
+    )
+    assert receipt.status_code == 200 and receipt.json()["phase"] == "SUBMITTED"
+    db_session.expire_all()
+    submitted_version = db_session.get(Event, event.id).state_version
+    preserved = _exit(client, submitted_id, submitted_token, "ABANDON")
+    assert preserved.status_code == 200
+    assert preserved.json()["phase"] == "SUBMITTED"
+    assert preserved.json()["outcome"] == "ABANDONED"
+    db_session.expire_all()
+    assert db_session.get(Run, submitted_id).phase == "SUBMITTED"
+    assert db_session.get(Event, event.id).state_version == submitted_version
+
+
+def test_capacity_frees_after_submitted_or_closed_and_allows_self_rerun(
+    client: TestClient, db_session: Session, test_settings: Settings
+) -> None:
+    event = _make_event(db_session, max_runners=1)
+    first = _join(client, event.id, join_request_id="join-cap-0001", device="dev-cap-1")
+    assert first.status_code == 201 and first.json()["bib"] == "001"
+    full = _join(client, event.id, join_request_id="join-cap-0002", device="dev-cap-2")
+    assert full.status_code == 409 and full.json()["code"] == "EVENT_FULL"
+
+    cancelled = _exit(
+        client, first.json()["run_id"], first.json()["run_token"], "CANCEL_REGISTRATION"
+    )
+    assert cancelled.status_code == 200
+    second = _join(client, event.id, join_request_id="join-cap-0002", device="dev-cap-2")
+    assert second.status_code == 201 and second.json()["bib"] == "002"
+    second_id, second_token = second.json()["run_id"], second.json()["run_token"]
+    client.post(f"/api/v1/runs/{second_id}/start", headers=_auth(second_token), json=START_SNAPSHOT)
+    scored = client.post(
+        f"/api/v1/runs/{second_id}/finish-intent",
+        headers=_auth(second_token), json=_finish_payload("ABANDONED", []),
+    )
+    assert scored.status_code == 200 and scored.json()["phase"] == "SUBMITTED"
+
+    rerun = _join(client, event.id, join_request_id="join-cap-0003", device="dev-cap-2")
+    assert rerun.status_code == 201 and rerun.json()["bib"] == "003"
+    rerun_id, rerun_token = rerun.json()["run_id"], rerun.json()["run_token"]
+    client.post(f"/api/v1/runs/{rerun_id}/start", headers=_auth(rerun_token), json=START_SNAPSHOT)
+    finishing = client.post(
+        f"/api/v1/runs/{rerun_id}/finish-intent",
+        headers=_auth(rerun_token), json=_finish_payload("FINISHED", ["att-1", "att-2"]),
+    )
+    assert finishing.status_code == 200 and finishing.json()["phase"] == "FINISHING"
+    blocked = _join(client, event.id, join_request_id="join-cap-0004", device="dev-cap-4")
+    assert blocked.status_code == 409 and blocked.json()["code"] == "EVENT_FULL"
+
+    exit_finishing = _exit(client, rerun_id, rerun_token, "ABANDON")
+    assert exit_finishing.status_code == 200
+    fourth = _join(client, event.id, join_request_id="join-cap-0004", device="dev-cap-4")
+    assert fourth.status_code == 201 and fourth.json()["bib"] == "004"
+
+    verifying_event = _make_event(db_session, join_code="VERIFY", max_runners=1)
+    seeded, _ = _seeded_run(
+        db_session, test_settings, verifying_event, bib="101", device="dev-verify",
+        phase="FINISHING", upload_state="VERIFYING",
+    )
+    occupied = _join(
+        client, verifying_event.id, join_request_id="join-cap-0005", device="dev-cap-5"
+    )
+    assert occupied.status_code == 409 and occupied.json()["code"] == "EVENT_FULL"
+    seeded.phase = "CLOSED"
+    seeded.outcome = "ABANDONED"
+    seeded.finish_type = "ABANDONED"
+    db_session.commit()
+    freed = _join(
+        client, verifying_event.id, join_request_id="join-cap-0005", device="dev-cap-5"
+    )
+    assert freed.status_code == 201 and freed.json()["bib"] == "102"
+
+
+def test_auto_bib_ignores_legacy_non_numeric_and_handles_four_digits(
+    client: TestClient, db_session: Session
+) -> None:
+    event = _make_event(db_session, join_code="MIXBIB")
+    for index, bib in enumerate(("A01", "12A", "1e3", "007", " 9", "١٢"), start=1):
+        db_session.add(
+            Run(
+                event_id=event.id,
+                player_name=f"Legacy {index}",
+                bib=bib,
+                join_request_id=f"join-legacy-{index}",
+                device_id=f"dev-legacy-{index}",
+                token_hash="legacy",
+                phase="CLOSED",
+            )
+        )
+    db_session.commit()
+    first = _join(client, event.id, join_request_id="join-mixed-001", device="dev-mixed-1")
+    assert first.status_code == 201 and first.json()["bib"] == "008"
+    second = _join(client, event.id, join_request_id="join-mixed-002", device="dev-mixed-2")
+    assert second.status_code == 201 and second.json()["bib"] == "009"
+
+    rollover = _make_event(db_session, join_code="BIB999")
+    db_session.add(
+        Run(
+            event_id=rollover.id,
+            player_name="Old 999",
+            bib="999",
+            join_request_id="join-rollover-old",
+            device_id="dev-rollover-old",
+            token_hash="legacy",
+            phase="CLOSED",
+        )
+    )
+    db_session.commit()
+    rolled = _join(client, rollover.id, join_request_id="join-rollover-new", device="dev-rollover")
+    assert rolled.status_code == 201 and rolled.json()["bib"] == "1000"
+
+    small = _make_event(db_session, join_code="REUSE01")
+    old = _seeded_run(
+        db_session, client.app.state.settings, small, bib="A01", device="dev-old",
+        phase="CLOSED",
+    )[0]
+    assert old.bib == "A01"
+    fresh = _join(client, small.id, join_request_id="join-reuse-001", device="dev-reuse-1")
+    assert fresh.status_code == 201 and fresh.json()["bib"] == "001"
+
+
+def test_concurrent_auto_bib_allocations_are_unique_and_sequential(
+    client: TestClient, db_session: Session, db_engine: Engine, test_settings: Settings
+) -> None:
+    event = _make_event(db_session, join_code="RACE08", max_runners=50)
+    barrier = threading.Barrier(8, timeout=5.0)
+
+    def attempt(index: int) -> Any:
+        payload = JoinRunRequest(
+            player_name=f"Runner {index}",
+            device_id=f"dev-batch-{index}",
+            join_request_id=f"join-batch-{index:04d}",
+        )
+        barrier.wait()
+        return _join_directly(db_engine, test_settings, event.id, payload)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(attempt, index) for index in range(8)]
+        results = [future.result(timeout=30) for future in futures]
+
+    assert all(isinstance(result, player.JoinRunResponse) for result in results)
+    bibs = sorted(result.bib for result in results)
+    assert bibs == [f"{number:03d}" for number in range(1, 9)]
+    assert len({result.run_id for result in results}) == 8
+    db_session.expire_all()
+    assert db_session.query(Run).filter(Run.event_id == event.id).count() == 8
+
+
+def test_exit_abandon_races_with_last_upload_and_rejects_new_photos(
+    client: TestClient,
+    db_session: Session,
+    db_engine: Engine,
+    test_settings: Settings,
+    storage: LocalDiskStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    event = _make_event(db_session)
+    run_id, token = _joined_run(client, event.id)
+    headers = _auth(token)
+    client.post(f"/api/v1/runs/{run_id}/start", headers=headers, json=START_SNAPSHOT)
+    receipt = client.post(
+        f"/api/v1/runs/{run_id}/finish-intent",
+        headers=headers,
+        json=_finish_payload("FINISHED", ["att-1", "att-2"]),
+    )
+    assert receipt.status_code == 200
+    lng, lat = _passing_fix(1)
+    first = _upload(
+        client, run_id, token, "att-1", seq=1, attempt_seq=1, lng=lng, lat=lat,
+        content=b"first-photo",
+    )
+    assert first.status_code == 200
+
+    original_commit = LocalDiskStorage.commit_temp
+    exit_versions: list[int] = []
+
+    def commit_then_exit(self, staged, key, *, overwrite: bool = True):
+        committed = original_commit(self, staged, key, overwrite=overwrite)
+        session = create_session_factory(db_engine)()
+        try:
+            result = player.exit_run(
+                run_id,
+                ExitRunRequest(intent="ABANDON"),
+                _request(test_settings, token),
+                session,
+            )
+            assert result.phase == "CLOSED" and result.outcome == "ABANDONED"
+            exit_versions.append(session.get(Event, event.id).state_version)
+        finally:
+            session.close()
+        return committed
+
+    monkeypatch.setattr(LocalDiskStorage, "commit_temp", commit_then_exit)
+    rejected = _upload(
+        client, run_id, token, "att-2", seq=2, attempt_seq=2, lng=lng, lat=lat,
+        content=b"second-photo",
+    )
+    monkeypatch.undo()
+
+    assert rejected.status_code == 409
+    assert rejected.json()["code"] == "FINISH_NOT_OPEN"
+    assert exit_versions
+    db_session.expire_all()
+    stored = db_session.get(Run, run_id)
+    assert stored is not None
+    assert (stored.phase, stored.outcome, stored.finish_type, stored.upload_state) == (
+        "CLOSED", "ABANDONED", "ABANDONED", "READY",
+    )
+    assert db_session.query(PunchAttempt).filter(PunchAttempt.run_id == run_id).count() == 1
+    assert not storage.exists(attempt_photo_object_key(event.id, run_id, "att-2"))
+    assert db_session.get(Event, event.id).state_version == exit_versions[0]
+
+    after_exit = _upload(
+        client, run_id, token, "att-2", seq=2, attempt_seq=2, lng=lng, lat=lat,
+        content=b"third-photo",
+    )
+    assert after_exit.status_code == 409
+    assert after_exit.json()["code"] == "FINISH_NOT_OPEN"
+    assert not storage.exists(attempt_photo_object_key(event.id, run_id, "att-2"))
+
+
+def test_exit_abandon_drops_pending_verification_write_back(
+    db_session: Session, db_engine: Engine, test_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    event = _make_event(db_session)
+    run = Run(
+        event_id=event.id,
+        player_name="Racer",
+        bib="501",
+        join_request_id="join-verify-race",
+        device_id="dev-verify-race",
+        token_hash="pending",
+        token_version=1,
+        phase="FINISHING",
+        upload_state="VERIFYING",
+        finish_type="FINISHED",
+        expected_attempt_ids=["att-1", "att-2"],
+        started_at_device=START_SNAPSHOT["started_at_device"],
+        started_boot_id="boot-1",
+        started_elapsed_ms=1_000,
+        finished_at_device=FINISH_SNAPSHOT["finished_at_device"],
+        finished_boot_id="boot-1",
+        finished_elapsed_ms=61_000,
+        finish_received_at=utc_now_ms(),
+    )
+    db_session.add(run)
+    db_session.flush()
+    token = player.derive_run_token(test_settings, event.id, run.id, 1)
+    run.token_hash = player.token_digest(token)
+    for index, (seq, coord) in enumerate(((1, (116.301, 40.0)), (2, (116.302, 40.0))), 1):
+        db_session.add(
+            PunchAttempt(
+                run_id=run.id,
+                client_attempt_id=f"att-{index}",
+                seq=seq,
+                attempt_seq=index,
+                captured_at_device=1_700_000_005_000,
+                captured_boot_id="boot-1",
+                captured_elapsed_ms=5_000 + index * 1_000,
+                photo_path=f"media/test/att-{index}.jpg",
+                content_sha256=hashlib.sha256(b"photo").hexdigest(),
+                gps_pass=index == 1,
+                ocr_status="SKIPPED_GPS_PASS" if index == 1 else "PENDING",
+                ocr_pass=False,
+            )
+        )
+    db_session.commit()
+    db_session.refresh(event)
+    before_version = event.state_version
+
+    exit_calls: list[str] = []
+
+    def racing_ocr(self, attempt, code):
+        session = create_session_factory(db_engine)()
+        try:
+            result = player.exit_run(
+                run.id,
+                ExitRunRequest(intent="ABANDON"),
+                _request(test_settings, token),
+                session,
+            )
+            exit_calls.append(result.phase)
+        finally:
+            session.close()
+        return "DONE", code, []
+
+    monkeypatch.setattr(player._BackgroundVerifier, "_run_ocr", racing_ocr)
+    verifier = player._BackgroundVerifier(test_settings)
+    try:
+        verifier._verify_run(run.id)
+    finally:
+        verifier._engine.dispose()
+
+    assert exit_calls == ["CLOSED"]
+    db_session.expire_all()
+    stored = db_session.get(Run, run.id)
+    assert stored is not None
+    assert (stored.phase, stored.outcome, stored.finish_type, stored.upload_state) == (
+        "CLOSED", "ABANDONED", "ABANDONED", "READY",
+    )
+    assert stored.result_detail is None
+    assert stored.duration_ms is None
+    assert db_session.get(Event, event.id).state_version == before_version + 1

@@ -103,6 +103,11 @@ class FinishType(StrEnum):
     ABANDONED = "ABANDONED"
 
 
+class ExitIntent(StrEnum):
+    CANCEL_REGISTRATION = "CANCEL_REGISTRATION"
+    ABANDON = "ABANDON"
+
+
 class OcrStatus(StrEnum):
     SKIPPED_GPS_PASS = "SKIPPED_GPS_PASS"
     PENDING = "PENDING"
@@ -299,6 +304,8 @@ class AdminEventSummary(BaseModel):
     state_version: int
     max_runners: int
     registered_count: int = 0
+    registration_cancelled_count: int = 0
+    occupied_count: int = 0
     finished_count: int = 0
     valid_count: int = 0
     created_at: int
@@ -344,6 +351,8 @@ class EventDetailResponse(BaseModel):
     state_version: int
     max_runners: int
     registered_count: int = 0
+    registration_cancelled_count: int = 0
+    occupied_count: int = 0
     created_at: int
     published_at: int | None = None
     ended_at: int | None = None
@@ -411,6 +420,9 @@ class LeaderboardEntry(BaseModel):
     approved_duration_ms: int | None = None
     clock_review_state: ClockReviewState
     tied: bool = False
+    #: Device start time (UTC ms); ``NULL`` for runs recorded before this field.
+    started_at_device: int | None = None
+    server_started_at: int | None = None
 
 
 class EventHistoryResponse(BaseModel):
@@ -422,6 +434,8 @@ class EventHistoryResponse(BaseModel):
     published_at: int | None = None
     ended_at: int | None = None
     registered_count: int
+    registration_cancelled_count: int = 0
+    occupied_count: int = 0
     finished_count: int
     valid_count: int
     leaderboard: list[LeaderboardEntry] = Field(default_factory=list)
@@ -442,7 +456,6 @@ class EventByCodeResponse(BaseModel):
 
 class JoinRunRequest(BaseModel):
     player_name: str = Field(..., min_length=1, max_length=100)
-    bib: str = Field(..., min_length=1, max_length=32)
     device_id: str = Field(..., min_length=1, max_length=128)
     join_request_id: str = Field(..., min_length=8, max_length=128)
 
@@ -452,6 +465,11 @@ class JoinRunResponse(BaseModel):
     run_id: int
     run_token: str
     n: int
+    bib: str
+
+
+class ExitRunRequest(BaseModel):
+    intent: ExitIntent
 
 
 class StartRunRequest(BaseModel):
@@ -589,6 +607,8 @@ class RedeemTakeoverResponse(BaseModel):
     run_id: int
     run_token: str
     n: int
+    player_name: str
+    bib: str
 
 
 # ---------------------------------------------------------------------------
@@ -608,6 +628,8 @@ class EventAdminSessionResponse(BaseModel):
 
 class EventMonitorCounts(BaseModel):
     registered: int = 0
+    registration_cancelled: int = 0
+    occupied: int = 0
     started_reported: int = 0
     finishing_missing: int = 0
     verifying: int = 0

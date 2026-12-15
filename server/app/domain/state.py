@@ -40,6 +40,10 @@ CLOCK_REJECTED = "REJECTED"
 DECISION_ACCEPT = "ACCEPT"
 DECISION_REJECT = "REJECT"
 
+CANCEL_REGISTRATION = "CANCEL_REGISTRATION"
+ABANDON = "ABANDON"
+EXIT_INTENTS = (CANCEL_REGISTRATION, ABANDON)
+
 
 class TransitionNotAllowed(ValueError):
     """Raised when a state transition violates the frozen contract."""
@@ -63,6 +67,65 @@ class RunState:
     expected_count: int = 0
     uploaded_count: int = 0
     incomplete_upload_reason: str | None = None
+    registration_cancelled_at: int | None = None
+
+
+def is_registration_cancelled(state: RunState) -> bool:
+    """A cancelled waiting-list registration is a terminal record without outcome."""
+
+    return state.registration_cancelled_at is not None
+
+
+def apply_exit(
+    state: RunState,
+    intent: str,
+    *,
+    now: int,
+    started_boot_id: str | None,
+) -> tuple[RunState, bool]:
+    """Apply an explicit player exit; returns ``(new_state, changed)``.
+
+    - ``CANCEL_REGISTRATION`` only closes a run that never started. A run the
+      server already sees as started (or in any later phase) is returned
+      unchanged, so a late start report can never be downgraded to a
+      cancellation.
+    - ``ABANDON`` closes REGISTERED / RUNNING / FINISHING as ``ABANDONED``
+      with ``upload_state=READY``, so a pending verification is dropped
+      instead of blocking the event end.
+    - SUBMITTED / CLOSED records keep their stored result; the caller answers
+      idempotently without bumping the state version (``changed=False``).
+    """
+
+    if intent not in EXIT_INTENTS:
+        raise TransitionNotAllowed(f"unknown exit intent: {intent!r}")
+    if state.phase in (SUBMITTED, CLOSED):
+        return state, False
+
+    if intent == CANCEL_REGISTRATION:
+        if state.phase != REGISTERED or started_boot_id is not None:
+            return state, False
+        return (
+            replace(
+                state,
+                phase=CLOSED,
+                outcome=None,
+                finish_type=None,
+                registration_cancelled_at=now,
+            ),
+            True,
+        )
+
+    return (
+        replace(
+            state,
+            phase=CLOSED,
+            outcome=ABANDONED,
+            finish_type=ABANDONED,
+            upload_state="READY",
+            registration_cancelled_at=None,
+        ),
+        True,
+    )
 
 
 def can_confirm(state: RunState) -> bool:
@@ -220,8 +283,12 @@ def apply_force_end(state: RunState, *, reason: str | None = None) -> RunState:
     - ``REGISTERED`` / ``RUNNING`` -> ``DNF``;
     - finished but missing uploads -> ``INCOMPLETE_UPLOAD`` keeping the receipt;
     - everything else is left to the explicit per-list confirmations.
+
+    A cancelled registration is already terminal and is never re-dispositioned.
     """
 
+    if is_registration_cancelled(state):
+        return state
     if state.phase in (REGISTERED, RUNNING):
         return replace(state, outcome=DNF, phase=CLOSED)
 
@@ -248,8 +315,12 @@ def auto_lock(state: RunState) -> RunState:
     a pending clock review must be rejected through
     :func:`reject_pending_clock_review`, and unscored / missing-upload records
     must first pass through :func:`apply_force_end`.
+
+    A cancelled registration is a legal terminal record and stays as stored.
     """
 
+    if is_registration_cancelled(state):
+        return state
     if state.appeal_state != APPEAL_NONE:
         return state
     if state.clock_review_state == CLOCK_PENDING:

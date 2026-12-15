@@ -271,6 +271,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{id}/exit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exit a run explicitly: cancel an unstarted registration or abandon the run
+         * @description Apply the player's exit intent once; later calls replay the stored state.
+         *
+         *     A change closes the run under the write lock, so it is ordered against the
+         *     last photo upload and the background verification write-back. Once the
+         *     event has ended the record is frozen and the caller only clears its device.
+         */
+        post: operations["exitRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{id}/start": {
         parameters: {
             query?: never;
@@ -749,6 +773,16 @@ export interface components {
              * @default 0
              */
             registered_count: number;
+            /**
+             * Registration Cancelled Count
+             * @default 0
+             */
+            registration_cancelled_count: number;
+            /**
+             * Occupied Count
+             * @default 0
+             */
+            occupied_count: number;
             /**
              * Finished Count
              * @default 0
@@ -1313,6 +1347,16 @@ export interface components {
              * @default 0
              */
             registered_count: number;
+            /**
+             * Registration Cancelled Count
+             * @default 0
+             */
+            registration_cancelled_count: number;
+            /**
+             * Occupied Count
+             * @default 0
+             */
+            occupied_count: number;
             /** Created At */
             created_at: number;
             /** Published At */
@@ -1339,6 +1383,16 @@ export interface components {
             ended_at?: number | null;
             /** Registered Count */
             registered_count: number;
+            /**
+             * Registration Cancelled Count
+             * @default 0
+             */
+            registration_cancelled_count: number;
+            /**
+             * Occupied Count
+             * @default 0
+             */
+            occupied_count: number;
             /** Finished Count */
             finished_count: number;
             /** Valid Count */
@@ -1353,6 +1407,16 @@ export interface components {
              * @default 0
              */
             registered: number;
+            /**
+             * Registration Cancelled
+             * @default 0
+             */
+            registration_cancelled: number;
+            /**
+             * Occupied
+             * @default 0
+             */
+            occupied: number;
             /**
              * Started Reported
              * @default 0
@@ -1400,6 +1464,15 @@ export interface components {
          * @enum {string}
          */
         EventStatus: "DRAFT" | "PUBLISHED" | "ENDED";
+        /**
+         * ExitIntent
+         * @enum {string}
+         */
+        ExitIntent: "CANCEL_REGISTRATION" | "ABANDON";
+        /** ExitRunRequest */
+        ExitRunRequest: {
+            intent: components["schemas"]["ExitIntent"];
+        };
         /** FinishIntentRequest */
         FinishIntentRequest: {
             type: components["schemas"]["FinishType"];
@@ -1556,8 +1629,6 @@ export interface components {
         JoinRunRequest: {
             /** Player Name */
             player_name: string;
-            /** Bib */
-            bib: string;
             /** Device Id */
             device_id: string;
             /** Join Request Id */
@@ -1572,6 +1643,8 @@ export interface components {
             run_token: string;
             /** N */
             n: number;
+            /** Bib */
+            bib: string;
         };
         /** LeaderboardEntry */
         LeaderboardEntry: {
@@ -1595,6 +1668,10 @@ export interface components {
              * @default false
              */
             tied: boolean;
+            /** Started At Device */
+            started_at_device?: number | null;
+            /** Server Started At */
+            server_started_at?: number | null;
         };
         /** LeaderboardResponse */
         LeaderboardResponse: {
@@ -1700,6 +1777,10 @@ export interface components {
             run_token: string;
             /** N */
             n: number;
+            /** Player Name */
+            player_name: string;
+            /** Bib */
+            bib: string;
         };
         /** RenderArtifactsResponse */
         RenderArtifactsResponse: {
@@ -3441,6 +3522,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JoinRunResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    exitRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExitRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunActionResponse"];
                 };
             };
             /** @description Authentication required or invalid token */
