@@ -16,8 +16,9 @@ import { apiClient, isApiClientError } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
 import { Badge, Button, Card, Dialog, HoldButton } from '../../shared/ui';
 import { MOBILE_ROUTES } from '../routes';
+import { fetchPhotoBlob } from '../session/media';
+import { loadPlayerSession, type PlayerSession } from '../session/playerSession';
 import { ExitRunDialog } from './ExitRunDialog';
-import { loadPlayerSession, type PlayerSession } from './JoinPage';
 import { useExitFlow } from './useExitFlow';
 
 type RunResult = components['schemas']['RunResultResponse'];
@@ -186,19 +187,6 @@ function describeActionError(error: unknown): string {
     return '操作失败，请稍后重试。';
   }
   return '网络异常，请检查连接后重试。';
-}
-
-async function fetchPhotoBlob(url: string, token: string): Promise<Blob> {
-  if (/^https?:\/\//i.test(url)) {
-    const response = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!response.ok) {
-      throw new Error(`无法读取照片，请稍后重试。请求详情：HTTP ${response.status}`);
-    }
-    return response.blob();
-  }
-  return apiClient.fetchBinary(url, { token });
 }
 
 function AttemptBlock({
