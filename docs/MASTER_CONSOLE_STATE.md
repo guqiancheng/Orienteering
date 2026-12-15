@@ -5,7 +5,7 @@
 ## 当前持有人与项目现状
 
 - **当前持有人**：2026-12-15（UTC+8）负责人在 OpenCode 会话（`ses_d8820e442ffeiY3QBmei7ua2vt`）下达「现在你是主控台」，接替前持有人，标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
-- **当前进度**：`GATE-V1.3` 已于 2026-12-15 经负责人确认通过，v1.3 全部代码任务（`IMG-1`–`IMG-4`）及验收反馈三项修复（`V1.3-CARD-STYLE`、`V1.3-APP-SURVEY-FIX`、`V1.3-WEB-IMAGE-FIX`）、后续 `V1.3-WEB-DISTANCE-FORM` 与 `V1.3-DOCS-SYNC` 均已闭环合入 `master`；当前无在途开发任务，无活跃开发 worktree。早期里程碑（M0–M5、GATE-0 至 GATE-5、v1.1、v1.2）均已闭环合入；GitHub 公开 `main` 已更新至 v1.3.0（孤立分支单提交 `6529b4b`，仅推送 `main` 分支），GitHub Release 仍为 `v1.0.0` / `v1.2.0`（未新建 v1.3.0 Release 或 APK 资产）。
+- **当前进度**：`GATE-V1.3` 已于 2026-12-15 经负责人确认通过，v1.3 全部代码任务（`IMG-1`–`IMG-4`）及验收反馈三项修复（`V1.3-CARD-STYLE`、`V1.3-APP-SURVEY-FIX`、`V1.3-WEB-IMAGE-FIX`）、后续 `V1.3-WEB-DISTANCE-FORM` 与 `V1.3-DOCS-SYNC` 均已闭环合入 `master`；当前无在途开发任务，无活跃开发 worktree。早期里程碑（M0–M5、GATE-0 至 GATE-5、v1.1、v1.2）均已闭环合入；GitHub 公开 `main` 与 tag `v1.3.0` 均已更新至孤立分支单提交 `6529b4b`；GitHub Release `v1.3.0` 已发布并上传 `Orienteering-v1.3.0-debug.apk`（6751969 bytes，SHA-256 `890C3B829F92B67E17AB76EF08AA96844375621D6E607A0DE451E9EFCC52E66E`，本地备份 `D:/Learning _projects/定向越野文档/Orienteering-v1.3.0-debug.apk`），历史 Release 保留 `v1.0.0` / `v1.2.0`。
 
 ## 当前活跃运行现场与常用环境
 
