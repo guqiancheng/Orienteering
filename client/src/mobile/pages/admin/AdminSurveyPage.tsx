@@ -903,63 +903,61 @@ export default function AdminSurveyPage() {
                 ) : (
                   <ol className="grid gap-2">
                     {[...current.points]
-                      .sort((a, b) => a.seq - b.seq)
+                      .sort((a, b) => b.seq - a.seq)
                       .map((point) => (
                         <li
                           key={point.clientPointId}
                           className="rounded-lg border border-[#C8D3C9] p-3"
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="text-sm font-bold">点位 {point.seq}</p>
-                              <p className="mt-0.5 break-all text-xs text-[#465F59]">
-                                {point.latWgs84.toFixed(6)}, {point.lngWgs84.toFixed(6)}
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold">点位 {point.seq}</p>
+                            <p className="mt-0.5 break-all text-xs text-[#465F59]">
+                              {point.latWgs84.toFixed(6)}, {point.lngWgs84.toFixed(6)}
+                            </p>
+                            <p className="mt-0.5 text-xs text-[#465F59]">
+                              精度{' '}
+                              {point.accuracyM === null
+                                ? '未知'
+                                : `${point.accuracyM.toFixed(1)} m`}{' '}
+                              · {formatCapturedAt(point.capturedAtDevice)}
+                            </p>
+                            {point.note ? (
+                              <p className="mt-1 break-words text-sm leading-5">
+                                备注：{point.note}
                               </p>
-                              <p className="mt-0.5 text-xs text-[#465F59]">
-                                精度{' '}
-                                {point.accuracyM === null
-                                  ? '未知'
-                                  : `${point.accuracyM.toFixed(1)} m`}{' '}
-                                · {formatCapturedAt(point.capturedAtDevice)}
-                              </p>
-                              {point.note ? (
-                                <p className="mt-1 break-words text-sm leading-5">
-                                  备注：{point.note}
-                                </p>
-                              ) : null}
-                            </div>
-                            {editable ? (
-                              <div className="flex shrink-0 flex-col gap-1.5">
-                                <Button
-                                  variant="secondary"
-                                  className="h-11 px-2 text-xs"
-                                  disabled={writeBusy}
-                                  onClick={() => void recapturePoint(point.clientPointId)}
-                                >
-                                  <Crosshair size={14} aria-hidden="true" />
-                                  重采
-                                </Button>
-                                <Button
-                                  variant="secondary"
-                                  className="h-11 px-2 text-xs"
-                                  disabled={writeBusy}
-                                  onClick={() => openNote(point)}
-                                >
-                                  <Pencil size={14} aria-hidden="true" />
-                                  备注
-                                </Button>
-                                <Button
-                                  variant="secondary"
-                                  className="h-11 px-2 text-xs"
-                                  disabled={writeBusy}
-                                  onClick={() => setDeletePointId(point.clientPointId)}
-                                >
-                                  <Trash2 size={14} aria-hidden="true" />
-                                  删除
-                                </Button>
-                              </div>
                             ) : null}
                           </div>
+                          {editable ? (
+                            <div className="mt-2 grid grid-cols-3 gap-2">
+                              <Button
+                                variant="secondary"
+                                className="h-11 px-2 text-xs"
+                                disabled={writeBusy}
+                                onClick={() => void recapturePoint(point.clientPointId)}
+                              >
+                                <Crosshair size={14} aria-hidden="true" />
+                                重采
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                className="h-11 px-2 text-xs"
+                                disabled={writeBusy}
+                                onClick={() => openNote(point)}
+                              >
+                                <Pencil size={14} aria-hidden="true" />
+                                备注
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                className="h-11 px-2 text-xs"
+                                disabled={writeBusy}
+                                onClick={() => setDeletePointId(point.clientPointId)}
+                              >
+                                <Trash2 size={14} aria-hidden="true" />
+                                删除
+                              </Button>
+                            </div>
+                          ) : null}
                         </li>
                       ))}
                   </ol>
