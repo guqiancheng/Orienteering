@@ -133,6 +133,17 @@ export function missingMarkerLabels(points: readonly ImagePoint[]): string[] {
   return points.filter((point) => point.marker === null).map((point) => point.shortLabel);
 }
 
+export type ImageCourseStatus = 'EMPTY' | 'MISSING' | 'READY';
+
+/**
+ * Real readiness of the image course: an empty route is not "all marked", and
+ * only a non-empty route whose every point owns a centre is ready to render.
+ */
+export function imageCourseStatus(points: readonly ImagePoint[]): ImageCourseStatus {
+  if (points.length === 0) return 'EMPTY';
+  return points.some((point) => point.marker === null) ? 'MISSING' : 'READY';
+}
+
 /** Payload for `PUT /course/image-markers`; unmarked points are omitted. */
 export function markerPayload(points: readonly ImagePoint[]): ImageMarkerInput[] {
   return points.flatMap((point) => {
@@ -269,6 +280,55 @@ export function paperCmBetween(
 export function formatPaperCm(cm: number): string {
   if (!Number.isFinite(cm) || cm <= 0) return '—';
   return `${cm.toFixed(1)}cm`;
+}
+
+/** Renderer output DPI mirrored here only to scale the preview stroke width. */
+export const PREVIEW_RENDER_DPI = 300;
+const PT_TO_MM = 25.4 / 72;
+
+export interface PreviewLabelStyle {
+  fontPx: number;
+  strokePx: number;
+  padPx: number;
+  radiusPx: number;
+  borderPx: number;
+  backgroundColor: string;
+  borderColor: string;
+  color: string;
+  strokeColor: string;
+}
+
+/**
+ * Maps the saved print style onto the picture preview.  The picture is fitted
+ * into the same 180 mm square as the printed page, so millimetre sizes scale
+ * with the displayed picture width.  The leg-table switch is intentionally
+ * absent: it only controls the generated player artifact.
+ */
+export function previewLabelStyle(
+  style: Pick<DistanceStyle, 'font_size_pt' | 'stroke_width_px' | 'color' | 'stroke_color' | 'backdrop'>,
+  printed: PrintedSize,
+  displayWidthPx: number,
+): PreviewLabelStyle {
+  const pxPerMm =
+    printed.widthMm > 0 && Number.isFinite(displayWidthPx) && displayWidthPx > 0
+      ? displayWidthPx / printed.widthMm
+      : 0;
+  const renderPxPerMm = PREVIEW_RENDER_DPI / 25.4;
+  const dark = style.backdrop === 'DARK';
+  return {
+    fontPx: pxPerMm > 0 ? style.font_size_pt * PT_TO_MM * pxPerMm : 0,
+    strokePx:
+      pxPerMm > 0 && Number.isFinite(style.stroke_width_px)
+        ? (Math.max(0, style.stroke_width_px) / renderPxPerMm) * pxPerMm
+        : 0,
+    padPx: 0.8 * pxPerMm,
+    radiusPx: 0.8 * pxPerMm,
+    borderPx: Math.max(0.5, 0.15 * pxPerMm),
+    backgroundColor: dark ? '#202020' : '#FFFFFF',
+    borderColor: dark ? '#6E6E6E' : '#969696',
+    color: style.color,
+    strokeColor: style.stroke_color,
+  };
 }
 
 /**

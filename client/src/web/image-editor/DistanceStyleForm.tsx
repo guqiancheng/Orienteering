@@ -79,7 +79,7 @@ export function DistanceStyleForm({ style, disabled = false, onSave }: DistanceS
           分段距离样式
         </h4>
         <p className="mt-1 text-xs leading-5 text-[#465F59]">
-          同时作用于选手版与工作人员版的路线分段字。分段表开关只影响选手版；工作人员版固定印点标卡对照表。
+          同时作用于选手版与工作人员版的路线分段字。保存后画布预览同步应用字号、文字颜色、描边颜色/宽度与衬底；「选手版底部分段表」开关仅影响生成产物，不改变画布预览；工作人员版固定印点标卡对照表，不显示选手版分段表。
         </p>
       </div>
 
@@ -171,7 +171,7 @@ export function DistanceStyleForm({ style, disabled = false, onSave }: DistanceS
           {saving ? '正在保存样式…' : '保存距离样式'}
         </Button>
         <span className="text-xs leading-5 text-[#465F59]">
-          {valid ? '保存后路线版本递增，需重新出图。' : '字号或描边宽度超出允许范围。'}
+          {valid ? '保存后画布预览更新、路线版本递增，需重新生成整套产物。' : '字号或描边宽度超出允许范围。'}
         </span>
       </div>
     </section>

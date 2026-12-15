@@ -18,6 +18,7 @@ import {
   clampViewport,
   DEFAULT_DISTANCE_STYLE,
   formatPaperCm,
+  imageCourseStatus,
   imageLegs,
   imagePointsFromCheckpoints,
   legLabelAnchor,
@@ -26,6 +27,7 @@ import {
   normalizePoint,
   offsetFromDrag,
   paperCmBetween,
+  previewLabelStyle,
   printedSizeMm,
   zoomAround,
   type ImageMarker,
@@ -73,6 +75,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [imageError, setImageError] = useState('');
+  const [stageWidth, setStageWidth] = useState(0);
   const [view, setView] = useState<Viewport>({ zoom: 1, panX: 0, panY: 0 });
   const [panMode, setPanMode] = useState(false);
   const [busy, setBusy] = useState('');
@@ -139,6 +142,20 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
   }, [event.id, imageMeta?.sha256, reportFailure]);
 
   useEffect(() => {
+    const element = stageRef.current;
+    if (!imageUrl || !element) {
+      setStageWidth(0);
+      return undefined;
+    }
+    const updateWidth = () => setStageWidth(element.offsetWidth);
+    updateWidth();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [imageUrl]);
+
+  useEffect(() => {
     const element = viewportRef.current;
     if (!element) return undefined;
     const onWheel = (nativeEvent: WheelEvent) => {
@@ -165,7 +182,9 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
   const selectedPoint = points.find((point) => point.id === selectedId) ?? null;
   const missing = missingMarkerLabels(points);
   const markedCount = points.length - missing.length;
+  const status = imageCourseStatus(points);
   const legs = imageLegs(points);
+  const previewLabel = previewLabelStyle(style, printed, stageWidth);
   const canEdit = event.status === 'DRAFT';
 
   const replacePoints = (next: ImagePoint[]) => setPoints(next);
@@ -373,7 +392,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
       const saved = await updateEventDistanceStyle(event.id, next);
       setStyle(saved);
       await onChanged();
-      setNotice('已保存分段距离样式，路线版本递增，需重新出图。');
+      setNotice('已保存分段距离样式，画布预览已更新；路线版本递增，需重新生成整套产物。');
       return true;
     } catch (err) {
       setError(reportFailure(err));
@@ -446,39 +465,58 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
         </p>
       ) : null}
 
-      {missing.length > 0 ? (
+      {status === 'EMPTY' ? (
+        <p className="rounded-lg bg-[#E7EEE8] px-4 py-3 text-sm leading-6">
+          尚未载入点位。请先在右侧「载入手机采集集合」刷新、选择并确认载入，或在赛事详情设置路线；载入并配齐全部圆心后才能生成整套产物。
+        </p>
+      ) : status === 'MISSING' ? (
         <div role="status" className="rounded-lg border-2 border-[#744400] bg-[#FFF0CB] p-4">
           <p className="text-sm font-bold text-[#744400]">
             还有 {missing.length} 个点位未标圆心：{missing.join('、')}
           </p>
           <p className="mt-1 text-sm leading-6 text-[#172E2A]">
-            配齐全部圆心前无法生成产物；服务端会拦截出图。请在右侧选中点位后点击图片上的实际圆心。
+            配齐全部圆心前无法生成整套产物；服务端也会拦截。请在右侧选中点位后点击图片上的实际圆心。
           </p>
         </div>
       ) : (
         <p className="rounded-lg bg-[#E7EEE8] px-4 py-3 text-sm leading-6">
-          全部点位已标圆心，可保存路线版本后生成产物。
+          全部点位已标圆心，可到「产物与发布」点「生成整套产物」。
         </p>
       )}
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
         <div className="grid content-start gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <div role="group" aria-label="缩放与平移" className="flex flex-wrap gap-2">
-              <Button variant="secondary" disabled={view.zoom >= 8} onClick={() => zoomBy(1.25)}>
+          <div className="grid gap-2 rounded-lg border border-[#C9D4CB] bg-[#F4F6EF] p-2">
+            <div
+              role="group"
+              aria-label="缩放与平移"
+              className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+            >
+              <Button
+                variant="secondary"
+                className="w-full px-3"
+                disabled={view.zoom >= 8}
+                onClick={() => zoomBy(1.25)}
+              >
                 <Plus size={16} aria-hidden="true" />
                 放大
               </Button>
-              <Button variant="secondary" disabled={view.zoom <= 1} onClick={() => zoomBy(1 / 1.25)}>
+              <Button
+                variant="secondary"
+                className="w-full px-3"
+                disabled={view.zoom <= 1}
+                onClick={() => zoomBy(1 / 1.25)}
+              >
                 <Minus size={16} aria-hidden="true" />
                 缩小
               </Button>
-              <Button variant="secondary" onClick={resetView}>
+              <Button variant="secondary" className="w-full px-3" onClick={resetView}>
                 <Maximize2 size={16} aria-hidden="true" />
                 适应窗口
               </Button>
               <Button
                 variant={panMode ? 'primary' : 'secondary'}
+                className="w-full px-3"
                 aria-pressed={panMode}
                 onClick={() => setPanMode((current) => !current)}
               >
@@ -486,30 +524,31 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                 平移模式
               </Button>
             </div>
-            <label
-              className={`ml-auto inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border-2 border-[#71867C] bg-white px-4 font-bold text-[#172E2A] hover:bg-[#E7EEE8] ${
-                busy !== '' || !canEdit ? 'pointer-events-none opacity-50' : ''
-              }`}
-            >
-              <Upload size={18} aria-hidden="true" />
-              {busy === 'image' ? '正在上传…' : '更换底图'}
-              <input
-                type="file"
-                accept="image/jpeg,image/png"
-                className="sr-only"
-                disabled={busy !== '' || !canEdit}
-                onChange={(inputEvent) => {
-                  const file = inputEvent.target.files?.[0];
-                  inputEvent.target.value = '';
-                  if (file) void replacePicture(file);
-                }}
-              />
-            </label>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <label
+                className={`inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border-2 border-[#71867C] bg-white px-4 font-bold text-[#172E2A] hover:bg-[#E7EEE8] focus-within:outline focus-within:outline-[3px] focus-within:outline-offset-[3px] focus-within:outline-[#AD5B00] ${
+                  busy !== '' || !canEdit ? 'pointer-events-none opacity-50' : ''
+                }`}
+              >
+                <Upload size={18} aria-hidden="true" />
+                {busy === 'image' ? '正在上传…' : '更换底图'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png"
+                  className="sr-only"
+                  disabled={busy !== '' || !canEdit}
+                  onChange={(inputEvent) => {
+                    const file = inputEvent.target.files?.[0];
+                    inputEvent.target.value = '';
+                    if (file) void replacePicture(file);
+                  }}
+                />
+              </label>
+              <p className="min-w-0 flex-1 text-xs leading-5 text-[#465F59]">
+                滚轮缩放，开启「平移模式」后拖动画布；缩放 {view.zoom.toFixed(2)}×。
+              </p>
+            </div>
           </div>
-
-          <p className="text-xs leading-5 text-[#465F59]">
-            滚轮缩放，开启「平移模式」后拖动画布；缩放 {view.zoom.toFixed(2)}×。
-          </p>
 
           <div
             ref={viewportRef}
@@ -600,11 +639,23 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                       key={`label-${from.id}`}
                       type="button"
                       aria-label={`${from.label}到${to.label}的分段距离，拖动可避让`}
-                      className="absolute cursor-move rounded bg-white/85 px-1 text-[11px] font-bold text-[#172E2A] shadow"
+                      className="absolute cursor-move whitespace-nowrap font-bold"
                       style={{
                         left: `${anchor.x * 100}%`,
                         top: `${anchor.y * 100}%`,
                         transform: `translate(-50%, -50%) scale(${1 / view.zoom})`,
+                        fontSize: `${previewLabel.fontPx > 0 ? previewLabel.fontPx : 11}px`,
+                        lineHeight: 1.05,
+                        color: previewLabel.color,
+                        backgroundColor: previewLabel.backgroundColor,
+                        border: `${previewLabel.borderPx}px solid ${previewLabel.borderColor}`,
+                        borderRadius: `${previewLabel.radiusPx}px`,
+                        padding: `${previewLabel.padPx}px`,
+                        WebkitTextStroke:
+                          previewLabel.strokePx > 0
+                            ? `${previewLabel.strokePx}px ${previewLabel.strokeColor}`
+                            : undefined,
+                        paintOrder: 'stroke fill',
                       }}
                       onPointerDown={(pointerEvent) => startLabelDrag(pointerEvent, from)}
                       onPointerMove={(pointerEvent) => moveLabel(pointerEvent, from)}
@@ -633,8 +684,8 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
             <h3 id="image-points-title" className="text-base font-bold text-[#172E2A]">
               点位列表（按经过顺序）
             </h3>
-            <Badge tone={missing.length === 0 ? 'success' : 'warning'}>
-              {markedCount} / {points.length} 已标圆心
+            <Badge tone={status === 'READY' ? 'success' : status === 'MISSING' ? 'warning' : 'neutral'}>
+              {status === 'EMPTY' ? '尚未载入点位' : `${markedCount} / ${points.length} 已标圆心`}
             </Badge>
           </div>
 
@@ -706,11 +757,11 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
 
           <p className="flex items-start gap-2 text-xs leading-5 text-[#465F59]">
             <Move size={14} aria-hidden="true" />
-            分段距离字默认排在连线旁；拖动后可避让点位与图面要素。预览位置仅供定位参考，最终以服务端排版的成品图为准。
+            分段距离字默认排在连线旁；拖动后可避让点位与图面要素。画布按已保存样式预览字号、文字/描边颜色、描边宽度与衬底；选手版底部分段表开关仅影响生成产物，不显示在画布中。预览位置仅供定位参考，最终以服务端排版的成品图为准。
           </p>
           <p className="flex items-center gap-2 text-xs leading-5 text-[#465F59]">
             <Crosshair size={14} aria-hidden="true" />
-            所有圆心与样式改动都会立即递增路线版本，发布前需重新出图。
+            所有圆心与样式改动都会立即保存并递增路线版本，发布前需重新生成整套产物。
           </p>
         </aside>
       </div>
