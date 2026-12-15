@@ -140,3 +140,46 @@ export async function deletePersistedPhoto(photoFile: string): Promise<void> {
     // Ignore if already deleted.
   }
 }
+
+/**
+ * Lists every checkpoint photo currently stored under `photos/` in
+ * Directory.Data, including staged/camera-recovered files that the race store
+ * no longer references. Missing directory means nothing to clean.
+ */
+export async function listPersistedPhotos(): Promise<string[]> {
+  try {
+    const result = await Filesystem.readdir({
+      path: PHOTO_STORAGE_DIR,
+      directory: Directory.Data,
+    });
+    return (result.files ?? [])
+      .map((entry) => entry.name)
+      .filter((name): name is string => typeof name === 'string' && name.length > 0)
+      .map((name) => (name.includes('/') ? name : `${PHOTO_STORAGE_DIR}/${name}`));
+  } catch {
+    return [];
+  }
+}
+
+function isFileNotFoundError(error: unknown): boolean {
+  const text = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+  return /not exist|does not exist|enoent|no such file/i.test(text);
+}
+
+/**
+ * Deletes one checkpoint photo and reports failures to the caller. A file that
+ * is already gone counts as deleted (idempotent retry); any other storage error
+ * throws so exit cleanup can stop and ask the player to retry.
+ */
+export async function deletePersistedPhotoStrict(photoFile: string): Promise<void> {
+  try {
+    await Filesystem.deleteFile({
+      path: photoFile,
+      directory: Directory.Data,
+    });
+  } catch (error) {
+    if (!isFileNotFoundError(error)) {
+      throw error;
+    }
+  }
+}

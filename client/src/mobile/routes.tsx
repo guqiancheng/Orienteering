@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { useStore } from 'zustand';
 import { apiClient } from '../shared/api';
+import { resumePendingCleanup, setExitNavigator } from './race/exitRun';
 import { readClockSnapshot } from './native/clock';
 import JoinPage, { applyStoredServerUrl, type PlayerSession } from './pages/JoinPage';
 import LobbyPage from './pages/LobbyPage';
@@ -106,6 +107,13 @@ let runtimePromise: Promise<PlayerRuntime> | null = null;
 async function createPlayerRuntime(): Promise<PlayerRuntime> {
   const store = getRaceStore();
   await applyStoredServerUrl();
+
+  // Crash-recovery: finish an interrupted exit before anything else reads the old session.
+  try {
+    await resumePendingCleanup({ handle: store });
+  } catch {
+    // The pending_cleanup record is kept for the next start; continue booting.
+  }
 
   let startupError: unknown = null;
   try {
@@ -369,9 +377,19 @@ export function MobileRoutes({ elements = {} }: { elements?: MobileRouteElements
   );
 }
 
+function ExitNavigatorBridge() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    setExitNavigator((to, options) => navigate(to, options));
+    return () => setExitNavigator(null);
+  }, [navigate]);
+  return null;
+}
+
 export default function MobileRouter({ elements }: { elements?: MobileRouteElements }) {
   return (
     <BrowserRouter>
+      <ExitNavigatorBridge />
       <MobileRoutes elements={elements} />
     </BrowserRouter>
   );

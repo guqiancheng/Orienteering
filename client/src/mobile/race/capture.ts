@@ -9,6 +9,12 @@ import { persistCheckpointPhoto } from '../native/camera';
 import { deletePersistedPhoto } from '../native/files';
 import type { AttemptGps, PendingCapture, RaceAttempt } from './types';
 import { pickRaceData, RaceStoreError, type RaceStore } from './raceStore';
+import { captureSession, getSessionGeneration, isSessionCurrent } from './session';
+
+/** The run was exited or replaced while a capture step was awaiting; nothing may be written back. */
+export function sessionStaleError(): RaceStoreError {
+  return new RaceStoreError('SESSION_STALE');
+}
 
 export interface BeginCaptureDeps {
   store: RaceStore;
@@ -67,14 +73,21 @@ export async function beginCapture(
   deps: BeginCaptureDeps,
 ): Promise<PendingCapture> {
   const deletePhoto = deps.deletePhoto ?? deletePersistedPhoto;
+  const session = captureSession(deps.store);
+  const stale = () => !isSessionCurrent(deps.store, session);
   const requestSnapshot = await deps.readClock();
+  if (stale()) {
+    throw sessionStaleError();
+  }
   const pending = deps.store.getState().reserveCapture(seq, requestSnapshot);
 
   try {
     await deps.flush();
   } catch (error) {
-    deps.store.getState().discardPendingCapture(pending.attemptId, errorText(error));
-    await deps.flush().catch(() => undefined);
+    if (!stale()) {
+      deps.store.getState().discardPendingCapture(pending.attemptId, errorText(error));
+      await deps.flush().catch(() => undefined);
+    }
     throw error;
   }
 
@@ -82,6 +95,9 @@ export async function beginCapture(
   try {
     const photo = await deps.capturePhoto(pending.attemptId);
     stagedPhotoFile = photo.photoFile;
+    if (stale()) {
+      throw sessionStaleError();
+    }
     const staged = deps.store.getState().stagePendingPhoto({
       attemptId: pending.attemptId,
       photoFile: photo.photoFile,
@@ -90,8 +106,11 @@ export async function beginCapture(
     await deps.flush();
     return staged;
   } catch (error) {
-    deps.store.getState().discardPendingCapture(pending.attemptId, errorText(error));
-    await deps.flush().catch(() => undefined);
+    // After an exit the pending capture is already gone; only the orphan photo needs removing.
+    if (!stale()) {
+      deps.store.getState().discardPendingCapture(pending.attemptId, errorText(error));
+      await deps.flush().catch(() => undefined);
+    }
     await cleanupUnconfirmedPhoto(stagedPhotoFile, deletePhoto);
     throw error;
   }
@@ -113,9 +132,14 @@ export async function confirmPendingCapture(
   if (!pending.photoFile) {
     throw new RaceStoreError('PHOTO_NOT_PERSISTED');
   }
+  const session = captureSession(deps.store);
+  const stale = () => !isSessionCurrent(deps.store, session);
 
   const snapshot = await deps.readClock();
   const gps = await deps.readGps().catch(() => null);
+  if (stale()) {
+    throw sessionStaleError();
+  }
   const rollback = pickRaceData(before);
 
   const attempt = deps.store.getState().completeCapture({
@@ -130,8 +154,11 @@ export async function confirmPendingCapture(
     await deps.flush();
     return attempt;
   } catch (error) {
-    deps.store.setState(rollback);
-    await deps.flush().catch(() => undefined);
+    // Rolling back into a session that was meanwhile exited would resurrect the old run.
+    if (!stale()) {
+      deps.store.setState(rollback);
+      await deps.flush().catch(() => undefined);
+    }
     throw error;
   }
 }
@@ -145,14 +172,17 @@ export async function cancelPendingCapture(deps: CancelCaptureDeps): Promise<voi
   if (!pending) {
     return;
   }
+  const session = captureSession(deps.store);
   const photoFile = pending.photoFile;
   const rollback = pickRaceData(deps.store.getState());
   deps.store.getState().discardPendingCapture(pending.attemptId, deps.reason ?? 'cancelled');
   try {
     await deps.flush();
   } catch (error) {
-    deps.store.setState(rollback);
-    await deps.flush().catch(() => undefined);
+    if (isSessionCurrent(deps.store, session)) {
+      deps.store.setState(rollback);
+      await deps.flush().catch(() => undefined);
+    }
     throw error;
   }
   await cleanupUnconfirmedPhoto(photoFile, deps.deletePhoto ?? deletePersistedPhoto);
@@ -174,6 +204,8 @@ export async function stageRecoveredCapture(input: {
   if (!current || current.attemptId !== pending.attemptId) {
     throw new Error('NO_MATCHING_PENDING_CAPTURE');
   }
+  const session = captureSession(store);
+  const stale = () => !isSessionCurrent(store, session);
 
   const staged = store.getState().stagePendingPhoto({
     attemptId: pending.attemptId,
@@ -185,8 +217,10 @@ export async function stageRecoveredCapture(input: {
     await flush();
     return staged;
   } catch (error) {
-    store.getState().discardPendingCapture(pending.attemptId, 'persist_failed');
-    await flush().catch(() => undefined);
+    if (!stale()) {
+      store.getState().discardPendingCapture(pending.attemptId, 'persist_failed');
+      await flush().catch(() => undefined);
+    }
     await cleanupUnconfirmedPhoto(photo.photoFile, deletePhoto ?? deletePersistedPhoto);
     throw error;
   }
@@ -247,10 +281,13 @@ export async function installRaceCameraRecovery(deps: {
       ? bootstrapPending
       : null;
   let recoveryOpen = recoveryTarget !== null;
+  // Restored camera results belong to the session that was open when the listener was installed.
+  const bootstrapGeneration = getSessionGeneration();
+  const sessionStale = () => getSessionGeneration() !== bootstrapGeneration;
 
   const baseHandle = await installCameraRecovery<PendingCapture>({
     getPendingCapture: () => {
-      if (!recoveryOpen || !recoveryTarget) {
+      if (!recoveryOpen || !recoveryTarget || sessionStale()) {
         return null;
       }
       const state = store.getState();
@@ -266,6 +303,11 @@ export async function installRaceCameraRecovery(deps: {
     },
     onRecovered: async ({ pending, photo }) => {
       try {
+        if (sessionStale()) {
+          // The run was exited/replaced while the camera was restoring: drop the orphan photo.
+          await cleanupUnconfirmedPhoto(photo.photoFile, deps.deletePhoto ?? deletePersistedPhoto);
+          return;
+        }
         await stageRecoveredCapture({
           store,
           pending,
@@ -279,8 +321,10 @@ export async function installRaceCameraRecovery(deps: {
     },
     onDiscarded: async (pending, reason) => {
       try {
-        store.getState().discardPendingCapture(pending.attemptId, reason);
-        await deps.flush().catch(() => undefined);
+        if (!sessionStale()) {
+          store.getState().discardPendingCapture(pending.attemptId, reason);
+          await deps.flush().catch(() => undefined);
+        }
       } finally {
         recoveryOpen = false;
       }

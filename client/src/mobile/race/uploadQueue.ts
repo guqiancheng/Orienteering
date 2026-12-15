@@ -11,6 +11,7 @@ import {
   pendingUploadAttempts,
   type RaceStore,
 } from './raceStore';
+import { captureSession, isSessionCurrent, type SessionTicket } from './session';
 import type {
   FinishReceipt,
   RaceAttempt,
@@ -225,6 +226,7 @@ export class UploadQueue {
   private wake: (() => void) | null = null;
 
   constructor(options: UploadQueueOptions) {
+    activeQueues.add(this);
     this.store = options.store;
     this.api = options.api;
     this.ready = options.ready ?? null;
@@ -237,10 +239,13 @@ export class UploadQueue {
 
   /** Runs until the queue is complete or hits a terminal contract error. */
   start(): Promise<void> {
+    // A new session may call start() while the previous loop is still awaiting
+    // an in-flight request: reset the stop flag so that loop re-captures the
+    // current session instead of exiting once the stale request settles.
+    this.stopped = false;
     if (this.running) {
       return this.running;
     }
-    this.stopped = false;
     this.running = this.loop().finally(() => {
       this.running = null;
     });
@@ -258,9 +263,34 @@ export class UploadQueue {
   }
 
   private async loop(): Promise<void> {
+    let session: SessionTicket | null = null;
     let failures = 0;
     while (!this.stopped) {
-      const result = await this.syncOnce();
+      if (this.ready) {
+        await this.ready;
+        if (this.stopped) {
+          this.setStatus('idle', { nextRetryAt: null });
+          return;
+        }
+      }
+      // The ticket is issued after hydration so it carries the rehydrated runId.
+      // Refresh it when the session changed while this loop was waiting.
+      if (!session || !isSessionCurrent(this.store, session)) {
+        session = captureSession(this.store);
+      }
+      const result = await this.syncSession(session);
+      if (!isSessionCurrent(this.store, session)) {
+        // The run was exited or replaced while a request was in flight: drop
+        // every pending write instead of landing it on the new session.
+        if (this.stopped) {
+          return;
+        }
+        // A new session called start() while the old request was in flight:
+        // re-capture the current session and keep syncing instead of exiting.
+        session = null;
+        failures = 0;
+        continue;
+      }
       if (this.stopped) {
         this.setStatus('idle', { nextRetryAt: null });
         return;
@@ -299,6 +329,12 @@ export class UploadQueue {
         return { outcome: 'idle', uploaded: 0 };
       }
     }
+    return this.syncSession(captureSession(this.store));
+  }
+
+  private async syncSession(session: SessionTicket): Promise<SyncResult> {
+    const stale = () => !isSessionCurrent(this.store, session);
+    const dropped = (count: number): SyncResult => ({ outcome: 'idle', uploaded: count });
     const initial = this.store.getState();
     if (!initial.run) {
       return { outcome: 'idle', uploaded: 0 };
@@ -321,8 +357,14 @@ export class UploadQueue {
       };
       try {
         await this.api.start(runId, runToken, body);
+        if (stale()) {
+          return dropped(uploaded);
+        }
         this.store.getState().markStartReported();
       } catch (error) {
+        if (stale()) {
+          return dropped(uploaded);
+        }
         if (isEventEndedError(error)) {
           this.store.getState().markEventEnded();
           return { outcome: 'event_ended', uploaded };
@@ -350,13 +392,22 @@ export class UploadQueue {
       }
       try {
         const response = await this.api.finishIntent(runId, runToken, body);
+        if (stale()) {
+          return dropped(uploaded);
+        }
         this.store.getState().applyReceipt(toFinishReceipt(response, this.now()));
       } catch (error) {
+        if (stale()) {
+          return dropped(uploaded);
+        }
         return this.handleFinishIntentError(error, uploaded);
       }
     }
 
     state = this.store.getState();
+    if (stale()) {
+      return dropped(uploaded);
+    }
     if (!state.localStopped) {
       // Keep retrying the silent start report while the runner is still racing.
       if (startRetryError) {
@@ -367,14 +418,20 @@ export class UploadQueue {
 
     // 3. Upload everything still missing, in attempt order.
     for (const attempt of pendingUploadAttempts(state)) {
-      if (this.stopped) {
+      if (this.stopped || stale()) {
         return { outcome: 'retry', uploaded, error: new Error('QUEUE_STOPPED') };
       }
       let form: FormData;
       try {
         const blob = await this.readPhoto(attempt.photoFile, attempt.mimeType);
+        if (stale()) {
+          return dropped(uploaded);
+        }
         form = buildAttemptFormData(attempt, blob);
       } catch (error) {
+        if (stale()) {
+          return dropped(uploaded);
+        }
         // A lost local photo can never succeed; keep it pending for an operator.
         this.store.getState().markAttemptConflict(attempt.id, `PHOTO_UNREADABLE: ${errorText(error)}`);
         continue;
@@ -382,9 +439,15 @@ export class UploadQueue {
 
       try {
         await this.api.uploadAttempt(runId, runToken, attempt.id, form);
+        if (stale()) {
+          return dropped(uploaded);
+        }
         this.store.getState().markAttemptUploaded(attempt.id, this.now());
         uploaded += 1;
       } catch (error) {
+        if (stale()) {
+          return dropped(uploaded);
+        }
         if (isEventEndedError(error)) {
           this.store.getState().markEventEnded();
           return { outcome: 'event_ended', uploaded };
@@ -411,14 +474,23 @@ export class UploadQueue {
       if (body) {
         try {
           const response = await this.api.finishIntent(runId, runToken, body);
+          if (stale()) {
+            return dropped(uploaded);
+          }
           this.store.getState().applyReceipt(toFinishReceipt(response, this.now()));
         } catch (error) {
+          if (stale()) {
+            return dropped(uploaded);
+          }
           return this.handleFinishIntentError(error, uploaded);
         }
       }
     }
 
     state = this.store.getState();
+    if (stale()) {
+      return dropped(uploaded);
+    }
     const conflicts = conflictingUploadAttempts(state);
     if (conflicts.length > 0) {
       return this.abort(
@@ -505,4 +577,13 @@ export class UploadQueue {
 
 export function createUploadQueue(options: UploadQueueOptions): UploadQueue {
   return new UploadQueue(options);
+}
+
+const activeQueues = new Set<UploadQueue>();
+
+/** Stops every upload queue in this app runtime; used when exiting a run. */
+export function stopAllUploadQueues(): void {
+  for (const queue of activeQueues) {
+    queue.stop();
+  }
 }
