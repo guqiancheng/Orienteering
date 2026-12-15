@@ -353,3 +353,47 @@ def test_finished_with_n_controls_is_required_for_validity() -> None:
     result = score_run(n=1, started=START, finished=FINISH, attempts=[], finish_type=FINISHED)
     assert result.outcome == "INVALID"
     assert result.control(1).failure_reason == "MISSING"
+
+
+@pytest.mark.parametrize("rule,valid", [("LEGACY", False), ("RETAKE_V2", True)])
+def test_retake_evidence_does_not_move_first_visit(rule, valid):
+    attempts = [attempt(str(i), i, i, i * 2000, gps=i != 3) for i in range(1, 5)]
+    attempts += [attempt("retake3", 3, 5, 11000, ocr=True), attempt("5", 5, 6, 13000, gps=True)]
+    result = score_run(n=5, started=START, finished=FINISH, attempts=attempts, rule_version=rule)
+    assert result.valid is valid
+    if valid:
+        assert result.control(3).first.attempt_id == "3"
+        assert result.control(3).adopted.attempt_id == "retake3"
+        assert result.control(4).adopted.attempt_id == "4"
+        assert result.duration_ms == 99000
+
+
+@pytest.mark.parametrize("sequence", [[1, 3, 2, 2], [1, 3, 2, 3], [1, 3]])
+def test_v2_cannot_repair_skipped_first_visits(sequence):
+    result = score_run(n=3, started=START, finished=FINISH, rule_version="RETAKE_V2",
+        attempts=[attempt(str(i), seq, i, i * 2000, gps=True) for i, seq in enumerate(sequence, 1)])
+    assert not result.valid
+
+
+@pytest.mark.parametrize("gps,ocr,valid", [(True, False, True), (False, True, True), (False, False, False)])
+def test_v2_either_evidence_passes(gps, ocr, valid):
+    result = score_run(n=1, started=START, finished=FINISH, rule_version="RETAKE_V2",
+        attempts=[attempt("a", 1, 1, 2000, gps=gps, ocr=ocr)])
+    assert result.valid is valid
+
+
+def test_v2_retake_after_stop_is_not_adopted():
+    result = score_run(n=1, started=START, finished=FINISH, rule_version="RETAKE_V2",
+        attempts=[attempt("first", 1, 1, 2000), attempt("late", 1, 2, 100001, gps=True)])
+    assert not result.valid
+    assert result.control(1).failure_reason == "NOT_PASSED"
+    assert result.clock_anomaly
+
+
+def test_v2_cross_boot_and_monotonic_checks_remain():
+    result = score_run(n=2, started=START, finished=FINISH, rule_version="RETAKE_V2",
+        attempts=[attempt("1", 1, 1, 2000, gps=True), attempt("2", 2, 2, 10, boot="boot-b", ocr=True)])
+    assert result.valid and result.clock_anomaly and result.duration_ms is None
+    backwards = score_run(n=2, started=START, finished=FINISH, rule_version="RETAKE_V2",
+        attempts=[attempt("1", 1, 1, 3000, gps=True), attempt("2", 2, 2, 2000, gps=True)])
+    assert not backwards.valid and backwards.clock_anomaly

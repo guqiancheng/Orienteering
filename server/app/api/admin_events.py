@@ -290,6 +290,7 @@ def _event_detail(db: Session, event: Event) -> EventDetailResponse:
     registered, _, _ = _run_counts(db, [event.id]).get(event.id, (0, 0, 0))
     image = _base_image(db, event.id)
     return EventDetailResponse(
+        rule_version=event.rule_version,
         id=event.id,
         name=event.name,
         status=event.status,
@@ -361,6 +362,7 @@ def create_admin_event(
     require_admin(request)
 
     event = Event(
+        rule_version="RETAKE_V2",
         name=payload.name,
         gps_radius_m=payload.gps_radius_m,
         admin_pin_hash=_hash_admin_pin(payload.admin_pin),

@@ -171,6 +171,7 @@ async function startRunWithRuntime(runtime: PlayerRuntime, session: PlayerSessio
   const { store } = runtime;
   store.store.getState().applyJoinResult({
     event: {
+      ruleVersion: session.ruleVersion,
       eventId: session.eventId,
       name: session.eventName,
       controlCount: session.n,

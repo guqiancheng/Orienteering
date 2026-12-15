@@ -281,6 +281,7 @@ def test_join_registration_atomic_validation_and_idempotency(
     by_code = client.get(f"/api/v1/events/by-code/{event.join_code.lower()}")
     assert by_code.status_code == 200
     assert by_code.json() == {
+        "rule_version": "LEGACY",
         "event_id": event.id,
         "name": event.name,
         "status": "PUBLISHED",
@@ -297,7 +298,7 @@ def test_join_registration_atomic_validation_and_idempotency(
 
     replay = _join(client, event.id)
     assert replay.status_code == 201
-    assert replay.json() == {"run_id": run_id, "run_token": token, "n": 2}
+    assert replay.json() == {"rule_version": "LEGACY", "run_id": run_id, "run_token": token, "n": 2}
     stored_run = db_session.get(Run, run_id)
     assert stored_run is not None
     assert stored_run.token_hash == hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -1370,3 +1371,53 @@ def test_arbitration_ocr_skips_write_back_when_event_ends(
     assert stored_run is not None
     assert stored_run.outcome == "INVALID"
     assert db_session.get(Event, event.id).state_version == before_version
+
+
+@pytest.mark.parametrize("rule,expected", [("LEGACY", "INVALID"), ("RETAKE_V2", "VALID")])
+def test_event_rule_drives_verification_and_preserves_ready_results(client, db_session, monkeypatch, rule, expected):
+    for seq, code in [(3, "C4"), (4, "D7"), (5, "E3")]:
+        monkeypatch.setitem(_CONTROL_COORDS, seq, (116.300 + seq * .001, 40.0))
+        monkeypatch.setitem(_CONTROL_CODES, seq, code)
+    event = _make_event(db_session, controls=5)
+    event.rule_version = rule
+    db_session.commit()
+    assert client.get(f"/api/v1/events/by-code/{event.join_code}").json()["rule_version"] == rule
+    joined = _join(client, event.id).json()
+    assert joined["rule_version"] == rule
+    run_id, token = joined["run_id"], joined["run_token"]
+    start = client.post(f"/api/v1/runs/{run_id}/start", headers=_auth(token), json=START_SNAPSHOT)
+    assert start.json()["rule_version"] == rule
+    ids = [f"v2-{i}" for i in range(1, 7)]
+    response = client.post(f"/api/v1/runs/{run_id}/finish-intent", headers=_auth(token),
+        json=_finish_payload("FINISHED", ids))
+    assert response.status_code == 200
+    monkeypatch.setattr(player, "recognize_control_code", lambda path, code: OCRResult(ocr_code=None, ocr_raw=[]))
+    for i, seq in enumerate([1, 2, 3, 4, 3, 5], 1):
+        fix = {} if i == 3 else dict(zip(("lng", "lat"), _passing_fix(seq)))
+        response = _upload(client, run_id, token, ids[i - 1], seq=seq, attempt_seq=i,
+            captured_elapsed_ms=2000 + i * 2000, **fix)
+        assert response.status_code == 200, response.text
+    result = _poll_result(client, run_id, token, lambda b: b["result_ready_at"] is not None)
+    assert result["rule_version"] == rule and result["outcome"] == expected
+    if rule == "RETAKE_V2":
+        third, fourth = result["controls"][2:4]
+        assert third["first_attempt"]["attempt_seq"] == 3
+        assert third["adopted_attempt"]["attempt_seq"] == 5
+        assert fourth["adopted_attempt"]["attempt_seq"] == 4
+    db_session.expire_all()
+    run = db_session.get(Run, run_id)
+    frozen = (run.outcome, run.result_detail, run.duration_ms)
+    # A duplicate verification request and arbitration OCR refresh keep the frozen decision.
+    player._verifier._verify_run(run_id)
+    failed = next(a for a in run.attempts if a.attempt_seq == 3)
+    failed.ocr_status = "PENDING"
+    db_session.commit()
+    monkeypatch.setattr(player, "recognize_control_code", lambda path, code: OCRResult(ocr_code=code, ocr_raw=[]))
+    player._verifier._ocr_attempt(failed.id)
+    db_session.expire_all()
+    run = db_session.get(Run, run_id)
+    assert (run.outcome, run.result_detail, run.duration_ms) == frozen
+    admin_token, _ = media.issue_event_admin_token(client.app.state.settings, event.id)
+    review = client.get(f"/api/v1/runs/{run_id}/review", headers=_auth(admin_token))
+    assert review.status_code == 200 and review.json()["rule_version"] == rule
+    assert review.json()["outcome"] == expected

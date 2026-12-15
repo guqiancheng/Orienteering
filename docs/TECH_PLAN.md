@@ -15,7 +15,7 @@
 | 坐标系 | 管理员点位按高德 **GCJ-02** 存储；手机原始 **WGS-84**（含选手打卡与 App 离线采点）原样存储，**只在后端**转换为 GCJ-02（打卡判分时或网页确认载入采集集合写入 `checkpoints` 时唯一一次转换） |
 | 打印地图 | 在线高德模式由后端调用高德**静态地图 API**（选手图与布点图共用同一次底图响应）；v1.3 起支持 `IMAGE` 模式（旧底图 `BASE_MAP` / 成品图 `FINISHED_MAP`），直接读取服务端校验并 EXIF 归一化的 JPG/PNG 底图，全流程不加载高德；Pillow 在 300 dpi 画布上叠加矢量图层 |
 | 离线采点 | v1.3 起，App 管理员在草稿态（`DRAFT`）登录直接进入离线采点页；本地三态持久化（`local` / `uploading` / `uploaded`），不自动联网；同 `batch_id` 幂等上传重试、同 ID 异内容返 `409` |
-| 顺序判定 | 保留所有拍照尝试（UI 表现为“覆盖”），后端用按 `attempt_seq` 推进的贪心链判定严格顺序，防止“先跑后补拍”作弊 |
+| 顺序判定 | 赛事固化 `rule_version`；LEGACY 保留贪心通过链，RETAKE_V2 以首次确认判断顺序、独立采纳各点最早通过记录，保留全部尝试 |
 | 离线指南针 | Android 原生 `NativeCompassPlugin`（`TYPE_ROTATION_VECTOR` 优先，加速度+磁场兜底）→ 单例传感器流 + 引用计数，桥接固定 **20 Hz**，JS 单侧 **1500 ms** 看门狗；磁北为基准，有效非模拟定位才修正真北；纯离线，不参与判分 |
 | 部署 | 私人使用可采用可信 LAN 和调试包。公网访问使用可信 HTTPS，release 签名构建按实际分发需要启用 |
 
@@ -120,6 +120,7 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 | name | text | 赛事名称 |
 | status | text | `DRAFT` / `PUBLISHED` / `ENDED` |
 | join_code | text UNIQUE NULL | 6 位赛事码，发布时生成（字符集同样排除易混字符） |
+| rule_version | varchar(16) | 固化 `LEGACY / RETAKE_V2`；0005 回填 LEGACY，仅新建赛事 API 写 RETAKE_V2 |
 | gps_radius_m | int | GPS 容许误差半径，默认 25，允许范围 5–100 |
 | admin_pin_hash | text | App 管理员 PIN（scrypt 哈希） |
 | map_mode | text | `ONLINE` / `IMAGE`（v1.3 已落地无高德图片制图） |
@@ -178,7 +179,7 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 | finish_received_at | int NULL | 服务端收到停表回执的时间 |
 | incomplete_upload_reason | text NULL | 强制关赛时记录缺件及处置原因 |
 | result_ready_at | int NULL | 首次出分的服务端时间，用于计算查看与申诉窗口 |
-| result_detail | json NULL | 逐点判定快照，含判分采用的尝试与最后一次重拍记录 |
+| result_detail | json NULL | 逐点判定快照，含判分采用的尝试、最后一次重拍记录；新规则另含首次到访 first_attempt |
 
 选手令牌由 `HMAC-SHA256(APP_SECRET_KEY, f"run:{event_id}:{run_id}:{token_version}")` 确定性派生。首次报名响应丢失时，同一 `join_request_id` 和同一报名内容仅在 `token_version == 1` 时返回完全相同的原令牌。领用接管码后 `token_version > 1`，旧报名键重发返回 `409 TOKEN_REISSUED`，见 §5.2。
 
@@ -354,15 +355,18 @@ stateDiagram-v2
 
 - 起、点、终的 `boot_id` 全一致时，校验每次尝试的 `started_elapsed_ms <= captured_elapsed_ms <= finished_elapsed_ms`。时间合格且 GPS 或 OCR 至少一项通过的尝试才可采纳。用时取 `finished_elapsed_ms - started_elapsed_ms`，单调时间连续时墙钟跳变不影响计时。
 - 跨开机周期或单调时间异常时标记 `clock_anomaly=true`，跨周期尝试仍按 `attempt_seq` 检查顺序，异常用时留待人工核时，不用墙钟直接排名。
-- 按 `1..n` 构造贪心链。每个点取在上一采纳尝试之后最早通过的 `attempt_seq`，同一开机周期内单调读数也必须保持顺序。全部点有采纳尝试才为 `VALID`。失败原因包括照片清单收齐后发现的漏点 `MISSING`、未通过 `NOT_PASSED`、错序 `OUT_OF_ORDER`。弃权的用时由主流程直接置空。
-- 每点返回判分采用的尝试与最后一次重拍（该点最大 `attempt_seq`）。重新拍摄较早点位时，如果原尝试仍能构成有效链，可继续采纳原尝试。界面提示“离开前请确认照片清晰，回头补拍后，后续点可能需要依次重拍”。
+- `LEGACY` 按 `1..n` 构造贪心链。每个点取在上一采纳尝试之后最早通过的 `attempt_seq`，同一开机周期内单调读数也必须保持顺序。全部点有采纳尝试才为 `VALID`。失败原因包括照片清单收齐后发现的漏点 `MISSING`、未通过 `NOT_PASSED`、错序 `OUT_OF_ORDER`。弃权的用时由主流程直接置空。
+- `RETAKE_V2` 用每点最小 `attempt_seq`（首次确认拍摄）固定到访顺序，要求随点位序号递增，并保持同开机周期单调时间顺序。核验独立取该点最早通过 GPS 或 OCR 且处于起止窗口内的尝试。补拍通过不会移动后续点位记录：`1→2→3(未通过)→4→补拍3(通过)→5` 有效，第 4 点可采用原记录；`1→3→2`、漏点不能靠补拍修复。某点全部核验不通过仍为 `INVALID`，保留申诉流程。
+- 每点返回 `adopted_attempt`（判分采用）、`latest_attempt`（该点最大尝试序号）；新规则另存 `first_attempt`（首次到访）。结果与管理员仲裁页展示首次顺序及补拍采纳关系。旧快照无此字段时按原记录展示，不重算历史。
+- 赛事持久化 `events.rule_version VARCHAR(16) NOT NULL`，值域 `LEGACY / RETAKE_V2`；新增 Alembic `0005_event_rule_version`，数据库及 ORM 默认 LEGACY，所有已有赛事包括草稿回填 LEGACY。只有建赛 API 显式写 RETAKE_V2，更新、发布、撤回和客户端均不能修改版本。后台主核验读取赛事版本传入 `score_run`；已 READY 的重新核验直接返回，仲裁补跑 OCR 仅更新证据，不自动重算或改写既有 `result_detail` 和成绩。
+- `EventDetailResponse / EventByCodeResponse / JoinRunResponse / StartRunResponse / RunResultResponse / RunReviewResponse / RedeemTakeoverResponse` 增加可选只读 `rule_version`，缺失按 LEGACY；`ControlResultItem` 加可选 `first_attempt`。请求契约和上传清单保持不变，旧客户端忽略未知字段仍可完成新赛事。按 §6.2.1/§6.3 在隔离副本导出 OpenAPI，以 pnpm 锁定的 openapi-typescript 7.13.0 生成 schema.d.ts 并核对零漂移。
 
 ### 4.5 Android 本地持久化、相机恢复与续传（`mobile/native/`、`mobile/race/`）
 
 - 原生插件同步暴露 `SystemClock.elapsedRealtime()` 和同一开机周期内稳定的 `bootId`。本机点击开始、确认照片、停表时记录开机标识、单调读数与墙钟。原生模拟 GPS 仅在调试构建可用。起表后静默上报 `POST /runs/{id}/start`，离线时由停表回执补交起表时间。
 - `raceStore` 持久化赛事和参赛记录、`join_request_id`、`run_token`、起止快照、当前视图、已解锁点位、尝试与上传队列。相机拉起前先落盘 `pendingCapture(runId, seq, attemptId, attemptSeq)`。注册 Capacitor `App.addListener('appRestoredResult', ...)` 处理冷启动相机恢复，按尝试 ID 把图片落盘到 `Directory.Data` 并恢复待确认页。
 - 相机参数 `quality: 70`、`width: 1280`、`correctOrientation: true`。点击“确认”时采定位，记坐标、`accuracy`、`fix_age_ms` / `provider`（传输并存为 `gps_fix_age_ms` / `gps_provider`），无有效定位可留空走 OCR。照片与记录均成功落盘后才清除 `pendingCapture` 并解锁下一点。相机取消、相机权限被拒或磁盘满停留在当前点。
-- 在已解锁点位间可前后切换，重拍追加记录。每个点至少有一次尝试方可“比赛完成”，任一时刻均可确认弃权。
+- 在已解锁点位间可前后切换，重拍追加记录。RETAKE_V2 在返回已拍点时持久化 `retakeReturnSeq`，补拍确认后恢复该位置（旧数据缺失时回到最前可拍点），保留后续记录与解锁进度；取消或相机回收保持该返回位置，停表后拒绝拍摄与确认。旧本地数据缺规则标识按 LEGACY 保持原导航。新提示统一为“比赛中可返回已拍过的点位补拍，停表后不能补拍。”定位异常或无定位允许确认并继续，界面明确待核验及赛后照片/申诉处理；仅已确认拍摄才能解锁下一点。补拍不停表，耗时计入起止单调时间差。每个点至少有一次尝试方可“比赛完成”，任一时刻均可确认弃权。
 - 停表先保存冻结快照并显示“本机已停表”。先重试停表意图，取得回执后显示“服务器已收件”并按服务器缺件列表上传。队列重启后续传，网络失败指数退避，最长间隔 30 秒。`410 EVENT_ENDED` 停传并保留本地凭据，`409` 作为契约冲突处理。
 - 默认通过本机持久化 `run_token` 恢复。换机由管理员签发一次性短效接管二维码和 6 位取回码。扫码提取码值或手输码值后走同一选手领用接口，领用时轮换旧令牌。“旧手机未上传照片无法靠换 token 恢复”应在接管界面提示。媒体访问与双包配置见 §5 和 §7.1。
 
@@ -578,7 +582,7 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 1. **打印底图样式**：v1 打印统一采用高德标准平面图；卫星图留待后续版本扩展。
 2. **字符集**：在原排除名单之外一并排除 `Q`、`W`、`M`（总排除 `0 O 1 I L 2 Z 5 S 6 9 8 B Q W M`，剩余 102 种组合）。
 3. **序号位置**：统一放在圆圈外侧（IOF 惯例），删除冗余的 `number_position` 切换配置。
-4. **重拍存储**：界面表现为“覆盖”，后台保留全部尝试，按尝试序号与单调时钟判定严格顺序。
+4. **重拍存储（2026-12-15 更新）**：全部尝试保留。赛事版本固定：既有 LEGACY 维持贪心核验链；新建 RETAKE_V2 拆分首次到访顺序与最早通过证据，补拍恢复原进程，历史结果不自动改判。
 5. **布点工作图**：保留带符号标注与点位表的 `map_staff` 工作人员布点对照图。
 6. **结束比赛时的未处理申诉**。正常关赛先处理，强制关赛由管理员确认后维持原判。
 7. **定位实现**：直接封装 Android 原生 `LocationManager`，不依赖谷歌服务；室内开发阶段借助家庭 Wi-Fi 局域网与开发版模拟 GPS 开关调通。

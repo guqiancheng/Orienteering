@@ -743,3 +743,24 @@ describe('cold-start restore ordering (G302 regression)', () => {
     }
   });
 });
+
+
+it('recovers a V2 retake photo and original progress, allowing a missing GPS fix', async () => {
+  const h = await startedRun();
+  h.store.setState({ event: { ...h.store.getState().event!, ruleVersion: 'RETAKE_V2' } });
+  const first = h.store.getState().reserveCapture(1, clock(100));
+  h.store.getState().completeCapture({ attemptId: first.attemptId, photoFile: 'first.jpg', snapshot: clock(200) });
+  h.store.getState().navigate(1);
+  const pending = h.store.getState().reserveCapture(1, clock(300));
+  await h.flush();
+  const recovered = createRaceStore({ storage: h.storage });
+  await recovered.ready;
+  await stageRecoveredCapture({ store: recovered.store, pending,
+    photo: { photoFile: 'recovered.jpg', mimeType: 'image/jpeg' }, flush: recovered.flush });
+  await confirmPendingCapture({ store: recovered.store, readClock: async () => clock(500),
+    readGps: async () => { throw new Error('location unavailable'); }, flush: recovered.flush });
+  expect(recovered.store.getState().currentSeq).toBe(2);
+  expect(recovered.store.getState().attempts).toHaveLength(2);
+  expect(recovered.store.getState().attempts[1].gps).toBeNull();
+  expect(recovered.store.getState().startSnapshot).toEqual(clock(0));
+});

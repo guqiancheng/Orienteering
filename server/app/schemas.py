@@ -36,6 +36,11 @@ SurveyBatchId = Annotated[
 # ---------------------------------------------------------------------------
 
 
+class RuleVersion(StrEnum):
+    LEGACY = "LEGACY"
+    RETAKE_V2 = "RETAKE_V2"
+
+
 class EventStatus(StrEnum):
     DRAFT = "DRAFT"
     PUBLISHED = "PUBLISHED"
@@ -320,6 +325,7 @@ class UpdateEventRequest(BaseModel):
 
 
 class EventDetailResponse(BaseModel):
+    rule_version: RuleVersion = Field(default_factory=lambda: RuleVersion.LEGACY)
     id: int
     name: str
     status: EventStatus
@@ -427,6 +433,7 @@ class EventHistoryResponse(BaseModel):
 
 
 class EventByCodeResponse(BaseModel):
+    rule_version: RuleVersion = Field(default_factory=lambda: RuleVersion.LEGACY)
     event_id: int
     name: str
     status: EventStatus
@@ -441,6 +448,7 @@ class JoinRunRequest(BaseModel):
 
 
 class JoinRunResponse(BaseModel):
+    rule_version: RuleVersion = Field(default_factory=lambda: RuleVersion.LEGACY)
     run_id: int
     run_token: str
     n: int
@@ -453,6 +461,7 @@ class StartRunRequest(BaseModel):
 
 
 class StartRunResponse(BaseModel):
+    rule_version: RuleVersion = Field(default_factory=lambda: RuleVersion.LEGACY)
     run_id: int
     phase: RunPhase
     server_started_at: int
@@ -522,6 +531,7 @@ class AttemptSummary(BaseModel):
 
 
 class ControlResultItem(BaseModel):
+    first_attempt: AttemptSummary | None = None
     seq: int
     expected_code: str | None = None
     passed: bool
@@ -532,6 +542,7 @@ class ControlResultItem(BaseModel):
 
 
 class RunResultResponse(BaseModel):
+    rule_version: RuleVersion = Field(default_factory=lambda: RuleVersion.LEGACY)
     run_id: int
     event_id: int
     player_name: str
@@ -573,6 +584,7 @@ class RedeemTakeoverRequest(BaseModel):
 
 
 class RedeemTakeoverResponse(BaseModel):
+    rule_version: RuleVersion = Field(default_factory=lambda: RuleVersion.LEGACY)
     event_id: int
     run_id: int
     run_token: str
@@ -661,6 +673,7 @@ class ReviewAttemptDetail(AttemptSummary):
 
 
 class RunReviewResponse(BaseModel):
+    rule_version: RuleVersion = Field(default_factory=lambda: RuleVersion.LEGACY)
     run_id: int
     event_id: int
     player_name: str

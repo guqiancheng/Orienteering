@@ -675,6 +675,14 @@ export default function ResultPage({
                         {failureText(control.failure_reason)}
                       </p>
                     ) : null}
+                    {control.first_attempt ? (
+                      <p className="mt-2 text-sm leading-6 text-[#465F59]">
+                        首次到访：第 {control.first_attempt.attempt_seq} 次尝试。
+                        {adopted && adopted.attempt_id !== control.first_attempt.attempt_id
+                          ? '本点采用补拍核验结果，不改变其他点的到访顺序。'
+                          : '到访顺序按首次确认拍摄记录判定。'}
+                      </p>
+                    ) : null}
                     <div className="mt-3 grid gap-2">
                       <AttemptBlock
                         label="判分采用的尝试"
@@ -691,7 +699,7 @@ export default function ResultPage({
                         />
                       ) : (
                         <p className="text-xs leading-5 text-[#465F59]">
-                          采用尝试即最后一次重拍记录。
+                          {adopted ? '采用尝试即最后一次重拍记录。' : '本点暂无通过核验且可采用的尝试。'}
                         </p>
                       )}
                     </div>

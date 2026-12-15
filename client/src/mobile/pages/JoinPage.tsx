@@ -27,6 +27,7 @@ type EventByCode = components['schemas']['EventByCodeResponse'];
  * 跨页辅助暂置于此。M3-2 raceStore 与 M3-3 路由接线稳定后，可迁移到共享 store。
  */
 export interface PlayerSession {
+  ruleVersion?: 'LEGACY' | 'RETAKE_V2';
   eventId: number;
   eventName: string;
   playerName: string;
@@ -94,6 +95,7 @@ function parseSession(raw: string): PlayerSession | null {
       return null;
     }
     return {
+      ruleVersion: parsed.ruleVersion === 'RETAKE_V2' ? 'RETAKE_V2' : 'LEGACY',
       eventId: parsed.eventId,
       eventName: parsed.eventName,
       playerName: typeof parsed.playerName === 'string' ? parsed.playerName : '',
@@ -424,6 +426,7 @@ export default function JoinPage({
         },
       });
       const nextSession: PlayerSession = {
+        ruleVersion: response.rule_version,
         eventId: current.event_id,
         eventName: current.name,
         playerName,

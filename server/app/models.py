@@ -27,6 +27,7 @@ from app.db import Base, utc_now_ms
 class Event(Base):
     __tablename__ = "events"
     __table_args__ = (
+        CheckConstraint("rule_version IN ('LEGACY', 'RETAKE_V2')", name="ck_events_rule_version"),
         CheckConstraint("status IN ('DRAFT', 'PUBLISHED', 'ENDED')", name="ck_events_status"),
         CheckConstraint("gps_radius_m >= 5 AND gps_radius_m <= 100", name="ck_events_gps_radius_m"),
         CheckConstraint("map_mode IN ('ONLINE', 'IMAGE')", name="ck_events_map_mode"),
@@ -38,6 +39,7 @@ class Event(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="DRAFT", server_default="DRAFT")
+    rule_version: Mapped[str] = mapped_column(String(16), nullable=False, default="LEGACY", server_default="LEGACY")
     join_code: Mapped[str | None] = mapped_column(String(16), unique=True, nullable=True)
     gps_radius_m: Mapped[int] = mapped_column(Integer, nullable=False, default=25, server_default="25")
     admin_pin_hash: Mapped[str] = mapped_column(Text, nullable=False)

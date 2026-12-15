@@ -1,6 +1,10 @@
-"""Pure run scoring: greedy attempt chain plus per-boot monotonic clock checks.
+"""Pure run scoring: frozen event rules plus per-boot monotonic clock checks.
 
 Key rules (TECH_PLAN sections 4.4 and 3.2):
+
+- LEGACY retains the original greedy passing chain described below;
+- RETAKE_V2 fixes visit order with first confirmations, then independently
+  adopts each point's earliest passing evidence without moving other points;
 
 - every attempt is kept; the chain runs over controls ``1..n``;
 - for each control adopt the *earliest* passing attempt whose ``attempt_seq`` is
@@ -67,6 +71,7 @@ class ControlScore:
     failure_reason: str | None
     adopted: Attempt | None
     latest: Attempt | None
+    first: Attempt | None = None
 
 
 @dataclass(frozen=True)
@@ -98,9 +103,12 @@ def score_run(
     finished: ClockPoint,
     attempts: Sequence[Attempt],
     finish_type: str = FINISHED,
+    rule_version: str = "LEGACY",
 ) -> ScoreResult:
     """Score one run from its frozen finish receipt and uploaded attempts."""
 
+    if rule_version not in ("LEGACY", "RETAKE_V2"):
+        raise ValueError(f"Unknown rule version: {rule_version!r}")
     if isinstance(n, bool) or not isinstance(n, int) or n < 1:
         raise ValueError(f"n must be a positive int, got {n!r}")
     if finish_type not in (FINISHED, ABANDONED):
@@ -126,6 +134,9 @@ def score_run(
         return ScoreResult(outcome="ABANDONED", duration_ms=None, clock_anomaly=False, controls=())
 
     duration_ms, clock_anomaly = _evaluate_clock(started, finished, attempts)
+
+    if rule_version == "RETAKE_V2":
+        return _score_retake_v2(n, started, finished, by_seq, duration_ms, clock_anomaly)
 
     adopted_seq = 0
     last_adopted_elapsed_by_boot: dict[str, int] = {}
@@ -167,6 +178,52 @@ def score_run(
     return ScoreResult(
         outcome=outcome,
         duration_ms=duration_ms,
+        clock_anomaly=clock_anomaly,
+        controls=tuple(controls),
+    )
+
+
+def _score_retake_v2(
+    n: int,
+    started: ClockPoint,
+    finished: ClockPoint,
+    by_seq: dict[int, list[Attempt]],
+    duration_ms: int | None,
+    clock_anomaly: bool,
+) -> ScoreResult:
+    """First confirmations fix visit order; evidence can pass on a later retake.
+
+    A missing or out-of-order first visit cannot be repaired by retaking it.
+    Later evidence never moves another control's visit or adopted attempt.
+    """
+    previous_seq = 0
+    first_elapsed_by_boot: dict[str, int] = {}
+    controls: list[ControlScore] = []
+    for seq in range(1, n + 1):
+        candidates = by_seq.get(seq, [])
+        first = candidates[0] if candidates else None
+        latest = candidates[-1] if candidates else None
+        evidence = next((a for a in candidates if a.passed and _time_eligible(a, started, finished)), None)
+        reason = None
+        if first is None:
+            reason = MISSING
+        else:
+            last_elapsed = first_elapsed_by_boot.get(first.captured_boot_id)
+            if (first.attempt_seq <= previous_seq
+                    or not _time_eligible(first, started, finished)
+                    or (last_elapsed is not None and first.captured_elapsed_ms < last_elapsed)):
+                reason = OUT_OF_ORDER
+            elif evidence is None:
+                reason = NOT_PASSED
+            previous_seq = max(previous_seq, first.attempt_seq)
+            first_elapsed_by_boot[first.captured_boot_id] = max(
+                first_elapsed_by_boot.get(first.captured_boot_id, first.captured_elapsed_ms),
+                first.captured_elapsed_ms,
+            )
+        controls.append(ControlScore(seq, reason is None, reason, evidence if reason is None else None, latest, first))
+    return ScoreResult(
+        outcome="VALID" if all(c.passed for c in controls) else "INVALID",
+        duration_ms=None if clock_anomaly else duration_ms,
         clock_anomaly=clock_anomaly,
         controls=tuple(controls),
     )

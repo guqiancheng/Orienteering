@@ -226,12 +226,13 @@ export default function RacePage({
 
   const handleConfirm = () => {
     void runAction(async () => {
-      await confirmPendingCapture({
+      const confirmed = await confirmPendingCapture({
         store: store.store,
         readClock,
         readGps,
         flush: store.flush,
       });
+      setMessage(confirmed.gps ? '照片已保存，定位及照片将在赛后核验。' : '无有效定位，已保留待核验记录并继续。赛后按照片核验，必要时可申诉。');
       setRecoveryFailed(false);
       // Confirmed check-in (including the last point and single-point events) clears the lock.
       dispatchLockEvent('confirm-success');
@@ -351,7 +352,7 @@ export default function RacePage({
 
       <p className="flex items-start gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-sm leading-6 text-[#465F59]">
         <MapPin size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
-        <span>离开前请确认照片清晰，回头补拍后，后续点可能需要依次重拍。</span>
+        <span>{race.event?.ruleVersion === 'RETAKE_V2' ? '比赛中可返回已拍过的点位补拍，停表后不能补拍。' : '本赛事使用旧版顺序核验规则，补拍前请检查后续点位记录。'}</span>
       </p>
 
       {message ? (
@@ -442,7 +443,7 @@ export default function RacePage({
           )}
 
           <p className="mt-3 text-sm leading-6 text-[#465F59]">
-            确认打卡时会获取当前位置。照片和记录保存后才能解锁下一点。若定位无效，系统会识别照片中的点标符号。
+            确认打卡时会获取当前位置。定位异常或无有效定位也可确认并继续，记录保留待核验状态，赛后按照片核验；仍未通过可通过申诉处理。
           </p>
 
           <div className="mt-4 grid gap-2">

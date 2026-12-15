@@ -1638,3 +1638,47 @@ def test_storage_concurrent_windows_rename_fallback_is_atomic(
     assert len(losers) == workers - 1
     assert storage.read_bytes(key) == payloads[winners[0]]
     assert list(storage.tmp_dir.iterdir()) == []
+
+
+def test_event_rules_are_read_only_additive_contract(client):
+    schemas = client.get("/openapi.json").json()["components"]["schemas"]
+    assert schemas["RuleVersion"]["enum"] == ["LEGACY", "RETAKE_V2"]
+    for name in ("EventByCodeResponse", "JoinRunResponse", "StartRunResponse", "RunResultResponse", "RunReviewResponse", "RedeemTakeoverResponse", "EventDetailResponse"):
+        assert schemas[name]["properties"]["rule_version"]["$ref"].endswith("/RuleVersion")
+        assert "rule_version" not in schemas[name].get("required", [])
+    for name in ("CreateEventRequest", "PatchEventRequest", "JoinRunRequest", "StartRunRequest", "FinishIntentRequest"):
+        if name in schemas:
+            assert "rule_version" not in schemas[name]["properties"]
+    assert "first_attempt" in schemas["ControlResultItem"]["properties"]
+    headers = _admin_headers(client)
+    created = client.post("/api/v1/admin/events", headers=headers, json={"name": "New rules", "admin_pin": "2468"})
+    assert created.status_code == 201
+    assert created.json()["rule_version"] == "RETAKE_V2"
+    assert client.get(f"/api/v1/admin/events/{created.json()['id']}", headers=headers).json()["rule_version"] == "RETAKE_V2"
+
+
+def test_alembic_0005_keeps_legacy_events_and_results(test_settings, monkeypatch):
+    url = f"sqlite:///{(test_settings.data_dir / 'rules_0005.db').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    run_alembic_upgrade(url, "0004_image_render_mode")
+    engine = create_db_engine(url)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO events (id,name,admin_pin_hash,created_at) VALUES (1,'Old','dummy',1)"))
+        conn.execute(text("INSERT INTO runs (id,event_id,player_name,bib,device_id,join_request_id,token_hash,result_detail,outcome) VALUES (1,1,'Runner','1','d','j','t',:detail,'INVALID')"), {"detail": '{"historical":true}'})
+    engine.dispose()
+    run_alembic_upgrade(url)
+    engine = create_db_engine(url)
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT rule_version FROM events WHERE id=1")).scalar_one() == "LEGACY"
+        assert conn.execute(text("SELECT result_detail,outcome FROM runs WHERE id=1")).one() == ('{"historical":true}', 'INVALID')
+        assert conn.execute(text("PRAGMA foreign_key_check")).all() == []
+    with pytest.raises(IntegrityError), engine.begin() as conn:
+        conn.execute(text("UPDATE events SET rule_version='UNKNOWN' WHERE id=1"))
+    engine.dispose()
+    run_alembic_downgrade(url, "0004_image_render_mode")
+    run_alembic_upgrade(url)
+    engine = create_db_engine(url)
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT rule_version FROM events WHERE id=1")).scalar_one() == "LEGACY"
+        assert conn.execute(text("SELECT count(*) FROM runs")).scalar_one() == 1
+    engine.dispose()

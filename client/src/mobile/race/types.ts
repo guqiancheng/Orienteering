@@ -19,6 +19,7 @@ export type RunOutcomeName =
   | 'INCOMPLETE_UPLOAD';
 
 export interface RaceEventRef {
+  ruleVersion?: 'LEGACY' | 'RETAKE_V2';
   eventId: number;
   name: string;
   controlCount: number;
@@ -45,8 +46,8 @@ export interface AttemptGps {
 
 /**
  * One captured photo. Re-shooting a point appends a new attempt with a higher
- * `attemptSeq`; earlier attempts are kept because the server scores the greedy
- * chain over `attempt_seq` (docs/TECH_PLAN.md §4.4).
+ * `attemptSeq`; earlier attempts are kept to fix the first visit order and select passing
+ * evidence under the event rule version (docs/TECH_PLAN.md §4.4).
  */
 export interface RaceAttempt {
   /** Client-generated UUID, used as the idempotency key on upload. */
@@ -121,6 +122,7 @@ export interface RaceData {
   localStopped: boolean;
   expectedAttemptIds: string[] | null;
   receipt: FinishReceipt | null;
+  retakeReturnSeq: number | null;
   currentSeq: number;
   unlockedThrough: number;
   attempts: RaceAttempt[];
@@ -145,6 +147,7 @@ export function createInitialRaceData(nowMs: number = Date.now()): RaceData {
     localStopped: false,
     expectedAttemptIds: null,
     receipt: null,
+    retakeReturnSeq: null,
     currentSeq: 1,
     unlockedThrough: 1,
     attempts: [],
