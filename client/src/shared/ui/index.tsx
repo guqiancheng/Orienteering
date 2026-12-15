@@ -1,7 +1,7 @@
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import "./ui.css";
-import { createHoldController } from "./hold-controller";
+import { createHoldController, isPointerOutside, isPrimaryHoldPointer } from "./hold-controller";
 
 export type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "primary" | "secondary" | "danger";
@@ -38,39 +38,71 @@ export function Badge({ tone = "neutral", className = "", ...props }:
   React.HTMLAttributes<HTMLSpanElement> & { tone?: "neutral" | "success" | "warning" | "danger" }) {
   return <span className={`ui-badge ui-badge--${tone} ${className}`} {...props} />;
 }
-export function Dialog({ open, onOpenChange, title, description, children, actions, cancelLabel = "取消", className = "" }:
+export function Dialog({ open, onOpenChange, title, description, children, actions, cancelLabel = "取消", className = "",
+  initialFocusCancel = false }:
   { open: boolean; onOpenChange: (open: boolean) => void; title: string; description: string;
-    children?: React.ReactNode; actions?: React.ReactNode; cancelLabel?: string; className?: string }) {
+    children?: React.ReactNode; actions?: React.ReactNode; cancelLabel?: string; className?: string;
+    /** Dangerous dialogs open with focus on the cancel button instead of the first action. */
+    initialFocusCancel?: boolean }) {
+  const cancelButton = React.useRef<HTMLButtonElement>(null);
   return <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="ui-dialog-overlay" />
-      <DialogPrimitive.Content className={`ui-dialog ${className}`}>
+      <DialogPrimitive.Content className={`ui-dialog ${className}`}
+        onOpenAutoFocus={initialFocusCancel ? event => {
+          event.preventDefault();
+          cancelButton.current?.focus();
+        } : undefined}>
         <DialogPrimitive.Title className="ui-dialog-title">{title}</DialogPrimitive.Title>
         <DialogPrimitive.Description className="ui-dialog-description">{description}</DialogPrimitive.Description>
         {children}
         <div className="ui-dialog-actions">
           {actions}
-          <DialogPrimitive.Close asChild><Button variant="secondary">{cancelLabel}</Button></DialogPrimitive.Close>
+          <DialogPrimitive.Close asChild><Button ref={cancelButton} variant="secondary">{cancelLabel}</Button></DialogPrimitive.Close>
         </div>
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   </DialogPrimitive.Root>;
 }
 
-/** A normal confirmation alternative must also be offered by the calling page. */
-export function HoldButton({ onComplete, duration = 1200, children, disabled = false, variant = "primary", className = "" }:
-  { onComplete: () => void; duration?: number; children: React.ReactNode; disabled?: boolean;
-    variant?: ButtonProps["variant"]; className?: string }) {
+/**
+ * A normal confirmation alternative must also be offered by the calling page.
+ *
+ * Holding for the full `duration` fires `onComplete` directly (judged by the
+ * monotonic clock; the progress bar is visual only). Release, drag-out,
+ * pointercancel, lost capture, blur, tab/app background, dialog close, `disabled`
+ * and a `resetKey` change all cancel without completing, and nothing resumes.
+ * Holding for 3 s is the only confirmation path; no single-tap bypass exists
+ * (known TalkBack/switch-control limitation, by product decision).
+ */
+export function HoldButton({ onComplete, duration = 1200, children, disabled = false, variant = "primary", className = "",
+  resetKey, announceCountdown }: {
+  onComplete: () => void; duration?: number; children: React.ReactNode; disabled?: boolean;
+  variant?: ButtonProps["variant"]; className?: string;
+  /** Changing this value (e.g. a new run session) cancels an in-progress hold. */
+  resetKey?: unknown;
+  /** Whole-second countdown announcements; defaults on for holds of 3 s or longer. */
+  announceCountdown?: boolean }) {
   const instructionId = React.useId();
+  const countdownId = React.useId();
   const callback = React.useRef(onComplete);
   const pointer = React.useRef<number | null>(null);
   const [holding, setHolding] = React.useState(false);
+  const [countdown, setCountdown] = React.useState<number | null>(null);
   const controller = React.useRef<ReturnType<typeof createHoldController> | null>(null);
+  const countdownEnabled = announceCountdown ?? duration >= 3000;
+  const announce = React.useRef(countdownEnabled);
+  announce.current = countdownEnabled;
   callback.current = onComplete;
   if (controller.current === null) {
-    controller.current = createHoldController(setHolding, () => {
+    controller.current = createHoldController((value) => {
+      setHolding(value);
+      if (!value) setCountdown(null);
+    }, () => {
       pointer.current = null;
       callback.current();
+    }, {
+      onCountdown: (seconds) => { if (announce.current) setCountdown(seconds); },
     });
   }
   const hold = controller.current;
@@ -78,30 +110,56 @@ export function HoldButton({ onComplete, duration = 1200, children, disabled = f
     pointer.current = null;
     hold.cancel();
   }, [hold]);
+  const previousResetKey = React.useRef(resetKey);
   React.useEffect(() => () => { pointer.current = null; hold.cancel(false); }, [hold]);
   React.useEffect(() => { if (disabled) cancel(); }, [disabled, cancel]);
+  React.useEffect(() => {
+    if (previousResetKey.current !== resetKey) {
+      previousResetKey.current = resetKey;
+      cancel();
+      // A new session/reset target is a fresh gesture surface, so a completed lock is released.
+      hold.unlock();
+    }
+  }, [resetKey, cancel, hold]);
+  React.useEffect(() => {
+    const cancelWhenHidden = () => { if (document.hidden) cancel(); };
+    const cancelOnSecondaryPointer = (event: PointerEvent) => { if (!event.isPrimary) cancel(); };
+    document.addEventListener("visibilitychange", cancelWhenHidden);
+    window.addEventListener("blur", cancel);
+    window.addEventListener("pointerdown", cancelOnSecondaryPointer, true);
+    return () => {
+      document.removeEventListener("visibilitychange", cancelWhenHidden);
+      window.removeEventListener("blur", cancel);
+      window.removeEventListener("pointerdown", cancelOnSecondaryPointer, true);
+    };
+  }, [cancel]);
   const start = () => { if (!disabled) hold.start(duration); };
+  const releasePointer = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (pointer.current !== null && pointer.current === event.pointerId) cancel();
+  };
   return <Button variant={variant} className={`ui-hold ${className}`} disabled={disabled}
     aria-describedby={instructionId}
     onContextMenu={event => event.preventDefault()}
+    onClick={event => { event.preventDefault(); event.stopPropagation(); }}
     onPointerDown={event => {
-      if (event.button !== 0 || hold.isHolding()) return;
+      if (!isPrimaryHoldPointer(event)) { cancel(); return; }
+      if (hold.isHolding() || hold.isLocked()) return;
       try { event.currentTarget.setPointerCapture(event.pointerId); } catch { return; }
       pointer.current = event.pointerId;
       start();
     }}
     onPointerMove={event => {
       if (pointer.current !== event.pointerId) return;
-      const bounds = event.currentTarget.getBoundingClientRect();
-      if (event.clientX < bounds.left || event.clientX > bounds.right ||
-          event.clientY < bounds.top || event.clientY > bounds.bottom) cancel();
+      if (isPointerOutside(event, event.currentTarget.getBoundingClientRect())) cancel();
     }}
-    onPointerUp={event => { if (pointer.current === event.pointerId) cancel(); }}
-    onPointerCancel={cancel} onLostPointerCapture={cancel}
+    onPointerUp={releasePointer}
+    onPointerCancel={releasePointer} onLostPointerCapture={releasePointer}
     onKeyDown={event => {
       if (event.key === "Escape") { cancel(); return; }
       if (!event.repeat && (event.key === " " || event.key === "Enter")) {
-        event.preventDefault(); start();
+        event.preventDefault();
+        if (hold.isHolding() || hold.isLocked()) return;
+        start();
       }
     }}
     onKeyUp={event => { if (event.key === " " || event.key === "Enter") cancel(); }}
@@ -109,6 +167,9 @@ export function HoldButton({ onComplete, duration = 1200, children, disabled = f
     <span className="ui-hold-progress" aria-hidden="true" data-holding={holding}
       style={{ transitionDuration: holding ? `${Math.max(0, duration)}ms` : "0ms" }} />
     <span className="ui-hold-label">{children}</span>
-    <span id={instructionId} className="ui-sr-only">按住以确认，松开或移出取消</span>
+    <span id={instructionId} className="ui-sr-only">
+      {countdownEnabled ? `按住 ${Math.round(duration / 1000)} 秒以确认，松开或移出取消` : "按住以确认，松开或移出取消"}
+    </span>
+    <span id={countdownId} className="ui-sr-only" aria-live="assertive" aria-atomic="true">{countdown ?? ""}</span>
   </Button>;
 }

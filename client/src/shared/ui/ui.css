@@ -47,7 +47,9 @@ input:where(.ui-input[aria-invalid=true]) { border: 2px solid var(--ui-danger); 
 h2:where(.ui-dialog-title) { margin: 0; font-size: 1.25rem; font-weight: 700; }
 p:where(.ui-dialog-description) { margin: 8px 0 16px; color: var(--ui-muted); line-height: 1.5; }
 :where(.ui-dialog-actions) { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 24px; }
+/* touch-action is scoped to the hold control itself (higher specificity than the generic .ui-button rule): a gesture starting on it cannot scroll, zoom or select; the rest of the page scrolls normally. */
 :where(.ui-hold) { position: relative; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+button.ui-button.ui-hold { touch-action: none; }
 :where(.ui-hold-progress) {
   position: absolute; inset: 0; background: rgba(255,255,255,.3); transform: scaleX(0);
   transform-origin: left; transition-property: transform; transition-timing-function: linear; pointer-events: none;

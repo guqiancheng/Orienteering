@@ -8,6 +8,7 @@ import {
   RACE_STORAGE_KEY,
   RACE_STORAGE_VERSION,
 } from './persistence';
+import { bumpSessionGeneration } from './session';
 import {
   createInitialRaceData,
   type AttemptGps,
@@ -64,6 +65,8 @@ export interface RaceActions {
   markAttemptConflict(attemptId: string, message: string): void;
   setUploadStatus(patch: Partial<UploadQueueState>): void;
   markEventEnded(): void;
+  /** Freezes the current session: every ticket issued before this call is stale. */
+  invalidateSession(): number;
   resetAll(): void;
 }
 
@@ -423,6 +426,8 @@ export function createRaceStore(options: RaceStoreOptions = {}): RaceStoreHandle
             });
             return;
           }
+          // A different run replaces the session: callbacks of the previous run are now stale.
+          bumpSessionGeneration();
           set({
             ...createInitialRaceData(now()),
             deviceId: state.deviceId,
@@ -730,8 +735,13 @@ export function createRaceStore(options: RaceStoreOptions = {}): RaceStoreHandle
           }));
         },
 
+        invalidateSession(): number {
+          return bumpSessionGeneration();
+        },
+
         resetAll(): void {
           const state = get();
+          bumpSessionGeneration();
           set({
             ...createInitialRaceData(now()),
             deviceId: state.deviceId,

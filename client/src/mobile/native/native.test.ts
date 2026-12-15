@@ -51,6 +51,7 @@ const mocks = vi.hoisted(() => {
       readFile: vi.fn(async () => ({ data: '' })),
       getUri: vi.fn(async () => ({ uri: 'file:///data/photos/a.jpg' })),
       deleteFile: vi.fn(async () => undefined),
+      readdir: vi.fn(async () => ({ files: [] as { name: string; type: string }[] })),
     },
   };
 });
@@ -85,7 +86,12 @@ import {
   startLocationWatch,
   type GeoFix,
 } from './location';
-import { buildPhotoStoragePath, persistPhotoToDataDir } from './files';
+import {
+  buildPhotoStoragePath,
+  deletePersistedPhotoStrict,
+  listPersistedPhotos,
+  persistPhotoToDataDir,
+} from './files';
 import { parseJoinQrPayload } from './scanner';
 import { normalizeServerBaseUrl, probeServerConnectivity } from './connectivity';
 
@@ -507,5 +513,38 @@ describe('LAN cleartext HTTP connectivity helpers', () => {
     expect(timeoutRes.reachable).toBe(false);
     expect(timeoutRes.status).toBeNull();
     expect(timeoutRes.error).toContain('1200ms');
+  });
+});
+
+describe('photo cleanup helpers', () => {
+  it('lists every file under photos/ and treats a missing directory as empty', async () => {
+    mocks.filesystem.readdir.mockResolvedValueOnce({
+      files: [
+        { name: 'attempt-1.jpg', type: 'file' },
+        { name: 'attempt-2.png', type: 'file' },
+      ],
+    });
+    await expect(listPersistedPhotos()).resolves.toEqual([
+      'photos/attempt-1.jpg',
+      'photos/attempt-2.png',
+    ]);
+    expect(mocks.filesystem.readdir).toHaveBeenCalledWith({
+      path: 'photos',
+      directory: 'DATA',
+    });
+
+    mocks.filesystem.readdir.mockRejectedValueOnce(new Error('Directory does not exist'));
+    await expect(listPersistedPhotos()).resolves.toEqual([]);
+  });
+
+  it('strict delete tolerates an already missing file but propagates other storage errors', async () => {
+    mocks.filesystem.deleteFile.mockResolvedValueOnce(undefined);
+    await expect(deletePersistedPhotoStrict('photos/a.jpg')).resolves.toBeUndefined();
+
+    mocks.filesystem.deleteFile.mockRejectedValueOnce(new Error('File does not exist'));
+    await expect(deletePersistedPhotoStrict('photos/a.jpg')).resolves.toBeUndefined();
+
+    mocks.filesystem.deleteFile.mockRejectedValueOnce(new Error('EIO: disk failure'));
+    await expect(deletePersistedPhotoStrict('photos/a.jpg')).rejects.toThrow('EIO: disk failure');
   });
 });
