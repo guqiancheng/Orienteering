@@ -27,7 +27,7 @@ from app.domain.render_math import (
     lnglat_to_pixel,
     printed_side_m,
 )
-from app.services import render_map
+from app.services import render_geo_map, render_map, render_primitives
 from app.services.amap_client import AmapStaticMapClient, QpsRateLimiter, StaticMapImage
 from app.services.render_map import ControlPoint, CourseSnapshot, RouteLeg
 
@@ -120,13 +120,14 @@ def _composed_texts(
     """Every string drawn by :func:`compose_map_image` for one printed map."""
 
     texts: list[str] = []
-    original = render_map._draw_text
+    original = render_geo_map._draw_text
 
     def spy(draw, text, font, xy, **kwargs):
         texts.append(text)
         return original(draw, text, font, xy, **kwargs)
 
-    monkeypatch.setattr(render_map, "_draw_text", spy)
+    monkeypatch.setattr(render_geo_map, "_draw_text", spy)
+    monkeypatch.setattr(render_primitives, "_draw_text", spy)
     render_map.compose_map_image(
         snapshot, layout, _basemap_image(), dpi=dpi, staff=staff
     )
@@ -203,13 +204,14 @@ def test_scale_bar_labels_every_tick_with_integer_metres(
     assert segment_m == float(int(segment_m))
 
     texts: list[str] = []
-    original = render_map._draw_text
+    original = render_geo_map._draw_text
 
     def spy(draw, text, font, xy, **kwargs):
         texts.append(text)
         return original(draw, text, font, xy, **kwargs)
 
-    monkeypatch.setattr(render_map, "_draw_text", spy)
+    monkeypatch.setattr(render_geo_map, "_draw_text", spy)
+    monkeypatch.setattr(render_primitives, "_draw_text", spy)
     page_width, page_height = _page_size(dpi)
     page = Image.new("RGB", (page_width, page_height), (255, 255, 255))
     render_map._draw_scale_bar(
@@ -350,13 +352,13 @@ def test_player_and_staff_pages_share_one_layout_and_one_tile(
     test_settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[tuple[render_map.BasemapLayout, StaticMapImage]] = []
-    original = render_map.compose_map_image
+    original = render_geo_map.compose_map_image
 
     def spy(snapshot, layout, basemap, *, dpi=render_map.MAP_DPI, staff=False):
         seen.append((layout, basemap))
         return original(snapshot, layout, basemap, dpi=dpi, staff=staff)
 
-    monkeypatch.setattr(render_map, "compose_map_image", spy)
+    monkeypatch.setattr(render_geo_map, "compose_map_image", spy)
     render_map.render_artifact_package(
         _snapshot(4), test_settings, dpi=72, basemap=_basemap_image()
     )
@@ -659,13 +661,14 @@ def test_player_map_draws_the_leg_table_only_when_there_are_legs(
     snapshot = _snapshot(legs)
     layout = render_map.plan_basemap(snapshot, dpi=72)
     texts: list[str] = []
-    original = render_map._draw_text
+    original = render_geo_map._draw_text
 
     def spy(draw, text, font, xy, **kwargs):
         texts.append(text)
         return original(draw, text, font, xy, **kwargs)
 
-    monkeypatch.setattr(render_map, "_draw_text", spy)
+    monkeypatch.setattr(render_geo_map, "_draw_text", spy)
+    monkeypatch.setattr(render_primitives, "_draw_text", spy)
     render_map.compose_map_image(snapshot, layout, _basemap_image(), dpi=72, staff=False)
 
     cells = [text for text in texts if "→" in text]
@@ -716,13 +719,14 @@ def test_player_map_never_shows_staff_codes_and_staff_keeps_the_code_table(
     layout = render_map.plan_basemap(snapshot, dpi=72)
     codes = {control.code for control in snapshot.controls}
     texts: list[str] = []
-    original = render_map._draw_text
+    original = render_geo_map._draw_text
 
     def spy(draw, text, font, xy, **kwargs):
         texts.append(text)
         return original(draw, text, font, xy, **kwargs)
 
-    monkeypatch.setattr(render_map, "_draw_text", spy)
+    monkeypatch.setattr(render_geo_map, "_draw_text", spy)
+    monkeypatch.setattr(render_primitives, "_draw_text", spy)
     basemap = _basemap_image()
 
     render_map.compose_map_image(snapshot, layout, basemap, dpi=72, staff=False)
