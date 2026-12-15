@@ -14,7 +14,7 @@ from app.services.render_cards import (
     BAR_HEIGHT_MM,
     BUNDLED_TEXT_FONT_PATH,
     CARD_DPI,
-    SEQUENCE_TEXT_HEIGHT_MM,
+    EVENT_NAME_HEIGHT_MM,
     SIDE_MARGIN_MM,
     SYMBOL_HEIGHT_MM,
     SYMBOL_TOP_GAP_MM,
@@ -64,7 +64,7 @@ def test_pdf_is_a4_and_paginated_two_cards_per_page() -> None:
     assert len(re.findall(rb"/Type\s*/Page\b", single)) == 1
 
 
-def test_symbol_is_about_ninety_millimetres_and_vertically_centred(
+def test_symbol_is_about_sixty_millimetres_and_vertically_centred(
     pages: list[Image.Image],
 ) -> None:
     page = pages[0]
@@ -72,9 +72,9 @@ def test_symbol_is_about_ninety_millimetres_and_vertically_centred(
     assert page.size == (mm_px(210), mm_px(297))
     assert page.mode == "L"
 
-    # Region between the top-left "No.k" line and the bar label, so only the
-    # control code contributes ink.
-    header_bottom_mm = TOP_MARGIN_MM + SEQUENCE_TEXT_HEIGHT_MM
+    # Region between the event-name line and the bar label, so only the control
+    # code contributes ink.
+    header_bottom_mm = TOP_MARGIN_MM + EVENT_NAME_HEIGHT_MM
     label_top_mm = 148.5 - BAR_BOTTOM_MARGIN_MM - BAR_HEIGHT_MM - 3.0 - 6.0
     box = (0, mm_px(header_bottom_mm + 2), page_width, mm_px(label_top_mm - 2))
     bbox = ink_bbox(page, box)
@@ -84,10 +84,28 @@ def test_symbol_is_about_ninety_millimetres_and_vertically_centred(
     assert (y1 - y0) == pytest.approx(mm_px(SYMBOL_HEIGHT_MM), abs=mm_px(2))
     assert (x0 + x1) / 2 == pytest.approx(page_width / 2, abs=mm_px(1))
 
+    # A 60 mm symbol on a 186 mm wide face keeps large side margins instead of
+    # stretching across the card.
+    assert x0 > mm_px(30)
+    assert page_width - (box[0] + x1) > mm_px(30)
+
     expected_center_y = (
         mm_px(header_bottom_mm + SYMBOL_TOP_GAP_MM) + mm_px(label_top_mm)
     ) / 2
     assert box[1] + (y0 + y1) / 2 == pytest.approx(expected_center_y, abs=mm_px(2))
+
+
+def test_card_has_no_sequence_number_at_the_top_left(pages: list[Image.Image]) -> None:
+    page = pages[0]
+    # Top-left area of the card face, clear of cut marks (page edge) and of the
+    # right-aligned event name; the old layout printed "No.k" here.
+    box = (
+        mm_px(SIDE_MARGIN_MM),
+        mm_px(TOP_MARGIN_MM),
+        mm_px(60),
+        mm_px(TOP_MARGIN_MM + 20),
+    )
+    assert ink_bbox(page, box) is None
 
 
 def test_bottom_black_bar_with_no_mirrored_bar_at_the_card_top(
