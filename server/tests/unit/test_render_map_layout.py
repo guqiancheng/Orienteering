@@ -385,7 +385,7 @@ def test_render_requests_a_tight_tile_and_keeps_it_for_both_maps(
     plan = render_map.plan_basemap(snapshot, dpi=72)
     with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
         monkeypatch.setattr(
-            render_geo_map,
+            render_map,
             "AmapStaticMapClient",
             lambda key: AmapStaticMapClient(
                 key, client=http_client, limiter=QpsRateLimiter(1000.0)
@@ -422,7 +422,7 @@ def test_a_rounding_sized_deficit_does_not_drop_a_zoom(
     plan = render_map.plan_basemap(snapshot, dpi=72)
     with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
         monkeypatch.setattr(
-            render_geo_map,
+            render_map,
             "AmapStaticMapClient",
             lambda key: AmapStaticMapClient(
                 key, client=http_client, limiter=QpsRateLimiter(1000.0)

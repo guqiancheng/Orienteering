@@ -90,7 +90,7 @@ from app.services.render_geo_map import (
     paper_distance_cm,
     plan_basemap,
     reference_grid,
-    render_artifact_package,
+    render_artifact_package as _render_geo_artifact_package,
 )
 from app.services.render_image_map import (
     IMAGE_MAP_MODES,
@@ -181,3 +181,27 @@ from app.services.render_primitives import (
     _vertex_radius_px,
     route_legs,
 )
+
+
+def render_artifact_package(
+    snapshot: CourseSnapshot,
+    settings: Settings,
+    *,
+    dpi: int = MAP_DPI,
+    map_size_mm: float = MAP_SIZE_MM,
+    basemap: StaticMapImage | None = None,
+) -> ArtifactPackage:
+    """Render player map, staff map and control cards for one course revision.
+
+    ``basemap`` lets callers (tests, offline re-renders) reuse an already-fetched
+    image; otherwise the basemap is fetched once from AMap and shared by both
+    maps.
+    """
+    return _render_geo_artifact_package(
+        snapshot,
+        settings,
+        dpi=dpi,
+        map_size_mm=map_size_mm,
+        basemap=basemap,
+        _amap_client_cls=AmapStaticMapClient,
+    )

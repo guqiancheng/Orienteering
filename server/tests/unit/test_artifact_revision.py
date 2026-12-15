@@ -34,7 +34,7 @@ from app.api import admin_artifacts
 from app.config import Settings
 from app.db import create_session_factory
 from app.models import Event, Run
-from app.services import render_geo_map, render_map
+from app.services import render_map
 from app.services.amap_client import (
     AmapError,
     AmapKeyMissingError,
@@ -796,7 +796,7 @@ def test_renders_share_one_rate_limiter_for_the_same_key(
                 amap_key, client=http_client, clock=fake.clock, sleep=fake.sleep
             )
 
-        monkeypatch.setattr(render_geo_map, "AmapStaticMapClient", factory)
+        monkeypatch.setattr(render_map, "AmapStaticMapClient", factory)
         settings = replace(test_settings, amap_web_service_key=key)
         snapshot = _snapshot()
         for _ in range(4):
@@ -833,7 +833,7 @@ def test_small_basemap_grid_replans_to_a_lower_zoom(
                 limiter=QpsRateLimiter(1000.0),
             )
 
-        monkeypatch.setattr(render_geo_map, "AmapStaticMapClient", factory)
+        monkeypatch.setattr(render_map, "AmapStaticMapClient", factory)
         snapshot = _snapshot()
         package = render_map.render_artifact_package(
             snapshot,

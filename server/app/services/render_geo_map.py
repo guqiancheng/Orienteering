@@ -787,17 +787,20 @@ def render_artifact_package(
     dpi: int = MAP_DPI,
     map_size_mm: float = MAP_SIZE_MM,
     basemap: StaticMapImage | None = None,
+    _amap_client_cls: type[AmapStaticMapClient] | None = None,
 ) -> ArtifactPackage:
     """Render player map, staff map and control cards for one course revision.
 
     ``basemap`` lets callers (tests, offline re-renders) reuse an already-fetched
     image; otherwise the basemap is fetched once from AMap and shared by both
-    maps.
+    maps.  ``_amap_client_cls`` lets the ``render_map`` facade keep its
+    module-level ``AmapStaticMapClient`` patch point working.
     """
     layout = plan_basemap(snapshot, dpi=dpi, map_size_mm=map_size_mm)
     image = basemap
     if image is None:
-        with AmapStaticMapClient(settings.amap_web_service_key) as amap:
+        client_cls = _amap_client_cls or AmapStaticMapClient
+        with client_cls(settings.amap_web_service_key) as amap:
             for attempt in range(1, BASEMAP_FETCH_ATTEMPTS + 1):
                 image = amap.fetch(
                     layout.bbox.center_lng,
