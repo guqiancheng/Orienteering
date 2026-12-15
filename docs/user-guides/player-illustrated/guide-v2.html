@@ -9,8 +9,9 @@ h2{font-size:31px;margin:0 0 10px;color:#185b48}p{margin:4px 0;font-size:20px}b{
 </style><style id="paper"></style>
 <nav><button onclick="show(0)">立式海报</button><button onclick="show(1)">A5 小册子</button><button onclick="print()">打印当前页</button></nav>
 <aside></aside><main><article></article></main><div class="hint">当前版入口 · 界面均为示意，按钮不可操作 · 可用左右方向键翻页 · 真实截图与印刷打样待后续 · <a href="DESIGN-LOG.md">设计记录</a></div>
+<style>.book section{height:220px}.book header{height:200px}.book h1{font-size:48px}.book h2{font-size:27px}.book p{font-size:19px}.book figure{font-size:17px;padding:13px}.book footer{height:125px}.help{height:370px;padding:20px 54px;background:#fff}.help h3{font-size:25px;color:#185b48;margin:0 0 12px}.help p{font-size:19px;line-height:1.65;margin:9px 0}.help b{color:#744400}</style>
 <script>
-const art=document.querySelector('article'),bar=document.querySelector('aside'),box=document.querySelector('main')
+const art=document.querySelector('article'),bar=document.querySelector('aside'),box=document.querySelector('main'),paper=document.getElementById('paper')
 let page=0
 const map='<svg width="260" height="225" viewBox="0 0 260 225" fill="none">'+Array.from({length:16},(_,i)=>'<path d="M'+(i*13-75)+' 240 q 170 -90 110 -150 t 102 -130" stroke="#72ab8b" opacity=".32"/>').join('')+'<g stroke="#f2a2e8" stroke-width="3"><path d="M48 165l31 6 -10 -30Z M79 171l75 -33 M175 120l28 -57"/><circle cx="165" cy="133" r="15"/><circle cx="210" cy="46" r="16"/><circle cx="210" cy="46" r="10"/></g></svg>'
 const rows=[
@@ -24,15 +25,12 @@ const rows=[
 ['检查照片','清晰就点<b>确认打卡</b>。<br>看不清就点<b>重拍</b>。','<strong>确认打卡</strong><span>重拍</span>'],
 ['检查各点照片','每个点至少确认一张照片。<br>长按<b>完成打卡并停表</b> 3 秒。','停表与放弃比赛<strong>完成打卡并停表（长按 3 秒）</strong>'],
 ['确认停表','按住满 3 秒直接停表。<br>中途松开或滑出即取消。','确认停表<strong>按住 3 秒直接停表</strong>']]
-function show(n){page=n;let book=n>0;art.className=book?'book':'';document.querySelectorAll('nav button').forEach((b,i)=>b.className=i===+book?'on':'')
+function baseShow(n){page=n;let book=n>0;art.className=book?'book':'';document.querySelectorAll('nav button').forEach((b,i)=>b.className=i===+book?'on':'')
 bar.innerHTML=book?'<button onclick="show(page-1)" '+(n===1?'disabled':'')+'>← 上一页</button> A5 · 内页 '+n+' / 5 <button onclick="show(page+1)" '+(n===5?'disabled':'')+'>下一页 →</button>':'报到处 · 60 × 90 cm'
 let title=['扫码加入比赛','扫码加入比赛','填写报名信息','等待出发','拍照打卡','到达终点'][n],tip=['扫码失败可输赛事码；自动分配参赛号；停表/退出/确认成绩长按3秒。','扫码后会自动查询赛事，无需再点「查询赛事」。','系统自动分配 3 位顺序参赛号，请在起点等待出发指令。','可在候赛页展开指南针自检；换人或重跑可退出候赛（长按 3 秒确认）。','离开前检查照片，回头补拍可能需要重拍后续点位；指南针只辅助辨向，不参与判分。','停表需长按 3 秒，松开即取消；停表后不能再重拍，上传时间不计入比赛用时。'][n]
 art.innerHTML='<header>'+map+'<small>ORIENTEERING　 /　 运动员指南</small><h1>'+title+'</h1><p>'+['报名成功后，请在起点等候出发。','请使用现场提供的赛事二维码。','只需填写姓名，系统会自动分配参赛号。','在起点等候工作人员放行。','每到一个打卡点，重复以下操作。','停表前，请先检查所有照片。'][n]+'</p></header>'+rows.slice(book?n*2-2:0,book?n*2:4).map(([h,p,f],j)=>'<section><i>0'+(j+1)+'</i><div><h2>'+h+'</h2><p>'+p+'</p></div><figure>'+f+'</figure></section>').join('')+'<footer>'+tip+'<div><span>校园定向越野　 /　 界面示意</span><span>'+(book?'0'+n+'　／　05':'报到处　·　选手报名')+'</span></div></footer>'
 paper.textContent='@page{size:'+(book?'148mm 210mm':'600mm 900mm')+';margin:0}';fit()}
 function fit(printing=false){let h=page?1135:1200,s=printing?(page?148:600)*96/25.4/800:Math.min((innerWidth-22)/800,1);box.style.width=800*s+'px';box.style.height=h*s+'px';art.style.transform='scale('+s+')'}
-onresize=()=>fit();onbeforeprint=()=>fit(true);onafterprint=()=>fit();onkeydown=e=>{if(page&&e.key==='ArrowRight'&&page<5)show(page+1);else if(page>1&&e.key==='ArrowLeft')show(page-1)};show(location.hash==='#book'?1:0)
-</script><style>.book section{height:220px}.book header{height:200px}.book h1{font-size:48px}.book h2{font-size:27px}.book p{font-size:19px}.book figure{font-size:17px;padding:13px}.book footer{height:125px}.help{height:370px;padding:20px 54px;background:#fff}.help h3{font-size:25px;color:#185b48;margin:0 0 12px}.help p{font-size:19px;line-height:1.65;margin:9px 0}.help b{color:#744400}</style>
-<script>
 const help=[
 ['扫码打不开','检查手机能否连接赛事服务器；扫码失败可输入 6 位赛事码，点「查询赛事」。','相机打不开','在系统设置允许 App 使用相机，再返回重试；仍失败请联系工作人员。','赛事无法报名','未发布时等待管理员发布后报名；赛事已结束则无法报名，请联系工作人员。'],
 ['想退出候赛或换人','在候赛页点「退出候赛 / 更换选手」，在弹窗内长按 3 秒确认；退出后回到报名页，可重新填写姓名或重跑。退出前请确认记录与照片不再需要保留。','姓名填错','退出当前记录后重新填写正确姓名即可；重名不会被拦截，系统会自动分配不同参赛号。','手机故障或换机','请管理员签发取回码，在新手机「设置」页领用；新手机已有记录会先确认清理，旧手机未上传的照片无法恢复。'],
@@ -42,11 +40,11 @@ const help=[
 ['判分无效，想申诉','仅普通打卡判分无效时可点「提交申诉」；待核时先等管理员处理，核时驳回、弃权、未完赛及确认成绩后不能申诉。','怎样填写理由','说明具体点位及判分疑问，点「提交申诉」后等待处理，再用「刷新成绩」查看结果。','重跑或退出比赛','页面底部可点「重跑或退出比赛」，弹窗内长按 3 秒确认；本机未上传资料会永久删除，退出后无法再查看本次成绩。']
 ];
 rows.push(['核对逐点成绩','点<b>刷新成绩</b>。<br>检查用时、照片与判分。','<strong>刷新成绩</strong>'],['确认或申诉','核对无误再<b>确认成绩</b>（长按 3 秒）。<br>有判分疑问先<b>提交申诉</b>。','<strong>确认成绩（长按 3 秒）</strong><span>提交申诉</span>']);
-const originalShow=show;
-show=function(n){originalShow(Math.min(n,5));page=n;if(n===0)return;
+function show(n){baseShow(Math.min(n,5));page=n;if(n===0)return;
 if(n===6){art.querySelector('h1').textContent='核对成绩';art.querySelector('header p').textContent='确认前，请先核对用时和逐点判分。';art.querySelectorAll('section').forEach(x=>x.remove());art.querySelector('footer').insertAdjacentHTML('beforebegin',rows.slice(10,12).map(([h,p,f],j)=>'<section><i>0'+(j+1)+'</i><div><h2>'+h+'</h2><p>'+p+'</p></div><figure>'+f+'</figure></section>').join(''));art.querySelector('footer').innerHTML='确认成绩后不能撤销或申诉；停表、确认成绩与退出/重跑均须长按 3 秒。<div><span>运动员参赛指南 · 界面示意</span><span>06 / 06</span></div>'}
 art.querySelector('footer').insertAdjacentHTML('beforebegin','<div class="help"><h3>遇到这些情况怎么办？</h3>'+Array.from({length:3},(_,j)=>'<p><b>'+help[n-1][j*2]+'　</b>'+help[n-1][j*2+1]+'</p>').join('')+'</div>');
 bar.innerHTML='<button onclick="show(page-1)" '+(n===1?'disabled':'')+'>← 上一页</button> A5 · 内页 '+n+' / 6 <button onclick="show(page+1)" '+(n===6?'disabled':'')+'>下一页 →</button>';
 art.querySelector('footer div span:last-child').textContent='0'+n+' / 06';fit();
-};onkeydown=e=>{if(page&&e.key==='ArrowRight'&&page<6)show(page+1);else if(page>1&&e.key==='ArrowLeft')show(page-1)};show(location.hash==='#book'?1:0);
+}
+window.onresize=()=>fit();window.onbeforeprint=()=>fit(true);window.onafterprint=()=>fit();window.onkeydown=e=>{if(page&&e.key==='ArrowRight'&&page<6)show(page+1);else if(page>1&&e.key==='ArrowLeft')show(page-1)};show(location.hash==='#book'?1:0);
 </script></html>
