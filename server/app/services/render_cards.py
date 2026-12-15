@@ -5,11 +5,12 @@ Layout contract:
 - A4 portrait page, two A5 landscape cards per page, thin cut marks at the page
   and card corners.
 - Each card shows exactly one 2-character control code in the bundled bold
-  sans font at roughly 90 mm glyph height, pure black on white.
+  sans font at roughly 60 mm glyph height, pure black on white, with generous
+  white space around the symbol instead of filling the card face.
 - The bottom edge carries an 8 mm black bar plus a small "此边朝下" label so an
   upside-down card is obvious to the staff member who posts it.
-- A small ``No.k`` sits at the top-left and the (tiny) event name at the
-  top-right; the card face contains no other letter/digit combination.
+- The (tiny) event name sits at the top-right; the card face carries no
+  control sequence number and no other letter/digit combination.
 
 Chinese text uses the bundled Noto Sans SC Bold (SIL OFL 1.1, see
 ``assets/fonts/LICENSE_NOTO.txt``); when that font is missing the renderer
@@ -38,10 +39,9 @@ A4_WIDTH_MM = 210.0
 A4_HEIGHT_MM = 297.0
 SIDE_MARGIN_MM = 12.0
 TOP_MARGIN_MM = 10.0
-SEQUENCE_TEXT_HEIGHT_MM = 8.0
 EVENT_NAME_HEIGHT_MM = 4.5
 EVENT_NAME_MAX_WIDTH_MM = 70.0
-SYMBOL_HEIGHT_MM = 90.0
+SYMBOL_HEIGHT_MM = 60.0
 SYMBOL_TOP_GAP_MM = 4.0
 BAR_HEIGHT_MM = 8.0
 BAR_BOTTOM_MARGIN_MM = 10.0
@@ -227,7 +227,6 @@ def _draw_card(
     page_width: int,
     card_top: int,
     card_height: int,
-    seq: int,
     code: str,
     event_name: str,
     text_font_path: Path,
@@ -235,12 +234,6 @@ def _draw_card(
 ) -> None:
     side = px(SIDE_MARGIN_MM)
     top_pad = px(TOP_MARGIN_MM)
-
-    sequence_text = f"No.{seq}"
-    sequence_font = _sized_font(
-        str(BUNDLED_FONT_BOLD_PATH), sequence_text, px(SEQUENCE_TEXT_HEIGHT_MM)
-    )
-    _draw_ink_at(draw, sequence_text, sequence_font, side, card_top + top_pad)
 
     if event_name:
         name_font = _sized_font(str(text_font_path), event_name, px(EVENT_NAME_HEIGHT_MM))
@@ -264,7 +257,7 @@ def _draw_card(
     )
 
     symbol_font = _sized_font(str(BUNDLED_FONT_BOLD_PATH), code, px(SYMBOL_HEIGHT_MM))
-    header_bottom = card_top + top_pad + _ink_height(sequence_font, sequence_text)
+    header_bottom = card_top + top_pad + px(EVENT_NAME_HEIGHT_MM)
     symbol_area_top = header_bottom + px(SYMBOL_TOP_GAP_MM)
     label_top = label_bottom - label_height
     _draw_ink_centered(draw, code, symbol_font, page_width / 2, (symbol_area_top + label_top) / 2)
@@ -313,7 +306,6 @@ def render_card_pages(
                 page_width=page_width,
                 card_top=card_top,
                 card_height=page_height - card_top if offset else card_height,
-                seq=page_start + offset + 1,
                 code=code,
                 event_name=title,
                 text_font_path=text_font_path,
