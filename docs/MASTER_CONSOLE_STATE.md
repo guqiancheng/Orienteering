@@ -22,6 +22,12 @@
 - 2026-12-12（UTC+8），负责人批准主控台本地接管治理及会话标题规范，描述允许必要英文，合计不超过25字符。以后明确说“你现在是主控台”的会话更新本节持有人，无需二次确认。
 - 当前重点：v1.3 全部 4 项代码任务（`IMG-1`–`IMG-4`）已闭环合入 `master`，`GATE-V1.3` 待人工验收（闸门条目见 `docs/TASKS.csv`，最近提交 `3e6ec43`）；当前无在途开发任务。早期里程碑（M0–M5、GATE-0 至 GATE-5、v1.1、v1.2）均已闭环合入；GitHub 公开版曾发布 `v1.0.0`。
 
+## GATE-V1.3 人工验收现场
+
+- 2026-12-15：主控台按 AGENTS 与任务表开展 GATE-V1.3 人工验收准备。隔离根 `C:/Users/Administrator/.codex/gate-v13-evidence`（runtime/data、materials、screenshots）；后端监听 `192.168.31.121:18510`，复用已有 18510 局域网防火墙规则，网页由 `client/dist-web` 提供，登录凭据与赛事管理员 PIN 存于本地 `runtime/admin-login.txt`（未入库）。调试 APK 由 master `d7db973` 构建，SHA256 `F05AF53E2BF93A0B1A68050E6EC93F0433120EB64FDF1805AB312FE4E9901C2C`，已安装至设备 `ca3b0b06`（2203121C）。
+- 验收进度：网页新建赛事 ID 1（图片制图、旧底图、1600×1200 合成底图，路线版本 2）；手机 App 登录赛事 #1 管理员后离线采集 5 个点位（集合批次 `cce8cb03-c185-4467-a78b-2b1225485912`），断网重启后点位保留，恢复局域网后上传成功，回执摘要 `06bda948454e…`。服务端同批次原样重放返回 200 `deduplicated=true`，改内容同批次返回 409 `SURVEY_BATCH_CONFLICT`，数据库仍为 1 个集合、5 个点位；证据 `runtime/idempotency-verification.json`。当前停在图片路线编辑器载入手机采集集合。
+- 2026-12-15 负责人反馈待记录问题：图片路线编辑器顶部工具栏按钮样式异常（放大、缩小、适应窗口、平移模式与更换底图排列不齐，“更换底图”换行偏右并压近下方提示文字）。另观察到尚未载入路线（已标圆心 0/0）时绿色提示却显示“全部点位已标圆心，可保存路线版本后生成产物”，与下方“还没有正式点位”提示矛盾。以上记录供负责人决定是否立项修复；未修改任务表状态或业务代码。
+
 ## 在途执行者与协作注意
 
 - 2026-12-15：负责人批准清理 V1.2-MAP-PAPER-DISTANCE 残留。主控台在 master 执行 `git worktree prune` 移除失效 worktree 注册 `C:/Users/Administrator/.codex/worktrees/v1.2-map-paper-distance/Orienteering`（gitdir 指向不存在位置），并执行 `git branch -d codex/v1.2-map-paper-distance`（`10f0388`，已为 master 祖先）。宿主机侧核实残留物理目录为空（条目 0），写入外部证据 `C:/Users/Administrator/.codex/tmp/v1.2-map-paper-distance-cleanup/evidence.json` 后，按 `scripts/cleanup_worktree.ps1` 预检 Success（PhysicalStatus Ready / RegistrationStatus Absent）、执行 Success（PhysicalStatus Absent / RegistrationStatus Absent / BranchStatus NotRequested）、只读复核 Success（PhysicalStatus Absent / RegistrationStatus Absent）；物理目录、Git 注册与分支均复核 Absent。残留的检验隔离根 `C:/Users/Administrator/.codex/tmp/v1.2-map-paper-distance`（含 samples/、check_scale.py、commit-msg.txt、make_long_samples.py、make_samples.py）经宿主机盘点生成临时副本证据 `C:/Users/Administrator/.codex/tmp/v1.2-map-paper-distance-cleanup/temporary-copy-evidence.json`（inputs 为基准 `9cf0a43424876c160da997cd59e782aec1d7b27b` 与开发 `10f038826662e3979c6b08b1c80a5bf7da3942a6`），`scripts/cleanup_worktree.ps1` 预检 Success（PhysicalStatus Ready）、执行 Success（PhysicalStatus Absent）、只读复核 Success（PhysicalStatus Absent）；TemporaryCopyPath 复核为 Absent。至此 V1.2-MAP-PAPER-DISTANCE 工作树、分支与检验隔离副本残留全部清理完毕。
