@@ -681,7 +681,7 @@ def get_run_review(id: int, request: Request, db: Db) -> RunReviewResponse:
             except ValidationError:
                 continue
             # Keep the original scoring decision while presenting current OCR evidence.
-            for name in ("adopted_attempt", "latest_attempt"):
+            for name in ("first_attempt", "adopted_attempt", "latest_attempt"):
                 recorded = getattr(control, name)
                 if recorded is not None:
                     setattr(control, name, summaries.get(recorded.attempt_id))

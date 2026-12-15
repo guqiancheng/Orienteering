@@ -1056,13 +1056,14 @@ def _build_result_detail(
 ) -> dict[str, Any]:
     controls: list[dict[str, Any]] = []
     for control in score.controls:
+        first = attempts_by_id.get(int(control.first.attempt_id)) if control.first else None
         adopted = (
             attempts_by_id.get(int(control.adopted.attempt_id)) if control.adopted else None
         )
         latest = attempts_by_id.get(int(control.latest.attempt_id)) if control.latest else None
         item = ControlResultItem(
             seq=control.seq,
-            first_attempt=_attempt_summary(attempts_by_id[int(control.first.attempt_id)]) if control.first else None,
+            first_attempt=_attempt_summary(first) if first else None,
             expected_code=codes.get(control.seq),
             passed=control.passed,
             failure_reason=control.failure_reason,

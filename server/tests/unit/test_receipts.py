@@ -1421,3 +1421,8 @@ def test_event_rule_drives_verification_and_preserves_ready_results(client, db_s
     review = client.get(f"/api/v1/runs/{run_id}/review", headers=_auth(admin_token))
     assert review.status_code == 200 and review.json()["rule_version"] == rule
     assert review.json()["outcome"] == expected
+    if rule == "RETAKE_V2":
+        first = review.json()["controls"][2]["first_attempt"]
+        evidence = next(a for a in review.json()["attempts"] if a["attempt_id"] == first["attempt_id"])
+        assert first["ocr_status"] == evidence["ocr_status"] == "DONE"
+        assert first["ocr_pass"] == evidence["ocr_pass"] is True

@@ -106,7 +106,7 @@ export default function RacePage({
   const navigate = useNavigate();
   const race = useStore(store.store);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ tone: 'success' | 'warning' | 'error'; text: string } | null>(null);
   const [finishOpen, setFinishOpen] = useState(false);
   const [abandonOpen, setAbandonOpen] = useState(false);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
@@ -189,7 +189,7 @@ export default function RacePage({
     try {
       await action();
     } catch (error) {
-      setMessage(describeRaceError(error));
+      setMessage({ tone: 'error', text: describeRaceError(error) });
       if (error instanceof RaceStoreError && error.code === 'PHOTO_NOT_PERSISTED') {
         setRecoveryFailed(true);
       }
@@ -232,7 +232,9 @@ export default function RacePage({
         readGps,
         flush: store.flush,
       });
-      setMessage(confirmed.gps ? '照片已保存，定位及照片将在赛后核验。' : '无有效定位，已保留待核验记录并继续。赛后按照片核验，必要时可申诉。');
+      setMessage(confirmed.gps
+        ? { tone: 'success', text: '照片已保存，定位及照片将在赛后核验。' }
+        : { tone: 'warning', text: '无有效定位，已保留待核验记录并继续。赛后按照片核验，必要时可申诉。' });
       setRecoveryFailed(false);
       // Confirmed check-in (including the last point and single-point events) clears the lock.
       dispatchLockEvent('confirm-success');
@@ -357,12 +359,18 @@ export default function RacePage({
 
       {message ? (
         <div
-          role="alert"
-          className="rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+          role={message.tone === 'error' ? 'alert' : 'status'}
+          className={`rounded-xl border p-3 text-base leading-6 ${
+            message.tone === 'error' ? 'border-[#E3B4AC] bg-[#FBE5E0] text-[#8B251E]'
+              : message.tone === 'warning' ? 'border-[#E6CD8D] bg-[#FFF0CB] text-[#744400]'
+                : 'border-[#A8D5BD] bg-[#E8F5ED] text-[#235C3A]'
+          }`}
         >
           <div className="flex items-start gap-2">
-            <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
-            <p>{message}</p>
+            {message.tone === 'error'
+              ? <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+              : <CheckCircle2 size={18} className="mt-0.5 shrink-0" aria-hidden="true" />}
+            <p>{message.text}</p>
           </div>
         </div>
       ) : null}
