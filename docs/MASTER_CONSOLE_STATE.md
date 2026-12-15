@@ -20,4 +20,5 @@
 
 - **Web 路线编辑器点位图形调整（待立项）**：现有双环圆形不符合预期；打卡点改为细线单圆环并保留序号，起点用无序号细线单圆环，终点用大小与线宽近似的空心三角形；地图标记、右侧点位列表及相关图例同步，印刷产物是否同步待立项时明确。排查入口：`CourseMap.tsx`、`course-map.css`、`CourseEditor.tsx`。
 - **v1.0 发布时延后至按需处理的事项**：选手端 `VITE_PLAYER_API_MOCK` 过渡开关（默认关闭）、`M5-USER-GUIDES` 选手指南真机截图/印刷打样、`M5-WINDOWS-DEPLOY` T1–T3、`M1-2` 境外边界（按中国大陆使用范围保留备注，不自动派发）。
+- **存量代码质量优化与架构瘦身（已登记，待确认优先级与派发时机）**：2026-12-16 负责人决定纳入任务表跟踪，已登记三阶段待开发任务（里程碑：工程维护）：`ENG-CODE-AUDIT`（阶段 1 只读体检与重构方案）→ `ENG-DEAD-CLEANUP`（阶段 2 死代码清理）→ `ENG-CODE-SLIM`（阶段 3 核心模块减法重构与高优问题修复），阶段间为前置依赖。前置：master `55273c5` 已提交 4 个 Clean Code/重构 Skill（`code-simplifier`、`dead-code-cleanup`、`architecture-audit`、`karpathy-guidelines`）；SonarQube Cloud 已接入（US 区，Org `guqiancheng`，Project `guqiancheng_Orienteering`），首次扫描 48 个问题（BLOCKER 2 / CRITICAL 2 / MAJOR 41 / MINOR 3，技术债约 633 分钟），热点在 `server/scripts/spike_amap.py`、`spike_ocr.py`、`docs/user-guides/player-illustrated/`、`client/src/web/pages/EventNewPage.tsx`、`client/src/shared/api/client.ts`、`server/app/main.py` 等。待裁决：① 三阶段优先级与派发时机；② 本地 `.sonar-config.json` 入库或加入 `.gitignore`（当前未跟踪、未忽略）；③ 阶段 1 只读方案是否授权落盘及落盘位置。
 - **无未登记的已批合入决定**；无法访问外部证据目录时须明确标注，不得将旧记录文字当作验证成功。
