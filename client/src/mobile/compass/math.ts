@@ -70,7 +70,7 @@ export function applyDeclination(magneticHeadingDeg: number, declinationDeg: num
   return normalizeDeg(magneticHeadingDeg + declinationDeg);
 }
 
-export type GuidanceKind = 'aligned' | 'left' | 'right' | 'paused';
+type GuidanceKind = 'aligned' | 'left' | 'right' | 'paused';
 
 export interface BearingGuidance {
   kind: GuidanceKind;

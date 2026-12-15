@@ -24,7 +24,7 @@ export interface RecoveredPhoto {
   mimeType: string;
 }
 
-export type CameraRecoveryFailureReason = 'cancelled' | 'restore_failed' | 'persist_failed';
+type CameraRecoveryFailureReason = 'cancelled' | 'restore_failed' | 'persist_failed';
 
 export interface CameraRecoveryDeps<P extends PendingCaptureLike = PendingCaptureLike> {
   /** Read at event time: the store may have been rehydrated after the listener was installed. */

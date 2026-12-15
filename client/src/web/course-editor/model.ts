@@ -12,7 +12,7 @@ import { haversineM, routeDistanceM, type LngLat } from '../../shared/geo/havers
 
 export const MAX_CONTROLS = 30;
 
-export type CoursePointKind = 'START' | 'CONTROL' | 'FINISH';
+type CoursePointKind = 'START' | 'CONTROL' | 'FINISH';
 
 export interface CoursePoint {
   id: string;
@@ -40,13 +40,13 @@ export interface CourseInput {
   finish?: { lng: number; lat: number } | null;
 }
 
-export interface CourseLeg {
+interface CourseLeg {
   from: CoursePoint;
   to: CoursePoint;
   distanceM: number;
 }
 
-export interface AdjacentOverlap {
+interface AdjacentOverlap {
   fromId: string;
   toId: string;
   fromLabel: string;
@@ -77,10 +77,6 @@ function nextPointId(kind: CoursePointKind): string {
   return `${kind.toLowerCase()}-${Date.now().toString(36)}-${pointSequence}`;
 }
 
-export function emptyCourse(): CourseModel {
-  return { start: null, controls: [], finish: null };
-}
-
 export function createCourseModel(input: CourseInput = {}): CourseModel {
   const controls = (input.controls ?? []).map((control) => ({
     id: nextPointId('CONTROL'),
@@ -109,7 +105,7 @@ export function courseRoute(model: CourseModel): CoursePoint[] {
   ];
 }
 
-export function courseLngLats(model: CourseModel): LngLat[] {
+function courseLngLats(model: CourseModel): LngLat[] {
   return courseRoute(model).map((point) => [point.lng, point.lat] as const);
 }
 
@@ -173,7 +169,7 @@ function isFinitePoint(point: { lng: number; lat: number } | null): boolean {
 }
 
 /** Mirrors the `UpdateCourseRequest` contract for the 1–30 control payload. */
-export function isCourseSaveable(model: CourseModel): boolean {
+function isCourseSaveable(model: CourseModel): boolean {
   if (model.controls.length < 1 || model.controls.length > MAX_CONTROLS) return false;
   if (!isFinitePoint(model.start) || !isFinitePoint(model.finish)) return false;
   const seen = new Set<string>();

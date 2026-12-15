@@ -6,7 +6,7 @@
  * by the loader before use.
  */
 
-export interface AmapLngLat {
+interface AmapLngLat {
   lng: number;
   lat: number;
 }
@@ -29,7 +29,7 @@ export type AmapPolyline = AmapOverlay;
 
 export type AmapCircle = AmapOverlay;
 
-export type AmapTileLayer = object;
+type AmapTileLayer = object;
 
 export interface AmapMap {
   on(event: 'click', handler: (event: AmapClickEvent) => void): void;
@@ -47,7 +47,7 @@ export interface AmapMap {
   destroy(): void;
 }
 
-export interface AmapTileLayerConstructor {
+interface AmapTileLayerConstructor {
   new (options?: Record<string, unknown>): AmapTileLayer;
   Satellite: new (options?: Record<string, unknown>) => AmapTileLayer;
 }

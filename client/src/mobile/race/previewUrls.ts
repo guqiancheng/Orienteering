@@ -10,14 +10,6 @@ export function trackPreviewObjectUrl(url: string): string {
   return url;
 }
 
-export function releasePreviewObjectUrl(url: string | null | undefined): void {
-  if (!url) {
-    return;
-  }
-  activeUrls.delete(url);
-  URL.revokeObjectURL(url);
-}
-
 export function releaseAllPreviewObjectUrls(): void {
   for (const url of activeUrls) {
     try {

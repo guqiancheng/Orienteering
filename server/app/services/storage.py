@@ -14,11 +14,9 @@ import re
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterable, Iterable
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
-from typing import BinaryIO, Protocol, runtime_checkable
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import TypeAdapter, ValidationError
@@ -188,10 +186,6 @@ class NormalizedImage:
     exif_orientation: int
     sha256: str
 
-    @property
-    def extension(self) -> str:
-        return "png" if self.mime_type == BASE_IMAGE_MIME_PNG else "jpg"
-
 
 def sniff_image_mime(data: bytes) -> str:
     """Return the real image MIME type from magic bytes, never the file name."""
@@ -300,66 +294,6 @@ def normalize_base_image(
     )
 
 
-@runtime_checkable
-class ObjectStorage(Protocol):
-    """Storage abstraction supporting atomic temp staging, commit, read, and orphan cleanup."""
-
-    def write_temp_bytes(self, data: bytes, *, prefix: str = "tmp") -> StagedFile: ...
-
-    def write_temp_stream(
-        self,
-        stream: BinaryIO | Iterable[bytes],
-        *,
-        prefix: str = "tmp",
-        chunk_size: int = 65536,
-    ) -> StagedFile: ...
-
-    async def write_temp_async_stream(
-        self,
-        chunks: AsyncIterable[bytes],
-        *,
-        prefix: str = "tmp",
-    ) -> StagedFile: ...
-
-    def commit_temp(
-        self,
-        staged: StagedFile,
-        object_key: str,
-        *,
-        overwrite: bool = True,
-    ) -> str: ...
-
-    def discard_temp(self, staged: StagedFile | Path) -> None: ...
-
-    def put_bytes_atomic(
-        self,
-        object_key: str,
-        data: bytes,
-        *,
-        overwrite: bool = True,
-    ) -> tuple[str, str]: ...
-
-    def exists(self, object_key: str) -> bool: ...
-
-    def read_bytes(self, object_key: str) -> bytes: ...
-
-    def open_read(self, object_key: str) -> BinaryIO: ...
-
-    def resolve_existing_path(self, object_key: str) -> Path: ...
-
-    def delete(self, object_key: str) -> bool: ...
-
-    def cleanup_orphan_temps(self, *, max_age_seconds: float = 0.0) -> list[str]: ...
-
-    def cleanup_unreferenced(
-        self,
-        referenced_keys: set[str],
-        *,
-        prefixes: tuple[str, ...] = ALLOWED_KEY_PREFIXES,
-        min_age_seconds: float = 0.0,
-    ) -> list[str]: ...
-
-
 class LocalDiskStorage:
     """Local filesystem implementation rooted at DATA_DIR with atomic os.replace commits."""
 
@@ -409,65 +343,6 @@ class LocalDiskStorage:
             temp_path.unlink(missing_ok=True)
             raise
         return StagedFile(temp_path=temp_path, size_bytes=len(data), sha256=digest.hexdigest())
-
-    def write_temp_stream(
-        self,
-        stream: BinaryIO | Iterable[bytes],
-        *,
-        prefix: str = "tmp",
-        chunk_size: int = 65536,
-    ) -> StagedFile:
-        temp_path = self._new_temp_path(prefix)
-        digest = hashlib.sha256()
-        total = 0
-        try:
-            with temp_path.open("wb") as fh:
-                if hasattr(stream, "read"):
-                    reader = stream  # type: ignore[assignment]
-                    while True:
-                        chunk = reader.read(chunk_size)
-                        if not chunk:
-                            break
-                        fh.write(chunk)
-                        digest.update(chunk)
-                        total += len(chunk)
-                else:
-                    for chunk in stream:
-                        if not chunk:
-                            continue
-                        fh.write(chunk)
-                        digest.update(chunk)
-                        total += len(chunk)
-                fh.flush()
-                os.fsync(fh.fileno())
-        except Exception:
-            temp_path.unlink(missing_ok=True)
-            raise
-        return StagedFile(temp_path=temp_path, size_bytes=total, sha256=digest.hexdigest())
-
-    async def write_temp_async_stream(
-        self,
-        chunks: AsyncIterable[bytes],
-        *,
-        prefix: str = "tmp",
-    ) -> StagedFile:
-        temp_path = self._new_temp_path(prefix)
-        digest = hashlib.sha256()
-        total = 0
-        try:
-            with temp_path.open("wb") as fh:
-                async for chunk in chunks:
-                    if not chunk:
-                        continue
-                    fh.write(chunk)
-                    digest.update(chunk)
-                    total += len(chunk)
-                fh.flush()
-                os.fsync(fh.fileno())
-        except Exception:
-            temp_path.unlink(missing_ok=True)
-            raise
-        return StagedFile(temp_path=temp_path, size_bytes=total, sha256=digest.hexdigest())
 
     def commit_temp(
         self,
@@ -553,10 +428,6 @@ class LocalDiskStorage:
     def read_bytes(self, object_key: str) -> bytes:
         target = self.resolve_existing_path(object_key)
         return target.read_bytes()
-
-    def open_read(self, object_key: str) -> BinaryIO:
-        target = self.resolve_existing_path(object_key)
-        return target.open("rb")
 
     def resolve_existing_path(self, object_key: str) -> Path:
         normalized, target = self._resolve_target_path(object_key)

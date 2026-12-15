@@ -1,10 +1,8 @@
-"""Shared API error types and placeholder helpers for /api/v1 routers."""
+"""Shared API error types for /api/v1 routers."""
 
 from __future__ import annotations
 
 from typing import Any
-
-from fastapi import status
 
 from app.schemas import ErrorResponse
 
@@ -24,16 +22,6 @@ class ApiError(Exception):
         self.code = code
         self.message = message
         self.details = details or {}
-
-
-def not_implemented(owner_task: str, endpoint: str) -> ApiError:
-    """Create a 501 ApiError for M1-1 frozen route placeholders."""
-    return ApiError(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        code="NOT_IMPLEMENTED",
-        message=f"Endpoint {endpoint} is frozen in M1-1 and will be implemented in {owner_task}.",
-        details={"owner_task": owner_task, "endpoint": endpoint},
-    )
 
 
 COMMON_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {

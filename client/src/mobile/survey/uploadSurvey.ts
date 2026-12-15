@@ -15,7 +15,7 @@ import {
   type SurveyUploadReceipt,
 } from '../../shared/storage/surveyStore';
 
-export type SurveyUploadOutcome =
+type SurveyUploadOutcome =
   | 'uploaded'
   | 'already_uploaded'
   | 'busy'

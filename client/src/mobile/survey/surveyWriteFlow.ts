@@ -40,7 +40,7 @@ export function createSurveyWriteLock(): SurveyWriteLock {
 
 export type SurveyWriteRepository = Pick<SurveyCollectionsRepository, 'update'>;
 
-export type SurveyMutationReason = NonNullable<SurveyMutationResult['reason']>;
+type SurveyMutationReason = NonNullable<SurveyMutationResult['reason']>;
 
 export type SurveyWriteOutcome =
   | { status: 'ok'; collections: SurveyCollectionRecord[] }

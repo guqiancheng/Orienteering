@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 
-export const PHOTO_STORAGE_DIR = 'photos';
+const PHOTO_STORAGE_DIR = 'photos';
 
 export interface PersistedPhoto {
   photoFile: string;
@@ -103,7 +103,7 @@ export async function persistPhotoToDataDir(
   throw new Error('Captured photo has neither path nor webPath');
 }
 
-export async function readPhotoAsBase64(photoFile: string): Promise<string> {
+async function readPhotoAsBase64(photoFile: string): Promise<string> {
   const res = await Filesystem.readFile({
     path: photoFile,
     directory: Directory.Data,

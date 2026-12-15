@@ -4,14 +4,14 @@ export type RaceView = 'join' | 'race' | 'confirm' | 'upload' | 'result';
 
 export type FinishType = 'FINISHED' | 'ABANDONED';
 
-export type UploadStateName =
+type UploadStateName =
   | 'NONE'
   | 'FINISHING'
   | 'UPLOADING'
   | 'VERIFYING'
   | 'READY';
 
-export type RunOutcomeName =
+type RunOutcomeName =
   | 'VALID'
   | 'INVALID'
   | 'ABANDONED'

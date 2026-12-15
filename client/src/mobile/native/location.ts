@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 
-export type GpsProvider = 'gps' | 'network' | 'mock' | 'unknown';
+type GpsProvider = 'gps' | 'network' | 'mock' | 'unknown';
 
 export interface GeoFix {
   lat: number;
@@ -12,7 +12,7 @@ export interface GeoFix {
   provider: GpsProvider;
 }
 
-export interface ProviderStatus {
+interface ProviderStatus {
   hasFinePermission: boolean;
   hasCoarsePermission: boolean;
   hasPermission: boolean;
@@ -21,11 +21,11 @@ export interface ProviderStatus {
   watching: boolean;
 }
 
-export interface NativeGpsPermissionStatus {
+interface NativeGpsPermissionStatus {
   location: 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied';
 }
 
-export interface NativeGpsPlugin {
+interface NativeGpsPlugin {
   checkPermissions(): Promise<NativeGpsPermissionStatus>;
   requestPermissions(): Promise<NativeGpsPermissionStatus>;
   getProviderStatus(): Promise<ProviderStatus>;
@@ -62,18 +62,18 @@ export interface LocationWatchHandle {
   stop: () => Promise<void>;
 }
 
-export const DEFAULT_FIX_MAX_AGE_MS = 10_000;
-export const FUTURE_SKEW_TOLERANCE_MS = 5_000;
-export const MOCK_GPS_PREF_KEY = 'orienteering.mock_gps';
+const DEFAULT_FIX_MAX_AGE_MS = 10_000;
+const FUTURE_SKEW_TOLERANCE_MS = 5_000;
+const MOCK_GPS_PREF_KEY = 'orienteering.mock_gps';
 
-export const NativeGps = registerPlugin<NativeGpsPlugin>('NativeGps');
+const NativeGps = registerPlugin<NativeGpsPlugin>('NativeGps');
 
 /** Wall-clock instant a fix is counted from: arrival time when known, else the provider timestamp. */
 export function effectiveFixTimeMs(fix: { timestamp: number; receivedAt?: number }): number {
   return typeof fix.receivedAt === 'number' && fix.receivedAt > 0 ? fix.receivedAt : fix.timestamp;
 }
 
-export function isValidGeoFix(fix: GeoFix | null | undefined): fix is GeoFix {
+function isValidGeoFix(fix: GeoFix | null | undefined): fix is GeoFix {
   if (!fix) return false;
   if (!Number.isFinite(fix.lat) || fix.lat < -90 || fix.lat > 90) return false;
   if (!Number.isFinite(fix.lng) || fix.lng < -180 || fix.lng > 180) return false;
@@ -223,7 +223,7 @@ export function buildMockFix(config: MockGpsConfig, nowMs: number = Date.now()):
   return isValidGeoFix(candidate) ? candidate : null;
 }
 
-export async function getMockGpsConfig(env?: MockEnvLike): Promise<MockGpsConfig | null> {
+async function getMockGpsConfig(env?: MockEnvLike): Promise<MockGpsConfig | null> {
   if (!isMockGpsAllowed(env)) return null;
   try {
     const { value } = await Preferences.get({ key: MOCK_GPS_PREF_KEY });
@@ -272,7 +272,7 @@ export async function setMockGpsConfig(
   return true;
 }
 
-export type LocationPermissionStatus = NativeGpsPermissionStatus['location'] | 'unavailable';
+type LocationPermissionStatus = NativeGpsPermissionStatus['location'] | 'unavailable';
 
 export interface LocationPermissionOutcome {
   granted: boolean;
@@ -347,20 +347,6 @@ async function readLocationPermission(): Promise<LocationPermissionOutcome> {
   } catch {
     return { granted: false, status: 'denied' };
   }
-}
-
-export async function getProviderStatus(): Promise<ProviderStatus> {
-  if (!Capacitor.isNativePlatform()) {
-    return {
-      hasFinePermission: false,
-      hasCoarsePermission: false,
-      hasPermission: false,
-      gpsEnabled: false,
-      networkEnabled: false,
-      watching: false,
-    };
-  }
-  return NativeGps.getProviderStatus();
 }
 
 type WatchSubscriber = (fix: GeoFix) => void;

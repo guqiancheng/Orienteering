@@ -1,6 +1,6 @@
 import type { components, paths } from './schema';
 
-export type ApiErrorBody = components['schemas']['ErrorResponse'];
+type ApiErrorBody = components['schemas']['ErrorResponse'];
 
 export type HttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete';
 
@@ -100,14 +100,14 @@ export interface UncheckedRequestOptions {
   signal?: AbortSignal;
 }
 
-export function normalizeBaseUrl(raw: string | undefined): string {
+function normalizeBaseUrl(raw: string | undefined): string {
   if (!raw) {
     return '';
   }
   return raw.trim().replace(/\/+$/, '');
 }
 
-export function interpolatePath(
+function interpolatePath(
   template: string,
   pathParams?: Record<string, string | number>,
 ): string {
@@ -123,7 +123,7 @@ export function interpolatePath(
   });
 }
 
-export function appendQueryParams(
+function appendQueryParams(
   url: string,
   query?: Record<string, unknown>,
 ): string {

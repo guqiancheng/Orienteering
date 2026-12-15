@@ -119,7 +119,7 @@ export interface RaceCompassPageInput {
   fullscreen: boolean;
 }
 
-export type CompassCardMode = 'hidden' | 'placeholder' | 'collapsed' | 'inline' | 'fullscreen';
+type CompassCardMode = 'hidden' | 'placeholder' | 'collapsed' | 'inline' | 'fullscreen';
 
 export interface RaceCompassPlan {
   card: CompassCardMode;

@@ -63,7 +63,7 @@ function JoinFallbackNotice() {
   );
 }
 
-export function WebRoutes({ elements = {} }: { elements?: WebRouteElements }) {
+function WebRoutes({ elements = {} }: { elements?: WebRouteElements }) {
   return (
     <Routes>
       <Route path="/" element={<Navigate to={WEB_ROUTES.EVENTS} replace />} />

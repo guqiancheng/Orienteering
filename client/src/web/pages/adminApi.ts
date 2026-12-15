@@ -28,7 +28,7 @@ function storage(): Storage | null {
   return typeof window === 'undefined' ? null : window.localStorage;
 }
 
-export function readAdminToken(): string | null {
+function readAdminToken(): string | null {
   return storage()?.getItem(TOKEN_KEY) ?? null;
 }
 
@@ -38,7 +38,7 @@ export function hasValidAdminToken(): boolean {
   return !Number.isFinite(expiresAt) || expiresAt <= 0 || expiresAt > Date.now();
 }
 
-export function saveAdminToken(token: string, expiresAt?: number | null): void {
+function saveAdminToken(token: string, expiresAt?: number | null): void {
   const store = storage();
   if (!store) return;
   store.setItem(TOKEN_KEY, token);
