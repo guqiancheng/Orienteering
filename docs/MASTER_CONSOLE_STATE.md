@@ -19,6 +19,6 @@
 ## 待裁决与延后事项入口
 
 - **Web 路线编辑器点位图形调整（待立项）**：现有双环圆形不符合预期；打卡点改为细线单圆环并保留序号，起点用无序号细线单圆环，终点用大小与线宽近似的空心三角形；地图标记、右侧点位列表及相关图例同步，印刷产物是否同步待立项时明确。排查入口：`CourseMap.tsx`、`course-map.css`、`CourseEditor.tsx`。
-- **v1.0 发布时延后至按需处理的事项**：选手端 `VITE_PLAYER_API_MOCK` 过渡开关（默认关闭）、`M5-USER-GUIDES` 选手指南真机截图/印刷打样、`M5-WINDOWS-DEPLOY` T1–T3、`M1-2` 境外边界（按中国大陆使用范围保留备注，不自动派发）。
+- **v1.0 发布时延后至按需处理的事项**：选手印刷物料打样、`M1-2` 境外坐标边界（按中国大陆范围使用，不派发）。
 - **存量代码质量优化与架构瘦身（进行中）**：2026-12-16 负责人决定纳入任务表跟踪。已裁决/已执行：① `.sonar-config.json` 已批准入库 master（`d8e02b4`，无密钥/Token，对外推送 GitHub 孤立分支时再按需决定是否排除）；② `ENG-CODE-AUDIT`（阶段 1 只读体检）已由负责人验收收口（2 BLOCKER + 2 CRITICAL 核查 + `architecture-audit` 扫描 + P0/P1/P2 清单完成；剩余 44 条 MAJOR/MINOR 不逐条展开，转入 `ENG-DEAD-CLEANUP` 批量清理与 `ENG-CODE-SLIM` 修复跟踪，如负责人要求补齐全量 48 条可指示重开）；③ `ENG-MOBILE-AUTH-SESSION`（P0 拆分 2：移动端鉴权/会话下沉）已闭环合入（R1，开发 `ed8e8499`，采纳报告 `ENG-MOBILE-AUTH-SESSION-R1-Neon-013300.md` PASS，merge `bb99730`，登记 `ef10f16`，worktree/分支/收件箱已清理）；`ENG-DEAD-CLEANUP` 与 `ENG-RENDER-MAP-SPLIT` 均已闭环合入（merge `0dfa8d7` / `6a88e99`）；`ENG-GUIDE-V2-BLOCKER` 已闭环合入（R1，开发 `4d698a2`，采纳报告 `ENG-GUIDE-V2-BLOCKER-R1-Neon-015345.md` PASS（0 严重/0 一般/1 T级不阻断），merge `2657523`，登记 `4275d3e`，worktree/分支/收件箱已清理）；当前在途任务 1 个（已派发 R1，开发中，基准 `c82c584`，活跃 worktree 1/10）：`ENG-CODE-SLIM` 阶段 3 P1（后端路由解耦 / player.py `_BackgroundVerifier` 拆分、前端 `raceStore`/`surveyStore`/`compass` 模块化，前置 ENG-DEAD-CLEANUP 与 P0 拆分已收口）。
 - **无未登记的已批合入决定**；无法访问外部证据目录时须明确标注，不得将旧记录文字当作验证成功。
