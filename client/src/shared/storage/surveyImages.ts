@@ -6,7 +6,7 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
  * Files live in Directory.Data next to the checkpoint photos so Android cache
  * eviction cannot remove them while the collection is still un-uploaded.
  */
-export const SURVEY_REFERENCE_DIR = 'survey-reference';
+const SURVEY_REFERENCE_DIR = 'survey-reference';
 
 export interface SurveyReferenceFile {
   file: string;
@@ -22,7 +22,7 @@ function extensionForFormat(format: string | undefined): string {
   return format === 'png' ? 'png' : 'jpg';
 }
 
-export function buildSurveyReferencePath(
+function buildSurveyReferencePath(
   batchId: string,
   format: string | undefined,
   now: number = Date.now(),

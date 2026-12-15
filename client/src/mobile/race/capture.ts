@@ -12,7 +12,7 @@ import { pickRaceData, RaceStoreError, type RaceStore } from './raceStore';
 import { captureSession, getSessionGeneration, isSessionCurrent } from './session';
 
 /** The run was exited or replaced while a capture step was awaiting; nothing may be written back. */
-export function sessionStaleError(): RaceStoreError {
+function sessionStaleError(): RaceStoreError {
   return new RaceStoreError('SESSION_STALE');
 }
 

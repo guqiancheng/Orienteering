@@ -1,4 +1,4 @@
-export interface BackButtonListener {
+interface BackButtonListener {
   remove: () => Promise<void>;
 }
 

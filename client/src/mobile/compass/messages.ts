@@ -1,7 +1,7 @@
 import type { CompassAvailability, CompassReading } from '../native/compass';
 import { padDeg, type BearingGuidance } from './math';
 
-export type CompassWarningKind =
+type CompassWarningKind =
   | 'unavailable'
   | 'failed'
   | 'tilt'
@@ -54,7 +54,7 @@ export function resolveCompassWarning(
   return NO_WARNING;
 }
 
-export type LockStatusTone = 'neutral' | 'ok' | 'warn' | 'paused';
+type LockStatusTone = 'neutral' | 'ok' | 'warn' | 'paused';
 
 export interface LockStatus {
   text: string;

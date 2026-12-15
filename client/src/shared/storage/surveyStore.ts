@@ -13,7 +13,7 @@ export const SURVEY_STORE_KEY = 'orienteering.survey.collections.v1';
 /** v2 adds the per-collection `serverKey` namespace; v1 payloads stay readable. */
 export const SURVEY_STORE_VERSION = 2;
 export const SURVEY_MAX_POINTS = 64;
-export const SURVEY_MAX_NAME_LENGTH = 100;
+const SURVEY_MAX_NAME_LENGTH = 100;
 export const SURVEY_MAX_NOTE_LENGTH = 500;
 
 const SURVEY_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{7,127}$/;
@@ -66,7 +66,7 @@ export interface SurveyCollectionRecord {
   lastError: string | null;
 }
 
-export interface SurveyUploadPointPayload {
+interface SurveyUploadPointPayload {
   client_point_id: string;
   seq: number;
   lng_wgs84: number;
@@ -87,7 +87,7 @@ export interface SurveyKeyValueStore {
   set(key: string, value: string): Promise<void>;
 }
 
-export function createPreferencesSurveyKeyValueStore(): SurveyKeyValueStore {
+function createPreferencesSurveyKeyValueStore(): SurveyKeyValueStore {
   return {
     async get(key: string): Promise<string | null> {
       const { value } = await Preferences.get({ key });
@@ -441,10 +441,6 @@ export function isSurveyCollectionEditable(collection: SurveyCollectionRecord): 
   return collection.state === 'local';
 }
 
-export function isSurveyCollectionUploaded(collection: SurveyCollectionRecord): boolean {
-  return collection.state === 'uploaded';
-}
-
 function matchesCollectionTarget(
   collection: SurveyCollectionRecord,
   target: string | SurveyCollectionTarget,
@@ -464,7 +460,7 @@ function replaceCollection(
   );
 }
 
-export function nextSurveyCollectionName(
+function nextSurveyCollectionName(
   collections: readonly SurveyCollectionRecord[],
   eventId: number,
 ): string {

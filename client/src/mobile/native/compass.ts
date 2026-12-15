@@ -11,9 +11,9 @@ import { COMPASS_FIX_MAX_AGE_MS, effectiveFixTimeMs } from './location';
  * `lifecycle` tells the page that the native side force-stopped the sensors
  * (background) so it can re-check its own collapsed / page state.
  */
-export type CompassMode = 'rotation-vector' | 'accel-magnetic' | 'unavailable';
-export type CompassAccuracy = 'high' | 'medium' | 'low' | 'unreliable';
-export type CompassNorthMode = 'true' | 'magnetic';
+type CompassMode = 'rotation-vector' | 'accel-magnetic' | 'unavailable';
+type CompassAccuracy = 'high' | 'medium' | 'low' | 'unreliable';
+type CompassNorthMode = 'true' | 'magnetic';
 
 export interface CompassAvailability {
   available: boolean;
@@ -44,7 +44,7 @@ export interface CompassReading {
   error: string | null;
 }
 
-export interface CompassStartResult {
+interface CompassStartResult {
   started: boolean;
   alreadyRunning: boolean;
   mode: CompassMode;
@@ -73,14 +73,14 @@ export interface CompassLocationRequest {
 }
 
 /** Why the last reading no longer counts as a live direction. */
-export type CompassInvalidationReason =
+type CompassInvalidationReason =
   | 'STOPPED'
   | 'PAUSED'
   | 'STALE'
   | 'NO_SAMPLE'
   | 'START_FAILED';
 
-export interface NativeCompassPlugin {
+interface NativeCompassPlugin {
   getAvailability(): Promise<CompassAvailability>;
   start(options?: { rateHz?: number; staleTimeoutMs?: number }): Promise<CompassStartResult>;
   stop(): Promise<{ stopped: boolean; generation: number }>;
@@ -116,7 +116,7 @@ export interface NativeCompassPlugin {
   ): Promise<PluginListenerHandle>;
 }
 
-export const NativeCompass = registerPlugin<NativeCompassPlugin>('NativeCompass');
+const NativeCompass = registerPlugin<NativeCompassPlugin>('NativeCompass');
 
 /**
  * The one push rate for every page. The native side always samples at

@@ -31,7 +31,7 @@ export class RaceStoreError extends Error {
   }
 }
 
-export interface CompleteCaptureInput {
+interface CompleteCaptureInput {
   attemptId: string;
   photoFile?: string;
   mimeType?: string;
@@ -39,13 +39,13 @@ export interface CompleteCaptureInput {
   snapshot: ClockSnapshot;
 }
 
-export interface StagePendingPhotoInput {
+interface StagePendingPhotoInput {
   attemptId: string;
   photoFile: string;
   mimeType?: string;
 }
 
-export interface RaceActions {
+interface RaceActions {
   ensureDeviceId(): string;
   applyJoinResult(input: {
     event: RaceEventRef;
@@ -173,7 +173,7 @@ export function pickRaceData(state: RaceData): RaceData {
  * Persisted projection. Transient queue progress is normalized so a run that
  * was killed mid-upload resumes from `idle` rather than a stale `running`.
  */
-export function snapshotPersisted(state: RaceData): RaceData {
+function snapshotPersisted(state: RaceData): RaceData {
   const data = pickRaceData(state);
   const status = data.upload.status;
   return {
@@ -811,7 +811,7 @@ export function latestAttempt(
   return latest;
 }
 
-export function hasAttemptForEveryControl(
+function hasAttemptForEveryControl(
   state: Pick<RaceData, 'attempts' | 'run' | 'event'>,
 ): boolean {
   const n = state.run?.n ?? state.event?.controlCount ?? 0;

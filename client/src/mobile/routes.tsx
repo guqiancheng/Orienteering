@@ -95,7 +95,7 @@ function MobileRoutePlaceholder({
 // Player runtime (M3-2 engine + M3-1A contract)
 // ---------------------------------------------------------------------------
 
-export interface PlayerRuntime {
+interface PlayerRuntime {
   store: RaceStoreHandle;
   queue: UploadQueue | null;
   /** Hydration or bootstrap failure; the app stays read-only and shows the reason. */
@@ -232,7 +232,7 @@ function MobileBootScreen({ message, tone }: { message: string; tone: 'info' | '
   );
 }
 
-export function MobileRoutes({ elements = {} }: { elements?: MobileRouteElements }) {
+function MobileRoutes({ elements = {} }: { elements?: MobileRouteElements }) {
   const runtime = usePlayerRuntime();
 
   if (!runtime) {

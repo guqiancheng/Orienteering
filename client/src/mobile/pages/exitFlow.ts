@@ -13,12 +13,12 @@ export type ExitWarningLevel = 'normal' | 'strong';
 export type ExitScene = 'lobby' | 'upload' | 'result' | 'settings';
 
 /** Design §4.2 neutral copy, shared by every exit confirmation dialog. */
-export const EXIT_STRONG_WARNING_TEXT =
+const EXIT_STRONG_WARNING_TEXT =
   '本机仍有未上传的比赛记录或照片。继续退出后，本机未上传资料将被永久删除且无法找回；服务器已收到的记录将按实际状态保留。';
-export const EXIT_AFTERMATH_TEXT =
+const EXIT_AFTERMATH_TEXT =
   '退出后本机将无法再查看本次结果或发起新申诉；已提交的申诉与待核时仍由管理员继续处理。';
-export const EXIT_PRIVACY_TEXT = '本机当前无其他选手的个人参赛记录与照片。';
-export const EXIT_OFFLINE_NOTICE_TEXT = '当前无网络，退出后仅清空本机记录，不阻塞退出。';
+const EXIT_PRIVACY_TEXT = '本机当前无其他选手的个人参赛记录与照片。';
+const EXIT_OFFLINE_NOTICE_TEXT = '当前无网络，退出后仅清空本机记录，不阻塞退出。';
 
 export type ExitStateFacts = Pick<
   RaceData,
@@ -51,7 +51,7 @@ export function isExitUploadComplete(
  * Design §4.2: the only criterion for the regular confirmation is that the device
  * holds nothing unsynced. `eventEnded` never exempts the strong warning.
  */
-export function isExitLocallyClean(state: ExitStateFacts): boolean {
+function isExitLocallyClean(state: ExitStateFacts): boolean {
   const waitingRoomClean = !state.startSnapshot && !hasLocalPhotos(state);
   return waitingRoomClean || isExitUploadComplete(state);
 }

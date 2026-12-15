@@ -164,11 +164,6 @@ class Settings:
     database_url: str
     cors_origins: tuple[str, ...]
     web_dist_dir: Path = WEB_DIST_DIR
-    bundled_font_bold_path: Path = BUNDLED_FONT_BOLD_PATH
-
-    @property
-    def db_path(self) -> Path:
-        return self.data_dir / "app.db"
 
 
 def load_settings(*, load_dotenv_file: bool = True) -> Settings:

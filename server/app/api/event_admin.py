@@ -45,7 +45,6 @@ from app.api.player import (
     _write_transaction,
     derive_run_token,
     is_occupied,
-    occupied_run_clause,
     queue_ocr_rerun,
     token_digest,
 )

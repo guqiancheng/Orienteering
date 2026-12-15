@@ -80,10 +80,6 @@ class QpsRateLimiter:
         self._next_at: float | None = None
         self._lock = threading.Lock()
 
-    @property
-    def interval_seconds(self) -> float:
-        return self._interval
-
     def acquire(self) -> float:
         """Block until this caller may issue a request; returns the waited time."""
         with self._lock:

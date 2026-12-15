@@ -32,7 +32,7 @@ import {
 import { buildRedeemedSession, hasLocalPlayerRecord } from './settingsFlow';
 import { useExitFlow } from './useExitFlow';
 
-export function parseTakeoverCode(rawText: string): string | null {
+function parseTakeoverCode(rawText: string): string | null {
   const trimmed = rawText.trim();
   if (/^\d{6}$/.test(trimmed)) return trimmed;
 

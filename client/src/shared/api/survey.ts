@@ -1,9 +1,9 @@
 import { OrienteeringApiClient } from './client';
 import type { components } from './schema';
 
-export type SurveyCollectionUploadRequest =
+type SurveyCollectionUploadRequest =
   components['schemas']['SurveyCollectionUploadRequest'];
-export type SurveyCollectionUploadResponse =
+type SurveyCollectionUploadResponse =
   components['schemas']['SurveyCollectionUploadResponse'];
 
 /**
@@ -13,7 +13,7 @@ export type SurveyCollectionUploadResponse =
  * The template lives here so the client has exactly one place to adjust when the
  * generated `schema.d.ts` starts carrying the path.
  */
-export const SURVEY_COLLECTION_UPLOAD_PATH = '/api/v1/events/{id}/survey-collections';
+const SURVEY_COLLECTION_UPLOAD_PATH = '/api/v1/events/{id}/survey-collections';
 
 /** Resolve the same-origin web default to a concrete destination. */
 export function resolveRequestBase(raw: string): string | null {

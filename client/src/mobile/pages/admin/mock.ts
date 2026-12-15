@@ -875,7 +875,8 @@ export function getMockAdminApi(): MockAdminApi {
       }
       const ids = (items: EndPreviewRunner[] | undefined) => (items ?? []).map((item) => item.run_id);
       const sameSet = (left: number[], right: number[]) =>
-        left.length === right.length && [...left].sort().join(',') === [...right].sort().join(',');
+        left.length === right.length &&
+        [...left].sort((a, b) => a - b).join(',') === [...right].sort((a, b) => a - b).join(',');
       if (body.mode === 'NORMAL') {
         if (!preview.can_normal_end) {
           throw mockError(409, 'END_CONDITIONS_UNMET', '仍有未清零的关赛条件，正常关赛被拒绝。');

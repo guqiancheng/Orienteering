@@ -13,7 +13,7 @@ import { persistPhotoToDataDir, type PersistedPhoto } from './files';
  * Matches docs/TECH_PLAN.md §4.5:
  * quality: 70, width: 1280, correctOrientation: true, URI result copied to Directory.Data.
  */
-export const CAMERA_CAPTURE_OPTIONS: ImageOptions = {
+const CAMERA_CAPTURE_OPTIONS: ImageOptions = {
   quality: 70,
   width: 1280,
   correctOrientation: true,
@@ -27,7 +27,7 @@ export interface CapturedCheckpointPhoto extends PersistedPhoto {
   mimeType: string;
 }
 
-export async function ensureCameraPermission(): Promise<{
+async function ensureCameraPermission(): Promise<{
   granted: boolean;
   state: PermissionStatus['camera'] | 'unavailable';
 }> {

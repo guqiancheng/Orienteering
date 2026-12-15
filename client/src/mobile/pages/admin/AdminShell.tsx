@@ -15,7 +15,7 @@ import { isMockAdminApiEnabled } from './api';
 import { adminPath } from './paths';
 import { clearAdminSession, type AdminSession } from './session';
 
-export type AdminSection = 'monitor' | 'clock' | 'appeals' | 'end' | 'leaderboard';
+type AdminSection = 'monitor' | 'clock' | 'appeals' | 'end' | 'leaderboard';
 
 interface AdminNavItem {
   section: AdminSection;

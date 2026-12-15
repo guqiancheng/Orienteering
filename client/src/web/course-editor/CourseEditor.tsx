@@ -22,7 +22,7 @@ import {
   type CoursePoint,
 } from './model';
 
-export interface CourseEditorProps {
+interface CourseEditorProps {
   /** Existing course draft; read once on mount (remount with `key` to reload). */
   initialCourse?: CourseInput;
   /** GPS tolerance radius from the event settings, in metres (5–100). */

@@ -12,7 +12,7 @@ export interface ClockSnapshot {
   wallClockMs: number;
 }
 
-export interface NativeClockPlugin {
+interface NativeClockPlugin {
   /**
    * Reads boot id, elapsed realtime and wall clock inside one native call so the
    * pair cannot straddle a wall-clock adjustment.
@@ -20,7 +20,7 @@ export interface NativeClockPlugin {
   getSnapshot(): Promise<ClockSnapshot>;
 }
 
-export const NativeClock = registerPlugin<NativeClockPlugin>('NativeClock');
+const NativeClock = registerPlugin<NativeClockPlugin>('NativeClock');
 
 export function isSameBoot(
   a: Pick<ClockSnapshot, 'bootId'> | null | undefined,
@@ -136,7 +136,7 @@ export function createClockReader(deps: ClockReaderDeps = {}): ClockReader {
   };
 }
 
-export const defaultClockReader = createClockReader();
+const defaultClockReader = createClockReader();
 
 export function readClockSnapshot(): Promise<ClockSnapshot> {
   return defaultClockReader.read();

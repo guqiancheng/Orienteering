@@ -19,15 +19,15 @@ export type ImageMarkerInput = components['schemas']['ImageMarkerInput'];
 export type DistanceStyle = components['schemas']['DistanceStyle'];
 
 /** Printed map square used by both ONLINE and IMAGE pages (TECH_PLAN §4.3). */
-export const MAP_SIZE_MM = 180;
+const MAP_SIZE_MM = 180;
 /** Distance of an automatic leg label from the leg line, in printed millimetres. */
-export const LEG_LABEL_OFFSET_MM = 2.6;
-export const MIN_ZOOM = 1;
-export const MAX_ZOOM = 8;
-export const MIN_LABEL_OFFSET_MM = -100;
-export const MAX_LABEL_OFFSET_MM = 100;
+const LEG_LABEL_OFFSET_MM = 2.6;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 8;
+const MIN_LABEL_OFFSET_MM = -100;
+const MAX_LABEL_OFFSET_MM = 100;
 
-export type ImagePointKind = 'START' | 'CONTROL' | 'FINISH';
+type ImagePointKind = 'START' | 'CONTROL' | 'FINISH';
 
 export interface ImagePoint {
   /** Stable checkpoint id owned by the backend. */
@@ -79,7 +79,7 @@ export const DEFAULT_DISTANCE_STYLE: DistanceStyle = {
   show_leg_table: true,
 };
 
-export function clamp(value: number, min: number, max: number): number {
+function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   const result = Math.min(max, Math.max(min, value));
   // Avoid the `-0` that `Math.max(-0, 0)` produces; it breaks strict equality.
@@ -283,7 +283,7 @@ export function formatPaperCm(cm: number): string {
 }
 
 /** Renderer output DPI mirrored here only to scale the preview stroke width. */
-export const PREVIEW_RENDER_DPI = 300;
+const PREVIEW_RENDER_DPI = 300;
 const PT_TO_MM = 25.4 / 72;
 
 export interface PreviewLabelStyle {

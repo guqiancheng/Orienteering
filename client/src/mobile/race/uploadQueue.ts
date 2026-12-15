@@ -19,10 +19,10 @@ import type {
   UploadStatus,
 } from './types';
 
-export type StartRunRequest = components['schemas']['StartRunRequest'];
+type StartRunRequest = components['schemas']['StartRunRequest'];
 export type FinishIntentRequest = components['schemas']['FinishIntentRequest'];
 export type FinishIntentResponse = components['schemas']['FinishIntentResponse'];
-export type UploadAttemptResponse = components['schemas']['UploadAttemptResponse'];
+type UploadAttemptResponse = components['schemas']['UploadAttemptResponse'];
 
 export interface RaceApi {
   start(runId: number, token: string, body: StartRunRequest): Promise<unknown>;
@@ -121,7 +121,7 @@ export function buildAttemptFormData(attempt: RaceAttempt, photo: Blob): FormDat
   return form;
 }
 
-export function toFinishReceipt(
+function toFinishReceipt(
   response: FinishIntentResponse,
   nowMs: number,
 ): FinishReceipt {
@@ -145,8 +145,8 @@ export interface BackoffOptions {
   random?: () => number;
 }
 
-export const DEFAULT_BACKOFF_BASE_MS = 1_000;
-export const DEFAULT_BACKOFF_MAX_MS = 30_000;
+const DEFAULT_BACKOFF_BASE_MS = 1_000;
+const DEFAULT_BACKOFF_MAX_MS = 30_000;
 
 /**
  * Exponential backoff capped at 30 s (docs/TECH_PLAN.md §4.5). Failure #1 waits
