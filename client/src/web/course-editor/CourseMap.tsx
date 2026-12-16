@@ -43,8 +43,11 @@ interface Overlays {
 
 const EMPTY_OVERLAYS: Overlays = { markers: new Map(), circles: [], polylines: [] };
 
-/** Largest outer symbol radius in CSS pixels, used to trim route legs. */
-const MARKER_RADIUS_PX = 13;
+/** ISSprOM course purple shared with the MapStudio symbols and route legs. */
+export const COURSE_PURPLE = '#a626aa';
+
+/** Largest outer ring radius (9) plus half of the 2.1 px stroke, in CSS pixels. */
+const MARKER_RADIUS_PX = 10;
 /** Gap between the marker outline and the route polyline. */
 const MARKER_GAP_PX = 2;
 
@@ -73,12 +76,14 @@ function markerClassName(kind: CoursePoint['kind'], selected = false): string {
 }
 
 function symbolSvg(kind: CoursePoint['kind']): string {
+  // Geometry mirrors MapStudio paperEngine.createPointObject:
+  // start triangle circumradius 6.8, control ring 9, finish rings 9 / 5.6.
   const shapes = {
-    START: '<path d="M16 3 27.25 22.5H4.75Z" />',
-    CONTROL: '<circle cx="16" cy="16" r="11" />',
-    FINISH: '<circle cx="16" cy="16" r="13" /><circle cx="16" cy="16" r="9.3" />',
+    START: '<path d="M16 9.2L21.89 19.4L10.11 19.4Z" />',
+    CONTROL: '<circle cx="16" cy="16" r="9" />',
+    FINISH: '<circle cx="16" cy="16" r="9" /><circle cx="16" cy="16" r="5.6" />',
   }[kind];
-  return `<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true">${shapes}</svg>`;
+  return `<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true">${shapes}</svg>`;
 }
 
 export function CoursePointSymbol({
@@ -252,7 +257,7 @@ export function CourseMap({
       (segment) =>
         new sdk.Polyline({
           path: [segment.from, segment.to],
-          strokeColor: '#a626a4',
+          strokeColor: COURSE_PURPLE,
           strokeWeight: 3,
           strokeOpacity: 0.9,
           lineJoin: 'round',
