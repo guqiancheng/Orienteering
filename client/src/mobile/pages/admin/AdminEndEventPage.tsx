@@ -45,7 +45,7 @@ type EndMode = components['schemas']['EndEventMode'];
 
 function RunnerList({ items }: { items: EndPreviewRunner[] | undefined }) {
   if (!items || items.length === 0) {
-    return <p className="mt-2 text-sm text-[#465F59]">暂无记录</p>;
+    return <p className="mt-2 text-sm text-mobile-muted">暂无记录</p>;
   }
   return (
     <ul className="mt-2 grid gap-1 text-sm">
@@ -54,10 +54,10 @@ function RunnerList({ items }: { items: EndPreviewRunner[] | undefined }) {
           <span className="font-bold">
             {item.player_name} · 参赛号 {item.bib}
           </span>
-          <span className="text-[#465F59]">
+          <span className="text-mobile-muted">
             {PHASE_LABELS[item.phase]} / {UPLOAD_STATE_LABELS[item.upload_state]} / {outcomeText(item.outcome)}
           </span>
-          <span className="text-[#465F59]">
+          <span className="text-mobile-muted">
             {item.uploaded_count}/{item.expected_count} 张
           </span>
           {item.clock_review_state === 'PENDING' ? (
@@ -191,7 +191,7 @@ export default function AdminEndEventPage() {
   if (eventId === null) {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 px-4">
-        <p role="alert" className="text-base font-bold text-[#A22D25]">
+        <p role="alert" className="text-base font-bold text-mobile-danger">
           赛事 ID 无效，无法读取关赛预览。
         </p>
         <Button onClick={() => navigate(MOBILE_ROUTES.ADMIN_LOGIN, { replace: true })}>
@@ -204,7 +204,7 @@ export default function AdminEndEventPage() {
   if (sessionState.status === 'loading') {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
-        <p className="text-base text-[#465F59]">正在检查管理员登录状态…</p>
+        <p className="text-base text-mobile-muted">正在检查管理员登录状态…</p>
       </main>
     );
   }
@@ -313,7 +313,7 @@ export default function AdminEndEventPage() {
     >
       <div role="status" aria-live="polite" className="contents">
         {refreshState === 'refreshing' ? (
-          <p className="flex items-center gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-sm font-bold text-[#172E2A]">
+          <p className="flex items-center gap-2 rounded-xl border border-mobile-divider bg-mobile-surface p-3 text-sm font-bold text-mobile-ink">
             <RefreshCw
               size={18}
               className="shrink-0 animate-spin motion-reduce:animate-none"
@@ -322,12 +322,12 @@ export default function AdminEndEventPage() {
             正在刷新关赛预览…
           </p>
         ) : refreshState === 'done' && refreshedAt !== null ? (
-          <p className="flex items-center gap-2 rounded-xl border border-[#B7D8C6] bg-[#D9EEE3] p-3 text-sm font-bold text-[#14513C]">
+          <p className="flex items-center gap-2 rounded-xl border border-mobile-success-border bg-mobile-success-surface p-3 text-sm font-bold text-mobile-success-ink">
             <CheckCircle2 size={18} className="shrink-0" aria-hidden="true" />
             关赛预览刷新完成 · {formatTime(refreshedAt)}
           </p>
         ) : refreshState === 'failed' && refreshedAt !== null ? (
-          <p className="flex items-center gap-2 rounded-xl border border-[#E5C26A] bg-[#FFF0CB] p-3 text-sm font-bold text-[#744400]">
+          <p className="flex items-center gap-2 rounded-xl border border-mobile-warning-border bg-mobile-warning-surface p-3 text-sm font-bold text-mobile-warning">
             <TriangleAlert size={18} className="shrink-0" aria-hidden="true" />
             刷新失败 · {formatTime(refreshedAt)} · 当前显示内容未更新
           </p>
@@ -337,7 +337,7 @@ export default function AdminEndEventPage() {
       {message ? (
         <p
           role="status"
-          className="flex items-start gap-2 rounded-xl border border-[#B7D8C6] bg-[#D9EEE3] p-3 text-sm font-bold text-[#14513C]"
+          className="flex items-start gap-2 rounded-xl border border-mobile-success-border bg-mobile-success-surface p-3 text-sm font-bold text-mobile-success-ink"
         >
           <CheckCircle2 size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           {message}
@@ -347,7 +347,7 @@ export default function AdminEndEventPage() {
       {error ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-sm leading-5 text-[#8B251E]"
+          className="flex items-start gap-2 rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-sm leading-5 text-mobile-danger-ink"
         >
           <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           <p>{error}</p>
@@ -357,7 +357,7 @@ export default function AdminEndEventPage() {
       {previewStale && preview ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-[#E5C26A] bg-[#FFF0CB] p-3 text-sm leading-6 text-[#744400]"
+          className="flex items-start gap-2 rounded-xl border border-mobile-warning-border bg-mobile-warning-surface p-3 text-sm leading-6 text-mobile-warning"
         >
           <TriangleAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           <p>关赛预览刷新失败，当前展示的名单可能已过期。请先点“刷新”成功后再进行关赛操作。</p>
@@ -367,32 +367,32 @@ export default function AdminEndEventPage() {
       {result ? (
         <Card className="p-4">
           <div className="flex items-center gap-2">
-            <CheckCircle2 size={20} className="text-[#185B48]" aria-hidden="true" />
+            <CheckCircle2 size={20} className="text-mobile-primary" aria-hidden="true" />
             <h2 className="text-lg font-bold">已结束</h2>
           </div>
-          <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-[#F4F6EF] p-3 text-sm">
+          <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-mobile-surface-2 p-3 text-sm">
             <div>
-              <dt className="text-[#465F59]">结束时间</dt>
+              <dt className="text-mobile-muted">结束时间</dt>
               <dd className="mt-0.5 font-bold">{formatDateTime(result.ended_at)}</dd>
             </div>
             <div>
-              <dt className="text-[#465F59]">状态版本</dt>
+              <dt className="text-mobile-muted">状态版本</dt>
               <dd className="mt-0.5 font-bold">{result.state_version}</dd>
             </div>
             <div>
-              <dt className="text-[#465F59]">未完赛</dt>
+              <dt className="text-mobile-muted">未完赛</dt>
               <dd className="mt-0.5 font-bold">{result.dnf_count}</dd>
             </div>
             <div>
-              <dt className="text-[#465F59]">照片未传齐</dt>
+              <dt className="text-mobile-muted">照片未传齐</dt>
               <dd className="mt-0.5 font-bold">{result.incomplete_upload_count}</dd>
             </div>
             <div>
-              <dt className="text-[#465F59]">驳回核时</dt>
+              <dt className="text-mobile-muted">驳回核时</dt>
               <dd className="mt-0.5 font-bold">{result.rejected_clock_review_count}</dd>
             </div>
             <div>
-              <dt className="text-[#465F59]">自动锁定</dt>
+              <dt className="text-mobile-muted">自动锁定</dt>
               <dd className="mt-0.5 font-bold">{result.auto_locked_count}</dd>
             </div>
           </dl>
@@ -408,12 +408,12 @@ export default function AdminEndEventPage() {
 
       {loading && !preview ? (
         <Card className="p-4">
-          <p className="text-sm text-[#465F59]">正在读取关赛预览…</p>
+          <p className="text-sm text-mobile-muted">正在读取关赛预览…</p>
         </Card>
       ) : preview ? (
         <>
           {verificationPending ? (
-            <div className="flex items-start gap-2 rounded-xl border border-[#E5C26A] bg-[#FFF0CB] p-3 text-sm leading-6 text-[#744400]">
+            <div className="flex items-start gap-2 rounded-xl border border-mobile-warning-border bg-mobile-warning-surface p-3 text-sm leading-6 text-mobile-warning">
               <Timer size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
               <p>
                 仍有记录在核验或等待补跑 OCR（待补跑 {preview.pending_reruns} 次）。
@@ -429,21 +429,21 @@ export default function AdminEndEventPage() {
                 {preview.status === 'ENDED' ? '已结束' : '进行中'}
               </Badge>
             </div>
-            <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-[#F4F6EF] p-3 text-sm">
+            <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-mobile-surface-2 p-3 text-sm">
               <div>
-                <dt className="text-[#465F59]">状态版本</dt>
+                <dt className="text-mobile-muted">状态版本</dt>
                 <dd className="mt-0.5 font-bold tabular-nums">{preview.state_version}</dd>
               </div>
               <div>
-                <dt className="text-[#465F59]">待补跑 OCR</dt>
+                <dt className="text-mobile-muted">待补跑 OCR</dt>
                 <dd className="mt-0.5 font-bold tabular-nums">{preview.pending_reruns}</dd>
               </div>
               <div>
-                <dt className="text-[#465F59]">查看与申诉时限</dt>
+                <dt className="text-mobile-muted">查看与申诉时限</dt>
                 <dd className="mt-0.5 font-bold">{preview.review_window_seconds} 秒</dd>
               </div>
               <div>
-                <dt className="text-[#465F59]">正常关赛条件</dt>
+                <dt className="text-mobile-muted">正常关赛条件</dt>
                 <dd className="mt-0.5 font-bold">
                   {preview.can_normal_end ? '已满足' : '未满足'}
                 </dd>
@@ -467,7 +467,7 @@ export default function AdminEndEventPage() {
               </Button>
             </div>
             {!preview.can_normal_end ? (
-              <p className="mt-2 text-sm leading-5 text-[#465F59]">
+              <p className="mt-2 text-sm leading-5 text-mobile-muted">
                 正常关赛前，须收齐停表回执和照片，完成核时和申诉处理，并等查看与申诉时限结束。若要强制关赛，请逐项确认处理结果。
               </p>
             ) : null}
@@ -602,7 +602,7 @@ export default function AdminEndEventPage() {
                           rejectNote: event.target.value,
                         })
                       }
-                      className="min-h-16 w-full rounded-lg border border-[#71867C] bg-white p-3 text-sm text-[#172E2A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#AD5B00] disabled:opacity-60"
+                      className="min-h-16 w-full rounded-lg border border-mobile-border bg-mobile-surface p-3 text-sm text-mobile-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mobile-focus disabled:opacity-60"
                       maxLength={500}
                       placeholder="例如：赛事结束前无法完成核时，统一驳回并移出榜单。"
                     />
@@ -614,19 +614,19 @@ export default function AdminEndEventPage() {
               !dialogNeeds.appeals &&
               !dialogNeeds.reviewWindow &&
               !dialogNeeds.rejectClock ? (
-                <p className="flex items-start gap-2 text-sm leading-5 text-[#744400]">
+                <p className="flex items-start gap-2 text-sm leading-5 text-mobile-warning">
                   <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
                   当前没有需要单独处理的记录。确认后将立即关赛。
                 </p>
               ) : null}
             </>
           ) : (
-            <p className="text-base leading-6 text-[#465F59]">
+            <p className="text-base leading-6 text-mobile-muted">
               关赛后选手不能再上传照片、确认成绩或申诉。
             </p>
           )}
           {dialogError ? (
-            <p role="alert" className="text-sm font-bold text-[#A22D25]">
+            <p role="alert" className="text-sm font-bold text-mobile-danger">
               {dialogError}
             </p>
           ) : null}

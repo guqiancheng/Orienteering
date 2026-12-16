@@ -9,6 +9,7 @@ import LobbyPage from './pages/LobbyPage';
 import RacePage from './pages/RacePage';
 import ResultPage from './pages/ResultPage';
 import SettingsPage from './pages/SettingsPage';
+import { MobileThemeProvider } from './pages/mobileTheme';
 import UploadPage from './pages/UploadPage';
 import AdminAppealsPage from './pages/admin/AdminAppealsPage';
 import AdminClockReviewsPage from './pages/admin/AdminClockReviewsPage';
@@ -389,8 +390,10 @@ function ExitNavigatorBridge() {
 export default function MobileRouter({ elements }: { elements?: MobileRouteElements }) {
   return (
     <BrowserRouter>
-      <ExitNavigatorBridge />
-      <MobileRoutes elements={elements} />
+      <MobileThemeProvider>
+        <ExitNavigatorBridge />
+        <MobileRoutes elements={elements} />
+      </MobileThemeProvider>
     </BrowserRouter>
   );
 }

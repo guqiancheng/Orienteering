@@ -5,10 +5,12 @@ import {
   KeyRound,
   Link2,
   MapPin,
+  Moon,
   QrCode,
   ScanLine,
   ShieldAlert,
   Smartphone,
+  Sun,
   Trash2,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -29,6 +31,7 @@ import {
   saveServerUrl,
   type PlayerSession,
 } from './JoinPage';
+import { useMobileTheme } from './mobileTheme';
 import { buildRedeemedSession, hasLocalPlayerRecord } from './settingsFlow';
 import { useExitFlow } from './useExitFlow';
 
@@ -114,6 +117,7 @@ export default function SettingsPage({
   const takeoverCleanupAttemptedRef = useRef(false);
   const exitFlow = useExitFlow({ session, scene: 'settings' });
   const localRecordExists = hasLocalPlayerRecord(session, exitFlow.state.run !== null);
+  const { mode: opticalMode, toggleMode } = useMobileTheme();
 
   useEffect(() => {
     let cancelled = false;
@@ -285,7 +289,7 @@ export default function SettingsPage({
   const effectiveBaseUrl = apiClient.getBaseUrl() || '当前页面地址';
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-mobile-bg px-4 pb-10 pt-6 text-mobile-ink">
       <header className="flex items-center justify-between gap-2">
         <Button
           variant="secondary"
@@ -296,34 +300,72 @@ export default function SettingsPage({
           <ArrowLeft size={22} aria-hidden="true" />
         </Button>
         <div className="flex items-center gap-2">
-          <MapPin size={18} className="text-[#185B48]" aria-hidden="true" />
+          <MapPin size={18} className="text-mobile-primary" aria-hidden="true" />
           <p className="text-sm font-bold">设置</p>
         </div>
         <span className="h-12 w-12" aria-hidden="true" />
       </header>
 
       <div>
-        <p className="text-sm font-semibold text-[#185B48]">选手端 · 设置</p>
+        <p className="text-sm font-semibold text-mobile-primary">选手端 · 设置</p>
         <h1 className="mt-1 text-2xl font-bold leading-tight">参赛设置</h1>
-        <p className="mt-2 text-base leading-6 text-[#465F59]">
+        <p className="mt-2 text-base leading-6 text-mobile-muted">
           可在这里查看参赛记录、换机领用或更改服务器地址。
         </p>
       </div>
 
       <Card className="p-4">
+        <div className="flex items-center gap-2">
+          {opticalMode === 'night' ? (
+            <Moon size={20} className="text-mobile-primary" aria-hidden="true" />
+          ) : (
+            <Sun size={20} className="text-mobile-primary" aria-hidden="true" />
+          )}
+          <h2 className="text-lg font-bold">光学模式</h2>
+        </div>
+        <p className="mt-2 text-base leading-6 text-mobile-muted">
+          默认户外高对比码表风适合白天强光；暗黑夜跑 OLED 模式使用纯黑底降低夜间眩光。选择会保存在本机，重启后保持。
+        </p>
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-mobile-divider bg-mobile-surface-2 p-3">
+          <div className="min-w-0">
+            <p id="optical-mode-label" className="font-bold">
+              暗黑夜跑 OLED 模式
+            </p>
+            <p className="mt-0.5 text-sm text-mobile-muted" data-testid="optical-mode-status">
+              {opticalMode === 'night'
+                ? '已开启 · 当前为暗黑夜跑 OLED 模式'
+                : '已关闭 · 当前为户外高对比运动码表风'}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={opticalMode === 'night'}
+            aria-labelledby="optical-mode-label"
+            aria-describedby="optical-mode-status"
+            data-testid="optical-mode-switch"
+            onClick={toggleMode}
+            className="mobile-switch"
+          >
+            <span className="mobile-switch-thumb" aria-hidden="true" />
+          </button>
+        </div>
+      </Card>
+
+      <Card className="p-4">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold tracking-wide text-[#465F59]">本机参赛记录</p>
+            <p className="text-xs font-semibold tracking-wide text-mobile-muted">本机参赛记录</p>
             {session ? (
               <>
                 <p className="mt-1 text-lg font-bold">{session.eventName}</p>
-                <p className="mt-1 text-sm text-[#465F59]">
+                <p className="mt-1 text-sm text-mobile-muted">
                   {session.playerName || '未命名选手'} · 参赛号 {session.bib || '—'} ·{' '}
                   {session.n} 个打卡点
                 </p>
               </>
             ) : (
-              <p className="mt-1 text-base leading-6 text-[#465F59]">
+              <p className="mt-1 text-base leading-6 text-mobile-muted">
                 本机暂无参赛记录。请先加入比赛，或使用下方的取回码领用。
               </p>
             )}
@@ -349,7 +391,7 @@ export default function SettingsPage({
             {exitFlow.error ? (
               <div
                 role="alert"
-                className="rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+                className="rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-base leading-6 text-mobile-danger-ink"
               >
                 <div className="flex items-start gap-2">
                   <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -373,7 +415,7 @@ export default function SettingsPage({
             >
               {exitFlow.copy.openButtonLabel}
             </Button>
-            <p className="text-xs leading-5 text-[#465F59]">
+            <p className="text-xs leading-5 text-mobile-muted">
               {exitFlow.copy.privacy}
             </p>
           </div>
@@ -382,13 +424,13 @@ export default function SettingsPage({
 
       <Card className="p-4">
         <div className="flex items-center gap-2">
-          <KeyRound size={20} className="text-[#185B48]" aria-hidden="true" />
+          <KeyRound size={20} className="text-mobile-primary" aria-hidden="true" />
           <h2 className="text-lg font-bold">换机领用</h2>
         </div>
-        <p className="mt-2 text-base leading-6 text-[#465F59]">
+        <p className="mt-2 text-base leading-6 text-mobile-muted">
           请与管理员核对姓名和参赛号，再用新手机扫描接管二维码，或输入 6 位取回码。
         </p>
-        <div className="mt-3 flex items-start gap-2 rounded-lg bg-[#FFF0CB] p-3 text-base leading-6 text-[#744400]">
+        <div className="mt-3 flex items-start gap-2 rounded-lg bg-mobile-warning-surface p-3 text-base leading-6 text-mobile-warning">
           <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           <p>领用后，旧手机的参赛凭证立即失效。旧手机未上传的照片无法转移。</p>
         </div>
@@ -421,14 +463,14 @@ export default function SettingsPage({
             </Button>
           </div>
           {redeemError ? (
-            <p role="alert" className="text-sm font-bold text-[#A22D25]">
+            <p role="alert" className="text-sm font-bold text-mobile-danger">
               {redeemError}
             </p>
           ) : null}
           {redeemedSession ? (
             <div
               role="status"
-              className="rounded-lg border border-[#B7D8C6] bg-[#D9EEE3] p-3 text-base leading-6 text-[#14513C]"
+              className="rounded-lg border border-mobile-success-border bg-mobile-success-surface p-3 text-base leading-6 text-mobile-success-ink"
             >
               <div className="flex items-start gap-2">
                 <CheckCircle2 size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -447,10 +489,10 @@ export default function SettingsPage({
 
       <Card className="p-4">
         <div className="flex items-center gap-2">
-          <Link2 size={20} className="text-[#185B48]" aria-hidden="true" />
+          <Link2 size={20} className="text-mobile-primary" aria-hidden="true" />
           <h2 className="text-lg font-bold">服务器地址</h2>
         </div>
-        <p className="mt-2 text-base leading-6 text-[#465F59]">
+        <p className="mt-2 text-base leading-6 text-mobile-muted">
           扫码时若二维码含有地址，应用会切换到该地址。正式比赛请使用管理员提供的固定 HTTPS 地址。
         </p>
         <div className="mt-3 grid gap-3">
@@ -488,8 +530,8 @@ export default function SettingsPage({
               aria-live={urlNotice.tone === 'error' ? 'assertive' : 'polite'}
               className={
                 urlNotice.tone === 'error'
-                  ? 'flex items-start gap-2 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base font-bold leading-6 text-[#8B251E]'
-                  : 'flex items-start gap-2 rounded-xl border border-[#B7D8C6] bg-[#D9EEE3] p-3 text-base font-bold leading-6 text-[#14513C]'
+                  ? 'flex items-start gap-2 rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-base font-bold leading-6 text-mobile-danger-ink'
+                  : 'flex items-start gap-2 rounded-xl border border-mobile-success-border bg-mobile-success-surface p-3 text-base font-bold leading-6 text-mobile-success-ink'
               }
             >
               {urlNotice.tone === 'error' ? (
@@ -508,14 +550,14 @@ export default function SettingsPage({
         现场管理员登录
       </Button>
 
-      <div className="flex items-start gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-xs leading-5 text-[#465F59]">
-        <Trash2 size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
+      <div className="flex items-start gap-2 rounded-xl border border-mobile-divider bg-mobile-surface p-3 text-xs leading-5 text-mobile-muted">
+        <Trash2 size={18} className="mt-0.5 shrink-0 text-mobile-primary" aria-hidden="true" />
         <p>
           赛后默认 7 天内由管理员清理服务器原片、逐点定位及相关导出。请同步删除本机赛事照片、缓存、下载与分享副本；保留的赛事与最终榜单摘要不受影响。
         </p>
       </div>
 
-      <div className="flex items-center gap-2 text-xs text-[#465F59]">
+      <div className="flex items-center gap-2 text-xs text-mobile-muted">
         <Smartphone size={16} aria-hidden="true" />
         <p>定向越野选手端 · 本机凭证仅保存在此设备</p>
       </div>
@@ -537,11 +579,11 @@ export default function SettingsPage({
             aria-label="接管二维码扫描取景框"
           />
           {scanError ? (
-            <p role="alert" className="text-sm font-bold text-[#A22D25]">
+            <p role="alert" className="text-sm font-bold text-mobile-danger">
               {scanError}
             </p>
           ) : (
-            <p className="text-sm text-[#465F59]">正在扫描，请保持二维码清晰完整。</p>
+            <p className="text-sm text-mobile-muted">正在扫描，请保持二维码清晰完整。</p>
           )}
         </div>
       </Dialog>
@@ -580,7 +622,7 @@ export default function SettingsPage({
         {takeoverError ? (
           <p
             role="alert"
-            className="rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+            className="rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-base leading-6 text-mobile-danger-ink"
           >
             {takeoverError}
           </p>
@@ -589,17 +631,17 @@ export default function SettingsPage({
             {exitFlow.copy.level === 'strong' && exitFlow.copy.warning ? (
               <p
                 role="alert"
-                className="rounded-xl border-2 border-[#A22D25] bg-[#FBE5E0] p-3 font-bold text-[#8B251E]"
+                className="rounded-xl border-2 border-mobile-danger bg-mobile-danger-surface p-3 font-bold text-mobile-danger-ink"
               >
                 {exitFlow.copy.warning}
               </p>
             ) : null}
-            <p className="text-[#465F59]">
+            <p className="text-mobile-muted">
               本机当前记录：{session?.playerName || exitFlow.state.run?.playerName || '未命名选手'} ·
               参赛号 {session?.bib || exitFlow.state.run?.bib || '—'}。
               领用后本机原有记录与照片将按退出流程清理，本机凭证仅保留新领用的记录。
             </p>
-            <p className="text-sm text-[#465F59]">{exitFlow.copy.privacy}</p>
+            <p className="text-sm text-mobile-muted">{exitFlow.copy.privacy}</p>
           </div>
         )}
       </Dialog>

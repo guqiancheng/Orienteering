@@ -60,7 +60,7 @@ export default function AdminLeaderboardPage() {
   if (eventId === null) {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 px-4">
-        <p role="alert" className="text-base font-bold text-[#A22D25]">
+        <p role="alert" className="text-base font-bold text-mobile-danger">
           赛事 ID 无效，无法读取排行榜。
         </p>
         <Button onClick={() => navigate(MOBILE_ROUTES.ADMIN_LOGIN, { replace: true })}>
@@ -73,7 +73,7 @@ export default function AdminLeaderboardPage() {
   if (sessionState.status === 'loading') {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
-        <p className="text-base text-[#465F59]">正在检查管理员登录状态…</p>
+        <p className="text-base text-mobile-muted">正在检查管理员登录状态…</p>
       </main>
     );
   }
@@ -109,7 +109,7 @@ export default function AdminLeaderboardPage() {
     >
       <div role="status" aria-live="polite" className="contents">
         {refreshState === 'refreshing' ? (
-          <p className="flex items-center gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-sm font-bold text-[#172E2A]">
+          <p className="flex items-center gap-2 rounded-xl border border-mobile-divider bg-mobile-surface p-3 text-sm font-bold text-mobile-ink">
             <RefreshCw
               size={18}
               className="shrink-0 animate-spin motion-reduce:animate-none"
@@ -118,12 +118,12 @@ export default function AdminLeaderboardPage() {
             正在刷新排行榜…
           </p>
         ) : refreshState === 'done' && refreshedAt !== null ? (
-          <p className="flex items-center gap-2 rounded-xl border border-[#B7D8C6] bg-[#D9EEE3] p-3 text-sm font-bold text-[#14513C]">
+          <p className="flex items-center gap-2 rounded-xl border border-mobile-success-border bg-mobile-success-surface p-3 text-sm font-bold text-mobile-success-ink">
             <CheckCircle2 size={18} className="shrink-0" aria-hidden="true" />
             排行榜刷新完成 · {formatTime(refreshedAt)}
           </p>
         ) : refreshState === 'failed' && refreshedAt !== null ? (
-          <p className="flex items-center gap-2 rounded-xl border border-[#E5C26A] bg-[#FFF0CB] p-3 text-sm font-bold text-[#744400]">
+          <p className="flex items-center gap-2 rounded-xl border border-mobile-warning-border bg-mobile-warning-surface p-3 text-sm font-bold text-mobile-warning">
             <TriangleAlert size={18} className="shrink-0" aria-hidden="true" />
             刷新失败 · {formatTime(refreshedAt)} · 当前显示内容未更新
           </p>
@@ -133,7 +133,7 @@ export default function AdminLeaderboardPage() {
       {error ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-sm leading-5 text-[#8B251E]"
+          className="flex items-start gap-2 rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-sm leading-5 text-mobile-danger-ink"
         >
           <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           <p>{error}</p>
@@ -142,27 +142,27 @@ export default function AdminLeaderboardPage() {
 
       {loading && !board ? (
         <Card className="p-4">
-          <p className="text-sm text-[#465F59]">正在读取排行榜…</p>
+          <p className="text-sm text-mobile-muted">正在读取排行榜…</p>
         </Card>
       ) : board ? (
         <>
           <Card className="p-4">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Trophy size={20} className="text-[#185B48]" aria-hidden="true" />
+                <Trophy size={20} className="text-mobile-primary" aria-hidden="true" />
                 <h2 className="text-lg font-bold">{board.event_name}</h2>
               </div>
               <Badge tone={board.locked ? 'neutral' : 'success'}>
                 {board.locked ? '已锁定' : '进行中'}
               </Badge>
             </div>
-            <p className="mt-2 text-sm text-[#465F59]">
+            <p className="mt-2 text-sm text-mobile-muted">
               {board.ended_at
                 ? `关赛时间 ${formatDateTime(board.ended_at)}`
                 : '赛事结束后榜单锁定，不再变动。'}
             </p>
             {entries.length === 0 ? (
-              <p className="mt-3 rounded-lg bg-[#F4F6EF] p-3 text-base leading-6 text-[#465F59]">
+              <p className="mt-3 rounded-lg bg-mobile-surface-2 p-3 text-base leading-6 text-mobile-muted">
                 暂无上榜成绩。请到现场看板查看出分和核时进度。
               </p>
             ) : (
@@ -170,7 +170,7 @@ export default function AdminLeaderboardPage() {
                 {entries.map((entry) => (
                   <li
                     key={entry.run_id}
-                    className="flex items-center justify-between gap-3 rounded-lg bg-[#F4F6EF] p-3"
+                    className="flex items-center justify-between gap-3 rounded-lg bg-mobile-surface-2 p-3"
                   >
                     <div className="flex items-center gap-3">
                       <span className="w-8 text-center text-lg font-bold tabular-nums">
@@ -180,7 +180,7 @@ export default function AdminLeaderboardPage() {
                         <p className="font-bold leading-tight">
                           {formatLeaderboardName(entry)} · 参赛号 {entry.bib}
                         </p>
-                        <p className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-[#465F59]">
+                        <p className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-mobile-muted">
                           {entry.tied ? <Badge tone="warning">并列</Badge> : null}
                           <span>
                             核时：{CLOCK_REVIEW_LABELS[entry.clock_review_state]}

@@ -64,7 +64,7 @@ export default function AdminAppealsPage() {
   if (eventId === null) {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 px-4">
-        <p role="alert" className="text-base font-bold text-[#A22D25]">
+        <p role="alert" className="text-base font-bold text-mobile-danger">
           赛事 ID 无效，无法读取申诉列表。
         </p>
         <Button onClick={() => navigate(MOBILE_ROUTES.ADMIN_LOGIN, { replace: true })}>
@@ -77,7 +77,7 @@ export default function AdminAppealsPage() {
   if (sessionState.status === 'loading') {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
-        <p className="text-base text-[#465F59]">正在检查管理员登录状态…</p>
+        <p className="text-base text-mobile-muted">正在检查管理员登录状态…</p>
       </main>
     );
   }
@@ -111,7 +111,7 @@ export default function AdminAppealsPage() {
     >
       <div role="status" aria-live="polite" className="contents">
         {refreshState === 'refreshing' ? (
-          <p className="flex items-center gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-sm font-bold text-[#172E2A]">
+          <p className="flex items-center gap-2 rounded-xl border border-mobile-divider bg-mobile-surface p-3 text-sm font-bold text-mobile-ink">
             <RefreshCw
               size={18}
               className="shrink-0 animate-spin motion-reduce:animate-none"
@@ -120,12 +120,12 @@ export default function AdminAppealsPage() {
             正在刷新申诉列表…
           </p>
         ) : refreshState === 'done' && refreshedAt !== null ? (
-          <p className="flex items-center gap-2 rounded-xl border border-[#B7D8C6] bg-[#D9EEE3] p-3 text-sm font-bold text-[#14513C]">
+          <p className="flex items-center gap-2 rounded-xl border border-mobile-success-border bg-mobile-success-surface p-3 text-sm font-bold text-mobile-success-ink">
             <CheckCircle2 size={18} className="shrink-0" aria-hidden="true" />
             申诉列表刷新完成 · {formatTime(refreshedAt)}
           </p>
         ) : refreshState === 'failed' && refreshedAt !== null ? (
-          <p className="flex items-center gap-2 rounded-xl border border-[#E5C26A] bg-[#FFF0CB] p-3 text-sm font-bold text-[#744400]">
+          <p className="flex items-center gap-2 rounded-xl border border-mobile-warning-border bg-mobile-warning-surface p-3 text-sm font-bold text-mobile-warning">
             <TriangleAlert size={18} className="shrink-0" aria-hidden="true" />
             刷新失败 · {formatTime(refreshedAt)} · 当前显示内容未更新
           </p>
@@ -135,7 +135,7 @@ export default function AdminAppealsPage() {
       {error ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-sm leading-5 text-[#8B251E]"
+          className="flex items-start gap-2 rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-sm leading-5 text-mobile-danger-ink"
         >
           <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           <p>{error}</p>
@@ -144,12 +144,12 @@ export default function AdminAppealsPage() {
 
       {loading && items.length === 0 ? (
         <Card className="p-4">
-          <p className="text-sm text-[#465F59]">正在读取申诉记录…</p>
+          <p className="text-sm text-mobile-muted">正在读取申诉记录…</p>
         </Card>
       ) : items.length === 0 ? (
         <Card className="p-4">
           <h2 className="text-lg font-bold">暂无待处理申诉</h2>
-          <p className="mt-2 text-base leading-6 text-[#465F59]">
+          <p className="mt-2 text-base leading-6 text-mobile-muted">
             选手提交的申诉会显示在这里。点“刷新”查看最新记录。
           </p>
         </Card>
@@ -158,7 +158,7 @@ export default function AdminAppealsPage() {
           <Card key={item.run_id} className="p-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold tracking-wide text-[#465F59]">
+                <p className="text-xs font-semibold tracking-wide text-mobile-muted">
                   记录编号 {item.run_id}
                 </p>
                 <p className="mt-0.5 text-lg font-bold leading-tight">
@@ -171,14 +171,14 @@ export default function AdminAppealsPage() {
               </div>
             </div>
 
-            <div className="mt-3 rounded-lg bg-[#F4F6EF] p-3">
-              <p className="text-xs font-semibold text-[#465F59]">申诉理由</p>
+            <div className="mt-3 rounded-lg bg-mobile-surface-2 p-3">
+              <p className="text-xs font-semibold text-mobile-muted">申诉理由</p>
               <p className="mt-1 text-base leading-6">
                 {item.appeal_reason || '选手未填写具体理由。'}
               </p>
             </div>
 
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-[#465F59]">
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-mobile-muted">
               <span className="flex items-center gap-1">
                 <Timer size={16} aria-hidden="true" />
                 核时：{CLOCK_REVIEW_LABELS[item.clock_review_state]}
@@ -187,7 +187,7 @@ export default function AdminAppealsPage() {
             </div>
 
             {item.clock_anomaly ? (
-              <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-[#744400]">
+              <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-mobile-warning">
                 <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
                 该记录同时存在时钟异常；仲裁判有效后将转入待核时。
               </p>

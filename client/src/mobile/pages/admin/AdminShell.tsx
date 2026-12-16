@@ -65,14 +65,14 @@ export function AdminShell({
   };
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
-      <header className="flex items-start justify-between gap-3">
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-mobile-bg px-4 pb-10 pt-6 text-mobile-ink">
+      <header className="mobile-telemetry-bar -mx-4 -mt-6 flex items-start justify-between gap-3 px-4 pb-4 pt-5">
         <div>
-          <p className="flex items-center gap-1 text-xs font-semibold tracking-wide text-[#465F59]">
+          <p className="flex items-center gap-1 text-xs font-semibold tracking-wide text-mobile-telemetry-muted">
             <ShieldCheck size={14} aria-hidden="true" />
             现场管理员 · 赛事 #{session.eventId}
           </p>
-          <p className="mt-1 text-sm font-bold leading-tight">{eventLabel}</p>
+          <p className="mt-1 text-sm font-bold leading-tight text-mobile-telemetry-ink">{eventLabel}</p>
         </div>
         <Button
           variant="secondary"
@@ -106,7 +106,7 @@ export function AdminShell({
       </nav>
 
       {isMockAdminApiEnabled() ? (
-        <div className="flex items-start gap-2 rounded-xl border border-[#E5C26A] bg-[#FFF0CB] p-3 text-sm leading-5 text-[#744400]">
+        <div className="flex items-start gap-2 rounded-xl border border-mobile-warning-border bg-mobile-warning-surface p-3 text-sm leading-5 text-mobile-warning">
           <TriangleAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           <p>
             当前为演示模式，显示的是模拟数据。操作不会影响真实赛事。
@@ -118,7 +118,7 @@ export function AdminShell({
         <div>
           <h1 className="text-2xl font-bold leading-tight">{title}</h1>
           {description ? (
-            <p className="mt-2 text-base leading-6 text-[#465F59]">{description}</p>
+            <p className="mt-2 text-base leading-6 text-mobile-muted">{description}</p>
           ) : null}
         </div>
         {actions}
@@ -126,7 +126,7 @@ export function AdminShell({
 
       {children}
 
-      <div className="flex items-center justify-center gap-2 text-xs text-[#465F59]">
+      <div className="flex items-center justify-center gap-2 text-xs text-mobile-muted">
         <Badge tone="neutral">现场操作</Badge>
         <span>提交前请核对赛事和选手信息</span>
       </div>

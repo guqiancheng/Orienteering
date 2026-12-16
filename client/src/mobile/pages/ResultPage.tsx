@@ -202,24 +202,24 @@ function AttemptBlock({
 }) {
   if (!attempt) {
     return (
-      <div className="rounded-lg border border-dashed border-[#C8D3C9] p-3 text-sm text-[#465F59]">
-        <p className="font-bold text-[#172E2A]">{label}</p>
+      <div className="rounded-lg border border-dashed border-mobile-divider p-3 text-sm text-mobile-muted">
+        <p className="font-bold text-mobile-ink">{label}</p>
         <p className="mt-1">未采用任何尝试</p>
       </div>
     );
   }
   return (
-    <div className="rounded-lg border border-[#D7DFD7] p-3">
+    <div className="rounded-lg border border-mobile-divider p-3">
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm font-bold">{label}</p>
-        <span className="text-xs text-[#465F59]">第 {attempt.attempt_seq} 次</span>
+        <span className="text-xs text-mobile-muted">第 {attempt.attempt_seq} 次</span>
       </div>
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-        <dt className="text-[#465F59]">拍摄时间</dt>
+        <dt className="text-mobile-muted">拍摄时间</dt>
         <dd>{formatTime(attempt.captured_at_device)}</dd>
-        <dt className="text-[#465F59]">GPS</dt>
+        <dt className="text-mobile-muted">GPS</dt>
         <dd>{describeGps(attempt)}</dd>
-        <dt className="text-[#465F59]">OCR</dt>
+        <dt className="text-mobile-muted">OCR</dt>
         <dd>{describeOcr(attempt)}</dd>
       </dl>
       {attempt.photo_url ? (
@@ -438,7 +438,7 @@ export default function ResultPage({
   const time = result ? primaryTime(result) : null;
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-mobile-bg px-4 pb-10 pt-6 text-mobile-ink">
       <header className="flex items-center justify-between gap-2">
         <Button
           variant="secondary"
@@ -449,7 +449,7 @@ export default function ResultPage({
           <ArrowLeft size={22} aria-hidden="true" />
         </Button>
         <div className="flex items-center gap-2">
-          <MapPin size={18} className="text-[#185B48]" aria-hidden="true" />
+          <MapPin size={18} className="text-mobile-primary" aria-hidden="true" />
           <p className="text-sm font-bold">成绩对照</p>
         </div>
         <Button
@@ -463,23 +463,23 @@ export default function ResultPage({
       </header>
 
       <div>
-        <p className="text-sm font-semibold text-[#185B48]">选手端 · 结果</p>
+        <p className="text-sm font-semibold text-mobile-primary">选手端 · 结果</p>
         <h1 className="mt-1 text-2xl font-bold leading-tight">
           {session?.eventName ?? '成绩对照'}
         </h1>
-        <p className="mt-2 text-base leading-6 text-[#465F59]">
+        <p className="mt-2 text-base leading-6 text-mobile-muted">
           请核对各点的判分记录和最近一次拍摄。定位（GPS）通过时，默认跳过点标符号识别（OCR）。
         </p>
       </div>
 
       {sessionLoading ? (
         <Card className="p-4">
-          <p className="text-sm text-[#465F59]">正在读取本机参赛记录…</p>
+          <p className="text-sm text-mobile-muted">正在读取本机参赛记录…</p>
         </Card>
       ) : !session ? (
         <Card className="p-4">
           <h2 className="text-lg font-bold">未找到本机参赛记录</h2>
-          <p className="mt-2 text-base leading-6 text-[#465F59]">
+          <p className="mt-2 text-base leading-6 text-mobile-muted">
             请先加入比赛。若已换机，请在设置页使用管理员签发的 6 位取回码领用。
           </p>
           <div className="mt-4 grid gap-2">
@@ -491,7 +491,7 @@ export default function ResultPage({
         </Card>
       ) : loading && !result ? (
         <Card className="p-4">
-          <div className="flex items-center gap-2 text-sm text-[#465F59]">
+          <div className="flex items-center gap-2 text-sm text-mobile-muted">
             <RefreshCw
               size={18}
               className="animate-spin motion-reduce:animate-none"
@@ -502,7 +502,7 @@ export default function ResultPage({
         </Card>
       ) : error && !result ? (
         <Card className="p-4">
-          <div className="flex items-start gap-2 text-base leading-6 text-[#8B251E]">
+          <div className="flex items-start gap-2 text-base leading-6 text-mobile-danger-ink">
             <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
             <p>{error}</p>
           </div>
@@ -517,25 +517,75 @@ export default function ResultPage({
         </Card>
       ) : result ? (
         <>
+          <section className="mobile-poster p-5" aria-label="暗黑战绩海报卡">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold tracking-[0.22em] text-mobile-telemetry-accent">
+                  CAMPUS ORIENTEERING · RACE REPORT
+                </p>
+                <h2 className="mt-2 text-lg font-bold leading-tight text-mobile-telemetry-ink">
+                  {session?.eventName ?? '校园定向'}
+                </h2>
+                <p className="mt-1 text-sm text-mobile-telemetry-muted">
+                  {result.player_name || '未命名选手'} · 参赛号{' '}
+                  <span className="font-mono font-bold tabular-nums text-mobile-telemetry-ink">
+                    {result.bib || '—'}
+                  </span>
+                </p>
+              </div>
+              <span className="shrink-0 rounded-full border border-mobile-telemetry-accent px-2.5 py-1 text-xs font-bold text-mobile-telemetry-accent">
+                {outcomeText(result.outcome)}
+              </span>
+            </div>
+            <div className="mt-5">
+              <p className="text-[11px] font-semibold tracking-[0.18em] text-mobile-telemetry-muted">
+                {time?.label}
+              </p>
+              <p className="mt-1 font-mono text-4xl font-extrabold leading-none tabular-nums text-mobile-telemetry-ink">
+                {time?.value}
+              </p>
+            </div>
+            <dl className="mobile-poster-rule mt-5 grid grid-cols-3 gap-3 pt-4 text-xs">
+              <div>
+                <dt className="text-mobile-telemetry-muted">通过点位</dt>
+                <dd className="mt-1 text-base font-bold tabular-nums text-mobile-telemetry-ink">
+                  {controls.filter((control) => control.passed).length} / {controls.length}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-mobile-telemetry-muted">照片</dt>
+                <dd className="mt-1 text-base font-bold tabular-nums text-mobile-telemetry-ink">
+                  {result.uploaded_count} / {result.expected_count}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-mobile-telemetry-muted">记录状态</dt>
+                <dd className="mt-1 text-base font-bold text-mobile-telemetry-ink">
+                  {uploadStateText(result.upload_state)}
+                </dd>
+              </div>
+            </dl>
+          </section>
+
           <Card className="p-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold tracking-wide text-[#465F59]">
+                <p className="text-xs font-semibold tracking-wide text-mobile-muted">
                   {result.player_name} · 参赛号 {result.bib}
                 </p>
                 <p className="mt-2 text-3xl font-bold tabular-nums">{time?.value}</p>
-                <p className="mt-1 text-sm text-[#465F59]">{time?.label}</p>
+                <p className="mt-1 text-sm text-mobile-muted">{time?.label}</p>
               </div>
               <Badge tone={outcomeTone(result.outcome)}>{outcomeText(result.outcome)}</Badge>
             </div>
 
-            <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-[#F4F6EF] p-3 text-sm">
+            <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-mobile-surface-2 p-3 text-sm">
               <div>
-                <dt className="text-[#465F59]">服务器记录</dt>
+                <dt className="text-mobile-muted">服务器记录</dt>
                 <dd className="mt-0.5 font-bold">{uploadStateText(result.upload_state)}</dd>
               </div>
               <div>
-                <dt className="text-[#465F59]">已上传</dt>
+                <dt className="text-mobile-muted">已上传</dt>
                 <dd className="mt-0.5 font-bold">
                   {result.uploaded_count} / {result.expected_count} 张
                 </dd>
@@ -557,14 +607,14 @@ export default function ResultPage({
             </Button>
 
             {pendingClock ? (
-              <div className="mt-3 flex items-start gap-2 rounded-lg bg-[#FFF0CB] p-3 text-base leading-6 text-[#744400]">
+              <div className="mt-3 flex items-start gap-2 rounded-lg bg-mobile-warning-surface p-3 text-base leading-6 text-mobile-warning">
                 <Timer size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
                 <p>等待管理员核时。核准用时前暂不排名，也不能确认成绩。</p>
               </div>
             ) : null}
 
             {result.clock_review_state === 'REJECTED' ? (
-              <div className="mt-3 flex items-start gap-2 rounded-lg bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]">
+              <div className="mt-3 flex items-start gap-2 rounded-lg bg-mobile-danger-surface p-3 text-base leading-6 text-mobile-danger-ink">
                 <XCircle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
                 <p>
                   核时驳回为最终裁决，成绩无效并移出榜单。
@@ -576,14 +626,14 @@ export default function ResultPage({
             {result.clock_anomaly &&
             result.clock_review_state !== 'PENDING' &&
             result.clock_review_state !== 'REJECTED' ? (
-              <div className="mt-3 flex items-start gap-2 rounded-lg bg-[#FFF0CB] p-3 text-base leading-6 text-[#744400]">
+              <div className="mt-3 flex items-start gap-2 rounded-lg bg-mobile-warning-surface p-3 text-base leading-6 text-mobile-warning">
                 <AlertTriangle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
                 <p>系统检测到时钟异常，已记录；如影响排名将转为待核时。</p>
               </div>
             ) : null}
 
             {result.incomplete_upload_reason ? (
-              <p className="mt-3 text-base leading-6 text-[#465F59]">
+              <p className="mt-3 text-base leading-6 text-mobile-muted">
                 照片未传齐的原因：{result.incomplete_upload_reason}
               </p>
             ) : null}
@@ -592,7 +642,7 @@ export default function ResultPage({
           {actionError ? (
             <p
               role="alert"
-              className="rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-sm font-bold text-[#8B251E]"
+              className="rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-sm font-bold text-mobile-danger-ink"
             >
               {actionError}
             </p>
@@ -601,11 +651,11 @@ export default function ResultPage({
           {!resultReady ? (
             <Card className="p-4">
               <h2 className="text-lg font-bold">照片上传进度</h2>
-              <p className="mt-3 text-base leading-6 text-[#465F59]">
+              <p className="mt-3 text-base leading-6 text-mobile-muted">
                 已上传 {result.uploaded_count} / {result.expected_count} 张
                 {missingCount > 0 ? `，待补传 ${missingCount} 张。` : '，请查看上方服务器记录。'}
               </p>
-              <p className="mt-1 text-xs leading-5 text-[#465F59]">
+              <p className="mt-1 text-xs leading-5 text-mobile-muted">
                 页面每 5 秒自动刷新。上传耗时不计入比赛用时。
               </p>
             </Card>
@@ -614,15 +664,15 @@ export default function ResultPage({
           {error ? (
             <p
               role="alert"
-              className="rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-sm font-bold text-[#8B251E]"
+              className="rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-sm font-bold text-mobile-danger-ink"
             >
               刷新失败：{error}
             </p>
           ) : null}
 
           {appealNotice ? (
-            <div className="flex items-start gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-base leading-6 text-[#465F59]">
-              <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
+            <div className="flex items-start gap-2 rounded-xl border border-mobile-divider bg-mobile-surface p-3 text-base leading-6 text-mobile-muted">
+              <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-mobile-primary" aria-hidden="true" />
               <p>{appealNotice}</p>
             </div>
           ) : null}
@@ -632,11 +682,11 @@ export default function ResultPage({
               <h2 id="controls-heading" className="text-lg font-bold">
                 逐点对照
               </h2>
-              <p className="text-sm text-[#465F59]">共 {controls.length} 个点</p>
+              <p className="text-sm text-mobile-muted">共 {controls.length} 个点</p>
             </div>
             {controls.length === 0 ? (
               <Card className="p-4">
-                <p className="text-base leading-6 text-[#465F59]">
+                <p className="text-base leading-6 text-mobile-muted">
                   暂无逐点记录。出分后可刷新成绩，查看各点判分情况。
                 </p>
               </Card>
@@ -650,7 +700,7 @@ export default function ResultPage({
                   <Card key={control.seq} className="p-4">
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <p className="text-xs font-semibold tracking-wide text-[#465F59]">
+                        <p className="text-xs font-semibold tracking-wide text-mobile-muted">
                           第 {control.seq} 点
                         </p>
                         <p className="mt-0.5 text-lg font-bold">
@@ -662,12 +712,12 @@ export default function ResultPage({
                       </Badge>
                     </div>
                     {control.failure_reason ? (
-                      <p className="mt-2 text-sm font-semibold text-[#8B251E]">
+                      <p className="mt-2 text-sm font-semibold text-mobile-danger-ink">
                         {failureText(control.failure_reason)}
                       </p>
                     ) : null}
                     {control.first_attempt ? (
-                      <p className="mt-2 text-sm leading-6 text-[#465F59]">
+                      <p className="mt-2 text-sm leading-6 text-mobile-muted">
                         首次到访：第 {control.first_attempt.attempt_seq} 次尝试。
                         {adopted && adopted.attempt_id !== control.first_attempt.attempt_id
                           ? '本点采用补拍核验结果，不改变其他点的到访顺序。'
@@ -689,13 +739,13 @@ export default function ResultPage({
                           onViewPhoto={(attempt) => void openPhoto(attempt, control.seq)}
                         />
                       ) : (
-                        <p className="text-xs leading-5 text-[#465F59]">
+                        <p className="text-xs leading-5 text-mobile-muted">
                           {adopted ? '采用尝试即最后一次重拍记录。' : '本点暂无通过核验且可采用的尝试。'}
                         </p>
                       )}
                     </div>
                     {control.status_text ? (
-                      <p className="mt-2 text-xs leading-5 text-[#465F59]">
+                      <p className="mt-2 text-xs leading-5 text-mobile-muted">
                         {control.status_text}
                       </p>
                     ) : null}
@@ -708,12 +758,12 @@ export default function ResultPage({
           <Card className="p-4">
             <h2 className="text-lg font-bold">成绩操作</h2>
             {pendingClock ? (
-              <p className="mt-2 text-base leading-6 text-[#744400]">
+              <p className="mt-2 text-base leading-6 text-mobile-warning">
                 核准后可确认成绩。若核时驳回，成绩无效且不能申诉。
               </p>
             ) : null}
             {appealNotice ? null : (
-              <p className="mt-2 text-base leading-6 text-[#465F59]">
+              <p className="mt-2 text-base leading-6 text-mobile-muted">
                 确认成绩后不能撤销或申诉。仅打卡判分无效时可申诉，核时驳回为最终裁决。
               </p>
             )}
@@ -738,7 +788,7 @@ export default function ResultPage({
                 </Button>
               ) : null}
               {!canConfirm && !canAppeal && !pendingClock && !appealNotice ? (
-                <p className="text-base leading-6 text-[#465F59]">
+                <p className="text-base leading-6 text-mobile-muted">
                   暂时无法确认成绩或申诉，请刷新成绩查看最新状态。
                 </p>
               ) : null}
@@ -747,7 +797,7 @@ export default function ResultPage({
 
           <Card className="p-4">
             <h2 className="text-lg font-bold">重跑或退出比赛</h2>
-            <p className="mt-2 text-base leading-6 text-[#465F59]">
+            <p className="mt-2 text-base leading-6 text-mobile-muted">
               {exitFlow.copy.level === 'strong'
                 ? '本机仍有未上传完成的比赛记录或照片。继续退出会永久删除本机未上传资料；服务器已收到的记录将按实际状态保留。'
                 : '退出后会清空本机当前记录与照片缓存，回到空白报名页；已提交的成绩会保留在服务器。'}
@@ -755,7 +805,7 @@ export default function ResultPage({
             {exitFlow.error ? (
               <div
                 role="alert"
-                className="mt-3 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+                className="mt-3 rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-base leading-6 text-mobile-danger-ink"
               >
                 <div className="flex items-start gap-2">
                   <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -779,12 +829,12 @@ export default function ResultPage({
             >
               {exitFlow.copy.openButtonLabel}
             </Button>
-            <p className="mt-3 text-xs leading-5 text-[#465F59]">{exitFlow.copy.privacy}</p>
+            <p className="mt-3 text-xs leading-5 text-mobile-muted">{exitFlow.copy.privacy}</p>
           </Card>
         </>
       ) : (
         <Card className="p-4">
-          <p className="text-sm text-[#465F59]">暂无成绩，请稍后再查看。</p>
+          <p className="text-sm text-mobile-muted">暂无成绩，请稍后再查看。</p>
         </Card>
       )}
 
@@ -806,7 +856,7 @@ export default function ResultPage({
         }
         cancelLabel="取消"
       >
-        <p className="text-base leading-6 text-[#465F59]">请先核对各点判分和比赛用时。</p>
+        <p className="text-base leading-6 text-mobile-muted">请先核对各点判分和比赛用时。</p>
       </Dialog>
 
       <ExitRunDialog
@@ -841,17 +891,17 @@ export default function ResultPage({
               setAppealReason(event.target.value);
               setAppealError(null);
             }}
-            className="min-h-24 w-full rounded-lg border border-[#71867C] bg-white p-3 text-[#172E2A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#AD5B00]"
+            className="min-h-24 w-full rounded-lg border border-mobile-border bg-mobile-surface p-3 text-mobile-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mobile-focus"
             aria-invalid={appealError ? true : undefined}
             aria-describedby={appealError ? 'appeal-reason-error' : 'appeal-reason-hint'}
             maxLength={1000}
             placeholder="例如：该点 GPS 漂移但照片中的点标符号清晰可见。"
           />
-          <p id="appeal-reason-hint" className="text-xs leading-5 text-[#465F59]">
+          <p id="appeal-reason-hint" className="text-xs leading-5 text-mobile-muted">
             提交后请等待管理员处理，刷新成绩可查看结果。
           </p>
           {appealError ? (
-            <p id="appeal-reason-error" role="alert" className="text-sm font-bold text-[#A22D25]">
+            <p id="appeal-reason-error" role="alert" className="text-sm font-bold text-mobile-danger">
               {appealError}
             </p>
           ) : null}
@@ -871,7 +921,7 @@ export default function ResultPage({
           <img
             src={photo.url}
             alt={photo.title}
-            className="w-full rounded-lg border border-[#D7DFD7]"
+            className="w-full rounded-lg border border-mobile-divider"
           />
         ) : null}
       </Dialog>

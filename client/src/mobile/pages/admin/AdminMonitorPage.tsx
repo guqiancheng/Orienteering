@@ -112,10 +112,10 @@ function isActiveRun(run: MonitorRunner): boolean {
 
 function CountTile({ label, value, tone }: { label: string; value: number; tone?: 'warning' | 'danger' }) {
   const color =
-    tone === 'danger' ? 'text-[#8B251E]' : tone === 'warning' ? 'text-[#744400]' : 'text-[#172E2A]';
+    tone === 'danger' ? 'text-mobile-danger-ink' : tone === 'warning' ? 'text-mobile-warning' : 'text-mobile-ink';
   return (
-    <div className="rounded-lg bg-[#F4F6EF] p-3">
-      <p className="text-xs text-[#465F59]">{label}</p>
+    <div className="rounded-lg bg-mobile-surface-2 p-3">
+      <p className="text-xs text-mobile-muted">{label}</p>
       <p className={`mt-1 text-xl font-bold tabular-nums ${color}`}>{value}</p>
     </div>
   );
@@ -241,7 +241,7 @@ export default function AdminMonitorPage() {
   if (eventId === null) {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 px-4">
-        <p role="alert" className="text-base font-bold text-[#A22D25]">
+        <p role="alert" className="text-base font-bold text-mobile-danger">
           赛事 ID 无效，无法进入现场看板。
         </p>
         <Button onClick={() => navigate(MOBILE_ROUTES.ADMIN_LOGIN, { replace: true })}>
@@ -254,7 +254,7 @@ export default function AdminMonitorPage() {
   if (sessionState.status === 'loading') {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
-        <p className="text-base text-[#465F59]">正在检查管理员登录状态…</p>
+        <p className="text-base text-mobile-muted">正在检查管理员登录状态…</p>
       </main>
     );
   }
@@ -291,7 +291,7 @@ export default function AdminMonitorPage() {
     >
       <div role="status" aria-live="polite" className="contents">
         {feedback.state === 'refreshing' ? (
-          <p className="flex items-center gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-sm font-bold text-[#172E2A]">
+          <p className="flex items-center gap-2 rounded-xl border border-mobile-divider bg-mobile-surface p-3 text-sm font-bold text-mobile-ink">
             <RefreshCw
               size={18}
               className="shrink-0 animate-spin motion-reduce:animate-none"
@@ -300,12 +300,12 @@ export default function AdminMonitorPage() {
             正在刷新现场看板…
           </p>
         ) : feedback.state === 'done' && feedback.at !== null ? (
-          <p className="flex items-center gap-2 rounded-xl border border-[#B7D8C6] bg-[#D9EEE3] p-3 text-sm font-bold text-[#14513C]">
+          <p className="flex items-center gap-2 rounded-xl border border-mobile-success-border bg-mobile-success-surface p-3 text-sm font-bold text-mobile-success-ink">
             <CheckCircle2 size={18} className="shrink-0" aria-hidden="true" />
             现场看板刷新完成 · {formatTime(feedback.at)}
           </p>
         ) : feedback.state === 'failed' && feedback.at !== null ? (
-          <p className="flex items-center gap-2 rounded-xl border border-[#E5C26A] bg-[#FFF0CB] p-3 text-sm font-bold text-[#744400]">
+          <p className="flex items-center gap-2 rounded-xl border border-mobile-warning-border bg-mobile-warning-surface p-3 text-sm font-bold text-mobile-warning">
             <TriangleAlert size={18} className="shrink-0" aria-hidden="true" />
             刷新失败 · {formatTime(feedback.at)} ·{' '}
             {feedback.contentStale ? '当前显示内容未更新' : '显示内容已更新'}
@@ -316,7 +316,7 @@ export default function AdminMonitorPage() {
       {error ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-sm leading-5 text-[#8B251E]"
+          className="flex items-start gap-2 rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-sm leading-5 text-mobile-danger-ink"
         >
           <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           <p>{error}</p>
@@ -325,14 +325,14 @@ export default function AdminMonitorPage() {
 
       {loading && !monitor ? (
         <Card className="p-4">
-          <p className="text-sm text-[#465F59]">正在读取现场状态…</p>
+          <p className="text-sm text-mobile-muted">正在读取现场状态…</p>
         </Card>
       ) : monitor ? (
         <>
           <Card className="p-4">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Gauge size={20} className="text-[#185B48]" aria-hidden="true" />
+                <Gauge size={20} className="text-mobile-primary" aria-hidden="true" />
                 <h2 className="text-lg font-bold">赛事进度</h2>
               </div>
               <div className="flex items-center gap-2">
@@ -343,7 +343,7 @@ export default function AdminMonitorPage() {
                       ? '已结束'
                       : '草稿'}
                 </Badge>
-                <span className="text-xs text-[#465F59]">
+                <span className="text-xs text-mobile-muted">
                   {updatedAt ? `更新 ${formatTime(updatedAt)}` : '—'}
                 </span>
               </div>
@@ -411,12 +411,12 @@ export default function AdminMonitorPage() {
               <h2 id="runner-list-heading" className="text-lg font-bold">
                 参赛记录
               </h2>
-              <p className="text-sm text-[#465F59]">共 {runners.length} 条</p>
+              <p className="text-sm text-mobile-muted">共 {runners.length} 条</p>
             </div>
 
             {runners.length === 0 ? (
               <Card className="p-4">
-                <p className="text-base leading-6 text-[#465F59]">
+                <p className="text-base leading-6 text-mobile-muted">
                   当前赛事还没有报名记录。请确认赛事已发布并已发放赛事码。
                 </p>
               </Card>
@@ -425,7 +425,7 @@ export default function AdminMonitorPage() {
                 <Card key={run.run_id} className="p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="text-xs font-semibold tracking-wide text-[#465F59]">
+                      <p className="text-xs font-semibold tracking-wide text-mobile-muted">
                         记录编号 {run.run_id}
                       </p>
                       <p className="mt-0.5 text-lg font-bold leading-tight">
@@ -440,23 +440,23 @@ export default function AdminMonitorPage() {
                     </div>
                   </div>
 
-                  <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-[#F4F6EF] p-3 text-sm">
+                  <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-mobile-surface-2 p-3 text-sm">
                     <div>
-                      <dt className="text-[#465F59]">服务器记录</dt>
+                      <dt className="text-mobile-muted">服务器记录</dt>
                       <dd className="mt-0.5 font-bold">{UPLOAD_STATE_LABELS[run.upload_state]}</dd>
                     </div>
                     <div>
-                      <dt className="text-[#465F59]">已上传</dt>
+                      <dt className="text-mobile-muted">已上传</dt>
                       <dd className="mt-0.5 font-bold">
                         {run.uploaded_count} / {run.expected_count}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[#465F59]">最近联系</dt>
+                      <dt className="text-mobile-muted">最近联系</dt>
                       <dd className="mt-0.5 font-bold">{formatTime(run.last_contact_at)}</dd>
                     </div>
                     <div>
-                      <dt className="text-[#465F59]">核时状态</dt>
+                      <dt className="text-mobile-muted">核时状态</dt>
                       <dd className="mt-0.5 font-bold">
                         {CLOCK_REVIEW_LABELS[run.clock_review_state]}
                       </dd>
@@ -464,14 +464,14 @@ export default function AdminMonitorPage() {
                   </dl>
 
                   {run.clock_anomaly ? (
-                    <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-[#744400]">
+                    <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-mobile-warning">
                       <Timer size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
                       设备计时异常。若状态为“待核时”，请到“待核时”核对用时。
                     </p>
                   ) : null}
 
                   {run.appeal_state === 'APPEALED' ? (
-                    <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-[#8B251E]">
+                    <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-mobile-danger-ink">
                       <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
                       选手已提交申诉，等待仲裁。
                     </p>
@@ -513,7 +513,7 @@ export default function AdminMonitorPage() {
             )}
           </section>
 
-          <p className="text-xs leading-5 text-[#465F59]">
+          <p className="text-xs leading-5 text-mobile-muted">
             看板只显示服务器可证实的记录；上传耗时不计入比赛用时，核验完成后才会出分。
           </p>
         </>
@@ -541,7 +541,7 @@ export default function AdminMonitorPage() {
         {takeover ? (
           <div className="grid gap-3">
             {takeover.error ? (
-              <p role="alert" className="text-sm font-bold text-[#A22D25]">
+              <p role="alert" className="text-sm font-bold text-mobile-danger">
                 {takeover.error}
               </p>
             ) : null}
@@ -551,21 +551,21 @@ export default function AdminMonitorPage() {
                   value={takeover.data.qr_payload}
                   label={`${takeover.run.player_name}（参赛号 ${takeover.run.bib}）的接管二维码`}
                 />
-                <div className="rounded-lg border border-[#C9D4CB] bg-[#F4F6EF] p-3 text-center">
-                  <p className="text-xs font-semibold text-[#465F59]">6 位取回码</p>
+                <div className="rounded-lg border border-mobile-divider bg-mobile-surface-2 p-3 text-center">
+                  <p className="text-xs font-semibold text-mobile-muted">6 位取回码</p>
                   <p className="mt-1 text-3xl font-bold tracking-[0.35em] tabular-nums">
                     {takeover.data.code}
                   </p>
-                  <p className="mt-1 text-xs text-[#465F59]">
+                  <p className="mt-1 text-xs text-mobile-muted">
                     过期时间 {formatDateTime(takeover.data.expires_at)}（单次有效）
                   </p>
                 </div>
-                <p className="text-sm leading-6 text-[#744400]">
+                <p className="text-sm leading-6 text-mobile-warning">
                   请让选手当面在新手机的“设置”中扫描接管二维码或输入取回码，再点“领用参赛记录”。请勿转发。
                 </p>
               </>
             ) : (
-              <p className="text-base leading-6 text-[#465F59]">
+              <p className="text-base leading-6 text-mobile-muted">
                 取回码只能用一次。请等选手准备好新手机后再签发。
               </p>
             )}

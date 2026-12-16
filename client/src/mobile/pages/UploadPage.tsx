@@ -181,13 +181,13 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
 
   if (!run) {
     return (
-      <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
+      <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-mobile-bg px-4 pb-10 pt-6 text-mobile-ink">
         <div>
-          <p className="text-sm font-semibold text-[#185B48]">选手端 · 上传</p>
+          <p className="text-sm font-semibold text-mobile-primary">选手端 · 上传</p>
           <h1 className="mt-1 text-2xl font-bold leading-tight">本机还没有参赛记录</h1>
         </div>
         <Card className="p-4">
-          <p className="text-base leading-6 text-[#465F59]">
+          <p className="text-base leading-6 text-mobile-muted">
             请先扫描赛事二维码或输入赛事码报名，再开始比赛。
           </p>
           <Button className="mt-4 w-full" onClick={() => navigate(MOBILE_ROUTES.JOIN)}>
@@ -200,13 +200,13 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
 
   if (!race.localStopped) {
     return (
-      <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
+      <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-mobile-bg px-4 pb-10 pt-6 text-mobile-ink">
         <div>
-          <p className="text-sm font-semibold text-[#185B48]">选手端 · 上传</p>
+          <p className="text-sm font-semibold text-mobile-primary">选手端 · 上传</p>
           <h1 className="mt-1 text-2xl font-bold leading-tight">本机尚未停表</h1>
         </div>
         <Card className="p-4">
-          <p className="text-base leading-6 text-[#465F59]">
+          <p className="text-base leading-6 text-mobile-muted">
             请返回打卡页停表。停表或弃权后，本机会记录停表时间并开始上传。
           </p>
           <Button className="mt-4 w-full" onClick={() => navigate(MOBILE_ROUTES.RACE)}>
@@ -218,20 +218,20 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
   }
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
-      <header className="flex items-center justify-between gap-3">
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-mobile-bg px-4 pb-10 pt-6 text-mobile-ink">
+      <header className="mobile-topo-banner -mx-4 -mt-6 flex items-center justify-between gap-3 px-4 pb-5 pt-6">
         <div className="flex items-center gap-3">
           <span
             aria-hidden="true"
-            className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#185B48] text-[#185B48]"
+            className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-mobile-telemetry-accent text-mobile-telemetry-accent"
           >
             <MapPin size={22} />
           </span>
           <div>
-            <p className="text-xs font-semibold tracking-[0.18em] text-[#465F59]">
+            <p className="text-xs font-semibold tracking-[0.18em] text-mobile-telemetry-muted">
               CAMPUS ORIENTEERING
             </p>
-            <p className="text-lg font-bold leading-tight">校园定向</p>
+            <p className="text-lg font-bold leading-tight text-mobile-telemetry-ink">校园定向</p>
           </div>
         </div>
         <Badge tone={receipt ? 'success' : 'warning'} className="shrink-0 whitespace-nowrap">
@@ -240,11 +240,11 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
       </header>
 
       <div>
-        <p className="text-sm font-semibold text-[#185B48]">选手端 · 停表与上传</p>
+        <p className="text-sm font-semibold text-mobile-primary">选手端 · 停表与上传</p>
         <h1 className="mt-1 text-2xl font-bold leading-tight">
           {race.finishType === 'ABANDONED' ? '已弃权' : '已停表'}
         </h1>
-        <p className="mt-2 text-base leading-6 text-[#465F59]">
+        <p className="mt-2 text-base leading-6 text-mobile-muted">
           上传耗时不计入比赛用时。请尽快联网，确保关赛前上传完成。
         </p>
       </div>
@@ -252,7 +252,7 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
       <Card className="p-4">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold tracking-wide text-[#465F59]">停表状态</p>
+            <p className="text-xs font-semibold tracking-wide text-mobile-muted">停表状态</p>
             <h2 className="mt-1 text-xl font-bold leading-tight">
               {receipt ? '已收到停表回执' : '本机已停表'}
             </h2>
@@ -261,28 +261,28 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
             {race.finishType === 'ABANDONED' ? '弃权' : '正常停表'}
           </Badge>
         </div>
-        <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-[#F4F6EF] p-3 text-sm">
+        <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-mobile-surface-2 p-3 text-sm">
           <div>
-            <dt className="text-[#465F59]">本机停表时间</dt>
+            <dt className="text-mobile-muted">本机停表时间</dt>
             <dd className="mt-0.5 text-lg font-bold">{formatTime(race.finishSnapshot?.wallClockMs)}</dd>
           </div>
           <div>
-            <dt className="text-[#465F59]">回执接收时间</dt>
+            <dt className="text-mobile-muted">回执接收时间</dt>
             <dd className="mt-0.5 text-lg font-bold">
               {receipt ? formatTime(receipt.finishReceivedAt) : '—'}
             </dd>
           </div>
           <div>
-            <dt className="text-[#465F59]">服务器记录</dt>
+            <dt className="text-mobile-muted">服务器记录</dt>
             <dd className="mt-0.5 font-bold">{receipt ? uploadStateText(receipt.uploadState) : '待确认'}</dd>
           </div>
           <div>
-            <dt className="text-[#465F59]">待补传照片</dt>
+            <dt className="text-mobile-muted">待补传照片</dt>
             <dd className="mt-0.5 font-bold">{receipt ? `${missing.length} 张` : '—'}</dd>
           </div>
         </dl>
         {!receipt ? (
-          <p className="mt-3 text-sm leading-6 text-[#465F59]">
+          <p className="mt-3 text-sm leading-6 text-mobile-muted">
             尚未收到服务器停表回执。请检查网络和下方上传状态。重试不会改变本机停表时间。
           </p>
         ) : null}
@@ -291,7 +291,7 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
       <Card className="p-4">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold tracking-wide text-[#465F59]">照片上传</p>
+            <p className="text-xs font-semibold tracking-wide text-mobile-muted">照片上传</p>
             <h2 className="mt-1 text-xl font-bold leading-tight">
               {uploadedCount} / {expected.length}
             </h2>
@@ -299,20 +299,20 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
           <Badge tone={status.tone}>{status.badge}</Badge>
         </div>
 
-        <p className="mt-3 text-base leading-6 text-[#465F59]">{status.text}</p>
+        <p className="mt-3 text-base leading-6 text-mobile-muted">{status.text}</p>
 
         {race.upload.lastError ? (
-          <p className="mt-2 text-sm leading-6 text-[#465F59]">
+          <p className="mt-2 text-sm leading-6 text-mobile-muted">
             上次失败详情（供管理员核对）：{race.upload.lastError}
           </p>
         ) : null}
         {conflicts.length > 0 ? (
-          <p className="mt-2 text-sm leading-6 text-[#8B251E]">
+          <p className="mt-2 text-sm leading-6 text-mobile-danger-ink">
             有 {conflicts.length} 张照片与服务器记录冲突，已停止自动重试，请联系工作人员核对。
           </p>
         ) : null}
         {race.upload.nextRetryAt ? (
-          <p className="mt-2 text-sm leading-6 text-[#465F59]">
+          <p className="mt-2 text-sm leading-6 text-mobile-muted">
             预计 {formatTime(race.upload.nextRetryAt)} 自动重试。
           </p>
         ) : null}
@@ -320,7 +320,7 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
         {failure ? (
           <div
             role="alert"
-            className="mt-3 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+            className="mt-3 rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-base leading-6 text-mobile-danger-ink"
           >
             <div className="flex items-start gap-2">
               <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -343,11 +343,11 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
         </div>
       </Card>
 
-      <div className="flex items-start gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-xs leading-5 text-[#465F59]">
+      <div className="flex items-start gap-2 rounded-xl border border-mobile-divider bg-mobile-surface p-3 text-xs leading-5 text-mobile-muted">
         {race.upload.status === 'complete' ? (
-          <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
+          <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-mobile-primary" aria-hidden="true" />
         ) : (
-          <CloudUpload size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
+          <CloudUpload size={18} className="mt-0.5 shrink-0 text-mobile-primary" aria-hidden="true" />
         )}
         <p>
           停表后本机保留全部照片与参赛凭证。请勿清除应用数据或卸载 App，直到成绩核对完成。
@@ -356,7 +356,7 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
 
       <Card className="p-4">
         <h2 className="text-lg font-bold">退出比赛</h2>
-        <p className="mt-2 text-base leading-6 text-[#465F59]">
+        <p className="mt-2 text-base leading-6 text-mobile-muted">
           {exitFlow.copy.level === 'strong'
             ? '本机仍有未上传完成的比赛记录或照片。继续退出会永久删除本机未上传资料；服务器已收到的记录将按实际状态保留。'
             : '本机记录已同步至服务器。可以退出或重跑，退出后会清空本机当前记录与照片缓存，回到空白报名页。'}
@@ -364,7 +364,7 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
         {exitFlow.error ? (
           <div
             role="alert"
-            className="mt-3 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+            className="mt-3 rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-base leading-6 text-mobile-danger-ink"
           >
             <div className="flex items-start gap-2">
               <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -388,10 +388,10 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
         >
           {exitFlow.copy.openButtonLabel}
         </Button>
-        <p className="mt-3 text-xs leading-5 text-[#465F59]">{exitFlow.copy.privacy}</p>
+        <p className="mt-3 text-xs leading-5 text-mobile-muted">{exitFlow.copy.privacy}</p>
       </Card>
 
-      <p className="flex items-center gap-2 text-xs leading-5 text-[#465F59]">
+      <p className="flex items-center gap-2 text-xs leading-5 text-mobile-muted">
         <Flag size={14} aria-hidden="true" />
         <span>
           {run.playerName || '未命名选手'} · 参赛号 {run.bib || '—'} · 共 {run.n} 个打卡点

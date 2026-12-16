@@ -65,21 +65,21 @@ export default function CompassFullscreen({
 
   const bannerClass =
     status.tone === 'ok'
-      ? 'border-[#16A34A]/40 bg-[#DCFCE7] text-[#166534]'
+      ? 'border-mobile-success-border bg-mobile-success-surface text-mobile-success-ink'
       : status.tone === 'warn'
-        ? 'border-[#EA580C]/40 bg-[#FFEDD5] text-[#9A3412]'
+        ? 'border-mobile-warning-border bg-mobile-warning-surface text-mobile-warning'
         : status.tone === 'paused'
-          ? 'border-[#F59E0B]/40 bg-[#FEF3C7] text-[#92400E]'
-          : 'border-[#C8D3C9] bg-white text-[#465F59]';
+          ? 'border-mobile-warning-border bg-mobile-warning-surface text-mobile-warning'
+          : 'border-mobile-divider bg-mobile-surface text-mobile-muted';
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="全屏指南针"
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#F4F6EF] text-[#172E2A]"
+      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-mobile-bg text-mobile-ink"
     >
-      <header className="flex shrink-0 items-center justify-between gap-2 bg-[#185B48] px-4 py-2.5 text-white">
+      <header className="flex shrink-0 items-center justify-between gap-2 bg-mobile-primary px-4 py-2.5 text-mobile-on-primary">
         <div className="flex min-w-0 items-center gap-2">
           <span className="shrink-0 text-sm font-bold">定向指南针</span>
           <span className="truncate rounded bg-white/20 px-1.5 py-0.5 text-[11px] font-semibold">
@@ -107,7 +107,7 @@ export default function CompassFullscreen({
         <div className="flex min-h-full flex-col justify-between gap-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-3 landscape:grid landscape:grid-cols-[minmax(0,1fr)_minmax(0,44%)] landscape:grid-rows-[auto_1fr] landscape:gap-x-4 landscape:gap-y-2 landscape:pb-[max(0.5rem,env(safe-area-inset-bottom))] landscape:pt-2">
           <div className="space-y-1.5 landscape:col-start-2 landscape:row-start-1">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-[#14513C]">
+              <span className="font-semibold text-mobile-success-ink">
                 传感器精度：
                 {reading?.accuracy === 'high'
                   ? '高'
@@ -119,7 +119,7 @@ export default function CompassFullscreen({
             {warning.text ? (
               <p
                 role="status"
-                className="rounded-lg border border-[#F59E0B]/40 bg-[#FEF3C7] px-3 py-2 text-xs font-medium text-[#92400E]"
+                className="rounded-lg border border-mobile-warning-border bg-mobile-warning-surface px-3 py-2 text-xs font-medium text-mobile-warning"
               >
                 {warning.text}
               </p>
@@ -128,10 +128,10 @@ export default function CompassFullscreen({
 
           <div className="flex flex-col items-center gap-1.5 landscape:col-start-1 landscape:row-span-2 landscape:row-start-1 landscape:justify-center">
             <div className="flex items-baseline gap-2">
-              <span className="text-5xl font-extrabold tabular-nums text-[#172E2A] landscape:text-4xl">
+              <span className="font-mono text-5xl font-extrabold tabular-nums text-mobile-ink landscape:text-4xl">
                 {headingText}
               </span>
-              <span className="text-lg font-bold text-[#185B48]">{cardinal}</span>
+              <span className="text-lg font-bold text-mobile-primary">{cardinal}</span>
             </div>
 
             <p
@@ -147,7 +147,7 @@ export default function CompassFullscreen({
                 style={{
                   borderLeft: '7px solid transparent',
                   borderRight: '7px solid transparent',
-                  borderTop: '12px solid #DC2626',
+                  borderTop: '12px solid var(--mobile-danger)',
                 }}
               />
               <CompassDial
@@ -170,10 +170,10 @@ export default function CompassFullscreen({
               disabled={!locked && !canLock}
               className={`flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-bold shadow-sm transition landscape:py-2.5 ${
                 locked
-                  ? 'border-2 border-[#185B48] bg-white text-[#172E2A]'
+                  ? 'border-2 border-mobile-primary bg-mobile-surface text-mobile-ink'
                   : canLock
-                    ? 'bg-[#185B48] text-white'
-                    : 'cursor-not-allowed bg-[#CBD5E1] text-[#64748B]'
+                    ? 'bg-mobile-primary text-mobile-on-primary'
+                    : 'cursor-not-allowed bg-mobile-surface-2 text-mobile-muted'
               }`}
             >
               {locked ? (
@@ -195,8 +195,8 @@ export default function CompassFullscreen({
                 aria-pressed={keepAwake}
                 className={`inline-flex items-center justify-center gap-1 rounded-xl border py-2.5 text-xs font-semibold landscape:py-2 ${
                   keepAwake
-                    ? 'border-[#F59E0B] bg-[#FEF3C7] font-bold text-[#92400E]'
-                    : 'border-[#C8D3C9] bg-white text-[#172E2A]'
+                    ? 'border-mobile-warning-border bg-mobile-warning-surface font-bold text-mobile-warning'
+                    : 'border-mobile-divider bg-mobile-surface text-mobile-ink'
                 }`}
               >
                 <Sun size={14} aria-hidden="true" />
@@ -205,7 +205,7 @@ export default function CompassFullscreen({
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#C8D3C9] bg-white py-2.5 text-xs font-semibold text-[#172E2A] landscape:py-2"
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-mobile-divider bg-mobile-surface py-2.5 text-xs font-semibold text-mobile-ink landscape:py-2"
               >
                 <Camera size={14} aria-hidden="true" />
                 切回拍照打卡

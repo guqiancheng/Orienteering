@@ -92,17 +92,17 @@ export default function LobbyCompassCard() {
   const northIsTrue = reading?.northMode === 'true';
 
   return (
-    <section className="rounded-2xl border border-[#C8D3C9] bg-white p-4">
+    <section className="rounded-2xl border border-mobile-divider bg-mobile-surface p-4 shadow-sm">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Compass size={18} className="text-[#185B48]" aria-hidden="true" />
-          <h2 className="text-base font-bold text-[#172E2A]">赛前指南针自检与校准</h2>
+          <Compass size={18} className="text-mobile-primary" aria-hidden="true" />
+          <h2 className="text-base font-bold text-mobile-ink">赛前指南针自检与校准</h2>
         </div>
         <button
           type="button"
           onClick={() => setExpanded((value) => !value)}
           aria-expanded={expanded}
-          className="inline-flex items-center gap-1 rounded-lg border border-[#C8D3C9] bg-[#F4F6EF] px-3 py-1.5 text-xs font-semibold text-[#172E2A]"
+          className="inline-flex items-center gap-1 rounded-lg border border-mobile-divider bg-mobile-surface-2 px-3 py-1.5 text-xs font-semibold text-mobile-ink"
         >
           {expanded ? (
             <>
@@ -120,24 +120,24 @@ export default function LobbyCompassCard() {
 
       {expanded ? (
         <div className="mt-3 space-y-3">
-          <p className="rounded-lg bg-[#F4F6EF] p-3 text-sm leading-6 text-[#465F59]">
+          <p className="rounded-lg bg-mobile-surface-2 p-3 text-sm leading-6 text-mobile-muted">
             {CALIBRATION_HINT}
           </p>
 
           {availability && !availability.available ? (
-            <p className="rounded-lg border border-[#F59E0B]/40 bg-[#FEF3C7] px-3 py-2 text-xs font-medium text-[#92400E]">
+            <p className="rounded-lg border border-mobile-warning-border bg-mobile-warning-surface px-3 py-2 text-xs font-medium text-mobile-warning">
               当前设备没有可用的指南针传感器，请使用实体指北针。
             </p>
           ) : (
             <div className="flex items-center gap-3">
-              <div className="relative flex h-[124px] w-[124px] shrink-0 items-center justify-center">
+              <div className="relative flex h-[124px] w-[124px] shrink-0 items-center justify-center rounded-full border border-mobile-divider bg-mobile-surface-2">
                 <span
                   aria-hidden="true"
                   className="pointer-events-none absolute left-1/2 top-0 z-10 -translate-x-1/2"
                   style={{
                     borderLeft: '5px solid transparent',
                     borderRight: '5px solid transparent',
-                    borderTop: '8px solid #DC2626',
+                    borderTop: '8px solid var(--mobile-danger)',
                   }}
                 />
                 <CompassDial
@@ -152,22 +152,22 @@ export default function LobbyCompassCard() {
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-1.5">
-                  <span className="text-3xl font-extrabold leading-none tabular-nums text-[#172E2A]">
+                  <span className="font-mono text-3xl font-extrabold leading-none tabular-nums text-mobile-ink">
                     {shownHeading === null ? '---°' : padDeg(shownHeading)}
                   </span>
-                  <span className="text-sm font-bold text-[#185B48]">
+                  <span className="text-sm font-bold text-mobile-primary">
                     {shownHeading === null ? '' : cardinalZh(shownHeading)}
                   </span>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   <span
                     className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                      northIsTrue ? 'bg-[#D9EEE3] text-[#14513C]' : 'bg-[#FEF3C7] text-[#92400E]'
+                      northIsTrue ? 'bg-mobile-success-surface text-mobile-success-ink' : 'bg-mobile-warning-surface text-mobile-warning'
                     }`}
                   >
                     {northIsTrue ? '真北' : '磁北'}
                   </span>
-                  <span className="rounded bg-[#EBF3EE] px-1.5 py-0.5 text-[11px] font-semibold text-[#465F59]">
+                  <span className="rounded bg-mobile-success-surface px-1.5 py-0.5 text-[11px] font-semibold text-mobile-muted">
                     {describeAccuracy(reading)}
                   </span>
                 </div>
@@ -178,14 +178,14 @@ export default function LobbyCompassCard() {
           {warning.text ? (
             <p
               role="status"
-              className="rounded-lg border border-[#F59E0B]/40 bg-[#FEF3C7] px-3 py-2 text-xs font-medium text-[#92400E]"
+              className="rounded-lg border border-mobile-warning-border bg-mobile-warning-surface px-3 py-2 text-xs font-medium text-mobile-warning"
             >
               {warning.text}
             </p>
           ) : null}
         </div>
       ) : (
-        <p className="mt-2 text-sm leading-6 text-[#465F59]">
+        <p className="mt-2 text-sm leading-6 text-mobile-muted">
           展开后可检查本机指南针是否可用、是否需要校准。默认收起以节省电量。
         </p>
       )}

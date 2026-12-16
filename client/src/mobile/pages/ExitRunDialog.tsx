@@ -33,7 +33,7 @@ export function ExitRunDialog({
       }}
       title={copy.title}
       description={copy.description}
-      className={strong ? 'border-4 border-[#A22D25]' : ''}
+      className={strong ? 'border-4 border-mobile-danger' : ''}
       initialFocusCancel
       cancelLabel={strong ? '留在此页' : '取消'}
       actions={
@@ -52,20 +52,20 @@ export function ExitRunDialog({
         {strong && copy.warning ? (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-xl border-2 border-[#A22D25] bg-[#FBE5E0] p-3 text-[#8B251E]"
+            className="flex items-start gap-2 rounded-xl border-2 border-mobile-danger bg-mobile-danger-surface p-3 text-mobile-danger-ink"
           >
             <ShieldAlert size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
             <p className="font-bold">{copy.warning}</p>
           </div>
         ) : null}
         {copy.offlineNotice ? (
-          <p className="flex items-start gap-2 rounded-lg bg-[#FFF0CB] p-3 text-[#744400]">
+          <p className="flex items-start gap-2 rounded-lg bg-mobile-warning-surface p-3 text-mobile-warning">
             <AlertTriangle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
             <span>{copy.offlineNotice}</span>
           </p>
         ) : null}
-        <p className="text-[#465F59]">{copy.aftermath}</p>
-        <p className="text-sm text-[#465F59]">{copy.privacy}</p>
+        <p className="text-mobile-muted">{copy.aftermath}</p>
+        <p className="text-sm text-mobile-muted">{copy.privacy}</p>
       </div>
     </Dialog>
   );

@@ -1,0 +1,331 @@
+/*
+ * v1.6 App 双光学模式（户外高对比码表风 / 暗黑夜跑 OLED）扩展样式。
+ * 仅作用于 `.mobile-outdoor` / `.mobile-night`，不引用也不影响 Web `.web-tactical`。
+ */
+
+.mobile-outdoor {
+  --m-success-surface: #d9eee3;
+  --m-success-ink: #14513c;
+  --m-success-border: #a8d5bd;
+  --m-warning-surface: #fff0cb;
+  --m-warning-border: #e5c26a;
+  --m-danger-surface: #fbe5e0;
+  --m-danger-ink: #8b251e;
+  --m-danger-border: #e3b4ac;
+  --m-console-bg: #0b0f14;
+  --m-console-bg-2: #11181f;
+  --m-console-ink: #ffffff;
+  --m-console-muted: #cbd5e1;
+  --m-console-line: rgba(255, 255, 255, 0.12);
+  --m-topo-line-soft: rgba(148, 163, 184, 0.16);
+  --m-scan-stripe: rgba(255, 255, 255, 0.32);
+}
+
+.mobile-night {
+  --m-success-surface: rgba(16, 185, 129, 0.16);
+  --m-success-ink: #6ee7b7;
+  --m-success-border: rgba(52, 211, 153, 0.42);
+  --m-warning-surface: rgba(251, 191, 36, 0.16);
+  --m-warning-border: rgba(251, 191, 36, 0.42);
+  --m-danger-surface: rgba(248, 113, 113, 0.16);
+  --m-danger-ink: #fca5a5;
+  --m-danger-border: rgba(248, 113, 113, 0.45);
+  --m-console-bg: #000000;
+  --m-console-bg-2: #0b0d10;
+  --m-console-ink: #f8fafc;
+  --m-console-muted: #cbd5e1;
+  --m-console-line: rgba(255, 255, 255, 0.14);
+  --m-topo-line-soft: rgba(148, 163, 184, 0.14);
+  --m-scan-stripe: rgba(255, 255, 255, 0.28);
+}
+
+.bg-mobile-success-surface {
+  background-color: var(--m-success-surface);
+}
+.text-mobile-success-ink {
+  color: var(--m-success-ink);
+}
+.border-mobile-success-border {
+  border-color: var(--m-success-border);
+}
+.bg-mobile-warning-surface {
+  background-color: var(--m-warning-surface);
+}
+.border-mobile-warning-border {
+  border-color: var(--m-warning-border);
+}
+.bg-mobile-danger-surface {
+  background-color: var(--m-danger-surface);
+}
+.text-mobile-danger-ink {
+  color: var(--m-danger-ink);
+}
+.border-mobile-danger-border {
+  border-color: var(--m-danger-border);
+}
+
+/* 深黑遥测仪表条：两种光学模式下均为深黑底高亮字。 */
+.mobile-telemetry-bar {
+  background-color: var(--mobile-telemetry-bg, #0b0f14);
+  color: var(--mobile-telemetry-ink, #ffffff);
+  border-bottom: 1px solid var(--m-console-line);
+}
+
+/* 暗黑等高线横幅 / 暗黑战绩海报卡底纹。 */
+.mobile-topo-banner,
+.mobile-poster,
+.mobile-precheck-capsule {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--m-console-bg);
+  color: var(--m-console-ink);
+  background-image:
+    repeating-radial-gradient(
+      ellipse at 12% 18%,
+      transparent 0 15px,
+      var(--m-topo-line-soft) 15px 16px
+    ),
+    repeating-radial-gradient(
+      ellipse at 88% 82%,
+      transparent 0 21px,
+      var(--m-topo-line-soft) 21px 22px
+    ),
+    linear-gradient(135deg, var(--m-console-bg) 0%, var(--m-console-bg-2) 58%, var(--m-console-bg) 100%);
+}
+
+.mobile-topo-banner {
+  border-bottom: 1px solid var(--m-console-line);
+}
+
+.mobile-precheck-capsule {
+  border: 1px solid var(--m-console-line);
+  border-radius: var(--mobile-radius-card, 14px);
+}
+
+.mobile-poster {
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  border-radius: 18px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28);
+}
+
+.mobile-poster-rule {
+  border-top: 1px solid var(--m-console-line);
+}
+
+/* 6 格等宽赛事码输入。 */
+.mobile-code-field {
+  position: relative;
+  display: grid;
+  gap: 8px;
+}
+
+.mobile-code-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.mobile-code-cell {
+  display: flex;
+  height: 52px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  border: 1px solid var(--mobile-border);
+  background-color: var(--mobile-surface-2);
+  color: var(--mobile-ink);
+  font-family: var(--mobile-font-mono);
+  font-size: 1.45rem;
+  font-weight: 800;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.mobile-code-cell[data-filled='false'] {
+  color: var(--mobile-muted);
+  opacity: 0.55;
+}
+
+.mobile-code-cell[data-active='true'] {
+  border-color: var(--mobile-focus);
+  box-shadow: 0 0 0 1px var(--mobile-focus);
+}
+
+.mobile-code-field:focus-within .mobile-code-cell[data-active='true'] {
+  box-shadow: 0 0 0 3px var(--mobile-focus);
+}
+
+.mobile-code-field input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: text;
+  color: transparent;
+  background: transparent;
+  font-size: 16px;
+}
+
+.mobile-code-field input:focus-visible {
+  outline: none;
+}
+
+/* 扫码取景准星。 */
+.mobile-scan-frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  background-color: #000000;
+}
+
+.mobile-scan-reticle {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mobile-scan-reticle-corner {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border-color: var(--mobile-telemetry-accent, #34d399);
+  border-style: solid;
+  border-width: 0;
+}
+
+.mobile-scan-reticle-corner[data-corner='tl'] {
+  top: 12%;
+  left: 14%;
+  border-top-width: 3px;
+  border-left-width: 3px;
+  border-top-left-radius: 6px;
+}
+
+.mobile-scan-reticle-corner[data-corner='tr'] {
+  top: 12%;
+  right: 14%;
+  border-top-width: 3px;
+  border-right-width: 3px;
+  border-top-right-radius: 6px;
+}
+
+.mobile-scan-reticle-corner[data-corner='bl'] {
+  bottom: 12%;
+  left: 14%;
+  border-bottom-width: 3px;
+  border-left-width: 3px;
+  border-bottom-left-radius: 6px;
+}
+
+.mobile-scan-reticle-corner[data-corner='br'] {
+  bottom: 12%;
+  right: 14%;
+  border-bottom-width: 3px;
+  border-right-width: 3px;
+  border-bottom-right-radius: 6px;
+}
+
+.mobile-scan-line {
+  position: absolute;
+  left: 16%;
+  right: 16%;
+  top: 14%;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--mobile-telemetry-accent, #34d399),
+    transparent
+  );
+  box-shadow: 0 0 12px var(--mobile-telemetry-accent, #34d399);
+  animation: mobile-scan-sweep 2.2s ease-in-out infinite;
+}
+
+@keyframes mobile-scan-sweep {
+  0% {
+    top: 14%;
+    opacity: 0.45;
+  }
+  50% {
+    top: 84%;
+    opacity: 1;
+  }
+  100% {
+    top: 14%;
+    opacity: 0.45;
+  }
+}
+
+/* 机械扫描感长按按钮：在共享 HoldButton 进度层上叠加扫描条纹，不改变 3 秒长按规则。 */
+.mobile-hold-scan.ui-hold .ui-hold-progress[data-holding='true'] {
+  background-image: repeating-linear-gradient(
+    115deg,
+    var(--m-scan-stripe) 0 4px,
+    transparent 4px 11px
+  );
+  background-size: 200% 100%;
+  animation: mobile-hold-scan 0.85s linear infinite;
+}
+
+@keyframes mobile-hold-scan {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+/* 光学模式开关。 */
+.mobile-switch {
+  position: relative;
+  display: inline-flex;
+  width: 56px;
+  height: 32px;
+  flex-shrink: 0;
+  align-items: center;
+  border-radius: 999px;
+  border: 2px solid var(--mobile-border);
+  background-color: var(--mobile-surface-2);
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.mobile-switch[aria-checked='true'] {
+  border-color: var(--mobile-primary);
+  background-color: var(--mobile-primary);
+}
+
+.mobile-switch-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background-color: var(--mobile-ink-muted);
+  transform: translateX(4px);
+  transition: transform 160ms ease, background-color 160ms ease;
+}
+
+.mobile-switch[aria-checked='true'] .mobile-switch-thumb {
+  background-color: var(--mobile-on-primary);
+  transform: translateX(28px);
+}
+
+.mobile-switch:focus-visible {
+  outline: 3px solid var(--mobile-focus);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-scan-line,
+  .mobile-hold-scan.ui-hold .ui-hold-progress[data-holding='true'] {
+    animation: none !important;
+  }
+  .mobile-switch,
+  .mobile-switch-thumb {
+    transition: none !important;
+  }
+}

@@ -47,15 +47,15 @@ type AppealDecision = components['schemas']['AppealDecision'];
 function AttemptFacts({ attempt }: { attempt: ReviewAttempt }) {
   return (
     <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-      <dt className="text-[#465F59]">拍摄时间</dt>
+      <dt className="text-mobile-muted">拍摄时间</dt>
       <dd>{formatTime(attempt.captured_at_device)}</dd>
-      <dt className="text-[#465F59]">GPS</dt>
+      <dt className="text-mobile-muted">GPS</dt>
       <dd>{describeGps(attempt)}</dd>
-      <dt className="text-[#465F59]">OCR</dt>
+      <dt className="text-mobile-muted">OCR</dt>
       <dd>{describeOcr(attempt)}</dd>
-      <dt className="text-[#465F59]">定位精度</dt>
+      <dt className="text-mobile-muted">定位精度</dt>
       <dd>{attempt.accuracy_m === null || attempt.accuracy_m === undefined ? '—' : `${attempt.accuracy_m.toFixed(1)} m`}</dd>
-      <dt className="text-[#465F59]">开机标识</dt>
+      <dt className="text-mobile-muted">开机标识</dt>
       <dd>{shortenBootId(attempt.captured_boot_id)}</dd>
     </dl>
   );
@@ -114,7 +114,7 @@ export default function AdminRunReviewPage() {
   if (eventId === null || runId === null) {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 px-4">
-        <p role="alert" className="text-base font-bold text-[#A22D25]">
+        <p role="alert" className="text-base font-bold text-mobile-danger">
           赛事或参赛记录 ID 无效，无法打开仲裁页。
         </p>
         <Button onClick={() => navigate(MOBILE_ROUTES.ADMIN_LOGIN, { replace: true })}>
@@ -127,7 +127,7 @@ export default function AdminRunReviewPage() {
   if (sessionState.status === 'loading') {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
-        <p className="text-base text-[#465F59]">正在检查管理员登录状态…</p>
+        <p className="text-base text-mobile-muted">正在检查管理员登录状态…</p>
       </main>
     );
   }
@@ -238,7 +238,7 @@ export default function AdminRunReviewPage() {
       {message ? (
         <p
           role="status"
-          className="flex items-start gap-2 rounded-xl border border-[#B7D8C6] bg-[#D9EEE3] p-3 text-sm font-bold text-[#14513C]"
+          className="flex items-start gap-2 rounded-xl border border-mobile-success-border bg-mobile-success-surface p-3 text-sm font-bold text-mobile-success-ink"
         >
           <CheckCircle2 size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           {message}
@@ -248,7 +248,7 @@ export default function AdminRunReviewPage() {
       {actionError ? (
         <p
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-sm font-bold text-[#8B251E]"
+          className="flex items-start gap-2 rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-sm font-bold text-mobile-danger-ink"
         >
           <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           {actionError}
@@ -258,7 +258,7 @@ export default function AdminRunReviewPage() {
       {error ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-sm leading-5 text-[#8B251E]"
+          className="flex items-start gap-2 rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-sm leading-5 text-mobile-danger-ink"
         >
           <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           <p>{error}</p>
@@ -267,20 +267,20 @@ export default function AdminRunReviewPage() {
 
       {loading && !review ? (
         <Card className="p-4">
-          <p className="text-sm text-[#465F59]">正在读取仲裁详情…</p>
+          <p className="text-sm text-mobile-muted">正在读取仲裁详情…</p>
         </Card>
       ) : review ? (
         <>
           <Card className="p-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold tracking-wide text-[#465F59]">
+                <p className="text-xs font-semibold tracking-wide text-mobile-muted">
                   #{review.run_id}
                 </p>
                 <p className="mt-1 text-3xl font-bold tabular-nums">
                   {formatDurationMs(review.approved_duration_ms ?? review.duration_ms)}
                 </p>
-                <p className="mt-1 text-sm text-[#465F59]">
+                <p className="mt-1 text-sm text-mobile-muted">
                   {review.clock_review_state === 'APPROVED' ? '核准用时' : '比赛用时'}
                 </p>
               </div>
@@ -292,37 +292,37 @@ export default function AdminRunReviewPage() {
               </div>
             </div>
 
-            <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-[#F4F6EF] p-3 text-sm">
+            <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-mobile-surface-2 p-3 text-sm">
               <div>
-                <dt className="text-[#465F59]">阶段</dt>
+                <dt className="text-mobile-muted">阶段</dt>
                 <dd className="mt-0.5 font-bold">{PHASE_LABELS[review.phase]}</dd>
               </div>
               <div>
-                <dt className="text-[#465F59]">收件</dt>
+                <dt className="text-mobile-muted">收件</dt>
                 <dd className="mt-0.5 font-bold">{UPLOAD_STATE_LABELS[review.upload_state]}</dd>
               </div>
               <div>
-                <dt className="text-[#465F59]">起表（设备）</dt>
+                <dt className="text-mobile-muted">起表（设备）</dt>
                 <dd className="mt-0.5 font-bold">{formatTime(review.started_at_device)}</dd>
               </div>
               <div>
-                <dt className="text-[#465F59]">停表（设备）</dt>
+                <dt className="text-mobile-muted">停表（设备）</dt>
                 <dd className="mt-0.5 font-bold">{formatTime(review.finished_at_device)}</dd>
               </div>
               <div>
-                <dt className="text-[#465F59]">核时状态</dt>
+                <dt className="text-mobile-muted">核时状态</dt>
                 <dd className="mt-0.5 font-bold">
                   {CLOCK_REVIEW_LABELS[review.clock_review_state]}
                 </dd>
               </div>
               <div>
-                <dt className="text-[#465F59]">停表回执</dt>
+                <dt className="text-mobile-muted">停表回执</dt>
                 <dd className="mt-0.5 font-bold">{formatDateTime(review.finish_received_at)}</dd>
               </div>
             </dl>
 
             {review.clock_anomaly ? (
-              <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-[#744400]">
+              <p className="mt-2 flex items-start gap-2 text-sm leading-5 text-mobile-warning">
                 <Timer size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
                 时钟异常：{shortenBootId(review.started_boot_id)} →{' '}
                 {shortenBootId(review.finished_boot_id)}。若申诉成立，请查看核时状态。
@@ -330,14 +330,14 @@ export default function AdminRunReviewPage() {
             ) : null}
 
             {review.appeal_reason ? (
-              <div className="mt-3 rounded-lg bg-[#F4F6EF] p-3">
-                <p className="text-xs font-semibold text-[#465F59]">申诉理由</p>
+              <div className="mt-3 rounded-lg bg-mobile-surface-2 p-3">
+                <p className="text-xs font-semibold text-mobile-muted">申诉理由</p>
                 <p className="mt-1 text-base leading-6">{review.appeal_reason}</p>
               </div>
             ) : null}
 
             {review.resolve_note ? (
-              <p className="mt-2 text-sm leading-5 text-[#465F59]">
+              <p className="mt-2 text-sm leading-5 text-mobile-muted">
                 上次仲裁说明：{review.resolve_note}
               </p>
             ) : null}
@@ -349,14 +349,14 @@ export default function AdminRunReviewPage() {
             </h2>
             {controls.length === 0 ? (
               <Card className="p-4">
-                <p className="text-base leading-6 text-[#465F59]">暂无逐点判分记录，请稍后刷新。</p>
+                <p className="text-base leading-6 text-mobile-muted">暂无逐点判分记录，请稍后刷新。</p>
               </Card>
             ) : (
               controls.map((control) => (
                 <Card key={control.seq} className="p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="text-xs font-semibold tracking-wide text-[#465F59]">
+                      <p className="text-xs font-semibold tracking-wide text-mobile-muted">
                         第 {control.seq} 点
                       </p>
                       <p className="mt-0.5 text-lg font-bold">{control.expected_code ?? '—'}</p>
@@ -366,31 +366,31 @@ export default function AdminRunReviewPage() {
                     </Badge>
                   </div>
                   {control.failure_reason ? (
-                    <p className="mt-2 text-sm font-semibold text-[#8B251E]">
+                    <p className="mt-2 text-sm font-semibold text-mobile-danger-ink">
                       {describeFailure(control.failure_reason)}
                     </p>
                   ) : null}
                   {control.first_attempt ? (
-                    <p className="mt-2 text-sm leading-6 text-[#465F59]">
+                    <p className="mt-2 text-sm leading-6 text-mobile-muted">
                       首次到访为第 {control.first_attempt.attempt_seq} 次尝试，按首次确认顺序判定。
                       {control.adopted_attempt && control.adopted_attempt.attempt_id !== control.first_attempt.attempt_id
                         ? '本点采用补拍核验结果，不改变其他点的原记录。' : ''}
                     </p>
                   ) : null}
                   {control.adopted_attempt ? (
-                    <p className="mt-2 text-sm text-[#465F59]">
+                    <p className="mt-2 text-sm text-mobile-muted">
                       判分采用第 {control.adopted_attempt.attempt_seq} 次尝试。
                     </p>
                   ) : null}
                   {control.latest_attempt ? (
-                    <p className="mt-1 text-sm text-[#465F59]">
+                    <p className="mt-1 text-sm text-mobile-muted">
                       最后一次重拍记录：第 {control.latest_attempt.attempt_seq} 次尝试
                       {control.latest_attempt.attempt_id === control.adopted_attempt?.attempt_id
                         ? '（已被判分采用）。' : '（未被判分采用）。'}
                     </p>
                   ) : null}
                   {control.status_text ? (
-                    <p className="mt-1 text-xs leading-5 text-[#465F59]">{control.status_text}</p>
+                    <p className="mt-1 text-xs leading-5 text-mobile-muted">{control.status_text}</p>
                   ) : null}
                 </Card>
               ))
@@ -402,24 +402,24 @@ export default function AdminRunReviewPage() {
               <h2 id="attempt-review-heading" className="text-lg font-bold">
                 全部尝试与补跑 OCR
               </h2>
-              <p className="text-sm text-[#465F59]">{attempts.length} 次</p>
+              <p className="text-sm text-mobile-muted">{attempts.length} 次</p>
             </div>
             {pendingOcr ? (
-              <p className="flex items-start gap-2 rounded-lg bg-[#FFF0CB] p-3 text-sm leading-5 text-[#744400]">
+              <p className="flex items-start gap-2 rounded-lg bg-mobile-warning-surface p-3 text-sm leading-5 text-mobile-warning">
                 <Timer size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
                 点标符号仍在识别中，暂时无法关赛。请稍后刷新。
               </p>
             ) : null}
             {attempts.length === 0 ? (
               <Card className="p-4">
-                <p className="text-base leading-6 text-[#465F59]">尚未收到打卡记录，请稍后刷新。</p>
+                <p className="text-base leading-6 text-mobile-muted">尚未收到打卡记录，请稍后刷新。</p>
               </Card>
             ) : (
               attempts.map((attempt) => (
                 <Card key={attempt.attempt_id} className="p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="text-xs font-semibold tracking-wide text-[#465F59]">
+                      <p className="text-xs font-semibold tracking-wide text-mobile-muted">
                         第 {attempt.seq} 点 · 第 {attempt.attempt_seq} 次尝试
                       </p>
                       <p className="mt-0.5 text-base font-bold">
@@ -450,7 +450,7 @@ export default function AdminRunReviewPage() {
                         {photoLoading === attempt.attempt_id ? '读取中…' : '查看原图'}
                       </Button>
                     ) : (
-                      <p className="text-xs leading-5 text-[#465F59]">
+                      <p className="text-xs leading-5 text-mobile-muted">
                         演示记录不含原图。
                       </p>
                     )}
@@ -475,7 +475,7 @@ export default function AdminRunReviewPage() {
           {review.appeal_state === 'APPEALED' ? (
             <Card className="p-4">
               <h2 className="text-lg font-bold">申诉裁决</h2>
-              <p className="mt-2 text-base leading-6 text-[#465F59]">
+              <p className="mt-2 text-base leading-6 text-mobile-muted">
                 申诉成立后成绩改为有效，设备计时异常时还需核时。驳回后成绩仍无效。
               </p>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -503,7 +503,7 @@ export default function AdminRunReviewPage() {
               </div>
             </Card>
           ) : (
-            <p className="flex items-start gap-2 rounded-lg bg-white p-3 text-sm leading-6 text-[#465F59]">
+            <p className="flex items-start gap-2 rounded-lg bg-mobile-surface p-3 text-sm leading-6 text-mobile-muted">
               <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
               当前没有待处理的申诉。可查看打卡记录和判分依据。
             </p>
@@ -544,14 +544,14 @@ export default function AdminRunReviewPage() {
               setResolveNote(event.target.value);
               setResolveError(null);
             }}
-            className="min-h-24 w-full rounded-lg border border-[#71867C] bg-white p-3 text-[#172E2A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#AD5B00]"
+            className="min-h-24 w-full rounded-lg border border-mobile-border bg-mobile-surface p-3 text-mobile-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mobile-focus"
             aria-invalid={resolveError ? true : undefined}
             aria-describedby={resolveError ? 'resolve-note-error' : undefined}
             maxLength={1000}
             placeholder="例如：核对原图符号与顺序一致，判定 GPS 偏移不影响有效性。"
           />
           {resolveError ? (
-            <p id="resolve-note-error" role="alert" className="text-sm font-bold text-[#A22D25]">
+            <p id="resolve-note-error" role="alert" className="text-sm font-bold text-mobile-danger">
               {resolveError}
             </p>
           ) : null}
@@ -571,7 +571,7 @@ export default function AdminRunReviewPage() {
           <img
             src={photo.url}
             alt={photo.title}
-            className="w-full rounded-lg border border-[#D7DFD7]"
+            className="w-full rounded-lg border border-mobile-divider"
           />
         ) : null}
       </Dialog>
