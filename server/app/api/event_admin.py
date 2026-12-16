@@ -1059,6 +1059,7 @@ def get_survey_collection(
             **summary.model_dump(),
             points=[
                 SurveyPointResponse(
+                    id=point.id,
                     client_point_id=point.client_point_id,
                     seq=point.seq,
                     lng_wgs84=point.lng_wgs84,

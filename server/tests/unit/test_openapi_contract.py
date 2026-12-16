@@ -78,6 +78,14 @@ EXPECTED_V1_OPERATIONS: set[tuple[str, str]] = {
     ("PUT", "/api/v1/admin/events/{id}/course/image-markers"),
     ("PUT", "/api/v1/admin/events/{id}/distance-style"),
     ("POST", "/api/v1/admin/events/{id}/course/load-survey"),
+    # V1.7 Web Admin: online map library and IMAGE-mode point binding.
+    ("POST", "/api/v1/admin/map-library"),
+    ("GET", "/api/v1/admin/map-library"),
+    ("GET", "/api/v1/admin/map-library/{asset_id}/image"),
+    ("DELETE", "/api/v1/admin/map-library/{asset_id}"),
+    ("POST", "/api/v1/admin/events/{id}/base-image/import"),
+    ("PUT", "/api/v1/admin/events/{id}/course/image-points"),
+    ("PUT", "/api/v1/admin/events/{id}/checkpoints/{checkpoint_id}/binding"),
     # 5.2 App Player
     ("GET", "/api/v1/events/by-code/{join_code}"),
     ("POST", "/api/v1/events/{id}/runs"),
@@ -176,12 +184,24 @@ IMG_2_IMPLEMENTED_OPERATIONS: set[tuple[str, str]] = {
     ("GET", "/api/v1/events/{id}/survey-collections/{collection_id}"),
 }
 
+#: V1.7 mounts the online map library and IMAGE-mode binding routes implemented.
+V1_7_MAP_LIB_OPERATIONS: set[tuple[str, str]] = {
+    ("POST", "/api/v1/admin/map-library"),
+    ("GET", "/api/v1/admin/map-library"),
+    ("GET", "/api/v1/admin/map-library/{asset_id}/image"),
+    ("DELETE", "/api/v1/admin/map-library/{asset_id}"),
+    ("POST", "/api/v1/admin/events/{id}/base-image/import"),
+    ("PUT", "/api/v1/admin/events/{id}/course/image-points"),
+    ("PUT", "/api/v1/admin/events/{id}/checkpoints/{checkpoint_id}/binding"),
+}
+
 IMPLEMENTED_OPERATIONS = (
     M2_1_IMPLEMENTED_OPERATIONS
     | M3_1A_IMPLEMENTED_OPERATIONS
     | M4_1_IMPLEMENTED_OPERATIONS
     | IMG_2_IMPLEMENTED_OPERATIONS
     | V1_4_EXIT_OPERATIONS
+    | V1_7_MAP_LIB_OPERATIONS
 )
 
 
@@ -1774,3 +1794,110 @@ def test_alembic_0006_adds_cancellation_column_and_keeps_old_results(
         ).one()
         assert tuple(row) == (None, "VALID", '{"historical":true}')
     engine.dispose()
+
+
+def test_v1_7_map_library_and_point_binding_contract(test_settings: Settings) -> None:
+    app = create_app(test_settings)
+    spec = app.openapi()
+    schemas = spec["components"]["schemas"]
+
+    create_schema = schemas["CreateEventRequest"]
+    assert create_schema["properties"]["map_mode"]["$ref"].endswith("/MapMode")
+    assert create_schema["properties"]["map_mode"]["default"] == "ONLINE"
+    assert "map_mode" not in create_schema.get("required", [])
+
+    detail = schemas["EventDetailResponse"]["properties"]
+    assert detail["map_mode"]["$ref"].endswith("/MapMode")
+
+    library = schemas["MapLibraryAssetResponse"]
+    assert {
+        "name",
+        "render_mode",
+        "mime_type",
+        "width_px",
+        "height_px",
+        "size_bytes",
+        "sha256",
+        "image_url",
+        "created_at",
+    } <= set(library["properties"])
+    assert library["properties"]["render_mode"]["$ref"].endswith("/RenderMode")
+    assert library["properties"]["mime_type"]["$ref"].endswith("/BaseImageMime")
+    listing = schemas["MapLibraryAssetListResponse"]["properties"]
+    assert listing["items"]["items"]["$ref"].endswith("/MapLibraryAssetResponse")
+
+    save_op = spec["paths"]["/api/v1/admin/map-library"]["post"]
+    assert save_op["operationId"] == "saveMapLibraryAsset"
+    assert "multipart/form-data" in save_op["requestBody"]["content"]
+    assert "201" in save_op["responses"]
+    list_op = spec["paths"]["/api/v1/admin/map-library"]["get"]
+    assert list_op["operationId"] == "listMapLibraryAssets"
+    assert any(param["name"] == "render_mode" for param in list_op["parameters"])
+    image_op = spec["paths"]["/api/v1/admin/map-library/{asset_id}/image"]["get"]
+    assert image_op["operationId"] == "downloadMapLibraryAssetImage"
+    delete_op = spec["paths"]["/api/v1/admin/map-library/{asset_id}"]["delete"]
+    assert delete_op["operationId"] == "deleteMapLibraryAsset"
+
+    import_op = spec["paths"]["/api/v1/admin/events/{id}/base-image/import"]["post"]
+    assert import_op["operationId"] == "importEventBaseImage"
+    assert import_op["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/ImportBaseImageFromLibraryRequest"
+    )
+    assert import_op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/ImageMapMeta"
+    )
+
+    save_points = spec["paths"]["/api/v1/admin/events/{id}/course/image-points"]["put"]
+    assert save_points["operationId"] == "saveEventImageCoursePoints"
+    assert save_points["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/SaveImageCoursePointsRequest"
+    )
+    binding_op = spec["paths"]["/api/v1/admin/events/{id}/checkpoints/{checkpoint_id}/binding"][
+        "put"
+    ]
+    assert binding_op["operationId"] == "updateEventCheckpointBinding"
+    assert binding_op["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/CheckpointBindingRequest"
+    )
+
+    point_input = schemas["ImageCoursePointInput"]["properties"]
+    assert {"kind", "x", "y", "code", "survey_point_id"} <= set(point_input)
+    assert point_input["kind"]["$ref"].endswith("/CheckpointKind")
+    assert point_input["survey_point_id"]["anyOf"][0]["type"] == "integer"
+    binding = schemas["CheckpointBindingRequest"]["properties"]["survey_point_id"]
+    assert any(option.get("type") == "null" for option in binding["anyOf"])
+    course = schemas["ImageCourseResponse"]["properties"]
+    assert {"course_revision", "total_distance_m", "bound_count", "unbound_count", "checkpoints"} <= set(
+        course
+    )
+    assert course["checkpoints"]["items"]["$ref"].endswith("/CheckpointResponse")
+
+    checkpoint = schemas["CheckpointResponse"]["properties"]
+    assert "bound_survey_point_id" in checkpoint
+    for field in ("lng_gcj02", "lat_gcj02"):
+        assert any(option.get("type") == "null" for option in checkpoint[field]["anyOf"])
+
+    schema_dts = Path(__file__).resolve().parents[3] / "client" / "src" / "shared" / "api" / "schema.d.ts"
+    schema_text = schema_dts.read_text(encoding="utf-8")
+    for path in (
+        "/api/v1/admin/map-library",
+        "/api/v1/admin/map-library/{asset_id}/image",
+        "/api/v1/admin/map-library/{asset_id}",
+        "/api/v1/admin/events/{id}/base-image/import",
+        "/api/v1/admin/events/{id}/course/image-points",
+        "/api/v1/admin/events/{id}/checkpoints/{checkpoint_id}/binding",
+    ):
+        assert f'"{path}"' in schema_text, f"{path} missing from generated schema.d.ts"
+    for component in (
+        "MapLibraryAssetResponse",
+        "MapLibraryAssetListResponse",
+        "ImportBaseImageFromLibraryRequest",
+        "SaveImageCoursePointsRequest",
+        "ImageCourseResponse",
+        "CheckpointBindingRequest",
+    ):
+        assert f"{component}:" in schema_text, f"{component} missing from generated schema.d.ts"
+    assert 'map_mode: components["schemas"]["MapMode"];' in schema_text
+    assert 'bound_survey_point_id?: number | null;' in schema_text
+    assert "lng_gcj02?: number | null;" in schema_text
+    assert "survey_point_id?: number | null;" in schema_text

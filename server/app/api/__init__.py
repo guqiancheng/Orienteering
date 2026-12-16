@@ -8,6 +8,8 @@ from app.api import (
     admin_artifacts,
     admin_auth,
     admin_events,
+    admin_image_course,
+    admin_map_library,
     event_admin,
     media,
     player,
@@ -17,6 +19,8 @@ api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(admin_auth.router)
 api_v1_router.include_router(admin_events.router)
 api_v1_router.include_router(admin_artifacts.router)
+api_v1_router.include_router(admin_map_library.router)
+api_v1_router.include_router(admin_image_course.router)
 api_v1_router.include_router(player.router)
 api_v1_router.include_router(media.router)
 api_v1_router.include_router(event_admin.router)

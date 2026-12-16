@@ -286,6 +286,58 @@ def _image_course_snapshot(db: Session, event: Event) -> CourseSnapshot:
     )
 
 
+def _image_checkpoint_label(checkpoint: Checkpoint) -> str:
+    if checkpoint.kind == "START":
+        return "起"
+    if checkpoint.kind == "FINISH":
+        return "终"
+    return f"{checkpoint.seq:02d}"
+
+
+def _image_course_rows(db: Session, event_id: int) -> list[Checkpoint]:
+    return list(
+        db.execute(
+            select(Checkpoint).where(Checkpoint.event_id == event_id).order_by(Checkpoint.seq)
+        )
+        .scalars()
+        .all()
+    )
+
+
+def _image_unbound_labels(rows: list[Checkpoint]) -> list[str]:
+    return [
+        _image_checkpoint_label(checkpoint)
+        for checkpoint in rows
+        if checkpoint.lng_gcj02 is None or checkpoint.lat_gcj02 is None
+    ]
+
+
+def _validate_image_event_points(db: Session, event_id: int) -> None:
+    """Every IMAGE route point needs a canvas centre and a real GPS coordinate."""
+
+    rows = _image_course_rows(db, event_id)
+    missing_centres = [
+        _image_checkpoint_label(checkpoint)
+        for checkpoint in rows
+        if checkpoint.image_x is None or checkpoint.image_y is None
+    ]
+    if missing_centres:
+        raise ApiError(
+            409,
+            "IMAGE_MARKERS_INCOMPLETE",
+            "Mark the image centre of every point before rendering or publishing",
+            details={"missing": missing_centres},
+        )
+    unbound = _image_unbound_labels(rows)
+    if unbound:
+        raise ApiError(
+            409,
+            "IMAGE_COORDINATES_UNBOUND",
+            "Bind a real GPS coordinate to every route point before rendering or publishing",
+            details={"missing": unbound},
+        )
+
+
 def _artifact_map(meta: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     if not isinstance(meta, dict):
         return {}
@@ -506,6 +558,14 @@ def _render_image_artifacts(
             "Mark the image centre of every point before rendering",
             details={"missing": list(missing)},
         )
+    unbound = _image_unbound_labels(_image_course_rows(db, id))
+    if unbound:
+        raise ApiError(
+            409,
+            "IMAGE_COORDINATES_UNBOUND",
+            "Bind a real GPS coordinate to every route point before rendering",
+            details={"missing": unbound},
+        )
     revision = snapshot.course_revision
     # Release the read transaction before the slow composition: registration
     # below must start from a fresh snapshot of the row.
@@ -662,6 +722,12 @@ def publish_event(
             "Event is already published; unpublish before publishing a different revision",
         )
     _require_status(event, EventStatus.DRAFT, "EVENT_NOT_DRAFT")
+
+    if event.map_mode == "IMAGE":
+        image = db.scalar(select(BaseImage).where(BaseImage.event_id == id))
+        if image is None:
+            raise ApiError(409, "IMAGE_NOT_UPLOADED", "Upload a base picture before publishing")
+        _validate_image_event_points(db, id)
 
     if event.artifact_revision != revision:
         raise ApiError(

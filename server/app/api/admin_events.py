@@ -192,6 +192,7 @@ def _checkpoint_response(checkpoint: Checkpoint) -> CheckpointResponse:
         lat_gcj02=checkpoint.lat_gcj02,
         code=checkpoint.code,
         image_marker=marker,
+        bound_survey_point_id=checkpoint.bound_survey_point_id,
     )
 
 
@@ -346,6 +347,7 @@ def create_admin_event(
         rule_version="RETAKE_V2",
         name=payload.name,
         gps_radius_m=payload.gps_radius_m,
+        map_mode=payload.map_mode.value,
         admin_pin_hash=_hash_admin_pin(payload.admin_pin),
         max_runners=payload.max_runners,
         created_at=utc_now_ms(),
@@ -874,6 +876,7 @@ def load_survey_collection(
                 label_dx_mm=prior.label_dx_mm if prior is not None else 0.0,
                 label_dy_mm=prior.label_dy_mm if prior is not None else 0.0,
                 survey_point_id=point.client_point_id,
+                bound_survey_point_id=point.id,
             )
         )
     db.add_all(checkpoints)
