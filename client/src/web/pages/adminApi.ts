@@ -16,8 +16,14 @@ export type DistanceStyle = components['schemas']['DistanceStyle'];
 export type EventStatus = components['schemas']['EventStatus'];
 export type ImageMapMeta = components['schemas']['ImageMapMeta'];
 export type ImageMarkerInput = components['schemas']['ImageMarkerInput'];
+export type ImageCoursePointInput = components['schemas']['ImageCoursePointInput'];
+export type ImageCourseResponse = components['schemas']['ImageCourseResponse'];
+export type MapLibraryAsset = components['schemas']['MapLibraryAssetResponse'];
+export type MapMode = components['schemas']['MapMode'];
 export type RenderMode = components['schemas']['RenderMode'];
+export type SurveyCollectionDetail = components['schemas']['SurveyCollectionDetailResponse'];
 export type SurveyCollectionSummary = components['schemas']['SurveyCollectionSummary'];
+export type SurveyPoint = components['schemas']['SurveyPointResponse'];
 export type UpdateCourseBody = components['schemas']['UpdateCourseRequest'];
 export type UpdateEventBody = components['schemas']['UpdateEventRequest'];
 
@@ -156,11 +162,36 @@ export function describeApiError(error: unknown): string {
     return error instanceof Error && error.message ? error.message : '请求失败，请稍后重试。';
   }
   if (isEventNotDraftError(error)) return EVENT_NOT_DRAFT_MESSAGE;
+  if (error.code === 'IMAGE_COORDINATES_UNBOUND') {
+    const missing = missingDetailLabels(error.details);
+    const suffix = missing ? `：${missing}` : '';
+    return `还有路线点位未绑定真实 GPS 坐标${suffix}，请先在图片制图编辑器完成坐标绑定后再出图或发布。`;
+  }
+  if (error.code === 'IMAGE_MARKERS_INCOMPLETE') {
+    const missing = missingDetailLabels(error.details);
+    const suffix = missing ? `：${missing}` : '';
+    return `还有路线点位未标圆心${suffix}，请先在图片制图编辑器补齐圆心后再出图或发布。`;
+  }
+  if (error.code === 'IMAGE_NOT_UPLOADED') {
+    return '该赛事尚未导入底图，请先在赛事详情导入 A 纯净底图或 B 成品图。';
+  }
+  if (error.code === 'SURVEY_POINT_ALREADY_BOUND') {
+    return '该手机采集点已绑定到其他路线点位，请先解绑或选择其他采集点。';
+  }
+  if (error.code === 'SURVEY_POINT_NOT_FOUND') {
+    return '所选手机采集点不属于当前赛事或已被移除，请刷新采集点池后重试。';
+  }
   const message = error.message?.trim() || '请求失败';
   const code = error.code ? `（${error.code}）` : '';
   if (error.status === 409) return `${message}${code} 当前状态或版本已变化，请刷新后重试。`;
   if (error.status === 503) return `${message}${code} 服务暂时不可用，请稍后重试。`;
   return `${message}${code}`;
+}
+
+function missingDetailLabels(details: Record<string, unknown>): string {
+  const missing = details?.missing;
+  if (!Array.isArray(missing)) return '';
+  return missing.filter((item): item is string => typeof item === 'string').join('、');
 }
 
 export async function loginAdmin(password: string): Promise<void> {
@@ -235,6 +266,77 @@ export function uploadEventBaseImage(
 /** The base picture needs the admin bearer token, so it is fetched as a blob. */
 export function fetchEventBaseImage(eventId: number): Promise<Blob> {
   return apiClient.fetchBinary('/api/v1/events/{id}/base-image', { pathParams: { id: eventId } });
+}
+
+/** Imports an online map library picture as the draft event's base image. */
+export function importEventBaseImageFromLibrary(
+  eventId: number,
+  assetId: number,
+): Promise<ImageMapMeta> {
+  return apiClient.request('post', '/api/v1/admin/events/{id}/base-image/import', {
+    pathParams: { id: eventId },
+    body: { asset_id: assetId },
+  });
+}
+
+export async function listMapLibraryAssets(
+  renderMode?: RenderMode | null,
+): Promise<MapLibraryAsset[]> {
+  const response = await apiClient.request('get', '/api/v1/admin/map-library', {
+    query: renderMode ? { render_mode: renderMode } : undefined,
+  });
+  return response.items ?? [];
+}
+
+export function saveMapLibraryAsset(
+  file: File,
+  name: string,
+  renderMode: RenderMode,
+): Promise<MapLibraryAsset> {
+  const form = new FormData();
+  form.append('file', file, file.name || 'map-library.png');
+  form.append('name', name);
+  form.append('render_mode', renderMode);
+  return apiClient.requestMultipart('post', '/api/v1/admin/map-library', form);
+}
+
+/** Library pictures are admin-protected, so previews are fetched as blobs. */
+export function fetchMapLibraryAssetImage(assetId: number): Promise<Blob> {
+  return apiClient.fetchBinary('/api/v1/admin/map-library/{asset_id}/image', {
+    pathParams: { asset_id: assetId },
+  });
+}
+
+/** Replaces the IMAGE draft route with canvas centres and optional GPS bindings. */
+export function saveEventImageCoursePoints(
+  eventId: number,
+  points: ImageCoursePointInput[],
+): Promise<ImageCourseResponse> {
+  return apiClient.request('put', '/api/v1/admin/events/{id}/course/image-points', {
+    pathParams: { id: eventId },
+    body: { points },
+  });
+}
+
+/** Binds, rebinds or unbinds one IMAGE route point to a mobile survey point. */
+export function updateEventCheckpointBinding(
+  eventId: number,
+  checkpointId: number,
+  surveyPointId: number | null,
+): Promise<ImageCourseResponse> {
+  return apiClient.request('put', '/api/v1/admin/events/{id}/checkpoints/{checkpoint_id}/binding', {
+    pathParams: { id: eventId, checkpoint_id: checkpointId },
+    body: { survey_point_id: surveyPointId },
+  });
+}
+
+export function getSurveyCollection(
+  eventId: number,
+  collectionId: number,
+): Promise<SurveyCollectionDetail> {
+  return apiClient.request('get', '/api/v1/events/{id}/survey-collections/{collection_id}', {
+    pathParams: { id: eventId, collection_id: collectionId },
+  });
 }
 
 export async function listSurveyCollections(

@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ImageUp, MapPin, QrCode, RefreshCw, ScanLine } from 'lucide-react';
-import { Badge, Button, Card } from '../../shared/ui';
-import { eventCoursePath, eventMapStudioPath } from '../routes';
+import { ImageUp, Library, MapPin, QrCode, RefreshCw, ScanLine } from 'lucide-react';
+import { Badge, Button, Card, Dialog } from '../../shared/ui';
+import { eventCoursePath } from '../routes';
 import {
   clearImageDraftIntent,
   fetchEventBaseImage,
+  fetchMapLibraryAssetImage,
+  importEventBaseImageFromLibrary,
+  listMapLibraryAssets,
   uploadEventBaseImage,
   type AdminEventDetail,
+  type MapLibraryAsset,
   type RenderMode,
 } from './adminApi';
 import { buildSurveyQrPayload, isLoopbackHost } from './surveyQrPayload';
@@ -15,11 +19,18 @@ import { useAdminFailure } from './useAdminFailure';
 import { formatTimestamp } from './view';
 
 type RenderModeChoice = 'BASE_MAP' | 'FINISHED_MAP';
+type LibraryFilter = 'ALL' | RenderModeChoice;
 
 const RENDER_MODE_LABELS: Record<RenderModeChoice, string> = {
-  BASE_MAP: '旧底图（系统绘制点圈）',
-  FINISHED_MAP: '成品图（保留原图）',
+  BASE_MAP: 'A · 纯净底图',
+  FINISHED_MAP: 'B · 成品图',
 };
+
+const LIBRARY_FILTERS: Array<{ value: LibraryFilter; label: string }> = [
+  { value: 'ALL', label: '全部' },
+  { value: 'BASE_MAP', label: '纯净底图' },
+  { value: 'FINISHED_MAP', label: '成品图' },
+];
 
 const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/png'];
 
@@ -76,6 +87,47 @@ function SurveyQr({ value, label }: { value: string; label: string }) {
   return <div ref={holder} className="w-fit rounded-lg bg-white p-3" />;
 }
 
+/** Authenticated thumbnail of one online map library asset. */
+function LibraryThumb({ assetId, alt }: { assetId: number; alt: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setUrl(null);
+    setFailed(false);
+    fetchMapLibraryAssetImage(assetId)
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [assetId]);
+
+  if (url) {
+    return (
+      <img
+        src={url}
+        alt={alt}
+        className="h-28 w-full rounded-lg border border-tactical-border object-cover"
+      />
+    );
+  }
+  return (
+    <div className="grid h-28 w-full place-items-center rounded-lg border border-dashed border-tactical-border bg-tactical-surface-2 text-xs text-tactical-muted">
+      {failed ? '预览不可用' : '正在加载预览…'}
+    </div>
+  );
+}
+
 interface ImageMaterialsPanelProps {
   event: AdminEventDetail;
   isDraft: boolean;
@@ -85,9 +137,10 @@ interface ImageMaterialsPanelProps {
 }
 
 /**
- * IMAGE-mode materials on the event detail page: upload or replace the base
- * picture, choose how it is printed, and hand the admin the draft survey
- * entry (event id + QR) the App scans before collecting points offline.
+ * IMAGE-mode materials on the event detail page: choose A clean base map or
+ * B finished map, upload locally or import from the online map library, and
+ * hand the admin the draft survey entry (event id + QR) the App scans before
+ * collecting points offline.
  */
 export function ImageMaterialsPanel({
   event,
@@ -105,6 +158,11 @@ export function ImageMaterialsPanel({
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('ALL');
+  const [libraryItems, setLibraryItems] = useState<MapLibraryAsset[] | null>(null);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [libraryError, setLibraryError] = useState('');
 
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const hostname = typeof window === 'undefined' ? '' : window.location.hostname;
@@ -145,7 +203,30 @@ export function ImageMaterialsPanel({
     };
   }, [event.id, image?.sha256, reportFailure]);
 
-  if (event.map_mode !== 'IMAGE' && !isDraft) return null;
+  useEffect(() => {
+    if (!libraryOpen) return undefined;
+    let cancelled = false;
+    setLibraryLoading(true);
+    setLibraryError('');
+    listMapLibraryAssets()
+      .then((items) => {
+        if (!cancelled) setLibraryItems(items);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setLibraryItems(null);
+          setLibraryError(reportFailure(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLibraryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [libraryOpen, reportFailure]);
+
+  if (event.map_mode !== 'IMAGE') return null;
 
   const upload = async () => {
     if (!pendingFile) return;
@@ -161,7 +242,11 @@ export function ImageMaterialsPanel({
       await uploadEventBaseImage(event.id, pendingFile, mode);
       clearImageDraftIntent(event.id);
       setPendingFile(null);
-      setNotice(image ? '底图已更换，请到图片编辑器复核全部圆心。' : '底图已上传，赛事已切换为图片制图。');
+      setNotice(
+        image
+          ? '底图已更换，请到一体化布点编辑器复核全部点位圆心与坐标绑定。'
+          : '底图已上传，赛事已切换为图片制图。',
+      );
       await onChanged();
     } catch (err) {
       setError(reportFailure(err));
@@ -172,7 +257,8 @@ export function ImageMaterialsPanel({
 
   const switchMode = async () => {
     if (!image) return;
-    const target: RenderModeChoice = image.render_mode === 'FINISHED_MAP' ? 'BASE_MAP' : 'FINISHED_MAP';
+    const target: RenderModeChoice =
+      image.render_mode === 'FINISHED_MAP' ? 'BASE_MAP' : 'FINISHED_MAP';
     setBusy('mode');
     setError('');
     setNotice('');
@@ -184,6 +270,7 @@ export function ImageMaterialsPanel({
         type: blob.type || 'image/jpeg',
       });
       await uploadEventBaseImage(event.id, file, target);
+      setRenderMode(target);
       setNotice(`出图方式已切换为${RENDER_MODE_LABELS[target]}，需重新出图。`);
       await onChanged();
     } catch (err) {
@@ -193,23 +280,50 @@ export function ImageMaterialsPanel({
     }
   };
 
+  const importAsset = async (asset: MapLibraryAsset) => {
+    setBusy(`import:${asset.id}`);
+    setError('');
+    setNotice('');
+    try {
+      const imported = await importEventBaseImageFromLibrary(event.id, asset.id);
+      setRenderMode(imported.render_mode);
+      clearImageDraftIntent(event.id);
+      setLibraryOpen(false);
+      setNotice(`已从线上底图库导入「${asset.name}」（${RENDER_MODE_LABELS[imported.render_mode]}）。`);
+      await onChanged();
+    } catch (err) {
+      const message = reportFailure(err);
+      setError(message);
+      setLibraryError(message);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const openLibrary = () => {
+    setLibraryFilter('ALL');
+    setLibraryItems(null);
+    setLibraryError('');
+    setLibraryOpen(true);
+  };
+
+  const filteredAssets =
+    libraryItems?.filter((item) => libraryFilter === 'ALL' || item.render_mode === libraryFilter) ??
+    [];
+
   return (
     <Card className="grid gap-4" aria-labelledby="image-materials-title">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="image-materials-title" className="text-xl font-bold">
-          图片制图素材
-        </h2>
-        <Badge tone={event.map_mode === 'IMAGE' ? 'success' : 'neutral'}>
-          {event.map_mode === 'IMAGE' ? '图片制图' : '尚未启用图片制图'}
-        </Badge>
+        <div>
+          <h2 id="image-materials-title" className="text-xl font-bold">
+            A 纯净底图 / B 成品图
+          </h2>
+          <p className="mt-1 text-sm leading-6 text-tactical-muted">
+            选择 A 纯净底图 或 B 成品图，并从本地或线上底图库导入。
+          </p>
+        </div>
+        <Badge tone="success">图片制图</Badge>
       </div>
-
-      <p className="rounded-lg border border-tactical-border bg-tactical-surface-2 px-4 py-3 text-sm leading-6 text-tactical-muted">
-        图片制图不使用高德：上传 JPG/PNG 底图后，在图片编辑器里为每个点位标注圆心、载入手机采集集合并配置分段距离样式。
-        {event.map_mode === 'ONLINE'
-          ? ' 上传底图会把该草稿切换为图片制图模式，现有路线点位会保留坐标但需要重新标圆心。'
-          : ''}
-      </p>
 
       {error ? (
         <p role="alert" className="text-sm font-bold text-tactical-danger">
@@ -239,6 +353,10 @@ export function ImageMaterialsPanel({
           </div>
           <dl className="grid content-start gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
             <div>
+              <dt className="text-tactical-muted">当前出图方式</dt>
+              <dd className="font-bold">{RENDER_MODE_LABELS[image.render_mode]}</dd>
+            </div>
+            <div>
               <dt className="text-tactical-muted">尺寸</dt>
               <dd className="tabular-nums">
                 {image.width_px} × {image.height_px} px
@@ -253,24 +371,20 @@ export function ImageMaterialsPanel({
               <dd className="tabular-nums">{formatBytes(image.size_bytes)}</dd>
             </div>
             <div>
-              <dt className="text-tactical-muted">上传时间</dt>
+              <dt className="text-tactical-muted">导入时间</dt>
               <dd>{formatTimestamp(image.uploaded_at)}</dd>
-            </div>
-            <div className="sm:col-span-2">
-              <dt className="text-tactical-muted">出图方式</dt>
-              <dd>{RENDER_MODE_LABELS[image.render_mode]}</dd>
             </div>
             {isDraft ? (
               <div className="flex flex-wrap gap-2 sm:col-span-2">
                 <Button onClick={() => navigate(eventCoursePath(event.id))}>
                   <MapPin size={18} aria-hidden="true" />
-                  进入图片制图编辑器
+                  去画图布点 & 关联坐标
                 </Button>
                 <Button variant="secondary" disabled={busy !== ''} onClick={() => void switchMode()}>
                   <RefreshCw size={18} aria-hidden="true" />
                   {busy === 'mode'
                     ? '正在切换…'
-                    : `切换为${image.render_mode === 'FINISHED_MAP' ? '旧底图' : '成品图'}`}
+                    : `切换为${image.render_mode === 'FINISHED_MAP' ? RENDER_MODE_LABELS.BASE_MAP : RENDER_MODE_LABELS.FINISHED_MAP}`}
                 </Button>
               </div>
             ) : null}
@@ -280,7 +394,7 @@ export function ImageMaterialsPanel({
         <fieldset className="grid gap-2">
           <legend className="text-sm font-bold text-tactical-ink">图片出图方式</legend>
           <p className="text-xs leading-5 text-tactical-muted">
-            先选择出图方式，再上传底图或打开 Web 制图工作台制作底图。
+            先选择 A 纯净底图 或 B 成品图，再从本地上传或从线上底图库导入。
           </p>
           <div className="grid gap-2 sm:grid-cols-2">
             {(['BASE_MAP', 'FINISHED_MAP'] as const).map((mode) => (
@@ -303,12 +417,14 @@ export function ImageMaterialsPanel({
                 />
                 <span>
                   <span className="block text-sm font-bold text-tactical-ink">
-                    {RENDER_MODE_LABELS[mode]}
+                    {mode === 'BASE_MAP'
+                      ? 'A · 纯净底图（系统绘制点圈与连线）'
+                      : 'B · 成品图（保留原图，点线透明）'}
                   </span>
                   <span className="block text-xs leading-5 text-tactical-muted">
                     {mode === 'BASE_MAP'
-                      ? '由系统在图片上绘制点圈、点号与连线。'
-                      : '保留原图绘制成果，只叠加分段距离字样与表格。'}
+                      ? '导入无路线纯净底图 → 画点连线并关联真实采集点坐标 → 出图时系统绘制点圈、点号、连线与分段距离。'
+                      : '导入已画好路线的成品图 → 标点连线仅用于定位与关联真实坐标 → 出图时用户点圈与连线透明，只叠加分段距离。'}
                   </span>
                 </span>
               </label>
@@ -317,75 +433,57 @@ export function ImageMaterialsPanel({
         </fieldset>
       )}
 
-      {isDraft && image ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <label
-            className={`inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border-2 border-[color:var(--ui-border)] bg-tactical-surface-2 px-4 font-bold text-tactical-ink hover:bg-tactical-surface focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-tactical-focus ${
-              busy !== '' ? 'pointer-events-none opacity-50' : ''
-            }`}
-          >
-            <ImageUp size={18} aria-hidden="true" />
-            {pendingFile ? pendingFile.name : '选择新底图'}
-            <input
-              type="file"
-              accept="image/jpeg,image/png"
-              className="sr-only"
-              disabled={busy !== ''}
-              onChange={(inputEvent) => {
-                const file = inputEvent.target.files?.[0];
-                inputEvent.target.value = '';
-                if (file) setPendingFile(file);
-              }}
-            />
-          </label>
-          <Button disabled={!pendingFile || busy !== ''} onClick={() => void upload()}>
-            {busy === 'upload' ? '正在上传…' : '确认更换底图'}
-          </Button>
-          <span className="text-xs leading-5 text-tactical-muted">
-            仅接收 JPG / PNG，服务端会校验真实格式、归一化方向并限制解码像素。
-          </span>
-        </div>
-      ) : null}
-
-      {isDraft && !image ? (
+      {isDraft ? (
         <div className="grid gap-3 md:grid-cols-2">
-          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-tactical-border bg-tactical-surface-2 p-3">
-            <label
-              className={`inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border-2 border-[color:var(--ui-border)] bg-tactical-surface-2 px-4 font-bold text-tactical-ink hover:bg-tactical-surface focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-tactical-focus ${
-                busy !== '' ? 'pointer-events-none opacity-50' : ''
-              }`}
-            >
-              <ImageUp size={18} aria-hidden="true" />
-              {pendingFile ? pendingFile.name : '选择 JPG/PNG 底图'}
-              <input
-                type="file"
-                accept="image/jpeg,image/png"
-                className="sr-only"
-                disabled={busy !== ''}
-                onChange={(inputEvent) => {
-                  const file = inputEvent.target.files?.[0];
-                  inputEvent.target.value = '';
-                  if (file) setPendingFile(file);
-                }}
-              />
-            </label>
-            <Button disabled={!pendingFile || busy !== ''} onClick={() => void upload()}>
-              {busy === 'upload' ? '正在上传…' : '上传并启用图片制图'}
-            </Button>
-            <span className="text-xs leading-5 text-tactical-muted">
-              仅接收 JPG / PNG，服务端会校验真实格式、归一化方向并限制解码像素。
-            </span>
+          <div className="flex flex-col justify-between gap-3 rounded-lg border border-tactical-border bg-tactical-surface-2 p-3">
+            <div>
+              <p className="text-sm font-bold text-tactical-ink">方式 1：本地上传</p>
+              <p className="mt-0.5 text-xs leading-5 text-tactical-muted">
+                从电脑选择本地 JPG / PNG 底图文件直接上传；服务端会校验真实格式、归一化方向并限制解码像素。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label
+                className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border-2 border-[color:var(--ui-border)] bg-tactical-surface px-3 text-sm font-bold text-tactical-ink hover:bg-tactical-surface-2 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-tactical-focus ${
+                  busy !== '' ? 'pointer-events-none opacity-50' : ''
+                }`}
+              >
+                <ImageUp size={18} aria-hidden="true" />
+                {pendingFile ? pendingFile.name : '选择 JPG / PNG 底图'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png"
+                  className="sr-only"
+                  disabled={busy !== ''}
+                  onChange={(inputEvent) => {
+                    const file = inputEvent.target.files?.[0];
+                    inputEvent.target.value = '';
+                    if (file) setPendingFile(file);
+                  }}
+                />
+              </label>
+              <Button disabled={!pendingFile || busy !== ''} onClick={() => void upload()}>
+                {busy === 'upload'
+                  ? '正在上传…'
+                  : image
+                    ? '确认更换底图'
+                    : '上传并启用图片制图'}
+              </Button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-tactical-border bg-tactical-surface-2 p-3">
-            <p className="text-sm leading-6 text-tactical-ink">
-              或从零绘制赛场底图，按当前出图方式一键保存为该赛事底图，随后回到图片编辑器部署打卡点。
-            </p>
-            <Button
-              variant="secondary"
-              onClick={() => navigate(eventMapStudioPath(event.id, renderMode))}
-            >
-              打开 Web 制图工作台
-            </Button>
+          <div className="flex flex-col justify-between gap-3 rounded-lg border border-tactical-accent/50 bg-tactical-surface-2 p-3">
+            <div>
+              <p className="text-sm font-bold text-tactical-ink">方式 2：从线上底图库导入</p>
+              <p className="mt-0.5 text-xs leading-5 text-tactical-muted">
+                直接选用「制图台」保存到服务器的纯净底图或成品图，导入后自动按该图类型更新当前赛事出图方式。
+              </p>
+            </div>
+            <div>
+              <Button variant="secondary" disabled={busy !== ''} onClick={openLibrary}>
+                <Library size={18} aria-hidden="true" />
+                从线上底图库导入
+              </Button>
+            </div>
           </div>
         </div>
       ) : null}
@@ -422,7 +520,7 @@ export function ImageMaterialsPanel({
               {surveyAddressOmitted
                 ? '二维码仅含赛事 ID，不含 PIN 与服务器地址。'
                 : '二维码只含赛事 ID 与当前网页地址，不含 PIN。'}
-              采集集合在 App 内保存，确认上传后才会出现在图片编辑器的载入列表中。
+              采集集合在 App 内保存，确认上传后才会出现在布点编辑器的手机采集点池中。
             </p>
             <p className="flex items-center gap-2 text-xs leading-5 text-tactical-muted">
               <ScanLine size={14} aria-hidden="true" />
@@ -431,6 +529,95 @@ export function ImageMaterialsPanel({
           </div>
         </section>
       ) : null}
+
+      <Dialog
+        open={libraryOpen}
+        onOpenChange={(open) => {
+          if (busy.startsWith('import:')) return;
+          setLibraryOpen(open);
+        }}
+        title="从线上底图库导入"
+        description={`选择一张已保存到服务器的底图导入当前赛事；导入后按该图类型更新出图方式（当前：${RENDER_MODE_LABELS[renderMode]}）。`}
+        className="w-full max-w-2xl"
+      >
+        <div className="grid gap-3">
+          <div role="group" aria-label="底图类型筛选" className="flex flex-wrap items-center gap-2">
+            {LIBRARY_FILTERS.map((filter) => (
+              <button
+                key={filter.value}
+                type="button"
+                aria-pressed={libraryFilter === filter.value}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus ${
+                  libraryFilter === filter.value
+                    ? 'border-tactical-accent bg-tactical-surface-2 text-tactical-accent'
+                    : 'border-tactical-border bg-tactical-surface text-tactical-muted hover:text-tactical-ink'
+                }`}
+                onClick={() => setLibraryFilter(filter.value)}
+              >
+                {filter.label}
+              </button>
+            ))}
+          </div>
+
+          {libraryError ? (
+            <p role="alert" className="text-sm font-bold text-tactical-danger">
+              {libraryError}
+            </p>
+          ) : null}
+
+          {libraryLoading ? (
+            <p role="status" className="text-sm leading-6 text-tactical-muted">
+              正在读取线上底图库…
+            </p>
+          ) : !libraryItems ? (
+            <p className="text-sm leading-6 text-tactical-muted">
+              {libraryError ? '读取失败，请关闭弹窗后重试。' : '尚未取得底图库列表。'}
+            </p>
+          ) : filteredAssets.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+              {libraryFilter === 'ALL'
+                ? '线上底图库还没有底图。请先到左侧一级导航「制图台」绘制并保存到线上底图库。'
+                : '该类型下暂无底图，请切换筛选条件或先到「制图台」保存。'}
+            </p>
+          ) : (
+            <div className="grid max-h-[46vh] gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
+              {filteredAssets.map((asset) => {
+                const importing = busy === `import:${asset.id}`;
+                return (
+                  <article
+                    key={asset.id}
+                    className="flex flex-col justify-between gap-3 rounded-xl border border-tactical-border bg-tactical-surface-2 p-3"
+                  >
+                    <div className="grid gap-2">
+                      <LibraryThumb assetId={asset.id} alt={`底图库素材 ${asset.name}`} />
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="min-w-0 truncate text-sm font-bold text-tactical-ink">
+                          {asset.name}
+                        </p>
+                        <Badge tone={asset.render_mode === 'BASE_MAP' ? 'neutral' : 'warning'}>
+                          {asset.render_mode === 'BASE_MAP' ? '纯净底图' : '成品图'}
+                        </Badge>
+                      </div>
+                      <p className="text-xs leading-5 text-tactical-muted tabular-nums">
+                        尺寸 {asset.width_px} × {asset.height_px} px
+                      </p>
+                      <p className="truncate text-xs leading-5 text-tactical-muted">
+                        来源：线上底图库 · {asset.original_filename}
+                      </p>
+                    </div>
+                    <Button
+                      disabled={busy !== ''}
+                      onClick={() => void importAsset(asset)}
+                    >
+                      {importing ? '正在导入…' : '导入此图到当前赛事'}
+                    </Button>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </Dialog>
     </Card>
   );
 }

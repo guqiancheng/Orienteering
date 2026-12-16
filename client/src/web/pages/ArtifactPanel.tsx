@@ -42,6 +42,15 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
     event.map_mode === 'IMAGE'
       ? (event.checkpoints ?? []).filter((checkpoint) => !checkpoint.image_marker).length
       : 0;
+  const imageUnboundCount =
+    event.map_mode === 'IMAGE'
+      ? (event.checkpoints ?? []).filter(
+          (checkpoint) =>
+            checkpoint.lng_gcj02 == null ||
+            checkpoint.lat_gcj02 == null ||
+            checkpoint.bound_survey_point_id == null,
+        ).length
+      : 0;
   const joinUrl = event.join_code ? `${window.location.origin}/join?code=${event.join_code}` : null;
   const joinQrDescriptor = event.artifacts?.['join_qr.png'];
 
@@ -207,6 +216,16 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
         >
           图片制图还有 {imageMarkersIncomplete}{' '}
           个点位未标圆心，生成产物已被拦截。请到图片编辑器逐个标注圆心后再出图。
+        </p>
+      ) : null}
+
+      {imageMarkersIncomplete === 0 && imageUnboundCount > 0 ? (
+        <p
+          role="status"
+          data-testid="image-unbound-warning"
+          className="rounded-lg border-2 border-tactical-amber bg-tactical-surface-2 p-3 text-sm leading-6 text-tactical-amber"
+        >
+          图片制图还有 {imageUnboundCount} 个路线点位未绑定真实 GPS 坐标；出图与发布会被服务端拦截，请先到图片制图编辑器完成坐标绑定。
         </p>
       ) : null}
 

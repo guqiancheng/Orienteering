@@ -2,8 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Field } from '../../shared/ui';
 import { SpotlightCard } from '../ui';
-import { WEB_ROUTES, eventDetailPath } from '../routes';
-import { createAdminEvent, saveImageDraftIntent } from './adminApi';
+import { WEB_ROUTES, eventCoursePath, eventDetailPath } from '../routes';
+import { createAdminEvent } from './adminApi';
 import { AdminLayout } from './AdminLayout';
 import { useAdminFailure } from './useAdminFailure';
 
@@ -17,11 +17,15 @@ interface DraftErrors {
 type MapModeChoice = 'ONLINE' | 'IMAGE';
 
 const MAP_MODE_OPTIONS: Array<{ value: MapModeChoice; label: string; hint: string }> = [
-  { value: 'ONLINE', label: '在线高德', hint: '用高德平面图或卫星图选点，沿用现有流程。' },
+  {
+    value: 'ONLINE',
+    label: '在线高德',
+    hint: '创建后直达高德地图选点页，选点即得坐标并自动连线；无需手机采集点。',
+  },
   {
     value: 'IMAGE',
     label: '图片制图',
-    hint: '网页全流程不加载高德；创建草稿后到详情页上传底图或使用 Web 制图工作台',
+    hint: '创建后进入详情页，选择 A 纯净底图或 B 成品图并从本地或线上底图库导入。',
   },
 ];
 
@@ -67,12 +71,11 @@ export function EventNewPage() {
         gps_radius_m: radius,
         admin_pin: adminPin,
         max_runners: runners,
+        map_mode: mapMode,
       });
-      if (mapMode === 'IMAGE') {
-        // The create contract has no map mode; default the intent to BASE_MAP
-        // so the route editor refuses AMap until a base picture is uploaded.
-        saveImageDraftIntent(created.id, 'BASE_MAP');
-        navigate(`${eventDetailPath(created.id)}?map_mode=IMAGE`, { replace: true });
+      if (mapMode === 'ONLINE') {
+        // ONLINE goes straight to AMap point picking; no detail stopover.
+        navigate(eventCoursePath(created.id), { replace: true });
       } else {
         navigate(eventDetailPath(created.id), { replace: true });
       }
@@ -86,7 +89,7 @@ export function EventNewPage() {
   return (
     <AdminLayout
       title="新建赛事"
-      description="选择地图模式并创建草稿赛事；在线高德直接进入路线编辑器，图片制图先到详情页上传底图或使用 Web 制图工作台。"
+      description="选择地图模式并创建草稿赛事；在线高德创建后直达高德选点页，图片制图进入详情页导入 A 纯净底图或 B 成品图。"
     >
       <SpotlightCard interactive={false} className="max-w-3xl p-6 sm:p-8">
         <form className="grid gap-4 md:grid-cols-2" onSubmit={onSubmit}>

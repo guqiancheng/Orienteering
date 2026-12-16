@@ -76,10 +76,11 @@ function descriptor(eventId: number, name: ArtifactName, revision: number): Arti
 }
 
 function mockBasemapMeta(event: EventDetail): BasemapMeta {
-  const points = (event.checkpoints ?? []).map((checkpoint) => ({
-    lng: checkpoint.lng_gcj02,
-    lat: checkpoint.lat_gcj02,
-  }));
+  const points = (event.checkpoints ?? []).flatMap((checkpoint) =>
+    checkpoint.lng_gcj02 == null || checkpoint.lat_gcj02 == null
+      ? []
+      : [{ lng: checkpoint.lng_gcj02, lat: checkpoint.lat_gcj02 }],
+  );
   const lngs = points.map((point) => point.lng);
   const lats = points.map((point) => point.lat);
   const minLng = lngs.length > 0 ? Math.min(...lngs) : 0;

@@ -16,6 +16,7 @@ type Checkpoint = components['schemas']['CheckpointResponse'];
 
 export type ImageMarker = components['schemas']['ImageMarker'];
 export type ImageMarkerInput = components['schemas']['ImageMarkerInput'];
+export type ImageCoursePointInput = components['schemas']['ImageCoursePointInput'];
 export type DistanceStyle = components['schemas']['DistanceStyle'];
 
 /** Printed map square used by both ONLINE and IMAGE pages (TECH_PLAN §4.3). */
@@ -27,7 +28,7 @@ const MAX_ZOOM = 8;
 const MIN_LABEL_OFFSET_MM = -100;
 const MAX_LABEL_OFFSET_MM = 100;
 
-type ImagePointKind = 'START' | 'CONTROL' | 'FINISH';
+export type ImagePointKind = 'START' | 'CONTROL' | 'FINISH';
 
 export interface ImagePoint {
   /** Stable checkpoint id owned by the backend. */
@@ -329,6 +330,228 @@ export function previewLabelStyle(
     color: style.color,
     strokeColor: style.stroke_color,
   };
+}
+
+/* ───────────────────────── V1.7 unified route point model ───────────────────────── */
+
+/**
+ * One route point in the unified image editor: its canvas centre, optional
+ * exact survey-point binding and persisted GCJ-02 coordinates. `key` is a
+ * stable local identifier so selection survives saves that recreate row ids.
+ */
+export interface RoutePoint {
+  key: string;
+  id: number | null;
+  kind: ImagePointKind;
+  x: number;
+  y: number;
+  label_dx_mm: number;
+  label_dy_mm: number;
+  code: string | null;
+  surveyPointId: number | null;
+  lng: number | null;
+  lat: number | null;
+}
+
+export interface RoutePointView extends RoutePoint {
+  /** e.g. 起点 / 第 3 点 / 终点 (matches the old printed label). */
+  label: string;
+  /** Printed short label used by the backend unbound warning / list badge. */
+  shortLabel: string;
+  /** Running control number (1-based) for CONTROL points. */
+  controlNumber: number | null;
+}
+
+export interface RouteLeg {
+  from: RoutePointView;
+  to: RoutePointView;
+}
+
+const KIND_RANK: Record<ImagePointKind, number> = { START: 0, CONTROL: 1, FINISH: 2 };
+const ROUTE_POINT_KINDS: ImagePointKind[] = ['START', 'CONTROL', 'FINISH'];
+
+export function isRoutePointKind(value: unknown): value is ImagePointKind {
+  return typeof value === 'string' && (ROUTE_POINT_KINDS as string[]).includes(value);
+}
+
+/** Orders points as START → CONTROL → FINISH while staying stable per kind. */
+export function orderRoutePoints(points: readonly RoutePoint[]): RoutePoint[] {
+  return points
+    .map((point, index) => ({ point, index }))
+    .sort((left, right) => {
+      const rank = KIND_RANK[left.point.kind] - KIND_RANK[right.point.kind];
+      return rank !== 0 ? rank : left.index - right.index;
+    })
+    .map(({ point }) => point);
+}
+
+/**
+ * Legacy or saved checkpoints → local route points. A checkpoint without a
+ * canvas centre is kept (never silently dropped) at the picture centre so the
+ * admin can drag it into place before saving a new draft.
+ */
+export function routePointsFromCheckpoints(checkpoints: readonly Checkpoint[]): RoutePoint[] {
+  const ordered = [...checkpoints].sort((left, right) => left.seq - right.seq);
+  const points = ordered.map((checkpoint) => ({
+    key: `ck-${checkpoint.id}`,
+    id: checkpoint.id,
+    kind: checkpoint.kind,
+    x: checkpoint.image_marker?.x ?? 0.5,
+    y: checkpoint.image_marker?.y ?? 0.5,
+    label_dx_mm: checkpoint.image_marker?.label_dx_mm ?? 0,
+    label_dy_mm: checkpoint.image_marker?.label_dy_mm ?? 0,
+    code: checkpoint.code ?? null,
+    surveyPointId: checkpoint.bound_survey_point_id ?? null,
+    lng: checkpoint.lng_gcj02 ?? null,
+    lat: checkpoint.lat_gcj02 ?? null,
+  }));
+  return orderRoutePoints(points);
+}
+
+/** Adds label / short-label / control-number metadata in running order. */
+export function routePointsView(points: readonly RoutePoint[]): RoutePointView[] {
+  const ordered = orderRoutePoints(points);
+  let controlIndex = 0;
+  return ordered.map((point, index) => {
+    if (point.kind === 'START') {
+      return { ...point, label: '起点', shortLabel: '起', controlNumber: null };
+    }
+    if (point.kind === 'FINISH') {
+      return { ...point, label: '终点', shortLabel: '终', controlNumber: null };
+    }
+    controlIndex += 1;
+    return {
+      ...point,
+      label: `第 ${controlIndex} 点`,
+      shortLabel: String(index).padStart(2, '0'),
+      controlNumber: controlIndex,
+    };
+  });
+}
+
+export function routeLegs(points: readonly RoutePoint[]): RouteLeg[] {
+  const ordered = routePointsView(points);
+  const legs: RouteLeg[] = [];
+  for (let index = 0; index + 1 < ordered.length; index += 1) {
+    legs.push({ from: ordered[index], to: ordered[index + 1] });
+  }
+  return legs;
+}
+
+/** True when this survey point is already bound to a different route point. */
+export function surveyBoundElsewhere(
+  points: readonly RoutePoint[],
+  surveyPointId: number,
+  exceptKey: string,
+): boolean {
+  return points.some(
+    (point) => point.key !== exceptKey && point.surveyPointId === surveyPointId,
+  );
+}
+
+/**
+ * One-step placement: a new CONTROL is appended in order; a new START/FINISH
+ * replaces the existing one of the same kind (the backend allows only one).
+ */
+export function placeRoutePoint(
+  points: readonly RoutePoint[],
+  input: {
+    key: string;
+    kind: ImagePointKind;
+    x: number;
+    y: number;
+    surveyPointId: number | null;
+  },
+): RoutePoint[] {
+  const existing =
+    input.kind === 'CONTROL' ? null : points.find((point) => point.kind === input.kind) ?? null;
+  const keepCoords = existing !== null && existing.surveyPointId === input.surveyPointId;
+  const next: RoutePoint = {
+    key: existing?.key ?? input.key,
+    id: existing?.id ?? null,
+    kind: input.kind,
+    x: clamp(input.x, 0, 1),
+    y: clamp(input.y, 0, 1),
+    label_dx_mm: existing?.label_dx_mm ?? 0,
+    label_dy_mm: existing?.label_dy_mm ?? 0,
+    code: existing?.code ?? null,
+    surveyPointId: input.surveyPointId,
+    lng: keepCoords ? existing.lng : null,
+    lat: keepCoords ? existing.lat : null,
+  };
+  const remaining = existing
+    ? points.filter((point) => point.key !== existing.key)
+    : [...points];
+  return orderRoutePoints([...remaining, next]);
+}
+
+export function moveRoutePoint(
+  points: readonly RoutePoint[],
+  key: string,
+  x: number,
+  y: number,
+): RoutePoint[] {
+  return points.map((point) =>
+    point.key === key
+      ? { ...point, x: clamp(x, 0, 1), y: clamp(y, 0, 1) }
+      : point,
+  );
+}
+
+export function moveRouteLabel(
+  points: readonly RoutePoint[],
+  key: string,
+  label_dx_mm: number,
+  label_dy_mm: number,
+): RoutePoint[] {
+  return points.map((point) =>
+    point.key === key
+      ? {
+          ...point,
+          label_dx_mm: clamp(round1(label_dx_mm), MIN_LABEL_OFFSET_MM, MAX_LABEL_OFFSET_MM),
+          label_dy_mm: clamp(round1(label_dy_mm), MIN_LABEL_OFFSET_MM, MAX_LABEL_OFFSET_MM),
+        }
+      : point,
+  );
+}
+
+export function bindRoutePoint(
+  points: readonly RoutePoint[],
+  key: string,
+  surveyPointId: number | null,
+): RoutePoint[] {
+  return points.map((point) => {
+    if (point.key !== key) return point;
+    if (point.surveyPointId === surveyPointId) return point;
+    return { ...point, surveyPointId, lng: null, lat: null };
+  });
+}
+
+export function deleteRoutePoint(points: readonly RoutePoint[], key: string): RoutePoint[] {
+  return points.filter((point) => point.key !== key);
+}
+
+/** Payload for `PUT /course/image-points`; unbound points carry no survey id. */
+export function routePointPayload(points: readonly RoutePoint[]): ImageCoursePointInput[] {
+  return orderRoutePoints(points).map((point) => {
+    const payload: ImageCoursePointInput = {
+      kind: point.kind,
+      x: point.x,
+      y: point.y,
+      label_dx_mm: point.label_dx_mm,
+      label_dy_mm: point.label_dy_mm,
+    };
+    if (point.kind === 'CONTROL' && point.code) payload.code = point.code;
+    if (point.surveyPointId !== null) payload.survey_point_id = point.surveyPointId;
+    return payload;
+  });
+}
+
+/** Printed short labels of route points still missing a real GPS binding. */
+export function unboundRoutePointLabels(points: readonly RoutePoint[]): string[] {
+  return routePointsView(points)
+    .filter((point) => point.surveyPointId === null)
+    .map((point) => point.shortLabel);
 }
 
 /**
