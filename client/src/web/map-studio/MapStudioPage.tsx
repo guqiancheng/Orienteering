@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { hasValidAdminToken, uploadEventBaseImage, clearImageDraftIntent } from '../pages/adminApi';
 import { useAdminFailure } from '../pages/useAdminFailure';
 import { WEB_ROUTES, eventCoursePath, eventDetailPath } from '../routes';
@@ -127,6 +127,9 @@ function StudioWorkbench() {
     eventId !== undefined && Number.isInteger(numericEventId) && numericEventId > 0
       ? numericEventId
       : null;
+  const [searchParams] = useSearchParams();
+  const renderMode: 'BASE_MAP' | 'FINISHED_MAP' =
+    searchParams.get('render_mode') === 'FINISHED_MAP' ? 'FINISHED_MAP' : 'BASE_MAP';
   const navigate = useNavigate();
   const reportFailure = useAdminFailure();
 
@@ -301,19 +304,19 @@ function StudioWorkbench() {
     if (!engine || validEventId === null || savingBaseMap) return;
     setSavingBaseMap(true);
     try {
-      // 自动隐藏网格/辅助线（导出不含 helper 层），并剥离 701/702/706/704 紫色赛事草稿；
-      // 限制在 2000 万像素内，确保不超过后端底图上传 24MP / 20MB 限制。
+      // 自动隐藏网格/辅助线（导出不含 helper 层）：旧底图剥离 701/702/706/704 紫色赛事草稿，
+      // 成品图保留画布紫色点位与连线；限制在 2000 万像素内，确保不超过后端底图上传 24MP / 20MB 限制。
       const rendered = await engine.exportPngBlob(3, {
-        stripCourseDraft: true,
+        stripCourseDraft: renderMode === 'BASE_MAP',
         maxPixels: 20_000_000,
       });
       const file = new File([rendered.blob], `event-${validEventId}-map-studio.png`, {
         type: 'image/png',
       });
-      await uploadEventBaseImage(validEventId, file);
+      await uploadEventBaseImage(validEventId, file, renderMode);
       clearImageDraftIntent(validEventId);
       showToast(
-        `已保存为赛事底图（${rendered.width}×${rendered.height}px），正在前往布点…`,
+        `已保存为赛事底图（${renderMode === 'FINISHED_MAP' ? '成品图' : '旧底图'}，${rendered.width}×${rendered.height}px），正在前往布点…`,
         'ok',
       );
       navigate(eventCoursePath(validEventId));
@@ -579,7 +582,11 @@ function StudioWorkbench() {
               <button
                 className="btn purple"
                 disabled={savingBaseMap}
-                title="自动隐藏网格与辅助线，剥离临时紫色赛事草稿（701/702/706/704），导出高清白底 PNG 并保存为该赛事底图，随后进入路线布点"
+                title={
+                  renderMode === 'FINISHED_MAP'
+                    ? '自动隐藏网格与辅助线，保留画布紫色起点、终点、点圈与连线，导出高清白底 PNG 并作为成品图底图保存，随后进入路线布点'
+                    : '自动隐藏网格与辅助线，剥离临时紫色赛事草稿（701/702/706/704），导出高清白底 PNG 并作为旧底图保存，随后进入路线布点'
+                }
                 onClick={() => void handleSaveBaseMap()}
               >
                 {savingBaseMap ? '正在保存底图…' : '保存为赛场底图并去布点'}

@@ -80,9 +80,10 @@ export function EventDetailPage() {
   const urlRenderMode = searchParams.get('render_mode');
   const draftIntent = event ? readImageDraftIntent(event.id) : null;
   const initialRenderMode =
-    urlRenderMode === 'FINISHED_MAP' || urlRenderMode === 'BASE_MAP'
+    event?.image_meta?.render_mode ??
+    (urlRenderMode === 'FINISHED_MAP' || urlRenderMode === 'BASE_MAP'
       ? urlRenderMode
-      : (draftIntent?.render_mode ?? 'BASE_MAP');
+      : (draftIntent?.render_mode ?? 'BASE_MAP'));
 
   return (
     <AdminLayout
@@ -93,7 +94,7 @@ export function EventDetailPage() {
           <>
             <Button
               variant="secondary"
-              onClick={() => navigate(eventMapStudioPath(event.id))}
+              onClick={() => navigate(eventMapStudioPath(event.id, initialRenderMode))}
             >
               Web 制图工作台
             </Button>
