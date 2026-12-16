@@ -15,11 +15,11 @@
   - 调试包构建流程：在 `client` 执行 `pnpm run build:mobile`、`pnpm exec cap sync android`，在 `client/android` 执行 `gradlew.bat assembleDebug`；安装前确认手机无在途拍摄/上传，禁止默认清空数据。
 - **在途工作树**（1/10，已派发待开发执行，尚无开发提交）：
   - `V1.7-WEB-UX-FIX2` R1（`feat/v1.7-web-ux-fix2`，基准 `286285f`，worktree `C:/Users/Administrator/.codex/worktrees/v1.7-web-ux-fix2/Orienteering`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.7-web-ux-fix2-runtime`，后端 18512 / 前端 15512）。
+- **历史残留清理**：2026-12-17 经负责人确认后，已清理 `C:/Users/Administrator/.codex/worktrees` 下 53 个残留目录（51 个空目录、`m3-gate3-gps` 整份旧副本、`v1.5-web-ocad-studio` 及其未采纳候选报告），仅保留在途 `v1.7-web-ux-fix2`；`C:/Users/Administrator/.codex/tmp` 下全部内容未动。
 - **本地工作区注意**：`.codex-attachments/` 为用户上传附件，不属于业务开发遗留，保留且不暂存或清理；主目录 `.agents/skills/ui-ux-pro-max/scripts/__pycache__/*.pyc` 为运行缓存变动，非开发提交，保留且不暂存或清理。
 
 ## 待裁决与延后事项入口
 
-- **历史残留清理（2026-12-17 已批准，预检不符已暂停）**：只读预检发现 `C:/Users/Administrator/.codex/worktrees` 共 54 个目录，其中 3 个非空：在途 `v1.7-web-ux-fix2`（保留）；已注销但为完整旧工作区副本的 `m3-gate3-gps/Orienteering`（14,415 个文件、约 205.8 MB，与“空壳目录”预期不符）；`v1.5-web-ocad-studio` 仍存收件箱报告 `V1.5-WEB-OCAD-STUDIO-R1-Hydrogen-151500.md`（4,488 bytes，并非仅空 `Orienteering` 子目录）。未执行任何删除（worktrees 与 tmp 均未清理），待负责人确认异常目录归属与处置后再执行。
 - **管理员指南接口与截图同步**：负责人裁决等 `V1.7-WEB-UX-FIX2` 合入后合并执行，本轮不动作。
 - **v1.6＋v1.7 版本发布**：负责人已同意发布，须在 `V1.7-WEB-UX-FIX2` 合入后执行，随附版本号、更新说明、兼容说明与 SHA-256；本轮不发布。
 - 无法访问外部证据目录时须明确标注，不得将旧记录文字当作验证成功。
