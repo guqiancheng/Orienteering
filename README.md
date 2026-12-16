@@ -11,6 +11,7 @@
 
 ## 项目文档
 
+- [v1.5.0 更新说明](docs/releases/v1.5.0.md)
 - [产品需求](docs/PRD.md)
 - [技术方案与接口契约](docs/TECH_PLAN.md)
 - [运动员图解设计记录](docs/user-guides/player-illustrated/DESIGN-LOG.md)
