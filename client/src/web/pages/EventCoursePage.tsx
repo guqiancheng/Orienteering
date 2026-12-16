@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Info, Save } from 'lucide-react';
 import { Button, Card } from '../../shared/ui';
 import type { CourseInput, CourseMetrics } from '../course-editor';
-import { eventDetailPath } from '../routes';
+import { eventDetailPath, eventMapStudioPath } from '../routes';
 import {
   clearImageDraftIntent,
   getAdminEvent,
@@ -119,9 +119,14 @@ export function EventCoursePage() {
       }
       actions={
         event ? (
-          <Button variant="secondary" onClick={() => navigate(eventDetailPath(event.id))}>
-            返回赛事详情
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => navigate(eventMapStudioPath(event.id))}>
+              Web 制图工作台
+            </Button>
+            <Button variant="secondary" onClick={() => navigate(eventDetailPath(event.id))}>
+              返回赛事详情
+            </Button>
+          </>
         ) : null
       }
     >
@@ -157,6 +162,12 @@ export function EventCoursePage() {
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => navigate(eventDetailPath(event.id))}>
               返回赛事详情上传底图
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => navigate(eventMapStudioPath(event.id))}
+            >
+              用 Web 制图工作台制作底图
             </Button>
             <Button
               variant="secondary"

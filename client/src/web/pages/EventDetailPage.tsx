@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Map as MapIcon, Trash2 } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
-import { WEB_ROUTES, eventCoursePath } from '../routes';
+import { WEB_ROUTES, eventCoursePath, eventMapStudioPath } from '../routes';
 import {
   clearImageDraftIntent,
   deleteAdminEvent,
@@ -89,11 +89,21 @@ export function EventDetailPage() {
       title={event ? event.name : '赛事详情'}
       description="查看赛事信息、编辑路线、生成产物并发布。"
       actions={
-        isDraft ? (
-          <Button onClick={() => navigate(eventCoursePath(numericId))}>
-            <MapIcon size={18} aria-hidden="true" />
-            编辑路线
-          </Button>
+        event ? (
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => navigate(eventMapStudioPath(event.id))}
+            >
+              Web 制图工作台
+            </Button>
+            {isDraft ? (
+              <Button onClick={() => navigate(eventCoursePath(numericId))}>
+                <MapIcon size={18} aria-hidden="true" />
+                编辑路线
+              </Button>
+            ) : null}
+          </>
         ) : null
       }
     >
