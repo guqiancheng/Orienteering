@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { ArtifactPanel } from '../../../src/web/pages/ArtifactPanel';
 import { CourseEditor } from '../../../src/web/course-editor/CourseEditor';
-import { ImageCourseEditor } from '../../../src/web/image-editor/ImageCourseEditor';
+import { ImageCourseEditor, MarkerGlyph } from '../../../src/web/image-editor/ImageCourseEditor';
 import type { AdminEventDetail } from '../../../src/web/pages/adminApi';
 import { resolveStudioBackTarget } from '../../../src/web/map-studio/MapStudioPage';
 
@@ -115,6 +115,98 @@ describe('ArtifactPanel bulk download', () => {
     };
     const html = render(<ArtifactPanel event={withArtifacts} onChanged={() => undefined} />);
     expect(buttonTagFor(html, '一键下载全部')).not.toMatch(/\bdisabled=""/);
+    expect(buttonTagFor(html, '一键下载全部')).toContain(
+      'title="将全部已生成的可下载产物打包为单个 ZIP 压缩包并下载"',
+    );
+  });
+});
+
+describe('CourseEditor point list card layout', () => {
+  it('gives every point the same header slots and aligned two-column action bar', () => {
+    const html = renderToStaticMarkup(
+      <CourseEditor
+        initialCourse={{
+          start: { lng: 116.397428, lat: 39.90923 },
+          controls: [{ lng: 116.3981, lat: 39.9095, code: 'A3' }],
+          finish: { lng: 116.399, lat: 39.9098 },
+        }}
+      />,
+    );
+
+    expect(html.match(/data-testid="course-point-actions"/g)).toHaveLength(3);
+    expect(html.match(/class="mt-3 grid grid-cols-2 gap-2"/g)).toHaveLength(3);
+    expect(html.match(/data-testid="course-point-code"/g)).toHaveLength(3);
+    expect(html.match(/class="min-h-12"/g)).toHaveLength(2);
+    expect(html.match(/在此后插入/g)).toHaveLength(1);
+    expect(html.match(/>删除</g)).toHaveLength(3);
+  });
+});
+
+describe('ImageCourseEditor marker glyphs and point rows', () => {
+  it('draws one ring for controls even when selected and two rings only for the finish', () => {
+    const selectedControl = renderToStaticMarkup(
+      <MarkerGlyph kind="CONTROL" bound finished={false} selected />,
+    );
+    expect(selectedControl.match(/<circle\b/g)).toHaveLength(1);
+    expect(selectedControl).toContain('r="13"');
+    expect(selectedControl).toContain('drop-shadow');
+
+    const finish = renderToStaticMarkup(
+      <MarkerGlyph kind="FINISH" bound finished={false} />,
+    );
+    expect(finish.match(/<circle\b/g)).toHaveLength(2);
+    expect(finish.match(/<circle\b[^>]*\br="14"/g)).toHaveLength(1);
+    expect(finish.match(/<circle\b[^>]*\br="7"/g)).toHaveLength(1);
+  });
+
+  it('keeps code badges and delete buttons in fixed columns for every route point row', () => {
+    const withPoints: AdminEventDetail = {
+      ...DRAFT_EVENT,
+      checkpoints: [
+        {
+          id: 1,
+          event_id: 4,
+          kind: 'START',
+          seq: 0,
+          code: null,
+          lng_gcj02: null,
+          lat_gcj02: null,
+          bound_survey_point_id: null,
+          image_marker: { x: 0.1, y: 0.1, label_dx_mm: 0, label_dy_mm: 0 },
+        },
+        {
+          id: 2,
+          event_id: 4,
+          kind: 'CONTROL',
+          seq: 1,
+          code: 'A3',
+          lng_gcj02: null,
+          lat_gcj02: null,
+          bound_survey_point_id: null,
+          image_marker: { x: 0.5, y: 0.5, label_dx_mm: 0, label_dy_mm: 0 },
+        },
+        {
+          id: 3,
+          event_id: 4,
+          kind: 'FINISH',
+          seq: 2,
+          code: null,
+          lng_gcj02: null,
+          lat_gcj02: null,
+          bound_survey_point_id: null,
+          image_marker: { x: 0.9, y: 0.9, label_dx_mm: 0, label_dy_mm: 0 },
+        },
+      ],
+    };
+    const html = render(
+      <ImageCourseEditor event={withPoints} onChanged={() => undefined} />,
+      '/events/4/course',
+    );
+
+    expect(html.match(/data-testid="route-point-row-/g)).toHaveLength(3);
+    expect(html.match(/data-testid="image-point-code"/g)).toHaveLength(3);
+    expect(html.match(/class="flex w-12 shrink-0 justify-end pt-1"/g)).toHaveLength(3);
+    expect(html.match(/aria-label="删除/g)).toHaveLength(3);
   });
 });
 

@@ -388,16 +388,19 @@ export function CourseEditor({
                     return (
                       <li
                         key={point.id}
+                        data-testid={`course-point-${point.id}`}
+                        data-kind={point.kind}
                         className={`rounded-xl border p-3 ${
                           selected
                             ? 'border-tactical-border-strong bg-[var(--tactical-accent-soft,rgba(217,70,239,0.14))]'
                             : 'border-tactical-border bg-tactical-glass'
                         }`}
                       >
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-start gap-3">
                           <CoursePointSymbol
                             kind={point.kind}
                             controlNumber={controlIndex < 0 ? undefined : controlIndex + 1}
+                            selected={selected}
                           />
                           <button
                             type="button"
@@ -405,7 +408,7 @@ export function CourseEditor({
                             aria-pressed={selected}
                             onClick={() => setSelectedId(point.id)}
                           >
-                            <span className="block text-base font-bold text-tactical-ink">
+                            <span className="block truncate text-base font-bold text-tactical-ink">
                               {label}
                             </span>
                             <span className="block text-xs text-tactical-muted tabular-nums">
@@ -416,19 +419,39 @@ export function CourseEditor({
                               {point.lng.toFixed(6)}, {point.lat.toFixed(6)}
                             </span>
                           </button>
-                          {point.code ? <Badge tone="neutral">{point.code}</Badge> : null}
+                          <span
+                            data-testid="course-point-code"
+                            aria-hidden={point.code ? undefined : true}
+                            className="flex w-12 shrink-0 justify-end pt-0.5"
+                          >
+                            {point.code ? (
+                              <Badge tone="neutral" className="max-w-full truncate">
+                                {point.code}
+                              </Badge>
+                            ) : null}
+                          </span>
                         </div>
-                        <div className="mt-2 flex flex-wrap gap-2">
+                        <div
+                          data-testid="course-point-actions"
+                          className="mt-3 grid grid-cols-2 gap-2"
+                        >
                           {point.kind === 'CONTROL' ? (
                             <Button
                               variant="secondary"
+                              className="w-full whitespace-nowrap !px-2"
                               disabled={!canAdd}
                               onClick={() => startInsertAfter(point.id)}
                             >
                               在此后插入
                             </Button>
-                          ) : null}
-                          <Button variant="danger" onClick={() => handleRemove(point.id)}>
+                          ) : (
+                            <span aria-hidden="true" className="min-h-12" />
+                          )}
+                          <Button
+                            variant="danger"
+                            className="w-full whitespace-nowrap !px-2"
+                            onClick={() => handleRemove(point.id)}
+                          >
                             <Trash2 size={16} aria-hidden="true" />
                             删除
                           </Button>

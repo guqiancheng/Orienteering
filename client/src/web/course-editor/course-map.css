@@ -63,12 +63,8 @@
   background: rgba(70, 95, 89, 0.04);
 }
 
-.oe-marker--selected.oe-marker--control .oe-marker__shape {
-  outline: 2px solid #ad5b00;
-  outline-offset: -4px;
-}
-
-.oe-marker--selected.oe-marker--start .oe-marker__shape,
-.oe-marker--selected.oe-marker--finish .oe-marker__shape {
-  filter: drop-shadow(0 0 4px #ad5b00);
+/* Selection is an outside glow instead of an inset outline so a selected
+   control stays a single ring and only the finish renders two rings. */
+.oe-marker--selected .oe-marker__shape {
+  filter: drop-shadow(0 0 3px #ad5b00) drop-shadow(0 0 7px rgba(173, 91, 0, 0.75));
 }

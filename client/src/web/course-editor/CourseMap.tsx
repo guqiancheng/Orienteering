@@ -92,13 +92,15 @@ function symbolSvg(kind: CoursePoint['kind']): string {
 export function CoursePointSymbol({
   kind,
   controlNumber,
+  selected = false,
 }: {
   kind: CoursePoint['kind'];
   controlNumber?: number;
+  selected?: boolean;
 }) {
   return (
     <span className="oe-list-symbol" aria-hidden="true">
-      <span className={markerClassName(kind)}>
+      <span className={markerClassName(kind, selected)}>
         <span
           className="oe-marker__shape"
           dangerouslySetInnerHTML={{ __html: symbolSvg(kind) }}

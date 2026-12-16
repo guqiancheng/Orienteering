@@ -11,6 +11,7 @@ import {
   type ArtifactName,
 } from './adminApi';
 import { useAdminFailure } from './useAdminFailure';
+import { createArtifactZip } from './artifactZip';
 import { ARTIFACT_LABELS, ARTIFACT_ORDER, formatTimestamp } from './view';
 
 interface ArtifactPanelProps {
@@ -128,6 +129,20 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
     }
   };
 
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    try {
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  };
+
   const triggerDownload = async (name: ArtifactName) => {
     const descriptor = event.artifacts?.[name];
     const { blob, filename } = await downloadEventArtifact(
@@ -135,14 +150,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
       name,
       descriptor?.download_url,
     );
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, filename);
   };
 
   const download = async (name: ArtifactName) => {
@@ -162,22 +170,26 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
     if (busy !== '' || downloadable.length === 0) return;
     setBusy('download:all');
     setError('');
-    setNotice('');
-    let completed = 0;
+    setNotice(`正在打包全部产物（共 ${downloadable.length} 个）为 ZIP 压缩包…`);
     try {
-      for (const descriptor of downloadable) {
-        setNotice(
-          `正在下载全部产物（${completed + 1}/${downloadable.length}）：${ARTIFACT_LABELS[descriptor.name]}…`,
-        );
-        await triggerDownload(descriptor.name);
-        completed += 1;
-      }
-      setNotice(`已按顺序下载全部 ${completed} 个产物。`);
+      const bundle = await createArtifactZip({
+        eventId: event.id,
+        artifactRevision: event.artifact_revision,
+        artifacts: downloadable.map((descriptor) => ({
+          name: descriptor.name,
+          downloadUrl: descriptor.download_url,
+        })),
+        fetchArtifact: (name, downloadUrl) =>
+          downloadEventArtifact(event.id, name, downloadUrl),
+      });
+      // Only create the browser download after the complete ZIP is ready, so a
+      // failed fetch never leaves an empty or partial file behind.
+      triggerBlobDownload(bundle.blob, bundle.filename);
+      setNotice(`打包完成：已下载 ${bundle.filename}（共 ${bundle.count} 个产物）。`);
     } catch (err) {
-      setError(reportFailure(err));
-      if (completed > 0) {
-        setNotice(`已下载 ${completed}/${downloadable.length} 个产物，其余下载失败。`);
-      }
+      const reason = reportFailure(err);
+      setError(reason ? `打包下载失败：${reason}` : '打包下载失败，请稍后重试。');
+      setNotice('');
     } finally {
       setBusy('');
     }
@@ -344,12 +356,12 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
             title={
               downloadable.length === 0
                 ? '暂无可下载的已生成产物'
-                : '按顺序下载全部已生成的可下载产物'
+                : '将全部已生成的可下载产物打包为单个 ZIP 压缩包并下载'
             }
             onClick={() => void downloadAll()}
           >
             <Download size={18} aria-hidden="true" />
-            {busy === 'download:all' ? '正在下载全部…' : '一键下载全部'}
+            {busy === 'download:all' ? '正在打包…' : '一键下载全部'}
           </Button>
         </div>
         {artifacts.length === 0 ? (
