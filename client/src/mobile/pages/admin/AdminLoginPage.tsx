@@ -172,40 +172,40 @@ export default function AdminLoginPage() {
   if (checking) {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
-        <p className="text-base text-[#465F59]">正在检查管理员登录状态…</p>
+        <p className="text-base text-mobile-muted">正在检查管理员登录状态…</p>
       </main>
     );
   }
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
-      <header className="flex items-center gap-3">
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-mobile-bg px-4 pb-10 pt-6 text-mobile-ink">
+      <header className="mobile-topo-banner -mx-4 -mt-6 flex items-center gap-3 px-4 pb-5 pt-6">
         <span
           aria-hidden="true"
-          className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#185B48] text-[#185B48]"
+          className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-mobile-telemetry-accent text-mobile-telemetry-accent"
         >
           <MapPin size={22} />
         </span>
         <div>
-          <p className="text-xs font-semibold tracking-[0.18em] text-[#465F59]">
+          <p className="text-xs font-semibold tracking-[0.18em] text-mobile-telemetry-muted">
             CAMPUS ORIENTEERING
           </p>
-          <p className="text-lg font-bold leading-tight">现场管理员</p>
+          <p className="text-lg font-bold leading-tight text-mobile-telemetry-ink">现场管理员</p>
         </div>
       </header>
 
       <div>
-        <p className="text-sm font-semibold text-[#185B48]">管理员端 · 登录</p>
+        <p className="text-sm font-semibold text-mobile-primary">管理员端 · 登录</p>
         <h1 className="mt-1 text-2xl font-bold leading-tight">登录赛事管理</h1>
-        <p className="mt-2 text-base leading-6 text-[#465F59]">
+        <p className="mt-2 text-base leading-6 text-mobile-muted">
           请输入数字赛事 ID（或 6 位赛事码），再输入管理员密码（PIN）。草稿赛事登录后直接进入离线采点；也可扫描网页端草稿采点二维码。连续输错 5 次将锁定 5 分钟。
         </p>
       </div>
 
       {offlineSession ? (
         <Card className="p-4">
-          <p className="text-sm font-bold text-[#744400]">本机有可继续的离线采点会话</p>
-          <p className="mt-1 text-sm leading-5 text-[#465F59]">
+          <p className="text-sm font-bold text-mobile-warning">本机有可继续的离线采点会话</p>
+          <p className="mt-1 text-sm leading-5 text-mobile-muted">
             赛事 #{offlineSession.eventId} 仍可在本机继续采点。上传前请连接原服务器并重新登录。
           </p>
           <Button
@@ -273,19 +273,19 @@ export default function AdminLoginPage() {
         </form>
 
         {scanHint ? (
-          <p role="status" className="mt-3 rounded-lg bg-[#E6F4EC] p-3 text-sm leading-5 text-[#14513C]">
+          <p role="status" className="mt-3 rounded-lg bg-mobile-success-surface p-3 text-sm leading-5 text-mobile-success-ink">
             {scanHint}
           </p>
         ) : null}
 
         {message ? (
-          <p role="alert" className="mt-3 text-sm font-bold text-[#A22D25]">
+          <p role="alert" className="mt-3 text-sm font-bold text-mobile-danger">
             {message}
           </p>
         ) : null}
 
         {isMockAdminApiEnabled() ? (
-          <div className="mt-3 flex items-start gap-2 rounded-lg bg-[#FFF0CB] p-3 text-sm leading-5 text-[#744400]">
+          <div className="mt-3 flex items-start gap-2 rounded-lg bg-mobile-warning-surface p-3 text-sm leading-5 text-mobile-warning">
             <TriangleAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
             <p>
               演示模式使用模拟数据。请输入任意 6 位赛事码和 6 位数字 PIN。
@@ -294,8 +294,8 @@ export default function AdminLoginPage() {
         ) : null}
       </Card>
 
-      <div className="flex items-start gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-xs leading-5 text-[#465F59]">
-        <ShieldCheck size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
+      <div className="flex items-start gap-2 rounded-xl border border-mobile-divider bg-mobile-surface p-3 text-xs leading-5 text-mobile-muted">
+        <ShieldCheck size={18} className="mt-0.5 shrink-0 text-mobile-primary" aria-hidden="true" />
         <p>
           登录后可查看本赛事打卡原图和定位、签发取回码、处理核时和申诉，也可关赛。请妥善保管 PIN。
         </p>
@@ -322,11 +322,11 @@ export default function AdminLoginPage() {
             aria-label="草稿采点二维码扫描取景框"
           />
           {scanError ? (
-            <p role="alert" className="text-sm font-bold text-[#A22D25]">
+            <p role="alert" className="text-sm font-bold text-mobile-danger">
               {scanError}
             </p>
           ) : (
-            <p className="text-sm text-[#465F59]">正在扫描，请保持二维码清晰完整。</p>
+            <p className="text-sm text-mobile-muted">正在扫描，请保持二维码清晰完整。</p>
           )}
         </div>
       </Dialog>

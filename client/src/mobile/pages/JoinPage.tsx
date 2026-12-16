@@ -291,20 +291,20 @@ export default function JoinPage({
   const eventStatus = lookup.status === 'ready' ? statusLabel(lookup.event.status) : null;
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
-      <header className="flex items-center justify-between gap-3">
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-mobile-bg px-4 pb-10 pt-6 text-mobile-ink">
+      <header className="mobile-topo-banner -mx-4 -mt-6 flex items-center justify-between gap-3 px-4 pb-5 pt-6">
         <div className="flex items-center gap-3">
           <span
             aria-hidden="true"
-            className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#185B48] text-[#185B48]"
+            className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-mobile-telemetry-accent text-mobile-telemetry-accent"
           >
             <MapPin size={22} />
           </span>
           <div>
-            <p className="text-xs font-semibold tracking-[0.18em] text-[#465F59]">
+            <p className="text-xs font-semibold tracking-[0.18em] text-mobile-telemetry-muted">
               CAMPUS ORIENTEERING
             </p>
-            <p className="text-lg font-bold leading-tight">校园定向</p>
+            <p className="text-lg font-bold leading-tight text-mobile-telemetry-ink">校园定向</p>
           </div>
         </div>
         <Button
@@ -318,9 +318,9 @@ export default function JoinPage({
       </header>
 
       <div>
-        <p className="text-sm font-semibold text-[#185B48]">选手端 · 加入比赛</p>
+        <p className="text-sm font-semibold text-mobile-primary">选手端 · 加入比赛</p>
         <h1 className="mt-1 text-2xl font-bold leading-tight">扫码或输入赛事码</h1>
-        <p className="mt-2 text-base leading-6 text-[#465F59]">
+        <p className="mt-2 text-base leading-6 text-mobile-muted">
           扫码后自动查询赛事。如果二维码包含服务器地址，应用会切换到该地址。也可手动输入赛事码查询。
         </p>
       </div>
@@ -329,11 +329,11 @@ export default function JoinPage({
         <Card className="p-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold tracking-wide text-[#465F59]">
+              <p className="text-xs font-semibold tracking-wide text-mobile-muted">
                 本机已有参赛记录
               </p>
               <p className="mt-1 text-lg font-bold">{session.eventName}</p>
-              <p className="mt-1 text-sm text-[#465F59]">
+              <p className="mt-1 text-sm text-mobile-muted">
                 {session.playerName || '未命名选手'} · 参赛号 {session.bib || '—'} ·{' '}
                 {session.n} 个打卡点
               </p>
@@ -351,7 +351,7 @@ export default function JoinPage({
               查看成绩
             </Button>
           </div>
-          <p className="mt-3 text-xs leading-5 text-[#465F59]">
+          <p className="mt-3 text-xs leading-5 text-mobile-muted">
             如需更换选手或重跑，可进入候赛页退出候赛，或在本机参赛记录退出。
             换手机请向管理员申请取回码，在新手机的“设置”中领用。
           </p>
@@ -360,21 +360,45 @@ export default function JoinPage({
 
       <Card className="p-4">
         <form className="grid gap-3" onSubmit={handleCodeSubmit}>
-          <Field
-            id="join-code"
-            label="赛事码"
-            value={code}
-            onChange={(event) => {
-              setCode(normalizeJoinCode(event.target.value));
-              if (lookup.status === 'error') setLookup({ status: 'idle' });
-            }}
-            hint="6 位赛事码，字母与数字组合，不区分大小写。"
-            autoComplete="off"
-            spellCheck={false}
-            autoCapitalize="characters"
-            maxLength={6}
-            placeholder="例如 A7C3K4"
-          />
+          <div className="grid gap-2">
+            <label htmlFor="join-code" className="font-bold text-mobile-ink">
+              赛事码
+            </label>
+            <div className="mobile-code-field">
+              <div className="mobile-code-grid" aria-hidden="true">
+                {Array.from({ length: 6 }, (_, index) => {
+                  const char = code[index] ?? '';
+                  return (
+                    <span
+                      key={index}
+                      className="mobile-code-cell"
+                      data-filled={char ? 'true' : 'false'}
+                      data-active={index === Math.min(code.length, 5) ? 'true' : 'false'}
+                    >
+                      {char || '·'}
+                    </span>
+                  );
+                })}
+              </div>
+              <input
+                id="join-code"
+                value={code}
+                onChange={(event) => {
+                  setCode(normalizeJoinCode(event.target.value));
+                  if (lookup.status === 'error') setLookup({ status: 'idle' });
+                }}
+                autoComplete="off"
+                spellCheck={false}
+                autoCapitalize="characters"
+                maxLength={6}
+                placeholder="例如 A7C3K4"
+                aria-describedby="join-code-hint"
+              />
+            </div>
+            <span id="join-code-hint" className="ui-hint text-sm">
+              6 位赛事码，字母与数字组合，不区分大小写。
+            </span>
+          </div>
           <div className="grid gap-2 sm:grid-cols-2">
             <Button type="submit" disabled={lookup.status === 'loading'}>
               <ScanLine size={18} aria-hidden="true" />
@@ -388,7 +412,7 @@ export default function JoinPage({
         </form>
 
         {lookup.status === 'error' ? (
-          <p role="alert" className="mt-3 text-sm font-bold text-[#A22D25]">
+          <p role="alert" className="mt-3 text-sm font-bold text-mobile-danger">
             {lookup.message}
           </p>
         ) : null}
@@ -398,9 +422,9 @@ export default function JoinPage({
         <Card className="p-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold tracking-wide text-[#465F59]">请核对赛事信息</p>
+              <p className="text-xs font-semibold tracking-wide text-mobile-muted">请核对赛事信息</p>
               <h2 className="mt-1 text-xl font-bold leading-tight">{lookup.event.name}</h2>
-              <p className="mt-1 text-sm text-[#465F59]">
+              <p className="mt-1 text-sm text-mobile-muted">
                 {lookup.event.control_count} 个打卡点
               </p>
             </div>
@@ -427,13 +451,13 @@ export default function JoinPage({
                 {joining ? '报名中…' : '报名并进入候赛'}
               </Button>
               {joinError ? (
-                <p role="alert" className="text-sm font-bold text-[#A22D25]">
+                <p role="alert" className="text-sm font-bold text-mobile-danger">
                   {joinError}
                 </p>
               ) : null}
             </form>
           ) : (
-            <p className="mt-4 rounded-lg bg-[#FFF0CB] p-3 text-sm font-semibold text-[#744400]">
+            <p className="mt-4 rounded-lg bg-mobile-warning-surface p-3 text-sm font-semibold text-mobile-warning">
               {lookup.event.status === 'ENDED'
                 ? '赛事已结束，无法报名。'
                 : '赛事尚未发布，请等待管理员发布后再报名。'}
@@ -447,8 +471,8 @@ export default function JoinPage({
         现场管理员登录
       </Button>
 
-      <div className="flex items-start gap-2 rounded-xl border border-[#C8D3C9] bg-white p-3 text-xs leading-5 text-[#465F59]">
-        <ShieldCheck size={18} className="mt-0.5 shrink-0 text-[#185B48]" aria-hidden="true" />
+      <div className="flex items-start gap-2 rounded-xl border border-mobile-divider bg-mobile-surface p-3 text-xs leading-5 text-mobile-muted">
+        <ShieldCheck size={18} className="mt-0.5 shrink-0 text-mobile-primary" aria-hidden="true" />
         <p>
           照片和定位用于判分、核对成绩和处理申诉。赛后管理员会按规定期限删除服务器上的原图和各点定位。
           本机当前无其他选手的个人参赛记录与照片。
@@ -463,20 +487,29 @@ export default function JoinPage({
         cancelLabel="关闭"
       >
         <div className="grid gap-3">
-          <video
-            ref={setScanVideo}
-            className="aspect-[4/3] w-full rounded-lg bg-black object-cover"
-            muted
-            playsInline
-            autoPlay
-            aria-label="赛事二维码扫描取景框"
-          />
+          <div className="mobile-scan-frame">
+            <video
+              ref={setScanVideo}
+              className="aspect-[4/3] w-full object-cover"
+              muted
+              playsInline
+              autoPlay
+              aria-label="赛事二维码扫描取景框"
+            />
+            <div className="mobile-scan-reticle" aria-hidden="true">
+              <span className="mobile-scan-reticle-corner" data-corner="tl" />
+              <span className="mobile-scan-reticle-corner" data-corner="tr" />
+              <span className="mobile-scan-reticle-corner" data-corner="bl" />
+              <span className="mobile-scan-reticle-corner" data-corner="br" />
+              <span className="mobile-scan-line" />
+            </div>
+          </div>
           {scanError ? (
-            <p role="alert" className="text-sm font-bold text-[#A22D25]">
+            <p role="alert" className="text-sm font-bold text-mobile-danger">
               {scanError}
             </p>
           ) : (
-            <p className="text-sm text-[#465F59]">正在扫描，请保持二维码清晰完整。</p>
+            <p className="text-sm text-mobile-muted">正在扫描，请保持二维码清晰完整。</p>
           )}
         </div>
       </Dialog>

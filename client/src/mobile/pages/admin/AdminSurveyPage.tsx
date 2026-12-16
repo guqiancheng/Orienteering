@@ -549,7 +549,7 @@ export default function AdminSurveyPage() {
   if (eventId === null) {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 px-4">
-        <p role="alert" className="text-base font-bold text-[#A22D25]">
+        <p role="alert" className="text-base font-bold text-mobile-danger">
           赛事 ID 无效，无法进入离线采点。
         </p>
         <Button onClick={() => navigate(MOBILE_ROUTES.ADMIN_LOGIN, { replace: true })}>
@@ -562,7 +562,7 @@ export default function AdminSurveyPage() {
   if (sessionState.status === 'loading') {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
-        <p className="text-base text-[#465F59]">正在检查管理员登录状态…</p>
+        <p className="text-base text-mobile-muted">正在检查管理员登录状态…</p>
       </main>
     );
   }
@@ -575,10 +575,10 @@ export default function AdminSurveyPage() {
   const collectionOfflineOnly = current !== null && !getSurveyUploadDestination(sessionState.session, current);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-mobile-bg px-4 pb-10 pt-6 text-mobile-ink">
       <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="flex items-center gap-1 text-xs font-semibold tracking-wide text-[#465F59]">
+          <p className="flex items-center gap-1 text-xs font-semibold tracking-wide text-mobile-muted">
             <ShieldCheck size={14} aria-hidden="true" />
             现场管理员 · 赛事 #{sessionState.session.eventId}
           </p>
@@ -598,15 +598,15 @@ export default function AdminSurveyPage() {
       </header>
 
       <div>
-        <p className="text-sm font-semibold text-[#185B48]">草稿采点 · 离线模式</p>
+        <p className="text-sm font-semibold text-mobile-primary">草稿采点 · 离线模式</p>
         <h1 className="mt-1 text-2xl font-bold leading-tight">离线采集点位</h1>
-        <p className="mt-2 text-base leading-6 text-[#465F59]">
+        <p className="mt-2 text-base leading-6 text-mobile-muted">
           点位与参考图只保存在本机，不会自动联网。需要提交时手动点击上传；服务器确认回执后集合锁定为只读。
         </p>
       </div>
 
       {sessionOfflineOnly ? (
-        <div className="rounded-xl border border-[#E5C07B] bg-[#FFF7E0] p-3 text-sm leading-5 text-[#744400]">
+        <div className="rounded-xl border border-mobile-warning-border bg-mobile-warning-surface p-3 text-sm leading-5 text-mobile-warning">
           <p className="flex items-center gap-2 font-bold">
             <TriangleAlert size={18} aria-hidden="true" />
             {sessionExpired ? '登录已过期' : '当前会话仅可离线采点'}
@@ -629,7 +629,7 @@ export default function AdminSurveyPage() {
       {message ? (
         <p
           role="status"
-          className="rounded-xl border border-[#9FD0B5] bg-[#E6F4EC] p-3 text-sm leading-5 text-[#14513C]"
+          className="rounded-xl border border-mobile-success-border bg-mobile-success-surface p-3 text-sm leading-5 text-mobile-success-ink"
         >
           {message}
         </p>
@@ -637,7 +637,7 @@ export default function AdminSurveyPage() {
       {actionError ? (
         <p
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-[#E5B2AA] bg-[#FBE5E0] p-3 text-sm leading-5 text-[#8B251E]"
+          className="flex items-start gap-2 rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-sm leading-5 text-mobile-danger-ink"
         >
           <TriangleAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span>{actionError}</span>
@@ -646,11 +646,11 @@ export default function AdminSurveyPage() {
 
       {loading ? (
         <Card className="p-4">
-          <p className="text-base text-[#465F59]">正在读取本机采集集合…</p>
+          <p className="text-base text-mobile-muted">正在读取本机采集集合…</p>
         </Card>
       ) : loadError ? (
         <Card className="p-4">
-          <p role="alert" className="text-base font-bold text-[#A22D25]">
+          <p role="alert" className="text-base font-bold text-mobile-danger">
             {loadError}
           </p>
           <Button className="mt-3 w-full" variant="secondary" onClick={() => void loadCollections()}>
@@ -668,9 +668,9 @@ export default function AdminSurveyPage() {
               onClick={() => setListOpen((open) => !open)}
             >
               <span className="flex min-w-0 items-center gap-2">
-                <Layers size={20} className="shrink-0 text-[#185B48]" aria-hidden="true" />
+                <Layers size={20} className="shrink-0 text-mobile-primary" aria-hidden="true" />
                 <span className="min-w-0">
-                  <span className="block text-xs font-semibold tracking-wide text-[#465F59]">
+                  <span className="block text-xs font-semibold tracking-wide text-mobile-muted">
                     采集集合
                   </span>
                   <span className="block truncate text-base font-bold">
@@ -680,7 +680,7 @@ export default function AdminSurveyPage() {
               </span>
               <span className="flex shrink-0 items-center gap-2">
                 {stateMeta ? <Badge tone={stateMeta.tone}>{stateMeta.label}</Badge> : null}
-                <span className="text-xs text-[#465F59]">
+                <span className="text-xs text-mobile-muted">
                   {current ? `${current.points.length} 点` : '0 点'}
                 </span>
                 {listOpen ? (
@@ -692,8 +692,8 @@ export default function AdminSurveyPage() {
             </button>
 
             {listOpen ? (
-              <div className="border-t border-[#C8D3C9]">
-                <ul className="divide-y divide-[#E2E9E2]">
+              <div className="border-t border-mobile-divider">
+                <ul className="divide-y divide-mobile-divider">
                   {eventCollections.map((collection) => {
                     const meta = STATE_META[collection.state];
                     return (
@@ -709,7 +709,7 @@ export default function AdminSurveyPage() {
                           }}
                         >
                           <span className="block truncate text-sm font-bold">{collection.name}</span>
-                          <span className="mt-0.5 block text-xs text-[#465F59]">
+                          <span className="mt-0.5 block text-xs text-mobile-muted">
                             {meta.label} · {collection.points.length} 个点位
                           </span>
                         </button>
@@ -749,13 +749,13 @@ export default function AdminSurveyPage() {
               <Card className="grid gap-3 p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold tracking-wide text-[#465F59]">
+                    <p className="text-xs font-semibold tracking-wide text-mobile-muted">
                       当前集合
                     </p>
                     <h2 className="mt-0.5 break-words text-xl font-bold leading-tight">
                       {current.name}
                     </h2>
-                    <p className="mt-1 break-all text-xs text-[#465F59]">
+                    <p className="mt-1 break-all text-xs text-mobile-muted">
                       批次号 {current.batchId}
                     </p>
                   </div>
@@ -799,7 +799,7 @@ export default function AdminSurveyPage() {
                 </div>
 
                 {current.receipt ? (
-                  <div className="rounded-lg border border-[#9FD0B5] bg-[#E6F4EC] p-3 text-xs leading-5 text-[#14513C]">
+                  <div className="rounded-lg border border-mobile-success-border bg-mobile-success-surface p-3 text-xs leading-5 text-mobile-success-ink">
                     <p className="flex items-center gap-1 font-bold">
                       <CheckCircle2 size={14} aria-hidden="true" />
                       服务器回执
@@ -816,7 +816,7 @@ export default function AdminSurveyPage() {
                 ) : null}
 
                 {current.lastError ? (
-                  <p className="rounded-lg bg-[#FFF0CB] p-3 text-xs leading-5 text-[#744400]">
+                  <p className="rounded-lg bg-mobile-warning-surface p-3 text-xs leading-5 text-mobile-warning">
                     {current.lastError}
                   </p>
                 ) : null}
@@ -851,7 +851,7 @@ export default function AdminSurveyPage() {
                   {current.referenceImage ? (
                     <button
                       type="button"
-                      className="mt-2 block w-full overflow-hidden rounded-lg border border-[#C8D3C9] bg-[#E7EEE8]"
+                      className="mt-2 block w-full overflow-hidden rounded-lg border border-mobile-divider bg-mobile-surface-2"
                       onClick={() => setReferenceViewOpen(true)}
                       aria-label="查看参考图大图"
                     >
@@ -862,14 +862,14 @@ export default function AdminSurveyPage() {
                           className="max-h-48 w-full object-contain"
                         />
                       ) : (
-                        <span className="flex h-24 items-center justify-center gap-2 text-sm text-[#465F59]">
+                        <span className="flex h-24 items-center justify-center gap-2 text-sm text-mobile-muted">
                           <ImageIcon size={18} aria-hidden="true" />
                           参考图已保存，正在读取…
                         </span>
                       )}
                     </button>
                   ) : (
-                    <p className="mt-1 text-xs leading-5 text-[#465F59]">
+                    <p className="mt-1 text-xs leading-5 text-mobile-muted">
                       未添加参考图。可从相册选择一张图片作为只读对照，不会被上传。
                     </p>
                   )}
@@ -880,7 +880,7 @@ export default function AdminSurveyPage() {
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <p className="text-sm font-bold">点位列表</p>
-                    <p className="mt-0.5 text-xs text-[#465F59]">
+                    <p className="mt-0.5 text-xs text-mobile-muted">
                       {current.points.length}/{SURVEY_MAX_POINTS} 个点位 · 仅保存 WGS84
                     </p>
                   </div>
@@ -897,7 +897,7 @@ export default function AdminSurveyPage() {
                 </div>
 
                 {current.points.length === 0 ? (
-                  <p className="rounded-lg border border-dashed border-[#C8D3C9] p-4 text-sm leading-6 text-[#465F59]">
+                  <p className="rounded-lg border border-dashed border-mobile-divider p-4 text-sm leading-6 text-mobile-muted">
                     尚未采集点位。到达实地点位后点击「采集当前点」，等待定位稳定再保存。
                   </p>
                 ) : (
@@ -907,14 +907,14 @@ export default function AdminSurveyPage() {
                       .map((point) => (
                         <li
                           key={point.clientPointId}
-                          className="rounded-lg border border-[#C8D3C9] p-3"
+                          className="rounded-lg border border-mobile-divider p-3"
                         >
                           <div className="min-w-0">
                             <p className="text-sm font-bold">点位 {point.seq}</p>
-                            <p className="mt-0.5 break-all text-xs text-[#465F59]">
+                            <p className="mt-0.5 break-all text-xs text-mobile-muted">
                               {point.latWgs84.toFixed(6)}, {point.lngWgs84.toFixed(6)}
                             </p>
-                            <p className="mt-0.5 text-xs text-[#465F59]">
+                            <p className="mt-0.5 text-xs text-mobile-muted">
                               精度{' '}
                               {point.accuracyM === null
                                 ? '未知'
@@ -964,7 +964,7 @@ export default function AdminSurveyPage() {
                 )}
 
                 {current.state === 'uploaded' ? (
-                  <p className="rounded-lg bg-[#E6F4EC] p-3 text-sm leading-5 text-[#14513C]">
+                  <p className="rounded-lg bg-mobile-success-surface p-3 text-sm leading-5 text-mobile-success-ink">
                     已上传集合为只读。如需调整点位或备注，请复制为新集合后编辑并重新上传。
                   </p>
                 ) : (
@@ -986,7 +986,7 @@ export default function AdminSurveyPage() {
                           ? '当前不可上传'
                           : '上传本集合（需服务器可达）'}
                     </Button>
-                    <p className="text-xs leading-5 text-[#465F59]">
+                    <p className="text-xs leading-5 text-mobile-muted">
                       {isUploadingCurrent
                         ? '正在上传，期间暂不能编辑集合或点位。失败时全部点位仍保留在本机。'
                         : collectionOfflineOnly
@@ -1057,7 +1057,7 @@ export default function AdminSurveyPage() {
         }
       >
         <textarea
-          className="w-full rounded-lg border border-[#71867C] p-3 text-base"
+          className="w-full rounded-lg border border-mobile-border p-3 text-base"
           rows={4}
           maxLength={SURVEY_MAX_NOTE_LENGTH}
           value={noteDraft}
@@ -1098,7 +1098,7 @@ export default function AdminSurveyPage() {
             className="max-h-[60vh] w-full rounded-lg object-contain"
           />
         ) : (
-          <p className="text-sm text-[#465F59]">参考图暂时无法显示。</p>
+          <p className="text-sm text-mobile-muted">参考图暂时无法显示。</p>
         )}
       </Dialog>
 

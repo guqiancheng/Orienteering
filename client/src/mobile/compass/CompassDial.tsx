@@ -76,7 +76,12 @@ export default function CompassDial({
         y1,
         x2,
         y2,
-        stroke: angle === 0 ? '#DC2626' : isMajor ? '#172E2A' : '#94A3B8',
+        stroke:
+          angle === 0
+            ? 'var(--mobile-danger, #DC2626)'
+            : isMajor
+              ? 'var(--mobile-ink, #172E2A)'
+              : 'var(--mobile-muted, #94A3B8)',
         strokeWidth: angle === 0 ? 2.5 : isMajor ? 1.6 : 1,
       });
     }
@@ -86,10 +91,10 @@ export default function CompassDial({
   const labels = useMemo<DialLabel[]>(() => {
     const labelRadius = radius - (isLarge ? 24 : 17);
     const defs = [
-      { angle: 0, text: 'N', fill: '#DC2626', fontSize: isLarge ? 18 : 14 },
-      { angle: 90, text: 'E', fill: '#172E2A', fontSize: isLarge ? 14 : 12 },
-      { angle: 180, text: 'S', fill: '#172E2A', fontSize: isLarge ? 14 : 12 },
-      { angle: 270, text: 'W', fill: '#172E2A', fontSize: isLarge ? 14 : 12 },
+      { angle: 0, text: 'N', fill: 'var(--mobile-danger, #DC2626)', fontSize: isLarge ? 18 : 14 },
+      { angle: 90, text: 'E', fill: 'var(--mobile-ink, #172E2A)', fontSize: isLarge ? 14 : 12 },
+      { angle: 180, text: 'S', fill: 'var(--mobile-ink, #172E2A)', fontSize: isLarge ? 14 : 12 },
+      { angle: 270, text: 'W', fill: 'var(--mobile-ink, #172E2A)', fontSize: isLarge ? 14 : 12 },
     ];
     return defs.map((item) => {
       const [x, y] = polar(cx, cy, labelRadius, item.angle);
@@ -152,7 +157,14 @@ export default function CompassDial({
         transition: 'transform 90ms linear',
       }}
     >
-      <circle cx={cx} cy={cy} r={radius + 2} fill="#FFFFFF" stroke="#C8D3C9" strokeWidth={2} />
+      <circle
+        cx={cx}
+        cy={cy}
+        r={radius + 2}
+        fill="var(--mobile-surface, #FFFFFF)"
+        stroke="var(--mobile-divider, #C8D3C9)"
+        strokeWidth={2}
+      />
       {ticks.map((tick) => (
         <line
           key={tick.key}
@@ -182,13 +194,13 @@ export default function CompassDial({
       {lockMarker}
       <polygon
         points={`${cx},${cy - needleLength} ${cx + needleWidth},${cy} ${cx - needleWidth},${cy}`}
-        fill="#DC2626"
+        fill="var(--mobile-danger, #DC2626)"
       />
       <polygon
         points={`${cx},${cy + needleLength * 0.75} ${cx + needleWidth},${cy} ${cx - needleWidth},${cy}`}
-        fill="#CBD5E1"
+        fill="var(--mobile-muted, #94A3B8)"
       />
-      <circle cx={cx} cy={cy} r={isLarge ? 5 : 4} fill="#172E2A" />
+      <circle cx={cx} cy={cy} r={isLarge ? 5 : 4} fill="var(--mobile-ink, #172E2A)" />
     </svg>
   );
 }

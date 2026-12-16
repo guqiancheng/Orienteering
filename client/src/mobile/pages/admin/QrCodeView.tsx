@@ -30,7 +30,7 @@ export function QrCodeView({
       container.append(svg);
     } catch {
       const fallback = document.createElement('p');
-      fallback.className = 'text-sm font-bold text-[#A22D25]';
+      fallback.className = 'text-sm font-bold text-mobile-danger';
       fallback.textContent = '二维码生成失败，请使用下方 6 位取回码。';
       container.append(fallback);
     }

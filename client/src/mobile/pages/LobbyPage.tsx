@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient, isApiClientError } from '../../shared/api';
-import { Badge, Button, Card, Dialog } from '../../shared/ui';
+import { Button, Card, Dialog } from '../../shared/ui';
 import { LobbyCompassCard } from '../compass';
 import { MOBILE_ROUTES } from '../routes';
 import { ExitRunDialog } from './ExitRunDialog';
@@ -150,20 +150,20 @@ export default function LobbyPage({
   };
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-[#F4F6EF] px-4 pb-10 pt-6 text-[#172E2A]">
-      <header className="flex items-center justify-between gap-3">
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-mobile-bg px-4 pb-10 pt-6 text-mobile-ink">
+      <header className="mobile-topo-banner -mx-4 -mt-6 flex items-center justify-between gap-3 px-4 pb-5 pt-6">
         <div className="flex items-center gap-3">
           <span
             aria-hidden="true"
-            className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#185B48] text-[#185B48]"
+            className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-mobile-telemetry-accent text-mobile-telemetry-accent"
           >
             <MapPin size={22} />
           </span>
           <div>
-            <p className="text-xs font-semibold tracking-[0.18em] text-[#465F59]">
+            <p className="text-xs font-semibold tracking-[0.18em] text-mobile-telemetry-muted">
               CAMPUS ORIENTEERING
             </p>
-            <p className="text-lg font-bold leading-tight">校园定向</p>
+            <p className="text-lg font-bold leading-tight text-mobile-telemetry-ink">校园定向</p>
           </div>
         </div>
         <Button
@@ -177,9 +177,9 @@ export default function LobbyPage({
       </header>
 
       <div>
-        <p className="text-sm font-semibold text-[#185B48]">选手端 · 候赛</p>
+        <p className="text-sm font-semibold text-mobile-primary">选手端 · 候赛</p>
         <h1 className="mt-1 text-2xl font-bold leading-tight">等候出发</h1>
-        <p className="mt-2 text-base leading-6 text-[#465F59]">
+        <p className="mt-2 text-base leading-6 text-mobile-muted">
           请核对姓名和参赛号。听到出发指令后，点“开始比赛”，确认起表后立即计时。
         </p>
       </div>
@@ -187,7 +187,7 @@ export default function LobbyPage({
       {!session ? (
         <Card className="p-4">
           <h2 className="text-lg font-bold">本机还没有参赛记录</h2>
-          <p className="mt-2 text-base leading-6 text-[#465F59]">
+          <p className="mt-2 text-base leading-6 text-mobile-muted">
             请先扫描赛事二维码或输入赛事码报名。若已换机，请使用管理员签发的 6 位取回码在设置页领用。
           </p>
           <div className="mt-4 grid gap-2">
@@ -199,38 +199,55 @@ export default function LobbyPage({
         </Card>
       ) : (
         <>
-          <Card className="p-4">
+          <section className="mobile-precheck-capsule p-4" aria-label="战前检录舱">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold tracking-wide text-[#465F59]">当前赛事</p>
-                <h2 className="mt-1 text-xl font-bold leading-tight">{session.eventName}</h2>
-                <p className="mt-1 text-sm text-[#465F59]">
-                  {session.playerName || '未命名选手'} · 参赛号 {session.bib || '—'}
+                <p className="text-xs font-semibold tracking-[0.16em] text-mobile-telemetry-muted">
+                  战前检录 · 当前赛事
+                </p>
+                <h2 className="mt-1 text-xl font-bold leading-tight text-mobile-telemetry-ink">
+                  {session.eventName}
+                </h2>
+                <p className="mt-1 text-sm text-mobile-telemetry-muted">
+                  {session.playerName || '未命名选手'} · 参赛号{' '}
+                  <span className="font-mono text-base font-bold tabular-nums text-mobile-telemetry-ink">
+                    {session.bib || '—'}
+                  </span>
                 </p>
               </div>
-              <Badge tone={session.started ? 'success' : 'neutral'}>
+              <span
+                className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-xs font-bold ${
+                  session.started
+                    ? 'border-mobile-telemetry-accent text-mobile-telemetry-accent'
+                    : 'border-mobile-telemetry-amber text-mobile-telemetry-amber'
+                }`}
+              >
                 {session.started ? '已起表' : '候赛中'}
-              </Badge>
+              </span>
             </div>
-            <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-[#F4F6EF] p-3 text-sm">
+            <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg border border-white/10 bg-black/25 p-3 text-sm">
               <div>
-                <dt className="text-[#465F59]">打卡点</dt>
-                <dd className="mt-0.5 text-lg font-bold">{session.n} 个</dd>
+                <dt className="text-mobile-telemetry-muted">打卡点</dt>
+                <dd className="mt-0.5 text-lg font-bold tabular-nums text-mobile-telemetry-ink">
+                  {session.n} 个
+                </dd>
               </div>
               <div>
-                <dt className="text-[#465F59]">起表状态</dt>
-                <dd className="mt-0.5 font-bold">{session.started ? '本机已起表' : '未起表'}</dd>
+                <dt className="text-mobile-telemetry-muted">起表状态</dt>
+                <dd className="mt-0.5 font-bold text-mobile-telemetry-ink">
+                  {session.started ? '本机已起表' : '未起表'}
+                </dd>
               </div>
             </dl>
-          </Card>
+          </section>
 
           <Card className="p-4">
             <h2 className="text-lg font-bold">出发前确认</h2>
-            <ul className="mt-3 grid gap-3 text-base leading-6 text-[#465F59]">
+            <ul className="mt-3 grid gap-3 text-base leading-6 text-mobile-muted">
               <li className="flex items-start gap-2">
                 <CheckCircle2
                   size={18}
-                  className="mt-0.5 shrink-0 text-[#185B48]"
+                  className="mt-0.5 shrink-0 text-mobile-primary"
                   aria-hidden="true"
                 />
                 <span>请允许应用使用定位和相机，并检查电量和存储空间。</span>
@@ -238,7 +255,7 @@ export default function LobbyPage({
               <li className="flex items-start gap-2">
                 <ListOrdered
                   size={18}
-                  className="mt-0.5 shrink-0 text-[#185B48]"
+                  className="mt-0.5 shrink-0 text-mobile-primary"
                   aria-hidden="true"
                 />
                 <span>按 1 到 {session.n} 的顺序打卡，每个点确认照片清晰后再前往下一点。</span>
@@ -246,7 +263,7 @@ export default function LobbyPage({
               <li className="flex items-start gap-2">
                 <RotateCcw
                   size={18}
-                  className="mt-0.5 shrink-0 text-[#185B48]"
+                  className="mt-0.5 shrink-0 text-mobile-primary"
                   aria-hidden="true"
                 />
                 <span>{session?.ruleVersion === 'RETAKE_V2' ? '比赛中可返回已拍过的点位补拍，停表后不能补拍。' : '本赛事使用旧版顺序核验规则，补拍前请检查后续点位记录。'}</span>
@@ -254,7 +271,7 @@ export default function LobbyPage({
               <li className="flex items-start gap-2">
                 <Camera
                   size={18}
-                  className="mt-0.5 shrink-0 text-[#185B48]"
+                  className="mt-0.5 shrink-0 text-mobile-primary"
                   aria-hidden="true"
                 />
                 <span>起表后请勿强制关闭应用。拍照中断时，返回打卡页检查待确认的照片。</span>
@@ -267,7 +284,7 @@ export default function LobbyPage({
           {startError ? (
             <div
               role="alert"
-              className="rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+              className="rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-base leading-6 text-mobile-danger-ink"
             >
               <div className="flex items-start gap-2">
                 <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -287,7 +304,7 @@ export default function LobbyPage({
           ) : null}
 
           {!session.started && !startRun ? (
-            <div className="rounded-lg bg-[#FFF0CB] p-3 text-base leading-6 text-[#744400]">
+            <div className="rounded-lg bg-mobile-warning-surface p-3 text-base leading-6 text-mobile-warning">
               当前版本暂不能起表。请等待工作人员更新 App，或联系工作人员协助。
             </div>
           ) : null}
@@ -326,7 +343,7 @@ export default function LobbyPage({
           {exitFlow.error ? (
             <div
               role="alert"
-              className="mt-3 rounded-xl border border-[#E3B4AC] bg-[#FBE5E0] p-3 text-base leading-6 text-[#8B251E]"
+              className="mt-3 rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-base leading-6 text-mobile-danger-ink"
             >
               <div className="flex items-start gap-2">
                 <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -354,7 +371,7 @@ export default function LobbyPage({
             </Button>
           </div>
 
-          <p className="mt-3 text-xs leading-5 text-[#465F59]">
+          <p className="mt-3 text-xs leading-5 text-mobile-muted">
             换机前请联系管理员。新手机领用取回码后，旧手机的参赛凭证立即失效，未上传的照片无法转移。
           </p>
         </>
@@ -375,7 +392,7 @@ export default function LobbyPage({
         }
         cancelLabel="再等等"
       >
-        <p className="text-base leading-6 text-[#465F59]">
+        <p className="text-base leading-6 text-mobile-muted">
           起表后请按顺序打卡。中途弃权会立即停表，无法继续比赛。
         </p>
       </Dialog>
