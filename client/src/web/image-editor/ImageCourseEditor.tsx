@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Crosshair, Hand, ImageIcon, Maximize2, Minus, Move, Plus, Upload } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Crosshair,
+  Hand,
+  ImageIcon,
+  Maximize2,
+  Minus,
+  Move,
+  Plus,
+  Upload,
+} from 'lucide-react';
 import { Badge, Button, Card } from '../../shared/ui';
+import { StatusPulse } from '../ui';
 import {
   fetchEventBaseImage,
   updateEventDistanceStyle,
@@ -81,6 +93,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [drawerOpen, setDrawerOpen] = useState(true);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -442,8 +455,8 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
   if (!imageMeta) {
     return (
       <Card className="grid gap-3">
-        <h2 className="text-xl font-bold">图片路线编辑器</h2>
-        <p className="text-sm leading-6 text-[#465F59]">
+        <h2 className="text-xl font-bold text-tactical-ink">图片路线编辑器</h2>
+        <p className="text-sm leading-6 text-tactical-muted">
           该赛事尚未上传图片底图。请先在赛事详情上传 JPG 或 PNG 底图并选择出图方式，再回到这里标注圆心。
         </p>
       </Card>
@@ -453,13 +466,16 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
   const imageAspect = imageMeta.height_px / imageMeta.width_px;
 
   return (
-    <Card className="grid gap-4" aria-labelledby="image-editor-title">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 id="image-editor-title" className="text-xl font-bold text-[#172E2A]">
+    <section
+      aria-labelledby="image-editor-title"
+      className="flex h-full min-h-0 w-full flex-col bg-tactical-bg text-tactical-ink"
+    >
+      <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-tactical-border bg-[var(--tactical-glass-strong,rgba(17,19,24,0.88))] px-4 py-2.5 backdrop-blur-xl">
+        <div className="min-w-0 flex-1">
+          <h2 id="image-editor-title" className="text-base font-bold text-tactical-ink">
             图片路线编辑器
           </h2>
-          <p className="mt-1 text-sm leading-6 text-[#465F59]">
+          <p className="mt-0.5 text-xs leading-5 text-tactical-muted sm:text-sm">
             选择实地采集点，点击图片上对应圆心；拖动标记微调，拖动分段距离字避让。所有改动立即保存。
           </p>
         </div>
@@ -468,129 +484,143 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
           <Badge tone="neutral">{RENDER_MODE_LABELS[renderMode]}</Badge>
           <Badge tone="success">路线版本 {revision}</Badge>
         </div>
+        <button
+          type="button"
+          aria-expanded={drawerOpen}
+          aria-controls="image-points-drawer"
+          title={drawerOpen ? '收起点位与参数抽屉' : '展开点位与参数抽屉'}
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-tactical-border bg-tactical-surface-2 px-3 text-xs font-bold text-tactical-ink transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+          onClick={() => setDrawerOpen((open) => !open)}
+        >
+          {drawerOpen ? (
+            <ChevronRight size={16} aria-hidden="true" />
+          ) : (
+            <ChevronLeft size={16} aria-hidden="true" />
+          )}
+          {drawerOpen ? '收起点位抽屉' : '展开点位抽屉'}
+        </button>
       </header>
 
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-[#465F59]">
-        <span>
-          已标圆心 <strong className="tabular-nums">{markedCount}</strong> / {points.length}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-tactical-border bg-tactical-glass px-4 py-2 backdrop-blur-xl">
+        <div
+          role="group"
+          aria-label="缩放与平移"
+          className="flex flex-wrap gap-2"
+        >
+          <Button
+            variant="secondary"
+            className="px-3"
+            disabled={view.zoom >= 8}
+            onClick={() => zoomBy(1.25)}
+          >
+            <Plus size={16} aria-hidden="true" />
+            放大
+          </Button>
+          <Button
+            variant="secondary"
+            className="px-3"
+            disabled={view.zoom <= 1}
+            onClick={() => zoomBy(1 / 1.25)}
+          >
+            <Minus size={16} aria-hidden="true" />
+            缩小
+          </Button>
+          <Button variant="secondary" className="px-3" onClick={resetView}>
+            <Maximize2 size={16} aria-hidden="true" />
+            适应窗口
+          </Button>
+          <Button
+            variant={panMode ? 'primary' : 'secondary'}
+            className="px-3"
+            aria-pressed={panMode}
+            onClick={() => setPanMode((current) => !current)}
+          >
+            <Hand size={16} aria-hidden="true" />
+            平移模式
+          </Button>
+        </div>
+        <label
+          className={`inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border-2 border-tactical-border bg-tactical-surface-2 px-4 font-bold text-tactical-ink transition-colors hover:border-tactical-border-strong focus-within:outline focus-within:outline-[3px] focus-within:outline-offset-[3px] focus-within:outline-tactical-focus ${
+            busy !== '' || !canEdit ? 'pointer-events-none opacity-50' : ''
+          }`}
+        >
+          <Upload size={18} aria-hidden="true" />
+          {busy === 'image' ? '正在上传…' : '更换底图'}
+          <input
+            type="file"
+            accept="image/jpeg,image/png"
+            className="sr-only"
+            disabled={busy !== '' || !canEdit}
+            onChange={(inputEvent) => {
+              const file = inputEvent.target.files?.[0];
+              inputEvent.target.value = '';
+              if (file) void replacePicture(file);
+            }}
+          />
+        </label>
+        <p className="min-w-0 flex-1 text-xs leading-5 text-tactical-muted">
+          滚轮缩放，开启「平移模式」后拖动画布；缩放{' '}
+          <span className="font-mono tabular-nums">{view.zoom.toFixed(2)}×</span>。
+        </p>
+        <span className="text-xs text-tactical-muted tabular-nums">
+          底图 {imageMeta.width_px}×{imageMeta.height_px} px ·{' '}
+          {imageMeta.mime_type === 'image/png' ? 'PNG' : 'JPG'}
         </span>
-        <span>
-          底图 {imageMeta.width_px}×{imageMeta.height_px} px · {imageMeta.mime_type === 'image/png' ? 'PNG' : 'JPG'}
+        <span className="text-xs text-tactical-muted">
+          上传于 {formatTimestamp(imageMeta.uploaded_at)}
         </span>
-        <span>上传于 {formatTimestamp(imageMeta.uploaded_at)}</span>
       </div>
 
-      {!canEdit ? (
-        <p className="rounded-lg bg-[#E7EEE8] px-4 py-3 text-sm leading-6">
-          赛事已发布或已结束，图片路线与圆心已锁定。
-        </p>
-      ) : null}
-
-      {error ? (
-        <p role="alert" className="text-sm font-bold text-[#A22D25]">
-          {error}
-        </p>
-      ) : null}
-      {notice ? (
-        <p role="status" className="text-sm font-bold text-[#185B48]">
-          {notice}
-        </p>
-      ) : null}
-      {imageError ? (
-        <p role="alert" className="text-sm font-bold text-[#A22D25]">
-          底图加载失败：{imageError}
-        </p>
-      ) : null}
-
-      {status === 'EMPTY' ? (
-        <p className="rounded-lg bg-[#E7EEE8] px-4 py-3 text-sm leading-6">
-          尚未载入点位。请先在右侧「载入手机采集集合」刷新、选择并确认载入，或在赛事详情设置路线；载入并配齐全部圆心后才能生成整套产物。
-        </p>
-      ) : status === 'MISSING' ? (
-        <div role="status" className="rounded-lg border-2 border-[#744400] bg-[#FFF0CB] p-4">
-          <p className="text-sm font-bold text-[#744400]">
-            还有 {missing.length} 个点位未标圆心：{missing.join('、')}
+      <div className="grid shrink-0 gap-1.5 border-b border-tactical-border bg-tactical-surface px-4 py-2 text-xs leading-5 sm:px-6">
+        {!canEdit ? (
+          <p className="rounded-lg bg-tactical-surface-2 px-3 py-2 text-sm leading-6 text-tactical-ink">
+            赛事已发布或已结束，图片路线与圆心已锁定。
           </p>
-          <p className="mt-1 text-sm leading-6 text-[#172E2A]">
-            配齐全部圆心前无法生成整套产物；服务端也会拦截。请在右侧选中点位后点击图片上的实际圆心。
+        ) : null}
+        {error ? (
+          <p role="alert" className="text-sm font-bold text-tactical-danger">
+            {error}
           </p>
-        </div>
-      ) : (
-        <p className="rounded-lg bg-[#E7EEE8] px-4 py-3 text-sm leading-6">
-          全部点位已标圆心，可到「产物与发布」点「生成整套产物」。
-        </p>
-      )}
-
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
-        <div className="grid content-start gap-3">
-          <div className="grid gap-2 rounded-lg border border-[#C9D4CB] bg-[#F4F6EF] p-2">
-            <div
-              role="group"
-              aria-label="缩放与平移"
-              className="grid grid-cols-2 gap-2 sm:grid-cols-4"
-            >
-              <Button
-                variant="secondary"
-                className="w-full px-3"
-                disabled={view.zoom >= 8}
-                onClick={() => zoomBy(1.25)}
-              >
-                <Plus size={16} aria-hidden="true" />
-                放大
-              </Button>
-              <Button
-                variant="secondary"
-                className="w-full px-3"
-                disabled={view.zoom <= 1}
-                onClick={() => zoomBy(1 / 1.25)}
-              >
-                <Minus size={16} aria-hidden="true" />
-                缩小
-              </Button>
-              <Button variant="secondary" className="w-full px-3" onClick={resetView}>
-                <Maximize2 size={16} aria-hidden="true" />
-                适应窗口
-              </Button>
-              <Button
-                variant={panMode ? 'primary' : 'secondary'}
-                className="w-full px-3"
-                aria-pressed={panMode}
-                onClick={() => setPanMode((current) => !current)}
-              >
-                <Hand size={16} aria-hidden="true" />
-                平移模式
-              </Button>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <label
-                className={`inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border-2 border-[#71867C] bg-white px-4 font-bold text-[#172E2A] hover:bg-[#E7EEE8] focus-within:outline focus-within:outline-[3px] focus-within:outline-offset-[3px] focus-within:outline-[#AD5B00] ${
-                  busy !== '' || !canEdit ? 'pointer-events-none opacity-50' : ''
-                }`}
-              >
-                <Upload size={18} aria-hidden="true" />
-                {busy === 'image' ? '正在上传…' : '更换底图'}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png"
-                  className="sr-only"
-                  disabled={busy !== '' || !canEdit}
-                  onChange={(inputEvent) => {
-                    const file = inputEvent.target.files?.[0];
-                    inputEvent.target.value = '';
-                    if (file) void replacePicture(file);
-                  }}
-                />
-              </label>
-              <p className="min-w-0 flex-1 text-xs leading-5 text-[#465F59]">
-                滚轮缩放，开启「平移模式」后拖动画布；缩放 {view.zoom.toFixed(2)}×。
-              </p>
-            </div>
+        ) : null}
+        {notice ? (
+          <p role="status" className="text-sm font-bold text-tactical-green">
+            {notice}
+          </p>
+        ) : null}
+        {imageError ? (
+          <p role="alert" className="text-sm font-bold text-tactical-danger">
+            底图加载失败：{imageError}
+          </p>
+        ) : null}
+        {status === 'EMPTY' ? (
+          <p className="rounded-lg bg-tactical-surface-2 px-3 py-2 text-sm leading-6 text-tactical-muted">
+            尚未载入点位。请先在右侧「载入手机采集集合」刷新、选择并确认载入，或在赛事详情设置路线；载入并配齐全部圆心后才能生成整套产物。
+          </p>
+        ) : status === 'MISSING' ? (
+          <div
+            role="status"
+            className="rounded-lg border border-tactical-amber bg-tactical-surface-2 p-3"
+          >
+            <p className="text-sm font-bold text-tactical-amber">
+              还有 {missing.length} 个点位未标圆心：{missing.join('、')}
+            </p>
+            <p className="mt-1 text-sm leading-6 text-tactical-ink">
+              配齐全部圆心前无法生成整套产物；服务端也会拦截。请在右侧选中点位后点击图片上的实际圆心。
+            </p>
           </div>
+        ) : (
+          <p className="rounded-lg bg-tactical-surface-2 px-3 py-2 text-sm leading-6 text-tactical-muted">
+            全部点位已标圆心，可到「产物与发布」点「生成整套产物」。
+          </p>
+        )}
+      </div>
 
+      <div className="relative flex min-h-0 flex-1">
+        <div className="min-w-0 flex-1 p-3">
           <div
             ref={viewportRef}
             data-testid="image-editor-viewport"
-            className="relative overflow-hidden rounded-lg border-2 border-[#9AAA9F] bg-[#E7EEE8]"
+            className="relative h-full w-full overflow-hidden rounded-xl border border-tactical-border bg-[#0b0d10]"
             style={{ touchAction: 'none', cursor: panMode ? 'grab' : selectedPoint ? 'crosshair' : 'default' }}
           >
             {imageUrl ? (
@@ -706,7 +736,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                 })}
               </div>
             ) : (
-              <div className="grid min-h-64 place-items-center p-6 text-sm text-[#465F59]">
+              <div className="grid h-full min-h-64 place-items-center p-6 text-sm text-tactical-muted">
                 <span className="flex items-center gap-2">
                   <ImageIcon size={18} aria-hidden="true" />
                   {imageError ? '底图加载失败' : '正在加载图片底图…'}
@@ -716,97 +746,139 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
           </div>
         </div>
 
-        <aside aria-labelledby="image-points-title" className="grid min-w-0 content-start gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 id="image-points-title" className="text-base font-bold text-[#172E2A]">
-              点位列表（按经过顺序）
-            </h3>
-            <Badge tone={status === 'READY' ? 'success' : status === 'MISSING' ? 'warning' : 'neutral'}>
-              {status === 'EMPTY' ? '尚未载入点位' : `${markedCount} / ${points.length} 已标圆心`}
-            </Badge>
-          </div>
+        {drawerOpen ? (
+          <aside
+            id="image-points-drawer"
+            aria-labelledby="image-points-title"
+            className="flex h-full w-[min(400px,88vw)] shrink-0 flex-col border-l border-tactical-border bg-tactical-glass backdrop-blur-xl"
+          >
+            <div className="grid min-h-0 flex-1 content-start gap-3 overflow-y-auto p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 id="image-points-title" className="text-sm font-bold text-tactical-ink">
+                  点位列表（按经过顺序）
+                </h3>
+                <Badge
+                  tone={status === 'READY' ? 'success' : status === 'MISSING' ? 'warning' : 'neutral'}
+                >
+                  {status === 'EMPTY' ? '尚未载入点位' : `${markedCount} / ${points.length} 已标圆心`}
+                </Badge>
+              </div>
 
-          {selectedPoint ? (
-            <p className="rounded-lg bg-[#FFF7E8] px-3 py-2 text-sm leading-6 text-[#744400]">
-              已选中{selectedPoint.label}
-              {selectedPoint.code ? `（符号 ${selectedPoint.code}）` : ''}：点击图片上的圆心定位；拖动已有标记可微调。
-            </p>
-          ) : (
-            <p className="rounded-lg border border-dashed border-[#9AAA9F] px-3 py-2 text-sm leading-6 text-[#465F59]">
-              先选择一个点位，再点击图片上的实际圆心。
-            </p>
-          )}
+              {selectedPoint ? (
+                <p className="rounded-lg border border-tactical-border-strong bg-[var(--tactical-accent-soft,rgba(217,70,239,0.14))] px-3 py-2 text-sm leading-6 text-tactical-ink">
+                  已选中{selectedPoint.label}
+                  {selectedPoint.code ? `（符号 ${selectedPoint.code}）` : ''}：点击图片上的圆心定位；拖动已有标记可微调。
+                </p>
+              ) : (
+                <p className="rounded-lg border border-dashed border-tactical-border px-3 py-2 text-sm leading-6 text-tactical-muted">
+                  先选择一个点位，再点击图片上的实际圆心。
+                </p>
+              )}
 
-          {points.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-[#9AAA9F] p-4 text-sm leading-6 text-[#465F59]">
-              还没有正式点位。请先在下方载入手机采集集合，或在详情页按原流程设置路线。
-            </p>
-          ) : (
-            <ol className="grid gap-2">
-              {points.map((point) => {
-                const active = point.id === selectedId;
-                return (
-                  <li
-                    key={point.id}
-                    className={`rounded-lg border p-2 ${active ? 'border-[#AD5B00] bg-[#FFF7E8]' : 'border-[#C9D4CB] bg-white'}`}
-                  >
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-3 text-left"
-                      aria-pressed={active}
-                      onClick={() => setSelectedId(point.id)}
-                    >
-                      <span className="grid h-8 w-8 flex-none place-items-center rounded-full border-2 border-[#A626A4] text-xs font-bold text-[#70216F]">
-                        {point.shortLabel}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-bold text-[#172E2A]">
-                          {point.label}
-                          {point.code ? ` · ${point.code}` : ''}
-                        </span>
-                        <span className="block text-xs text-[#465F59]">
-                          {point.marker
-                            ? `圆心 ${(point.marker.x * 100).toFixed(1)}% / ${(point.marker.y * 100).toFixed(1)}%`
-                            : '尚未标注圆心'}
-                        </span>
-                      </span>
-                      <Badge tone={point.marker ? 'success' : 'warning'}>
-                        {point.marker ? '已标' : '待标'}
-                      </Badge>
-                    </button>
-                  </li>
+              {points.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+                  还没有正式点位。请先在下方载入手机采集集合，或在详情页按原流程设置路线。
+                </p>
+              ) : (
+                <ol className="grid gap-2">
+                  {points.map((point) => {
+                    const active = point.id === selectedId;
+                    return (
+                      <li
+                        key={point.id}
+                        className={`rounded-xl border p-2 ${
+                          active
+                            ? 'border-tactical-border-strong bg-[var(--tactical-accent-soft,rgba(217,70,239,0.14))]'
+                            : 'border-tactical-border bg-tactical-surface'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          className="flex w-full items-center gap-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                          aria-pressed={active}
+                          onClick={() => setSelectedId(point.id)}
+                        >
+                          <span className="grid h-8 w-8 flex-none place-items-center rounded-full border-2 border-tactical-accent font-mono text-xs font-bold text-tactical-ink">
+                            {point.shortLabel}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm font-bold text-tactical-ink">
+                              {point.label}
+                              {point.code ? ` · ${point.code}` : ''}
+                            </span>
+                            <span className="block text-xs text-tactical-muted tabular-nums">
+                              {point.marker
+                                ? `圆心 ${(point.marker.x * 100).toFixed(1)}% / ${(point.marker.y * 100).toFixed(1)}%`
+                                : '尚未标注圆心'}
+                            </span>
+                          </span>
+                          <Badge tone={point.marker ? 'success' : 'warning'}>
+                            {point.marker ? '已标' : '待标'}
+                          </Badge>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+
+              <SurveyLoadPanel event={event} disabled={!canEdit || busy !== ''} onLoaded={async (result) => {
+                setPoints(imagePointsFromCheckpoints(result.checkpoints ?? []));
+                setRevision(result.course_revision);
+                setSelectedId(null);
+                setNotice(
+                  `已确认载入采集集合：${result.control_count} 个打卡点，路线版本 ${result.course_revision}；请复核保留的圆心。`,
                 );
-              })}
-            </ol>
-          )}
+                await onChanged();
+              }} />
 
-          <SurveyLoadPanel event={event} disabled={!canEdit || busy !== ''} onLoaded={async (result) => {
-            setPoints(imagePointsFromCheckpoints(result.checkpoints ?? []));
-            setRevision(result.course_revision);
-            setSelectedId(null);
-            setNotice(
-              `已确认载入采集集合：${result.control_count} 个打卡点，路线版本 ${result.course_revision}；请复核保留的圆心。`,
-            );
-            await onChanged();
-          }} />
+              <DistanceStyleForm
+                style={style}
+                disabled={!canEdit || busy !== ''}
+                onSaveTextStyle={saveTextStyle}
+                onSaveLegTable={saveLegTable}
+              />
 
-          <DistanceStyleForm
-            style={style}
-            disabled={!canEdit || busy !== ''}
-            onSaveTextStyle={saveTextStyle}
-            onSaveLegTable={saveLegTable}
-          />
-
-          <p className="flex items-start gap-2 text-xs leading-5 text-[#465F59]">
-            <Move size={14} aria-hidden="true" />
-            分段距离字默认排在连线旁；拖动后可避让点位与图面要素。画布按已保存样式预览字号、文字/描边颜色、描边宽度与衬底；选手版底部分段表开关在右侧「分段距离样式」方框底部，仅影响生成产物，不显示在画布中。预览位置仅供定位参考，最终以服务端排版的成品图为准。
-          </p>
-          <p className="flex items-center gap-2 text-xs leading-5 text-[#465F59]">
-            <Crosshair size={14} aria-hidden="true" />
-            所有圆心与底表开关改动立即保存，文字样式需点击「保存距离样式」；每次保存都会递增路线版本，发布前需重新生成整套产物。
-          </p>
-        </aside>
+              <p className="flex items-start gap-2 text-xs leading-5 text-tactical-muted">
+                <Move size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+                分段距离字默认排在连线旁；拖动后可避让点位与图面要素。画布按已保存样式预览字号、文字/描边颜色、描边宽度与衬底；选手版底部分段表开关在右侧「分段距离样式」方框底部，仅影响生成产物，不显示在画布中。预览位置仅供定位参考，最终以服务端排版的成品图为准。
+              </p>
+              <p className="flex items-start gap-2 text-xs leading-5 text-tactical-muted">
+                <Crosshair size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+                所有圆心与底表开关改动立即保存，文字样式需点击「保存距离样式」；每次保存都会递增路线版本，发布前需重新生成整套产物。
+              </p>
+            </div>
+          </aside>
+        ) : null}
       </div>
-    </Card>
+
+      <footer
+        aria-label="图片制图遥测"
+        className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-t border-tactical-border bg-tactical-surface px-4 py-2 text-xs backdrop-blur-xl"
+      >
+        <span className="text-tactical-muted">
+          已标圆心{' '}
+          <strong className="font-mono text-base font-bold tabular-nums text-tactical-ink">
+            {markedCount}
+          </strong>{' '}
+          / <span className="font-mono tabular-nums text-tactical-ink">{points.length}</span>
+        </span>
+        <StatusPulse
+          tone={status === 'READY' ? 'success' : status === 'MISSING' ? 'warning' : 'idle'}
+          pulse={false}
+          label={
+            status === 'READY'
+              ? '全部点位已标圆心'
+              : status === 'MISSING'
+                ? `还有 ${missing.length} 个点位未标圆心`
+                : '尚未载入点位'
+          }
+        />
+        <span className="font-mono tabular-nums text-tactical-muted">路线版本 {revision}</span>
+        <span className="font-mono tabular-nums text-tactical-muted">
+          缩放 {view.zoom.toFixed(2)}×
+        </span>
+      </footer>
+    </section>
   );
 }

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Crosshair, Map as MapIcon, Plus, Satellite, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Crosshair, Map as MapIcon, Plus, Satellite, Trash2 } from 'lucide-react';
 
 import type { LngLat } from '../../shared/geo/haversine';
-import { Badge, Button, Card, Input } from '../../shared/ui';
+import { Badge, Button, Input } from '../../shared/ui';
+import { StatusPulse } from '../ui';
 import { CourseMap, CoursePointSymbol, type MapMode } from './CourseMap';
 import { APPEND_MODE, reduceAfterRemove, reduceMapClick, type EditorMode } from './editorState';
 import {
@@ -30,6 +31,8 @@ interface CourseEditorProps {
   defaultCenter?: LngLat;
   /** Production AMap proxy host (08a); development uses the security code. */
   amapServiceHost?: string;
+  /** Current saved course revision, shown in the telemetry HUD. */
+  courseRevision?: number;
   onChange?: (course: CourseInput, metrics: CourseMetrics) => void;
   className?: string;
 }
@@ -87,18 +90,18 @@ function CoordinateFields({
 
   return (
     <form
-      className="grid gap-3 rounded-lg border border-[#9aaa9f] bg-white p-4"
+      className="grid gap-3 rounded-xl border border-tactical-border bg-tactical-glass p-4"
       onSubmit={(event) => {
         event.preventDefault();
         apply();
       }}
     >
-      <p className="text-sm font-bold text-[#172E2A]">微调{label}</p>
-      <p className="text-xs leading-5 text-[#465F59]">
+      <p className="text-sm font-bold text-tactical-ink">微调{label}</p>
+      <p className="text-xs leading-5 text-tactical-muted">
         可直接拖动地图标记，或在下方输入 GCJ-02 经纬度后应用，两种方式任选其一。
       </p>
       <div className="grid grid-cols-2 gap-3">
-        <label className="grid gap-1 text-sm font-bold text-[#172E2A]">
+        <label className="grid gap-1 text-sm font-bold text-tactical-ink">
           经度
           <Input
             inputMode="decimal"
@@ -108,7 +111,7 @@ function CoordinateFields({
             aria-describedby={error ? errorId : undefined}
           />
         </label>
-        <label className="grid gap-1 text-sm font-bold text-[#172E2A]">
+        <label className="grid gap-1 text-sm font-bold text-tactical-ink">
           纬度
           <Input
             inputMode="decimal"
@@ -119,7 +122,7 @@ function CoordinateFields({
           />
         </label>
       </div>
-      <p id={errorId} role="alert" className="text-sm font-bold text-[#A22D25]">
+      <p id={errorId} role="alert" className="text-sm font-bold text-tactical-danger">
         {error}
       </p>
       <Button type="submit" variant="secondary">
@@ -138,6 +141,7 @@ export function CourseEditor({
   gpsRadiusM = 25,
   defaultCenter = DEFAULT_CENTER,
   amapServiceHost,
+  courseRevision,
   onChange,
   className = '',
 }: CourseEditorProps) {
@@ -148,6 +152,7 @@ export function CourseEditor({
   const [mapMode, setMapMode] = useState<MapMode>('standard');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [fitToken, setFitToken] = useState(0);
+  const [drawerOpen, setDrawerOpen] = useState(true);
 
   const metrics = useMemo(() => courseMetrics(model, gpsRadiusM), [model, gpsRadiusM]);
   const route = courseRoute(model);
@@ -213,16 +218,20 @@ export function CourseEditor({
   };
 
   return (
-    <Card className={`grid gap-4 ${className}`} aria-labelledby="course-editor-title">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 id="course-editor-title" className="text-xl font-bold text-[#172E2A]">
+    <section
+      aria-labelledby="course-editor-title"
+      className={`relative flex h-full min-h-0 flex-col bg-tactical-bg text-tactical-ink ${className}`}
+    >
+      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-tactical-border bg-[var(--tactical-glass-strong,rgba(17,19,24,0.88))] px-4 py-2.5 backdrop-blur-xl">
+        <div className="min-w-0 flex-1">
+          <h2 id="course-editor-title" className="text-base font-bold text-tactical-ink">
             路线编辑器
           </h2>
-          <p className="mt-1 text-sm leading-6 text-[#465F59]">
+          <p className="hidden text-xs leading-5 text-tactical-muted sm:block">
             按经过顺序放置起点、打卡点与终点；地图标记与右侧列表保持同步。
           </p>
         </div>
+
         <div role="group" aria-label="底图样式" className="flex gap-2">
           <Button
             variant={mapMode === 'standard' ? 'primary' : 'secondary'}
@@ -241,203 +250,260 @@ export function CourseEditor({
             卫星图
           </Button>
         </div>
-      </header>
 
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-        <p className="flex items-baseline gap-2">
-          <span className="text-xs font-bold uppercase tracking-widest text-[#465F59]">
-            路线总长
-          </span>
-          <strong className="text-2xl tabular-nums text-[#172E2A]">
-            {formatDistanceM(metrics.totalDistanceM)}
-          </strong>
-        </p>
-        <Badge>{model.controls.length} 个打卡点</Badge>
-        <Badge>容许半径 {gpsRadiusM} m</Badge>
-        <Badge tone={metrics.canSave ? 'success' : 'warning'}>
-          {metrics.canSave ? '可保存' : '草稿未达保存条件'}
-        </Badge>
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        <Button
-          variant={mode.type === 'append' ? 'primary' : 'secondary'}
-          aria-pressed={mode.type === 'append'}
-          disabled={!canAdd && mode.type === 'append'}
-          onClick={() => commitMode(APPEND_MODE)}
-        >
-          <Plus size={18} aria-hidden="true" />
-          添加打卡点
-        </Button>
-        <Button
-          variant={mode.type === 'start' ? 'primary' : 'secondary'}
-          aria-pressed={mode.type === 'start'}
-          onClick={() => commitMode({ type: 'start' })}
-        >
-          {model.start ? '更新起点' : '设置起点'}
-        </Button>
-        <Button
-          variant={mode.type === 'finish' ? 'primary' : 'secondary'}
-          aria-pressed={mode.type === 'finish'}
-          onClick={() => commitMode({ type: 'finish' })}
-        >
-          {model.finish ? '更新终点' : '设置终点'}
-        </Button>
-        <Button
-          variant="secondary"
-          disabled={route.length === 0}
-          onClick={() => setFitToken((token) => token + 1)}
-        >
-          <Crosshair size={18} aria-hidden="true" />
-          缩放到全部点
-        </Button>
-        {mode.type !== 'append' ? (
-          <Button variant="secondary" onClick={() => commitMode(APPEND_MODE)}>
-            取消放置
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant={mode.type === 'append' ? 'primary' : 'secondary'}
+            aria-pressed={mode.type === 'append'}
+            disabled={!canAdd && mode.type === 'append'}
+            onClick={() => commitMode(APPEND_MODE)}
+          >
+            <Plus size={18} aria-hidden="true" />
+            添加打卡点
           </Button>
-        ) : null}
+          <Button
+            variant={mode.type === 'start' ? 'primary' : 'secondary'}
+            aria-pressed={mode.type === 'start'}
+            onClick={() => commitMode({ type: 'start' })}
+          >
+            {model.start ? '更新起点' : '设置起点'}
+          </Button>
+          <Button
+            variant={mode.type === 'finish' ? 'primary' : 'secondary'}
+            aria-pressed={mode.type === 'finish'}
+            onClick={() => commitMode({ type: 'finish' })}
+          >
+            {model.finish ? '更新终点' : '设置终点'}
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={route.length === 0}
+            onClick={() => setFitToken((token) => token + 1)}
+          >
+            <Crosshair size={18} aria-hidden="true" />
+            缩放到全部点
+          </Button>
+          {mode.type !== 'append' ? (
+            <Button variant="secondary" onClick={() => commitMode(APPEND_MODE)}>
+              取消放置
+            </Button>
+          ) : null}
+        </div>
+
+        <button
+          type="button"
+          aria-expanded={drawerOpen}
+          aria-controls="course-points-drawer"
+          title={drawerOpen ? '收起点位与参数抽屉' : '展开点位与参数抽屉'}
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-tactical-border bg-tactical-surface-2 px-3 text-xs font-bold text-tactical-ink transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+          onClick={() => setDrawerOpen((open) => !open)}
+        >
+          {drawerOpen ? (
+            <ChevronRight size={16} aria-hidden="true" />
+          ) : (
+            <ChevronLeft size={16} aria-hidden="true" />
+          )}
+          {drawerOpen ? '收起点位抽屉' : '展开点位抽屉'}
+        </button>
       </div>
 
-      <p aria-live="polite" className="rounded-lg bg-[#E7EEE8] px-4 py-3 text-sm text-[#172E2A]">
+      <p
+        aria-live="polite"
+        className="shrink-0 border-b border-tactical-border bg-tactical-glass px-4 py-2 text-sm text-tactical-ink"
+      >
         {modeHint(mode, model)}
       </p>
 
-      <div
-        role="group"
-        aria-label="点位图例"
-        className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-bold text-[#465F59]"
-      >
-        <span className="flex items-center gap-1">
-          <CoursePointSymbol kind="START" />
-          起点（无序号）
-        </span>
-        <span className="flex items-center gap-1">
-          <CoursePointSymbol kind="CONTROL" controlNumber={1} />
-          打卡点（圈外序号）
-        </span>
-        <span className="flex items-center gap-1">
-          <CoursePointSymbol kind="FINISH" />
-          终点
-        </span>
-        <span className="flex items-center gap-2">
-          <span className="oe-gps-legend" aria-hidden="true" />
-          GPS 容许范围（灰色虚线）
-        </span>
-      </div>
+      <div className="relative flex min-h-0 flex-1">
+        <div className="relative min-w-0 flex-1 overflow-hidden">
+          <CourseMap
+            model={model}
+            allowedRadiusM={gpsRadiusM}
+            selectedId={selectedId}
+            mapMode={mapMode}
+            fitToken={fitToken}
+            defaultCenter={defaultCenter}
+            amapServiceHost={amapServiceHost}
+            onMapClick={handleMapClick}
+            onSelect={setSelectedId}
+            onDragPoint={(id, lngLat) => handleMove(id, lngLat[0], lngLat[1])}
+          />
 
-      {metrics.overlaps.length > 0 ? (
-        <div role="status" className="rounded-lg border-2 border-[#744400] bg-[#FFF0CB] p-4">
-          <p className="text-sm font-bold text-[#744400]">相邻点容许圆重叠提醒（仅提醒）</p>
-          <ul className="mt-2 grid gap-1 text-sm leading-6 text-[#172E2A]">
-            {metrics.overlaps.map((overlap) => (
-              <li key={`${overlap.fromId}-${overlap.toId}`}>
-                {overlap.fromLabel} ↔ {overlap.toLabel}：相距 {formatDistanceM(overlap.distanceM)}，小于
-                容许圆直径 {formatDistanceM(overlap.allowedDiameterM)}。
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
-        <CourseMap
-          model={model}
-          allowedRadiusM={gpsRadiusM}
-          selectedId={selectedId}
-          mapMode={mapMode}
-          fitToken={fitToken}
-          defaultCenter={defaultCenter}
-          amapServiceHost={amapServiceHost}
-          onMapClick={handleMapClick}
-          onSelect={setSelectedId}
-          onDragPoint={(id, lngLat) => handleMove(id, lngLat[0], lngLat[1])}
-        />
-
-        <aside aria-labelledby="course-points-title" className="grid content-start gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 id="course-points-title" className="text-base font-bold text-[#172E2A]">
-              点位列表（按经过顺序）
-            </h3>
-            <Badge tone={model.controls.length === 0 ? 'warning' : 'success'}>
-              {route.length} 个点位
-            </Badge>
-          </div>
-
-          {route.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-[#9aaa9f] p-4 text-sm leading-6 text-[#465F59]">
-              还没有点位。点击地图放置第一个打卡点，或先设置起点。
-            </p>
-          ) : (
-            <ol className="grid gap-2">
-              {route.map((point) => {
-                const controlIndex = model.controls.findIndex((control) => control.id === point.id);
-                const legDistance = legDistanceById.get(point.id);
-                const label = pointLabel(model, point);
-                const selected = selectedId === point.id;
-                return (
-                  <li
-                    key={point.id}
-                    className={`rounded-lg border p-3 ${
-                      selected ? 'border-[#AD5B00] bg-[#FFF7E8]' : 'border-[#C9D4CB] bg-white'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <CoursePointSymbol
-                        kind={point.kind}
-                        controlNumber={controlIndex < 0 ? undefined : controlIndex + 1}
-                      />
-                      <button
-                        type="button"
-                        className="min-w-0 flex-1 text-left"
-                        aria-pressed={selected}
-                        onClick={() => setSelectedId(point.id)}
-                      >
-                        <span className="block text-base font-bold text-[#172E2A]">{label}</span>
-                        <span className="block text-xs text-[#465F59]">
-                          {legDistance === undefined
-                            ? '路线起点'
-                            : `距上一点 ${formatDistanceM(legDistance)}`}
-                          {' · '}
-                          {point.lng.toFixed(6)}, {point.lat.toFixed(6)}
-                        </span>
-                      </button>
-                      {point.code ? <Badge tone="neutral">{point.code}</Badge> : null}
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {point.kind === 'CONTROL' ? (
-                        <Button
-                          variant="secondary"
-                          disabled={!canAdd}
-                          onClick={() => startInsertAfter(point.id)}
-                        >
-                          在此后插入
-                        </Button>
-                      ) : null}
-                      <Button variant="danger" onClick={() => handleRemove(point.id)}>
-                        <Trash2 size={16} aria-hidden="true" />
-                        删除
-                      </Button>
-                    </div>
+          {metrics.overlaps.length > 0 ? (
+            <div
+              role="status"
+              className="absolute left-3 top-3 z-10 max-h-[45%] w-[min(420px,calc(100%-1.5rem))] overflow-y-auto rounded-xl border border-tactical-amber bg-tactical-glass p-3 text-tactical-ink shadow-xl backdrop-blur-xl"
+            >
+              <p className="text-sm font-bold text-tactical-amber">相邻点容许圆重叠提醒（仅提醒）</p>
+              <ul className="mt-2 grid gap-1 text-xs leading-5">
+                {metrics.overlaps.map((overlap) => (
+                  <li key={`${overlap.fromId}-${overlap.toId}`} className="tabular-nums">
+                    {overlap.fromLabel} ↔ {overlap.toLabel}：相距{' '}
+                    {formatDistanceM(overlap.distanceM)}，小于容许圆直径{' '}
+                    {formatDistanceM(overlap.allowedDiameterM)}。
                   </li>
-                );
-              })}
-            </ol>
-          )}
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
 
-          {selectedPoint ? (
-            <CoordinateFields
-              key={selectedPoint.id}
-              point={selectedPoint}
-              label={pointLabel(model, selectedPoint)}
-              onApply={(lng, lat) => handleMove(selectedPoint.id, lng, lat)}
-            />
-          ) : (
-            <p className="text-xs leading-5 text-[#465F59]">
-              在列表中选择一个点位后，可输入经纬度微调，无需拖动。
-            </p>
-          )}
-        </aside>
+        {drawerOpen ? (
+          <aside
+            id="course-points-drawer"
+            aria-labelledby="course-points-title"
+            className="flex h-full w-[min(360px,86vw)] shrink-0 flex-col border-l border-tactical-border bg-tactical-glass backdrop-blur-xl"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-tactical-border px-4 py-3">
+              <h3 id="course-points-title" className="text-sm font-bold text-tactical-ink">
+                点位列表（按经过顺序）
+              </h3>
+              <Badge tone={model.controls.length === 0 ? 'warning' : 'success'}>
+                {route.length} 个点位
+              </Badge>
+            </div>
+
+            <div className="grid min-h-0 flex-1 content-start gap-3 overflow-y-auto p-4">
+              {route.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+                  还没有点位。点击地图放置第一个打卡点，或先设置起点。
+                </p>
+              ) : (
+                <ol className="grid gap-2">
+                  {route.map((point) => {
+                    const controlIndex = model.controls.findIndex(
+                      (control) => control.id === point.id,
+                    );
+                    const legDistance = legDistanceById.get(point.id);
+                    const label = pointLabel(model, point);
+                    const selected = selectedId === point.id;
+                    return (
+                      <li
+                        key={point.id}
+                        className={`rounded-xl border p-3 ${
+                          selected
+                            ? 'border-tactical-border-strong bg-[var(--tactical-accent-soft,rgba(217,70,239,0.14))]'
+                            : 'border-tactical-border bg-tactical-glass'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <CoursePointSymbol
+                            kind={point.kind}
+                            controlNumber={controlIndex < 0 ? undefined : controlIndex + 1}
+                          />
+                          <button
+                            type="button"
+                            className="min-w-0 flex-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                            aria-pressed={selected}
+                            onClick={() => setSelectedId(point.id)}
+                          >
+                            <span className="block text-base font-bold text-tactical-ink">
+                              {label}
+                            </span>
+                            <span className="block text-xs text-tactical-muted tabular-nums">
+                              {legDistance === undefined
+                                ? '路线起点'
+                                : `距上一点 ${formatDistanceM(legDistance)}`}
+                              {' · '}
+                              {point.lng.toFixed(6)}, {point.lat.toFixed(6)}
+                            </span>
+                          </button>
+                          {point.code ? <Badge tone="neutral">{point.code}</Badge> : null}
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {point.kind === 'CONTROL' ? (
+                            <Button
+                              variant="secondary"
+                              disabled={!canAdd}
+                              onClick={() => startInsertAfter(point.id)}
+                            >
+                              在此后插入
+                            </Button>
+                          ) : null}
+                          <Button variant="danger" onClick={() => handleRemove(point.id)}>
+                            <Trash2 size={16} aria-hidden="true" />
+                            删除
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+
+              {selectedPoint ? (
+                <CoordinateFields
+                  key={selectedPoint.id}
+                  point={selectedPoint}
+                  label={pointLabel(model, selectedPoint)}
+                  onApply={(lng, lat) => handleMove(selectedPoint.id, lng, lat)}
+                />
+              ) : (
+                <p className="text-xs leading-5 text-tactical-muted">
+                  在列表中选择一个点位后，可输入经纬度微调，无需拖动。
+                </p>
+              )}
+
+              <div
+                role="group"
+                aria-label="点位图例"
+                className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-tactical-border pt-3 text-xs font-bold text-tactical-muted"
+              >
+                <span className="flex items-center gap-1">
+                  <CoursePointSymbol kind="START" />
+                  起点（无序号）
+                </span>
+                <span className="flex items-center gap-1">
+                  <CoursePointSymbol kind="CONTROL" controlNumber={1} />
+                  打卡点（圈外序号）
+                </span>
+                <span className="flex items-center gap-1">
+                  <CoursePointSymbol kind="FINISH" />
+                  终点
+                </span>
+                <span className="flex items-center gap-2">
+                  <span className="oe-gps-legend" aria-hidden="true" />
+                  GPS 容许范围（灰色虚线）
+                </span>
+              </div>
+            </div>
+          </aside>
+        ) : null}
       </div>
-    </Card>
+
+      <footer
+        aria-label="路线遥测"
+        className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-t border-tactical-border bg-[var(--tactical-glass-strong,rgba(17,19,24,0.88))] px-4 py-2 text-xs backdrop-blur-xl"
+      >
+        <span className="flex items-baseline gap-2">
+          <span className="font-semibold uppercase tracking-widest text-tactical-muted">
+            路线总长
+          </span>
+          <strong className="font-mono text-base font-bold tabular-nums text-tactical-ink">
+            {formatDistanceM(metrics.totalDistanceM)}
+          </strong>
+        </span>
+        <Badge tone="neutral" className="tabular-nums">
+          {model.controls.length} 个打卡点
+        </Badge>
+        <Badge tone="neutral" className="tabular-nums">
+          容许半径 {gpsRadiusM} m
+        </Badge>
+        <StatusPulse
+          tone={metrics.canSave ? 'success' : 'warning'}
+          pulse={false}
+          label={metrics.canSave ? '可保存' : '草稿未达保存条件'}
+        />
+        {courseRevision !== undefined ? (
+          <span className="font-mono tabular-nums text-tactical-muted">版本 {courseRevision}</span>
+        ) : null}
+        {selectedPoint ? (
+          <span className="font-mono tabular-nums text-tactical-muted">
+            选中 {pointLabel(model, selectedPoint)} · {selectedPoint.lng.toFixed(5)},{' '}
+            {selectedPoint.lat.toFixed(5)}
+          </span>
+        ) : null}
+      </footer>
+    </section>
   );
 }
