@@ -16,6 +16,12 @@ export function statusTone(status: EventStatus): 'neutral' | 'success' | 'warnin
   return 'warning';
 }
 
+export function statusPulseTone(status: EventStatus): 'warning' | 'success' | 'idle' {
+  if (status === 'PUBLISHED') return 'success';
+  if (status === 'ENDED') return 'idle';
+  return 'warning';
+}
+
 export const ARTIFACT_ORDER: readonly ArtifactName[] = [
   'map_player.png',
   'map_player.pdf',
