@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button, Card, Field } from '../../shared/ui';
+import { Button, Field } from '../../shared/ui';
+import { SpotlightCard } from '../ui';
 import { WEB_ROUTES, eventDetailPath } from '../routes';
 import { createAdminEvent, saveImageDraftIntent } from './adminApi';
 import { AdminLayout } from './AdminLayout';
@@ -87,8 +88,8 @@ export function EventNewPage() {
       title="新建赛事"
       description="选择地图模式并创建草稿赛事；在线高德直接进入路线编辑器，图片制图先到详情页上传底图或使用 Web 制图工作台。"
     >
-      <Card className="max-w-xl">
-        <form className="grid gap-4" onSubmit={onSubmit}>
+      <SpotlightCard interactive={false} className="max-w-3xl p-6 sm:p-8">
+        <form className="grid gap-4 md:grid-cols-2" onSubmit={onSubmit}>
           <Field
             id="event-name"
             label="赛事名称"
@@ -131,16 +132,16 @@ export function EventNewPage() {
             error={errors.maxRunners}
             hint="单场最多 50 名选手。"
           />
-          <fieldset className="grid gap-2">
-            <legend className="text-sm font-bold text-[#172E2A]">地图模式</legend>
+          <fieldset className="grid gap-2 md:col-span-2">
+            <legend className="text-sm font-bold text-tactical-ink">地图模式</legend>
             <div className="grid gap-2 sm:grid-cols-2">
               {MAP_MODE_OPTIONS.map((option) => (
                 <label
                   key={option.value}
-                  className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${
+                  className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-tactical-focus ${
                     mapMode === option.value
-                      ? 'border-[#185B48] bg-[#F4F6EF]'
-                      : 'border-[#9AAA9F] bg-white'
+                      ? 'border-tactical-accent bg-tactical-surface-2'
+                      : 'border-[color:var(--ui-border)] bg-tactical-surface'
                   }`}
                 >
                   <input
@@ -149,22 +150,22 @@ export function EventNewPage() {
                     value={option.value}
                     checked={mapMode === option.value}
                     onChange={() => setMapMode(option.value)}
-                    className="mt-1 h-4 w-4"
+                    className="mt-1 h-4 w-4 accent-[var(--tactical-accent)]"
                   />
                   <span>
-                    <span className="block text-sm font-bold text-[#172E2A]">{option.label}</span>
-                    <span className="block text-xs leading-5 text-[#465F59]">{option.hint}</span>
+                    <span className="block text-sm font-bold text-tactical-ink">{option.label}</span>
+                    <span className="block text-xs leading-5 text-tactical-muted">{option.hint}</span>
                   </span>
                 </label>
               ))}
             </div>
           </fieldset>
           {failure ? (
-            <p role="alert" className="text-sm font-bold text-[#A22D25]">
+            <p role="alert" className="text-sm font-bold text-tactical-danger md:col-span-2">
               {failure}
             </p>
           ) : null}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 md:col-span-2">
             <Button type="submit" disabled={submitting}>
               {submitting ? '正在创建…' : '创建草稿'}
             </Button>
@@ -173,7 +174,7 @@ export function EventNewPage() {
             </Button>
           </div>
         </form>
-      </Card>
+      </SpotlightCard>
     </AdminLayout>
   );
 }

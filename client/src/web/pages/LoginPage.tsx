@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { Compass } from 'lucide-react';
 import { Button, Card, Field } from '../../shared/ui';
+import { StatusPulse, TopoBeamsBackground } from '../ui';
 import { WEB_ROUTES } from '../routes';
 import { describeApiError, loginAdmin } from './adminApi';
 
@@ -31,10 +33,33 @@ export function LoginPage() {
   };
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center bg-[#F4F6EF] px-6 py-12">
-      <Card>
-        <h1 className="text-2xl font-bold text-[#172E2A]">管理员登录</h1>
-        <p className="mt-2 text-sm leading-6 text-[#465F59]">
+    <main className="web-tactical relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-tactical-bg px-4 py-12 font-tactical text-tactical-ink">
+      <TopoBeamsBackground className="opacity-90" />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0"
+        style={{
+          background:
+            'radial-gradient(ellipse at center, transparent 10%, var(--tactical-bg) 78%)',
+        }}
+      />
+      <Card className="relative z-10 grid w-full max-w-md gap-0 border-tactical-border bg-[color:var(--tactical-glass)] p-6 shadow-[0_24px_80px_-32px_rgba(0,0,0,0.9)] backdrop-blur-xl sm:p-8">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-tactical-border-strong bg-tactical-surface-2 text-tactical-accent">
+              <Compass size={20} aria-hidden="true" />
+            </span>
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-tactical-muted">
+                Orienteering
+              </p>
+              <p className="text-sm font-bold text-tactical-ink">战术指挥台</p>
+            </div>
+          </div>
+          <StatusPulse label="管理员认证" tone="idle" />
+        </div>
+        <h1 className="mt-6 text-2xl font-bold text-tactical-ink">管理员登录</h1>
+        <p className="mt-2 text-sm leading-6 text-tactical-muted">
           网页制图端仅供赛事管理员使用，登录后可创建赛事、选点出图与发布。
         </p>
         <form className="mt-6 grid gap-4" onSubmit={onSubmit}>
@@ -48,7 +73,7 @@ export function LoginPage() {
             error={error}
             hint="口令由部署时的 ADMIN_PASSWORD 配置。"
           />
-          <Button type="submit" disabled={submitting}>
+          <Button type="submit" disabled={submitting} className="w-full">
             {submitting ? '正在登录…' : '登录'}
           </Button>
         </form>

@@ -1,5 +1,7 @@
 import { lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
+import { Compass } from 'lucide-react';
+import { StatusPulse, TopoBeamsBackground } from './ui';
 import { EventCoursePage } from './pages/EventCoursePage';
 import { EventDetailPage } from './pages/EventDetailPage';
 import { EventListPage } from './pages/EventListPage';
@@ -14,8 +16,11 @@ const MapStudioPage = lazy(() =>
 
 function MapStudioFallback() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#F4F6EF] text-sm text-[#465F59]">
-      正在加载 Web-OCAD 制图工作台…
+    <div className="web-tactical relative flex min-h-screen items-center justify-center overflow-hidden bg-tactical-bg px-6 font-tactical text-tactical-ink">
+      <TopoBeamsBackground className="opacity-70" />
+      <div className="relative z-10 rounded-xl border border-tactical-border bg-[color:var(--tactical-glass)] px-6 py-4 backdrop-blur-xl">
+        <StatusPulse label="正在加载 Web-OCAD 制图工作台…" tone="live" />
+      </div>
     </div>
   );
 }
@@ -73,17 +78,26 @@ function JoinFallbackNotice() {
   return (
     <main
       data-route={WEB_ROUTES.JOIN_FALLBACK}
-      className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 text-center"
+      className="web-tactical relative isolate flex min-h-screen flex-col items-center justify-center overflow-hidden bg-tactical-bg px-6 py-12 text-center font-tactical text-tactical-ink"
     >
-      <h1 className="text-2xl font-bold text-slate-900">请使用定向越野 Android App 扫码</h1>
-      <p className="mt-3 text-sm leading-6 text-slate-600">
-        此二维码仅用于选手通过 Android App 扫码参赛。如已安装 App，请打开扫码或手动输入赛事码。
-      </p>
-      {code ? (
-        <p className="mt-6 rounded-lg border border-slate-200 bg-white py-3 text-2xl font-bold tracking-[0.2em] text-slate-900">
-          {code}
+      <TopoBeamsBackground className="opacity-80" />
+      <div className="relative z-10 w-full max-w-md rounded-2xl border border-tactical-border bg-[color:var(--tactical-glass)] p-8 shadow-[0_24px_80px_-32px_rgba(0,0,0,0.9)] backdrop-blur-xl">
+        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-tactical-border-strong bg-tactical-surface-2 text-tactical-accent">
+          <Compass size={24} aria-hidden="true" />
+        </span>
+        <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.2em] text-tactical-muted">
+          Orienteering · Join
         </p>
-      ) : null}
+        <h1 className="mt-2 text-2xl font-bold text-tactical-ink">请使用定向越野 Android App 扫码</h1>
+        <p className="mt-3 text-sm leading-6 text-tactical-muted">
+          此二维码仅用于选手通过 Android App 扫码参赛。如已安装 App，请打开扫码或手动输入赛事码。
+        </p>
+        {code ? (
+          <p className="mt-6 rounded-xl border border-tactical-border-strong bg-tactical-surface-2 py-3 text-2xl font-bold tracking-[0.2em] text-tactical-accent tabular-nums">
+            {code}
+          </p>
+        ) : null}
+      </div>
     </main>
   );
 }

@@ -83,7 +83,7 @@ export function EventSettingsForm({ event, onSaved }: EventSettingsFormProps) {
       <h2 id="event-settings-title" className="text-xl font-bold">
         赛事设置
       </h2>
-      <p className="text-sm leading-6 text-[#465F59]">
+      <p className="text-sm leading-6 text-tactical-muted">
         赛事名称会印在比赛地图上，修改后需要重新出图才能发布。
       </p>
       <form className="grid gap-4 md:grid-cols-2" onSubmit={onSubmit}>
@@ -126,7 +126,7 @@ export function EventSettingsForm({ event, onSaved }: EventSettingsFormProps) {
           error={errors.adminPin}
         />
         {failure ? (
-          <p role="alert" className="text-sm font-bold text-[#A22D25] md:col-span-2">
+          <p role="alert" className="text-sm font-bold text-tactical-danger md:col-span-2">
             {failure}
           </p>
         ) : null}

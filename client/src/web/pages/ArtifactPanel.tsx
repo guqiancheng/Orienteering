@@ -154,13 +154,13 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
         <p
           role="status"
           data-testid="artifact-mock-warning"
-          className="rounded-lg bg-[#FFF1D6] px-4 py-3 text-sm font-bold leading-6 text-[#744400]"
+          className="rounded-lg border border-tactical-amber bg-tactical-surface-2 px-4 py-3 text-sm font-bold leading-6 text-tactical-amber"
         >
           已显式启用本地流程模拟：出图、发布、撤回和下载均不写入后台，文件仅为占位内容，刷新后不能代表真实持久状态。
           正式联调与验收请关闭 VITE_ENABLE_ARTIFACT_MOCK。
         </p>
       ) : (
-        <p className="rounded-lg bg-[#E7EEE8] px-4 py-3 text-sm leading-6">
+        <p className="rounded-lg border border-tactical-border bg-tactical-surface-2 px-4 py-3 text-sm leading-6 text-tactical-muted">
           出图、发布、撤回与文件下载均连接真实后台。页面显示的版本、状态、赛事码和二维码以最近一次持久化查询结果为准。
         </p>
       )}
@@ -184,7 +184,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
         <p
           role="alert"
           data-testid="artifact-action-error"
-          className="text-sm font-bold text-[#A22D25]"
+          className="text-sm font-bold text-tactical-danger"
         >
           {error}
         </p>
@@ -193,7 +193,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
         <p
           role="status"
           data-testid="artifact-action-notice"
-          className="text-sm font-bold text-[#185B48]"
+          className="text-sm font-bold text-tactical-green"
         >
           {notice}
         </p>
@@ -203,7 +203,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
         <p
           role="status"
           data-testid="image-markers-incomplete"
-          className="rounded-lg border-2 border-[#744400] bg-[#FFF0CB] p-3 text-sm leading-6 text-[#744400]"
+          className="rounded-lg border-2 border-tactical-amber bg-tactical-surface-2 p-3 text-sm leading-6 text-tactical-amber"
         >
           图片制图还有 {imageMarkersIncomplete}{' '}
           个点位未标圆心，生成产物已被拦截。请到图片编辑器逐个标注圆心后再出图。
@@ -245,7 +245,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
       {event.join_code && isPublished ? (
         <div
           data-testid="published-entry"
-          className="grid gap-3 rounded-lg border border-[#C9D4CB] p-4 text-sm leading-6"
+          className="grid gap-3 rounded-lg border border-tactical-border bg-tactical-surface-2 p-4 text-sm leading-6"
         >
           <p>
             赛事码{' '}
@@ -255,12 +255,12 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
           </p>
           <p className="break-all">本机网页参赛入口：{joinUrl}</p>
           <p>发布时间：{formatTimestamp(event.published_at)}</p>
-          <p className="text-[#465F59]">
+          <p className="text-tactical-muted">
             二维码由后台按已发布赛事生成；选手用 Android App 扫描二维码或输入赛事码参赛。
           </p>
           {joinQrLoading ? <p role="status">正在加载赛事二维码…</p> : null}
           {joinQrError ? (
-            <p role="alert" className="font-bold text-[#A22D25]">
+            <p role="alert" className="font-bold text-tactical-danger">
               二维码加载失败：{joinQrError}
             </p>
           ) : null}
@@ -271,7 +271,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
               alt={`赛事码 ${event.join_code} 的报名二维码`}
               width={240}
               height={240}
-              className="h-60 w-60 rounded border border-[#C9D4CB] bg-white object-contain p-2"
+              className="h-60 w-60 rounded border border-tactical-border bg-white object-contain p-2"
             />
           ) : null}
         </div>
@@ -279,7 +279,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
       {event.join_code && isDraft ? (
         <p
           data-testid="unpublished-code"
-          className="rounded-lg border border-[#C9D4CB] p-4 text-sm leading-6 text-[#744400]"
+          className="rounded-lg border border-tactical-amber bg-tactical-surface-2 p-4 text-sm leading-6 text-tactical-amber"
         >
           赛事已回到草稿状态，原赛事码 {event.join_code} 当前不可用于报名；重新发布后由后台恢复发布状态与二维码。
         </p>
@@ -288,7 +288,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
       <div className="grid gap-2">
         <h3 className="text-base font-bold">产物下载</h3>
         {artifacts.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-[#9AAA9F] p-4 text-sm leading-6 text-[#465F59]">
+          <p className="rounded-lg border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
             尚未生成产物。草稿赛事保存路线后，点击“生成整套产物”。
           </p>
         ) : (
@@ -296,11 +296,11 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
             {artifacts.map((descriptor) => (
               <li
                 key={descriptor.name}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#C9D4CB] p-3"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-tactical-border bg-tactical-surface-2 p-3"
               >
                 <div>
                   <p className="text-base font-bold">{ARTIFACT_LABELS[descriptor.name]}</p>
-                  <p className="text-xs text-[#465F59]">
+                  <p className="text-xs text-tactical-muted">
                     {descriptor.name} · 版本 {descriptor.revision} · 状态 {descriptor.status}
                   </p>
                 </div>

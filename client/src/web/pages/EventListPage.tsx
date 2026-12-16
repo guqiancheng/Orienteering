@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Plus, RefreshCw } from 'lucide-react';
-import { Badge, Button, Card } from '../../shared/ui';
+import { ArrowRight, Plus, RefreshCw } from 'lucide-react';
+import { Button } from '../../shared/ui';
+import { MetricTile, SpotlightCard, StatusPulse } from '../ui';
 import { WEB_ROUTES, eventDetailPath } from '../routes';
 import { listAdminEvents, type AdminEventSummary, type EventStatus } from './adminApi';
 import { AdminLayout } from './AdminLayout';
 import { useAdminFailure } from './useAdminFailure';
-import { STATUS_LABELS, formatMeters, formatTimestamp, statusTone } from './view';
+import {
+  STATUS_LABELS,
+  formatMeters,
+  formatTimestamp,
+  statusPulseTone,
+} from './view';
 
 const FILTERS: Array<{ value: '' | EventStatus; label: string }> = [
   { value: '', label: '全部状态' },
@@ -14,6 +20,106 @@ const FILTERS: Array<{ value: '' | EventStatus; label: string }> = [
   { value: 'PUBLISHED', label: STATUS_LABELS.PUBLISHED },
   { value: 'ENDED', label: STATUS_LABELS.ENDED },
 ];
+
+function seededPoints(seed: number, count: number): Array<{ x: number; y: number }> {
+  let state = ((seed * 9301 + 49297) % 233280 + 233280) % 233280;
+  const next = () => {
+    state = (state * 9301 + 49297) % 233280;
+    return state / 233280;
+  };
+  return Array.from({ length: count }, (_, index) => {
+    const angle = (index / count) * Math.PI * 2 - Math.PI / 2;
+    const rx = 38 + next() * 22;
+    const ry = 24 + next() * 14;
+    return {
+      x: 140 + Math.cos(angle) * rx + (next() - 0.5) * 8,
+      y: 48 + Math.sin(angle) * ry + (next() - 0.5) * 6,
+    };
+  });
+}
+
+/** 迷你路线拓扑示意：仅用于列表卡片的视觉预览，不代表真实地图几何。 */
+function MiniRouteTopology({
+  eventId,
+  controlCount,
+}: {
+  eventId: number;
+  controlCount: number;
+}) {
+  const controlsShown = Math.min(Math.max(controlCount, 0), 7);
+  const points = seededPoints(eventId, controlsShown + 2);
+  const start = points[0];
+  const finish = points[points.length - 1];
+  const controls = points.slice(1, -1);
+  const line = points.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(' ');
+  return (
+    <svg
+      viewBox="0 0 280 96"
+      role="img"
+      aria-label={`路线拓扑示意（非真实地图，${controlCount} 个打卡点）`}
+      className="h-auto w-full rounded-lg border border-tactical-border bg-tactical-surface-2"
+    >
+      <defs>
+        <pattern id={`route-grid-${eventId}`} width="16" height="16" patternUnits="userSpaceOnUse">
+          <circle cx="1" cy="1" r="0.8" fill="var(--tactical-grid-dot)" />
+        </pattern>
+      </defs>
+      <rect width="280" height="96" fill={`url(#route-grid-${eventId})`} />
+      <polyline
+        points={line}
+        fill="none"
+        stroke="var(--tactical-accent-iof)"
+        strokeWidth="2"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+      <polygon
+        points={`${start.x.toFixed(1)},${(start.y - 5).toFixed(1)} ${(start.x - 4.5).toFixed(1)},${(start.y + 3.5).toFixed(1)} ${(start.x + 4.5).toFixed(1)},${(start.y + 3.5).toFixed(1)}`}
+        fill="none"
+        stroke="var(--tactical-accent-iof)"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      {controls.map((point, index) => (
+        <g key={index}>
+          <circle
+            cx={point.x.toFixed(1)}
+            cy={point.y.toFixed(1)}
+            r="5"
+            fill="var(--tactical-surface)"
+            stroke="var(--tactical-accent-iof)"
+            strokeWidth="2"
+          />
+          <text
+            x={(point.x + 7).toFixed(1)}
+            y={(point.y - 5).toFixed(1)}
+            fontSize="8"
+            fontWeight="700"
+            fill="var(--tactical-ink-muted)"
+          >
+            {index + 1}
+          </text>
+        </g>
+      ))}
+      <circle
+        cx={finish.x.toFixed(1)}
+        cy={finish.y.toFixed(1)}
+        r="5"
+        fill="none"
+        stroke="var(--tactical-accent-iof)"
+        strokeWidth="2"
+      />
+      <circle
+        cx={finish.x.toFixed(1)}
+        cy={finish.y.toFixed(1)}
+        r="2.4"
+        fill="none"
+        stroke="var(--tactical-accent-iof)"
+        strokeWidth="2"
+      />
+    </svg>
+  );
+}
 
 export function EventListPage() {
   const navigate = useNavigate();
@@ -43,107 +149,169 @@ export function EventListPage() {
     void load(status);
   }, [load, status]);
 
+  const filterLabel = FILTERS.find((filter) => filter.value === status)?.label ?? '全部状态';
+  const publishedCount = events.filter((event) => event.status === 'PUBLISHED').length;
+  const draftCount = events.filter((event) => event.status === 'DRAFT').length;
+  const totalRegistered = events.reduce((sum, event) => sum + event.registered_count, 0);
+  const totalValid = events.reduce((sum, event) => sum + event.valid_count, 0);
+
   return (
     <AdminLayout
       title="赛事列表"
       description="草稿可继续选点与出图；已发布赛事在选手报名前可撤回。"
       actions={
-        <Button onClick={() => navigate(WEB_ROUTES.EVENT_NEW)}>
-          <Plus size={18} aria-hidden="true" />
+        <Button
+          className="min-h-11 px-3 py-1.5 text-sm"
+          onClick={() => navigate(WEB_ROUTES.EVENT_NEW)}
+        >
+          <Plus size={16} aria-hidden="true" />
           新建赛事
         </Button>
       }
     >
-      <Card className="grid gap-4">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <label className="grid gap-1 text-sm font-bold" htmlFor="event-status-filter">
-            状态筛选
-            <select
-              id="event-status-filter"
-              className="min-h-[48px] rounded-lg border border-[#71867C] bg-white px-3 text-base text-[#172E2A]"
-              value={status}
-              onChange={(event) => setStatus(event.target.value as '' | EventStatus)}
-            >
-              {FILTERS.map((filter) => (
-                <option key={filter.value} value={filter.value}>
-                  {filter.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Button variant="secondary" disabled={loading} onClick={() => void load(status)}>
-            <RefreshCw size={18} aria-hidden="true" />
-            刷新
-          </Button>
-        </div>
+      <div className="grid gap-6">
+        <section aria-label="赛事遥测" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <MetricTile
+            label="赛事总数"
+            value={events.length}
+            unit="场"
+            hint={`当前筛选范围：${filterLabel}`}
+            tone="magenta"
+          />
+          <MetricTile
+            label="已发布"
+            value={publishedCount}
+            unit="场"
+            hint="可扫码报名与下载赛事二维码"
+            tone="green"
+          />
+          <MetricTile
+            label="草稿"
+            value={draftCount}
+            unit="场"
+            hint="可继续选点、出图与调整设置"
+            tone="amber"
+          />
+          <MetricTile
+            label="累计报名"
+            value={totalRegistered}
+            unit="人"
+            hint={`有效成绩 ${totalValid} 人`}
+            tone="default"
+          />
+        </section>
+
+        <SpotlightCard interactive={false} className="p-4">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <label className="grid gap-1 text-sm font-bold text-tactical-ink" htmlFor="event-status-filter">
+              状态筛选
+              <select
+                id="event-status-filter"
+                className="min-h-[48px] rounded-lg border border-[color:var(--ui-border)] bg-tactical-surface-2 px-3 text-base text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                value={status}
+                onChange={(event) => setStatus(event.target.value as '' | EventStatus)}
+              >
+                {FILTERS.map((filter) => (
+                  <option key={filter.value} value={filter.value}>
+                    {filter.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button variant="secondary" disabled={loading} onClick={() => void load(status)}>
+              <RefreshCw size={18} aria-hidden="true" />
+              刷新
+            </Button>
+          </div>
+        </SpotlightCard>
 
         {error ? (
-          <p role="alert" className="text-sm font-bold text-[#A22D25]">
+          <p
+            role="alert"
+            className="rounded-xl border border-tactical-danger bg-tactical-surface-2 px-4 py-3 text-sm font-bold text-tactical-danger"
+          >
             {error}
           </p>
         ) : null}
 
         {loading ? (
-          <p className="text-sm leading-6 text-[#465F59]">正在加载赛事…</p>
+          <div className="rounded-xl border border-tactical-border bg-tactical-surface p-5">
+            <StatusPulse label="正在加载赛事…" tone="idle" />
+          </div>
         ) : events.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-[#9AAA9F] p-4 text-sm leading-6 text-[#465F59]">
+          <p className="rounded-xl border border-dashed border-tactical-border bg-tactical-surface p-6 text-sm leading-6 text-tactical-muted">
             当前筛选条件下没有赛事。可新建赛事，或切换状态筛选。
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-b border-[#C9D4CB] text-[#465F59]">
-                  <th scope="col" className="py-2 pr-4">
-                    赛事名称
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    状态
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    打卡点
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    路线总长
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    累计报名 / 候赛取消 / 当前占位
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    完赛 / 有效
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    创建时间
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {events.map((event) => (
-                  <tr key={event.id} className="border-b border-[#E7EEE8]">
-                    <th scope="row" className="py-3 pr-4 text-base font-bold">
-                      <Link className="text-[#185B48] underline" to={eventDetailPath(event.id)}>
-                        {event.name}
-                      </Link>
-                    </th>
-                    <td className="py-3 pr-4">
-                      <Badge tone={statusTone(event.status)}>{STATUS_LABELS[event.status]}</Badge>
-                    </td>
-                    <td className="py-3 pr-4 tabular-nums">{event.control_count}</td>
-                    <td className="py-3 pr-4 tabular-nums">{formatMeters(event.total_distance_m)}</td>
-                    <td className="py-3 pr-4 tabular-nums">
-                      {event.registered_count} / {event.registration_cancelled_count} / {event.occupied_count}
-                    </td>
-                    <td className="py-3 pr-4 tabular-nums">
-                      {event.finished_count} / {event.valid_count}
-                    </td>
-                    <td className="py-3 pr-4">{formatTimestamp(event.created_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {events.map((event) => (
+              <li key={event.id}>
+                <SpotlightCard className="flex h-full flex-col gap-4 p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <StatusPulse
+                        label={STATUS_LABELS[event.status]}
+                        tone={statusPulseTone(event.status)}
+                      />
+                      <h2 className="mt-2 text-lg font-bold leading-6">
+                        <Link
+                          className="break-words text-tactical-ink underline decoration-tactical-border underline-offset-4 transition-colors hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                          to={eventDetailPath(event.id)}
+                        >
+                          {event.name}
+                        </Link>
+                      </h2>
+                    </div>
+                    <span className="shrink-0 rounded-md border border-tactical-border bg-tactical-surface-2 px-2 py-1 font-mono text-xs tabular-nums text-tactical-muted">
+                      #{event.id}
+                    </span>
+                  </div>
+
+                  <MiniRouteTopology eventId={event.id} controlCount={event.control_count} />
+
+                  <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+                    <div>
+                      <dt className="text-tactical-muted">打卡点</dt>
+                      <dd className="font-bold tabular-nums">{event.control_count}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-tactical-muted">路线总长</dt>
+                      <dd className="font-bold tabular-nums">
+                        {formatMeters(event.total_distance_m)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-tactical-muted">累计报名 / 取消 / 占位</dt>
+                      <dd className="font-bold tabular-nums">
+                        {event.registered_count} / {event.registration_cancelled_count} /{' '}
+                        {event.occupied_count}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-tactical-muted">完赛 / 有效</dt>
+                      <dd className="font-bold tabular-nums">
+                        {event.finished_count} / {event.valid_count}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="mt-auto flex items-center justify-between gap-3 border-t border-tactical-divider pt-3 text-xs text-tactical-muted">
+                    <span>创建于 {formatTimestamp(event.created_at)}</span>
+                    <Link
+                      className="inline-flex items-center gap-1 font-bold text-tactical-accent transition-colors hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                      to={eventDetailPath(event.id)}
+                      aria-label={`查看 ${event.name} 详情`}
+                    >
+                      查看详情
+                      <ArrowRight size={14} aria-hidden="true" />
+                    </Link>
+                  </div>
+                </SpotlightCard>
+              </li>
+            ))}
+          </ul>
         )}
-      </Card>
+      </div>
     </AdminLayout>
   );
 }
