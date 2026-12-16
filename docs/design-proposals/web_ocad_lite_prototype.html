@@ -1476,17 +1476,17 @@ function getToolHint() {
     case 'node':
       return '<b>节点编辑</b>：拖拽锚点与贝塞尔手柄；双击线段加点；选中节点按 Delete 删点';
     case 'pen':
-      return '<b>曲线</b>：单击加点，按住 Shift 强制水平/垂直，Ctrl+单击闭合；拖拽拉出平滑手柄；双击或 Enter 结束';
+      return '<b>曲线</b>：单击加点，按住 Shift 强制水平/垂直；拖拽拉出平滑手柄；<b>右键</b> / 双击 / Enter 结束（Ctrl+单击闭合）；Esc 取消';
     case 'ortho':
       return sym.kind === 'area'
-        ? '<b>直角</b>：依次单击直角顶点，自动吸附 90°；双击 / Enter 完成并自动闭合垂直角；Esc 取消'
-        : '<b>直角</b>：依次单击直角顶点；Ctrl+单击闭合；双击 / Enter 完成；Esc 取消';
+        ? '<b>直角</b>：依次单击直角顶点，自动吸附 90°；<b>右键</b> / 双击 / Enter 完成并自动闭合垂直角；Esc 取消'
+        : '<b>直角</b>：依次单击直角顶点；<b>右键</b> / 双击 / Enter 完成（Ctrl+单击闭合）；Esc 取消';
     case 'polygon':
-      return '<b>多边形</b>：单击添加顶点；Ctrl+单击闭合；双击或 Enter 闭合成面；Esc 取消';
+      return '<b>多边形</b>：单击添加顶点；<b>右键</b> / 双击 / Enter 闭合成面；Esc 取消';
     case 'circle':
       return sym.kind === 'point'
-        ? '<b>圆形 / 点符号</b>：单击画布放置点符号'
-        : '<b>圆形</b>：按住并拖拽绘制圆形；Esc 取消';
+        ? '<b>圆形 / 点符号</b>：单击画布放置点符号；<b>右键</b>或 Esc 恢复选择鼠标'
+        : '<b>圆形</b>：按住并拖拽绘制圆形；<b>右键</b>或 Esc 取消并恢复选择鼠标';
     default:
       return '';
   }
@@ -2228,8 +2228,32 @@ function finishDrawing(options = {}) {
 }
 
 /* ───────── 指针按下分派 ───────── */
+function exitToSelectCursor(toastMsg = '已恢复选择鼠标') {
+  state.pointPlace = false;
+  state.tool = 'select';
+  updateToolButtons();
+  updateCanvasCursor();
+  updateStatus();
+  if (toastMsg) showToast(toastMsg);
+}
+
 function onPointerDown(e) {
   if (e.target !== paperCanvas) return;
+  // 右键：绘制中直接结束当前绘制；空闲时解除当前绘图/放置工具，恢复正常选择鼠标
+  if (e.button === 2) {
+    e.preventDefault();
+    if (state.draft) {
+      finishDrawing();
+    } else if (state.circleDrag) {
+      cancelDraft();
+      showToast('已取消当前绘制');
+    } else if (state.pointPlace || state.tool !== 'select') {
+      exitToSelectCursor();
+    } else if (state.selection.length) {
+      clearSelection();
+    }
+    return;
+  }
   if (e.button !== 0 && e.button !== 1) return;
   const screenPt = eventScreenPoint(e);
   const raw = view.viewToProject(screenPt);
@@ -2766,10 +2790,12 @@ function onKeyDown(e) {
     e.preventDefault();
     if (state.draft || state.circleDrag) {
       cancelDraft();
-      showToast('已取消当前绘制');
+      showToast('已取消当前绘制（再按 Esc 恢复选择鼠标）');
     } else if (state.tool === 'node' && state.selectedNode) {
       state.selectedNode = null;
       renderOverlay();
+    } else if (state.pointPlace || state.tool !== 'select') {
+      exitToSelectCursor();
     } else if (state.selection.length) {
       clearSelection();
     }
@@ -4036,6 +4062,7 @@ function bindUI() {
   paperCanvas.addEventListener('pointermove', onPointerMove);
   paperCanvas.addEventListener('pointerup', onPointerUp);
   paperCanvas.addEventListener('pointercancel', onPointerCancel);
+  paperCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
   stageEl.addEventListener('wheel', onWheel, { passive: false });
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
