@@ -1,0 +1,4082 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Web-OCAD Lite · 轻量化定向越野制图工作台</title>
+<style>
+  :root {
+    --bg: #eceef2;
+    --panel: #ffffff;
+    --ink: #18202c;
+    --ink-soft: #3c4757;
+    --muted: #6f7b8c;
+    --line: #d8dee8;
+    --line-soft: #e9edf3;
+    --accent: #2b63d9;
+    --accent-deep: #1e4eb8;
+    --accent-soft: #e9f0ff;
+    --purple: #a626aa;
+    --purple-soft: #f8ecfa;
+    --amber: #f59e0b;
+    --danger: #d64545;
+    --status-bg: #1c2532;
+    --status-ink: #e5eaf2;
+    --mono: "Cascadia Mono", "Consolas", "SFMono-Regular", "Menlo", monospace;
+    --ui: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, .07);
+    --shadow-md: 0 6px 20px rgba(15, 23, 42, .12);
+    --shadow-lg: 0 18px 48px rgba(15, 23, 42, .22);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: var(--ui);
+    color: var(--ink);
+    background: var(--bg);
+    overflow: hidden;
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, select, input { font-family: inherit; font-size: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:disabled { cursor: not-allowed; opacity: .42; }
+  svg { display: block; }
+
+  #app { height: 100vh; display: flex; flex-direction: column; min-width: 1040px; }
+
+  /* ───────── Top toolbar ───────── */
+  .topbar {
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    box-shadow: 0 2px 8px rgba(15, 23, 42, .05);
+    z-index: 30;
+    flex-shrink: 0;
+  }
+  .topbar-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 14px;
+    flex-wrap: wrap;
+  }
+  .topbar-main { min-height: 46px; padding-top: 5px; padding-bottom: 5px; gap: 10px; }
+  .topbar-tools { min-height: 42px; padding-top: 4px; padding-bottom: 4px; border-top: 1px solid var(--line-soft); background: #fbfcfe; }
+
+  .brand { display: flex; align-items: center; gap: 9px; padding-right: 12px; margin-right: 2px; border-right: 1px solid var(--line-soft); }
+  .brand-mark {
+    width: 31px; height: 31px; border-radius: 8px;
+    background: linear-gradient(145deg, #243247 0%, #121a26 100%);
+    display: grid; place-items: center; color: #fff; flex-shrink: 0;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.08), var(--shadow-sm);
+  }
+  .brand-title { font-size: 14.5px; font-weight: 750; letter-spacing: -.2px; line-height: 1.15; white-space: nowrap; }
+  .brand-title span { color: var(--purple); }
+  .brand-sub { font-size: 10px; color: var(--muted); margin-top: 2px; white-space: nowrap; letter-spacing: .1px; }
+
+  .topgroup { display: flex; align-items: center; gap: 5px; }
+  .topgroup.divider-left { padding-left: 9px; border-left: 1px solid var(--line-soft); }
+  .spacer { flex: 1 1 auto; min-width: 4px; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    height: 29px; padding: 0 9px;
+    border: 1px solid var(--line); border-radius: 6px;
+    background: #fff; color: var(--ink-soft);
+    font-size: 12px; font-weight: 550; white-space: nowrap;
+    transition: background .12s, border-color .12s, color .12s, box-shadow .12s;
+    user-select: none;
+  }
+  .btn:hover:not(:disabled) { background: #f5f7fb; border-color: #c3cddd; color: var(--ink); }
+  .btn:active:not(:disabled) { transform: translateY(.5px); }
+  .btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .btn.primary { background: #243247; border-color: #243247; color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: #182333; border-color: #182333; }
+  .btn.ghost { border-color: transparent; background: transparent; }
+  .btn.ghost:hover:not(:disabled) { background: #eff3f9; border-color: #dbe3ee; }
+  .btn.purple { color: var(--purple); border-color: #e7c8e9; background: #fdf8fe; }
+  .btn.purple:hover:not(:disabled) { background: var(--purple-soft); border-color: #d6a6d9; }
+  .btn.icon-only { width: 29px; padding: 0; }
+  .btn .kbd {
+    font-family: var(--mono); font-size: 9.5px; line-height: 1;
+    background: #eef2f8; color: #7c889a; border-radius: 3px; padding: 2px 4px;
+    margin-left: 1px; font-weight: 600;
+  }
+  .btn.active .kbd { background: rgba(43,99,217,.14); color: var(--accent-deep); }
+  select.compact {
+    height: 29px; border: 1px solid var(--line); border-radius: 6px; background: #fff;
+    padding: 0 5px 0 7px; font-size: 12px; color: var(--ink-soft); outline: none;
+  }
+  select.compact:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(43,99,217,.14); }
+
+  .ref-controls {
+    display: flex; align-items: center; gap: 6px;
+    padding: 3px 8px; border: 1px solid var(--line-soft); border-radius: 7px;
+    background: #f9fafc; height: 31px;
+  }
+  .ref-controls label { font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .ref-controls input[type=range] { width: 76px; accent-color: var(--accent); height: 4px; cursor: pointer; }
+  .ref-controls input[type=range]:disabled { cursor: not-allowed; opacity: .45; }
+  .ref-opacity-val { width: 30px; text-align: right; font-family: var(--mono); font-size: 10.5px; color: var(--ink-soft); }
+  .btn.lock-on { background: #fff4e5; border-color: #f3c98b; color: #9a5a00; }
+
+  .tool-btn {
+    height: 31px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px;
+    background: transparent; color: var(--ink-soft); display: inline-flex; align-items: center; gap: 5px;
+    font-size: 12px; font-weight: 550; white-space: nowrap; transition: all .12s;
+  }
+  .tool-btn svg { width: 15px; height: 15px; opacity: .82; }
+  .tool-btn:hover:not(:disabled) { background: #eef2f8; border-color: #dce4ef; }
+  .tool-btn.active { background: var(--accent-soft); border-color: #b9cdf7; color: var(--accent-deep); box-shadow: inset 0 0 0 1px rgba(43,99,217,.08); }
+  .tool-btn.active svg { opacity: 1; }
+  .tool-btn .kbd { font-family: var(--mono); font-size: 9.5px; color: #8b97a8; background: #eef2f7; border-radius: 3px; padding: 2px 4px; line-height: 1; }
+  .tool-btn.active .kbd { color: var(--accent-deep); background: #dbe7ff; }
+  .tool-btn.vector-op { color: #3e4b5e; }
+  .tool-btn.vector-op.highlight { border-color: #c7d6f5; background: #f4f8ff; }
+  .tool-btn.toggle.on { color: var(--accent-deep); background: #ebf2ff; border-color: #c4d5f8; }
+  .tool-btn.toggle .dot { width: 6px; height: 6px; border-radius: 50%; background: #c0c8d4; margin-right: 1px; }
+  .tool-btn.toggle.on .dot { background: var(--accent); box-shadow: 0 0 0 2px rgba(43,99,217,.14); }
+  .v-divider { width: 1px; height: 21px; background: var(--line); margin: 0 3px; flex-shrink: 0; }
+  .tools-row-label { font-size: 10px; color: #98a3b3; letter-spacing: .4px; font-weight: 650; margin-right: 2px; white-space: nowrap; }
+
+  /* ───────── Workspace ───────── */
+  .workspace { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 318px; }
+  .stage { position: relative; overflow: hidden; background: #efede6; min-width: 0; }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #gridCanvas { z-index: 0; pointer-events: none; }
+  #paperCanvas { z-index: 1; outline: none; touch-action: none; }
+  #hudCanvas { z-index: 2; pointer-events: none; }
+
+  .stage-badge {
+    position: absolute; top: 34px; left: 40px; z-index: 5;
+    background: rgba(255,255,255,.92); backdrop-filter: blur(6px);
+    border: 1px solid rgba(190,199,213,.7); border-radius: 7px;
+    padding: 5px 9px; font-size: 11px; color: #40506a; font-weight: 600;
+    box-shadow: var(--shadow-sm); pointer-events: none;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .stage-badge .live-dot { width: 6px; height: 6px; border-radius: 50%; background: #22a06b; box-shadow: 0 0 0 2px rgba(34,160,107,.15); }
+  .zoom-cluster {
+    position: absolute; top: 34px; right: 16px; z-index: 6;
+    display: flex; align-items: center; gap: 1px;
+    background: rgba(255,255,255,.95); border: 1px solid rgba(190,199,213,.75);
+    border-radius: 8px; box-shadow: var(--shadow-md); padding: 3px;
+  }
+  .zoom-cluster button {
+    width: 26px; height: 26px; border: 0; background: transparent; border-radius: 5px;
+    display: grid; place-items: center; color: #43516a;
+  }
+  .zoom-cluster button:hover { background: #eef2f8; color: var(--ink); }
+  .zoom-cluster .zoom-value {
+    min-width: 52px; text-align: center; font-family: var(--mono); font-size: 11px; font-weight: 600;
+    color: #2d3a4d; padding: 0 2px;
+  }
+  .zoom-cluster .zoom-fit { width: auto; padding: 0 7px; font-size: 11px; font-weight: 600; gap: 3px; display: inline-flex; }
+  .canvas-hint {
+    position: absolute; z-index: 5; left: 50%; transform: translateX(-50%); bottom: 14px;
+    pointer-events: none; background: rgba(30,41,59,.82); color: #fff; font-size: 11px;
+    padding: 5px 11px; border-radius: 999px; opacity: 0; transition: opacity .2s; white-space: nowrap;
+    box-shadow: var(--shadow-md);
+  }
+  .canvas-hint.show { opacity: 1; }
+
+  /* ───────── Sidebar ───────── */
+  .sidebar {
+    background: var(--panel); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0; z-index: 10;
+    box-shadow: -4px 0 16px rgba(15, 23, 42, .04);
+  }
+  .sidebar-head { padding: 12px 14px 9px; border-bottom: 1px solid var(--line-soft); flex-shrink: 0; }
+  .sidebar-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .sidebar-title { font-size: 12.5px; font-weight: 750; letter-spacing: .1px; color: #1c2838; }
+  .sidebar-sub { font-size: 10.5px; color: var(--muted); margin-top: 4px; line-height: 1.45; }
+  .layer-legend { display: inline-flex; align-items: center; gap: 4px; margin-top: 7px; flex-wrap: wrap; }
+  .legend-pill { font-size: 9.5px; padding: 2px 5px; border-radius: 4px; background: #f2f5f9; color: #5a687d; font-weight: 600; border: 1px solid #e5eaf2; }
+  .legend-pill.i-earth { background: #fff7df; color: #8a6212; border-color: #f1dfb0; }
+  .legend-pill.i-line { background: #eef1f5; color: #3c4757; border-color: #dfe4ec; }
+  .legend-pill.i-build { background: #e9ebee; color: #1f252d; border-color: #d4d8de; }
+  .legend-pill.i-event { background: var(--purple-soft); color: #8b1f8f; border-color: #ebc9ee; }
+  .legend-arrow { font-size: 9px; color: #a5afbd; }
+
+  .inspector {
+    margin: 10px 12px 4px; padding: 9px 10px;
+    border: 1px solid var(--line); border-radius: 9px; background: #fbfcfe; flex-shrink: 0;
+    box-shadow: var(--shadow-sm);
+  }
+  .insp-row { display: flex; align-items: center; gap: 9px; }
+  .insp-icon { width: 42px; height: 32px; border-radius: 5px; background: #fff; border: 1px solid #e3e8f0; overflow: hidden; flex-shrink: 0; display: grid; place-items: center; }
+  .insp-icon svg { width: 38px; height: 28px; }
+  .insp-meta { min-width: 0; flex: 1; }
+  .insp-kicker { font-size: 9.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .55px; font-weight: 650; }
+  .insp-name { font-size: 12.5px; font-weight: 700; color: var(--ink); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .insp-name .code { color: var(--accent-deep); margin-right: 4px; font-family: var(--mono); font-size: 11.5px; }
+  .kind-tag { font-size: 9.5px; font-weight: 650; padding: 2px 5px; border-radius: 4px; background: #e9eff8; color: #344967; white-space: nowrap; flex-shrink: 0; }
+  .kind-tag.area { background: #fdf0e3; color: #8f5415; }
+  .kind-tag.line { background: #e9eef6; color: #33465f; }
+  .kind-tag.point { background: #e8f5ec; color: #1e6b3b; }
+  .kind-tag.event { background: var(--purple-soft); color: #8b1f8f; }
+
+  .selection-box { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #dbe2ec; }
+  .selection-title { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--muted); }
+  .selection-title strong { color: var(--ink); font-weight: 650; }
+  .selection-empty { font-size: 10.5px; color: #8793a4; margin-top: 5px; line-height: 1.5; }
+  .selection-detail { font-size: 11.5px; color: #334155; margin-top: 5px; line-height: 1.5; }
+  .selection-actions { display: flex; align-items: center; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
+  .mini-btn { height: 24px; padding: 0 7px; border: 1px solid var(--line); border-radius: 5px; background: #fff; font-size: 10.5px; color: #40506a; font-weight: 550; display: inline-flex; align-items: center; gap: 4px; }
+  .mini-btn:hover { background: #f2f6fb; border-color: #c8d4e5; }
+  .mini-btn.danger { color: #b33b3b; border-color: #f0cccc; background: #fff9f9; }
+  .mini-btn.danger:hover { background: #fdeeee; }
+  .control-num-field { display: inline-flex; align-items: center; gap: 5px; margin-top: 6px; font-size: 11px; color: #475569; }
+  .control-num-field input {
+    width: 66px; height: 25px; border: 1px solid #cfd8e5; border-radius: 5px; padding: 0 6px;
+    font-family: var(--mono); font-size: 11.5px; text-align: center; outline: none; background: #fff;
+  }
+  .control-num-field input:focus { border-color: var(--purple); box-shadow: 0 0 0 2px rgba(166,38,170,.13); }
+
+  .symbol-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 7px 10px 14px; }
+  .symbol-list::-webkit-scrollbar { width: 8px; }
+  .symbol-list::-webkit-scrollbar-thumb { background: #d5dce7; border-radius: 8px; border: 2px solid #fff; }
+  .symbol-list::-webkit-scrollbar-track { background: transparent; }
+
+  .symbol-group { margin-bottom: 5px; }
+  .group-header {
+    width: 100%; display: flex; align-items: center; gap: 7px; padding: 7px 4px 6px;
+    border: 0; background: transparent; text-align: left;
+    position: sticky; top: -7px; z-index: 3; background: #fff;
+    border-bottom: 1px solid #edf1f6;
+  }
+  .group-header:hover .group-title { color: var(--accent-deep); }
+  .group-swatch { width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0; }
+  .group-title { font-size: 11.5px; font-weight: 750; color: #2a3647; flex: 1; letter-spacing: .1px; }
+  .group-count { font-size: 10px; color: #8b97a8; font-family: var(--mono); }
+  .group-chevron { width: 13px; height: 13px; color: #8b97a8; transition: transform .15s; }
+  .symbol-group.collapsed .group-chevron { transform: rotate(-90deg); }
+  .symbol-group.collapsed .group-body { display: none; }
+  .group-body { padding-top: 4px; display: grid; gap: 2px; }
+
+  .symbol-row {
+    width: 100%; display: flex; align-items: center; gap: 9px;
+    padding: 4px 7px 4px 5px; border: 1px solid transparent; border-radius: 7px;
+    background: transparent; text-align: left; transition: background .1s, border-color .1s;
+    min-height: 40px;
+  }
+  .symbol-row:hover { background: #f4f7fb; border-color: #e6ecf4; }
+  .symbol-row.active { background: #edf3ff; border-color: #b9cdf7; box-shadow: inset 3px 0 0 var(--accent); }
+  .symbol-row.active.event-sym { background: #fbf0fc; border-color: #e3b8e6; box-shadow: inset 3px 0 0 var(--purple); }
+  .symbol-row.event-sym:hover { background: #fbf3fc; }
+  .sym-icon { width: 42px; height: 30px; flex-shrink: 0; display: grid; place-items: center; }
+  .sym-icon svg { width: 42px; height: 30px; }
+  .sym-text { min-width: 0; flex: 1; }
+  .sym-line1 { display: flex; align-items: baseline; gap: 5px; }
+  .sym-code { font-family: var(--mono); font-size: 10.5px; font-weight: 700; color: #26436f; }
+  .symbol-row.event-sym .sym-code { color: #8b1f8f; }
+  .sym-name { font-size: 12px; font-weight: 600; color: #253142; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sym-desc { font-size: 9.5px; color: #8a96a7; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sym-kind-dot { width: 5px; height: 5px; border-radius: 50%; border: 1px solid #8e9bad; flex-shrink: 0; }
+  .sym-kind-dot.area { background: #8e9bad; border-color: #8e9bad; }
+  .sym-kind-dot.line { background: #fff; }
+  .sym-kind-dot.point { background: #fff; box-shadow: inset 0 0 0 1px #8e9bad; }
+
+  /* ───────── Status bar ───────── */
+  .statusbar {
+    height: 30px; flex-shrink: 0; background: var(--status-bg); color: var(--status-ink);
+    display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 11px; z-index: 20;
+  }
+  .status-hint { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #c8d1df; }
+  .status-hint b { color: #fff; font-weight: 600; }
+  .status-sep { width: 1px; height: 14px; background: rgba(255,255,255,.16); flex-shrink: 0; }
+  .status-coords { font-family: var(--mono); font-size: 10.5px; color: #b9c4d4; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+  .status-coords .coord-label { color: #7f8da1; }
+  .status-symbol { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: #dce3ee; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+  .status-symbol .code { font-family: var(--mono); font-size: 10px; background: rgba(255,255,255,.12); padding: 2px 5px; border-radius: 4px; font-weight: 700; color: #fff; }
+  .status-symbol .scale-chip { font-family: var(--mono); font-size: 10px; color: #9fb0c7; border: 1px solid rgba(255,255,255,.14); border-radius: 4px; padding: 1px 4px; }
+  .status-zoom { font-family: var(--mono); font-size: 10.5px; color: #b9c4d4; width: 42px; text-align: right; }
+
+  /* ───────── Toast & modal ───────── */
+  #toast {
+    position: fixed; left: 50%; bottom: 46px; transform: translate(-50%, 10px);
+    background: #182230; color: #fff; padding: 8px 15px; border-radius: 8px;
+    font-size: 12px; box-shadow: var(--shadow-lg); z-index: 1000; opacity: 0;
+    pointer-events: none; transition: opacity .18s, transform .18s; max-width: 72vw; text-align: center;
+    border: 1px solid rgba(255,255,255,.08);
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #toast.warn { background: #6b2b23; border-color: rgba(255,190,170,.2); }
+  #toast.ok { background: #143f2e; border-color: rgba(160,255,210,.16); }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, .44); backdrop-filter: blur(2px);
+    display: flex; align-items: center; justify-content: center; z-index: 1200;
+  }
+  .modal-backdrop.hidden { display: none; }
+  .modal {
+    width: 390px; max-width: 90vw; background: #fff; border-radius: 12px; box-shadow: var(--shadow-lg);
+    border: 1px solid #e1e7f0; overflow: hidden; animation: modalIn .16s ease-out;
+  }
+  @keyframes modalIn { from { opacity: 0; transform: translateY(6px) scale(.985); } to { opacity: 1; transform: none; } }
+  .modal-head { padding: 15px 18px 0; font-size: 14px; font-weight: 750; color: var(--ink); }
+  .modal-body { padding: 8px 18px 16px; font-size: 12.5px; color: #526073; line-height: 1.65; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 11px 18px 14px; background: #f8fafc; border-top: 1px solid #edf1f6; }
+  .modal-actions .btn { height: 31px; padding: 0 13px; }
+
+  .fatal {
+    position: fixed; inset: 0; z-index: 2000; background: #1c2532; color: #f3f6fb;
+    display: none; align-items: center; justify-content: center; text-align: center; padding: 30px;
+  }
+  .fatal.show { display: flex; }
+  .fatal-inner { max-width: 500px; }
+  .fatal h2 { margin: 0 0 10px; font-size: 18px; }
+  .fatal p { margin: 0; color: #b9c6da; line-height: 1.7; font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="topbar-row topbar-main">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 6.5 9.5 4l5 2.5L20 4v13.5L14.5 20l-5-2.5L4 20V6.5Z"/>
+            <path d="m9.5 4 0 13.5M14.5 6.5V20"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">Web-OCAD <span>Lite</span></div>
+          <div class="brand-sub">ISSprOM 2019-2 · 校园短距离制图工作台</div>
+        </div>
+      </div>
+
+      <div class="topgroup">
+        <button class="btn" id="btnNew" title="新建空白画布（使用右侧比例尺）">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          新建空白
+        </button>
+        <select class="compact" id="mapScale" title="地图比例尺">
+          <option value="4000">1:4000</option>
+          <option value="5000">1:5000</option>
+        </select>
+        <button class="btn purple" id="btnDemo" title="一键加载示范校园片段">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 14.2 9l5.8.4-4.4 3.7 1.4 5.6L12 15.7 7 18.7l1.4-5.6L4 9.5 9.8 9 12 3.5Z"/></svg>
+          示范校园
+        </button>
+      </div>
+
+      <div class="topgroup divider-left">
+        <button class="btn" id="btnImportImage" title="导入本地参考底图（PNG / JPG / WebP）">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m5 17 4.8-4.7 3.3 3 2.4-2.2L19 17"/></svg>
+          导入底图
+        </button>
+        <button class="btn" id="btnImportGpx" title="导入 .gpx 轨迹作为参考描图线">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 18c2.5-6 5.5-9 7.5-9 2.3 0 2.3 4.5 4.5 4.5 1.3 0 2.2-1 3-2.5"/><circle cx="5" cy="18" r="1.6"/><circle cx="17" cy="11.5" r="1.4"/></svg>
+          导入 GPX
+        </button>
+        <div class="ref-controls" title="参考底图透明度与锁定">
+          <label for="refOpacity">底图</label>
+          <input type="range" id="refOpacity" min="0" max="100" value="65" disabled>
+          <span class="ref-opacity-val" id="refOpacityVal">65%</span>
+          <button class="btn ghost icon-only" id="btnLockRef" disabled title="锁定参考底图">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="spacer"></div>
+
+      <div class="topgroup">
+        <button class="btn icon-only" id="btnUndo" title="撤销 (Ctrl+Z)" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 4.5 11.5 9 16"/><path d="M5 11.5h8.2a5 5 0 0 1 0 10h-2"/></svg>
+        </button>
+        <button class="btn icon-only" id="btnRedo" title="重做 (Ctrl+Y)" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m15 7 4.5 4.5L15 16"/><path d="M19 11.5h-8.2a5 5 0 0 0 0 10h2"/></svg>
+        </button>
+      </div>
+
+      <div class="topgroup divider-left">
+        <select class="compact" id="pngScale" title="PNG 导出倍率">
+          <option value="2">2×</option>
+          <option value="3">3×</option>
+        </select>
+        <button class="btn primary" id="btnExportPng" title="按白色纸张背景导出高清 PNG">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M8 11.5l4 4 4-4"/><path d="M5 19.5h14"/></svg>
+          PNG
+        </button>
+        <button class="btn" id="btnExportSvg" title="导出矢量 SVG（Paper.js exportSVG）">SVG</button>
+        <button class="btn" id="btnExportOmap" title="导出 OpenOrienteering Mapper XML (.omap)">.omap</button>
+      </div>
+    </div>
+
+    <div class="topbar-row topbar-tools">
+      <span class="tools-row-label">绘图</span>
+      <button class="tool-btn" data-tool="select" title="选择 / 移动对象 (V)；Shift+单击多选">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5.5 3.8 18 12l-5.4.9 2.9 5.8-2.3 1.1-3-5.8-4.7 3.1V3.8Z"/></svg>选择<span class="kbd">V</span>
+      </button>
+      <button class="tool-btn" data-tool="node" title="节点编辑 (A)；双击线段加点，Delete 删点">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 18C7 8 15 8 19 10"/><rect x="3.4" y="16.4" width="3.4" height="3.4" fill="#fff"/><rect x="16.4" y="8.2" width="3.4" height="3.4" fill="#fff"/><circle cx="12" cy="9.6" r="1.7" fill="#fff"/></svg>节点<span class="kbd">A</span>
+      </button>
+      <button class="tool-btn" data-tool="pen" title="折线 / 贝塞尔曲线绘制 (P)；拖拽拉出平滑手柄">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19c3.5-1 4-8 8.5-8 3.8 0 4.5 3.8 7.5 2.4"/><circle cx="4" cy="19" r="1.7" fill="currentColor"/><circle cx="12.5" cy="11" r="1.7" fill="currentColor"/><circle cx="20" cy="13.4" r="1.7" fill="currentColor"/></svg>曲线<span class="kbd">P</span>
+      </button>
+      <button class="tool-btn" data-tool="ortho" title="正交直角绘制 (R)；自动吸附 90°，闭合时补垂直角">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 18V8h11v10H8"/><path d="M5 12h3M12 8v3"/></svg>直角<span class="kbd">R</span>
+      </button>
+      <button class="tool-btn" data-tool="polygon" title="多边形面积绘制 (G)；双击 / Enter 自动闭合成面">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="m12 3.8 7.6 5.5-2.9 8.9H7.3L4.4 9.3 12 3.8Z"/><circle cx="12" cy="3.8" r="1.4" fill="currentColor"/><circle cx="19.6" cy="9.3" r="1.4" fill="currentColor"/><circle cx="7.3" cy="18.2" r="1.4" fill="currentColor"/></svg>多边形<span class="kbd">G</span>
+      </button>
+      <button class="tool-btn" data-tool="circle" title="圆形工具 (C)；拖拽绘制圆（点符号时单击放置）">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg>圆形<span class="kbd">C</span>
+      </button>
+
+      <span class="v-divider"></span>
+      <span class="tools-row-label">矢量</span>
+      <button class="tool-btn vector-op" id="btnFillBorder" title="填写或使边界：面对象 → 当前线符号轮廓；闭合线对象 → 当前面符号填充">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5 5h14v14H5z" stroke-dasharray="3 2.4"/><path d="M8.5 8.5h7v7h-7z" fill="currentColor" stroke="none" opacity=".72"/></svg>
+        <span>填写 / 使边界</span>
+      </button>
+      <button class="tool-btn vector-op" id="btnUnite" title="多边形合并（Unite）：将选中的多个面对象合并为一个面">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="6.5" width="10" height="10" rx="1"/><rect x="10.5" y="7.5" width="10" height="10" rx="1"/></svg>
+        <span>合并</span>
+      </button>
+      <button class="tool-btn vector-op" id="btnSubtract" title="多边形挖洞 / 裁剪（Subtract）：从最大选中面中减去其余选中面">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="5.5" width="14" height="13" rx="1"/><rect x="10" y="9.2" width="6" height="5.6" rx="1" fill="#fff" stroke-dasharray="2.4 1.8"/></svg>
+        <span>挖洞 / 裁剪</span>
+      </button>
+
+      <span class="v-divider"></span>
+      <span class="tools-row-label">吸附</span>
+      <button class="tool-btn toggle on" data-snap="endpoint" title="端点吸附：吸附到已有对象端点与锚点"><span class="dot"></span>端点</button>
+      <button class="tool-btn toggle on" data-snap="edge" title="边缘吸附：吸附到已有线 / 面边界"><span class="dot"></span>边缘</button>
+      <button class="tool-btn toggle" data-snap="grid" title="网格吸附：吸附到 10m 网格"><span class="dot"></span>网格</button>
+
+      <span class="v-divider"></span>
+      <button class="tool-btn toggle on" id="btnToggleGrid" title="显示 / 隐藏参考网格">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 4h16v16H4zM4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16"/></svg>网格
+      </button>
+      <button class="tool-btn toggle on" id="btnToggleRuler" title="显示 / 隐藏比例尺与标尺">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 16.5h16M4 16.5V12M8 16.5v-2.4M12 16.5V12M16 16.5v-2.4M20 16.5V12"/></svg>比例尺
+      </button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <main class="stage" id="stage">
+      <canvas id="gridCanvas"></canvas>
+      <canvas id="paperCanvas"></canvas>
+      <canvas id="hudCanvas"></canvas>
+      <div class="stage-badge" id="stageBadge"><span class="live-dot"></span><span id="stageBadgeText">空白画布 · 1:4000</span></div>
+      <div class="zoom-cluster" title="缩放（滚轮以鼠标为中心缩放）">
+        <button id="btnZoomOut" title="缩小">−</button>
+        <span class="zoom-value" id="zoomValue">135%</span>
+        <button id="btnZoomIn" title="放大">+</button>
+        <button class="zoom-fit" id="btnZoomFit" title="适应全部对象">适应</button>
+      </div>
+      <div class="canvas-hint" id="canvasHint"></div>
+    </main>
+
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <div class="sidebar-title-row">
+          <div class="sidebar-title">ISSprOM 2019-2 符号栏</div>
+          <span class="group-count">24 符号</span>
+        </div>
+        <div class="layer-legend">
+          <span class="legend-pill i-earth">地表</span><span class="legend-arrow">→</span>
+          <span class="legend-pill i-line">线条</span><span class="legend-arrow">→</span>
+          <span class="legend-pill i-build">建筑</span><span class="legend-arrow">→</span>
+          <span class="legend-pill i-event">赛事紫</span>
+        </div>
+        <div class="sidebar-sub">按 IOF 压盖层级自动分层渲染；点击符号切换画笔，选中对象时点击同类型符号可直接转换。</div>
+      </div>
+
+      <div class="inspector">
+        <div class="insp-row">
+          <div class="insp-icon" id="activeIcon"></div>
+          <div class="insp-meta">
+            <div class="insp-kicker">当前画笔 / 符号</div>
+            <div class="insp-name" id="activeName"><span class="code">521</span>建筑</div>
+          </div>
+          <span class="kind-tag area" id="activeKind">面</span>
+        </div>
+        <div class="selection-box" id="selectionBox">
+          <div class="selection-title"><span>选中对象</span><strong id="selectionCount">未选中</strong></div>
+          <div class="selection-empty" id="selectionEmpty">单击画布对象进行选择；Shift+单击可多选，用于合并 / 挖洞。</div>
+          <div id="selectionDetail" style="display:none"></div>
+        </div>
+      </div>
+
+      <div class="symbol-list" id="symbolList"></div>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <div class="status-hint" id="statusHint"></div>
+    <div class="status-sep"></div>
+    <div class="status-coords">
+      <span><span class="coord-label">X</span> <span id="coordX">0.0 mm / 0.0 m</span></span>
+      <span><span class="coord-label">Y</span> <span id="coordY">0.0 mm / 0.0 m</span></span>
+    </div>
+    <div class="status-sep"></div>
+    <div class="status-symbol" id="statusSymbol"></div>
+    <div class="status-sep"></div>
+    <div class="status-zoom" id="statusZoom">135%</div>
+  </footer>
+</div>
+
+<div id="toast"></div>
+
+<div class="modal-backdrop hidden" id="modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-head" id="modalTitle">确认操作</div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-actions">
+      <button class="btn" id="modalCancel">取消</button>
+      <button class="btn primary" id="modalOk">确认</button>
+    </div>
+  </div>
+</div>
+
+<div class="fatal" id="fatal">
+  <div class="fatal-inner">
+    <h2>Paper.js 矢量引擎未能加载</h2>
+    <p>本原型通过 CDN 引入 Paper.js 0.12.18。请检查网络连接后刷新页面，或在可访问 unpkg.com 的环境中重新打开本文件。</p>
+  </div>
+</div>
+
+<input type="file" id="fileImage" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+<input type="file" id="fileGpx" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden>
+
+<script src="https://unpkg.com/paper@0.12.18/dist/paper-full.min.js"></script>
+<script>
+'use strict';
+
+/* ═══════════════════════════════════════════════════════════════
+   Web-OCAD Lite · 单文件交互原型
+   核心：Paper.js 矢量画布 + ISSprOM 2019-2 符号约束 + IOF Z 序分层
+   ═══════════════════════════════════════════════════════════════ */
+if (typeof paper === 'undefined') {
+  document.getElementById('fatal').classList.add('show');
+  throw new Error('Paper.js CDN failed to load');
+}
+
+const MM_PER_UNIT = 0.25;          // 1 世界单位 = 0.25 mm 纸面（1:4000 时约 1 m 地面）
+const GRID_WORLD = 10;             // 网格间距（世界单位）
+const HOME_CENTER = { x: 165, y: 115 };
+const HOME_ZOOM = 1.35;
+
+const SYMBOL_GROUPS = [
+  { id: 'buildings', title: '建筑与硬质地物', swatch: '#30363d', note: '黑 / 灰', symbols: ['521', '521.1', '501', '505', '515', '518', '520'] },
+  { id: 'vegetation', title: '植被与空地', swatch: '#9fd683', note: '黄 / 绿', symbols: ['401', '402', '403', '405', '406', '408', '410', '418'] },
+  { id: 'terrain', title: '水体与地貌', swatch: '#5bc2e7', note: '蓝 / 棕', symbols: ['301', '101', '104'] },
+  { id: 'course', title: '紫色赛事层', swatch: '#a626aa', note: '最顶层', symbols: ['701', '702', '706', '704', '709', '708'] }
+];
+
+const SYMBOLS = {
+  /* ── 建筑与硬质地物 ── */
+  '521':   { code: '521', name: '建筑', group: 'buildings', kind: 'area', layer: 'building', z: 36, fill: '#2f353b', stroke: '#0f1317', sw: 1.1, desc: '深灰填充 + 黑色轮廓' },
+  '521.1': { code: '521.1', name: '屋檐 / 廊道', group: 'buildings', kind: 'area', layer: 'canopy', z: 34, fill: '#cfd5dc', stroke: '#3d454f', sw: 0.9, desc: '浅灰填充 + 黑细边' },
+  '501':   { code: '501', name: '铺装区 / 硬地', group: 'buildings', kind: 'area', layer: 'paved', z: 15, fill: '#e8b87d', stroke: 'rgba(132,86,28,.38)', sw: 0.65, desc: '浅棕黄硬质铺装' },
+  '505':   { code: '505', name: '园路 / 小径', group: 'buildings', kind: 'line', layer: 'path', z: 22, stroke: '#1c2229', sw: 1.5, dash: [4.2, 2.5], desc: '黑色虚线' },
+  '515':   { code: '515', name: '可穿越围墙', group: 'buildings', kind: 'line', layer: 'wallPass', z: 24, stroke: '#4b5563', sw: 1.05, desc: '细灰线，可通行' },
+  '518':   { code: '518', name: '不可穿越高墙 / 栅栏', group: 'buildings', kind: 'line', layer: 'wallHigh', z: 26, stroke: '#13171c', sw: 2.6, decor: 'ticks', decorColor: '#13171c', decorSpacing: 7, decorLen: 2.8, decorWidth: 1.25, desc: '粗黑线 + 短齿' },
+  '520':   { code: '520', name: '台阶 / 楼梯', group: 'buildings', kind: 'line', layer: 'steps', z: 28, stroke: '#1e2329', sw: 1.25, decor: 'steps', decorColor: '#1e2329', decorSpacing: 2.8, decorLen: 4.2, decorWidth: 1.15, desc: '横档线，表示台阶' },
+
+  /* ── 植被与空地 ── */
+  '401':   { code: '401', name: '开阔空地', group: 'vegetation', kind: 'area', layer: 'terrain', z: 10, fill: '#fcd15b', desc: '黄色纯色填充' },
+  '402':   { code: '402', name: '半开阔地', group: 'vegetation', kind: 'area', layer: 'terrain', z: 10, fill: '#fbe7a1', pattern: 'roughOpen', desc: '浅黄底 + 白色点阵' },
+  '403':   { code: '403', name: '散树空地', group: 'vegetation', kind: 'area', layer: 'terrain', z: 10, fill: '#fcd15b', pattern: 'scatterTrees', desc: '黄底 + 绿点阵 Pattern' },
+  '405':   { code: '405', name: '可跑林地', group: 'vegetation', kind: 'area', layer: 'terrain', z: 10, fill: '#ffffff', stroke: 'rgba(140,150,162,.30)', sw: 0.5, desc: '白底，标准可跑林' },
+  '406':   { code: '406', name: '慢跑林地', group: 'vegetation', kind: 'area', layer: 'terrain', z: 10, fill: '#9fd683', desc: '浅绿填充' },
+  '408':   { code: '408', name: '难通行植被', group: 'vegetation', kind: 'area', layer: 'terrain', z: 10, fill: '#4caf50', desc: '中绿填充' },
+  '410':   { code: '410', name: '不可穿越植被', group: 'vegetation', kind: 'area', layer: 'terrain', z: 10, fill: '#1b6b2e', pattern: 'impassableGreen', desc: '深绿 + 暗纹 Pattern' },
+  '418':   { code: '418', name: '独立树', group: 'vegetation', kind: 'point', layer: 'pointNature', z: 19, pointType: 'tree', stroke: '#1b6b2e', desc: '绿圈点符号' },
+
+  /* ── 水体与地貌 ── */
+  '301':   { code: '301', name: '不可穿越水体', group: 'terrain', kind: 'area', layer: 'water', z: 12, fill: '#5bc2e7', stroke: '#15202b', sw: 1.0, desc: '蓝色填充 + 黑边' },
+  '101':   { code: '101', name: '等高线', group: 'terrain', kind: 'line', layer: 'contour', z: 18, stroke: '#b86b29', sw: 1.0, desc: '棕色曲线' },
+  '104':   { code: '104', name: '土崖 / 陡坎', group: 'terrain', kind: 'line', layer: 'contour', z: 18, stroke: '#b86b29', sw: 1.7, decor: 'ticks', decorColor: '#b86b29', decorSpacing: 5.4, decorLen: 2.4, decorWidth: 1.1, desc: '棕色带齿线' },
+
+  /* ── 紫色赛事层 ── */
+  '701':   { code: '701', name: '起点', group: 'course', kind: 'point', layer: 'event', z: 50, pointType: 'start', stroke: '#a626aa', desc: '紫色三角形' },
+  '702':   { code: '702', name: '检查点', group: 'course', kind: 'point', layer: 'event', z: 50, pointType: 'control', stroke: '#a626aa', desc: '紫圆圈 + 自动递增编号' },
+  '706':   { code: '706', name: '终点', group: 'course', kind: 'point', layer: 'event', z: 50, pointType: 'finish', stroke: '#a626aa', desc: '双紫圆圈' },
+  '704':   { code: '704', name: '连线', group: 'course', kind: 'line', layer: 'event', z: 50, stroke: '#a626aa', sw: 1.8, desc: '紫色赛段连线' },
+  '709':   { code: '709', name: '禁入区域', group: 'course', kind: 'area', layer: 'event', z: 50, fill: 'rgba(166,38,170,0.10)', stroke: 'rgba(166,38,170,0.34)', sw: 0.55, pattern: 'forbidden', desc: '紫色斜线网格 Pattern' },
+  '708':   { code: '708', name: '不可穿越边界', group: 'course', kind: 'line', layer: 'event', z: 50, stroke: '#a626aa', sw: 3.2, desc: '粗紫线' }
+};
+
+const LAYER_ORDER = ['ref', 'terrain', 'water', 'paved', 'contour', 'pointNature', 'path', 'wallPass', 'wallHigh', 'steps', 'canopy', 'building', 'event', 'gpx', 'overlay'];
+const EXPORT_LAYER_IDS = ['terrain', 'water', 'paved', 'contour', 'pointNature', 'path', 'wallPass', 'wallHigh', 'steps', 'canopy', 'building', 'event'];
+const HELPER_LAYER_IDS = ['ref', 'gpx', 'overlay'];
+
+const state = {
+  mapScale: 4000,
+  activeSymbolId: '521',
+  tool: 'ortho',
+  pointPlace: false,
+  selection: [],
+  selectedNode: null,
+  draft: null,
+  penDrag: null,
+  circleDrag: null,
+  nodeDrag: null,
+  objDrag: null,
+  panState: null,
+  refDrag: null,
+  snap: { endpoint: true, edge: true, grid: false },
+  showGrid: true,
+  showRuler: true,
+  refImage: null,
+  refOpacity: 0.65,
+  refLocked: false,
+  hasGpx: false,
+  nextObjId: 1,
+  nextControlNumber: 1,
+  history: [],
+  historyIndex: -1,
+  overlayHandles: [],
+  hoverSnap: null,
+  lastClick: { time: 0, x: 0, y: 0 },
+  spaceDown: false,
+  pointerId: null,
+  docLabel: '空白画布',
+  collapsedGroups: {}
+};
+
+const L = {};
+let view = null;
+let paperCanvas, gridCanvas, hudCanvas, stageEl;
+let toastTimer = null;
+let modalAction = null;
+
+/* ───────── 基础工具函数 ───────── */
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const fmt = (v, digits = 1) => Number(v).toFixed(digits);
+const kindLabel = (sym) => (sym.group === 'course' ? '赛事·' : '') + (sym.kind === 'area' ? '面' : sym.kind === 'line' ? '线' : '点');
+const isEventSym = (sym) => sym.group === 'course';
+
+function symById(id) { return SYMBOLS[id]; }
+function getActiveSymbol() { return SYMBOLS[state.activeSymbolId]; }
+function mmOf(units) { return units * MM_PER_UNIT; }
+function metersOf(units) { return units * MM_PER_UNIT * state.mapScale / 1000; }
+
+function showToast(msg, type = '') {
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'show ' + type;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = type; }, 2600);
+}
+
+function askConfirm(title, body, onOk, okText = '确认') {
+  $('modalTitle').textContent = title;
+  $('modalBody').textContent = body;
+  $('modalOk').textContent = okText;
+  modalAction = onOk;
+  $('modal').classList.remove('hidden');
+}
+function closeModal(confirmed) {
+  $('modal').classList.add('hidden');
+  const fn = modalAction;
+  modalAction = null;
+  if (confirmed && fn) fn();
+}
+
+/* ───────── Paper.js 初始化与图层 ───────── */
+paperCanvas = $('paperCanvas');
+gridCanvas = $('gridCanvas');
+hudCanvas = $('hudCanvas');
+stageEl = $('stage');
+
+paper.setup(paperCanvas);
+view = paper.view;
+paper.settings.hitTolerance = 6;
+
+function createLayers() {
+  L.ref = paper.project.activeLayer;
+  L.ref.name = 'ref';
+  L.ref.data = { helper: true };
+  for (const id of LAYER_ORDER) {
+    if (id === 'ref') continue;
+    const layer = new paper.Layer();
+    layer.name = id;
+    layer.data = { helper: HELPER_LAYER_IDS.includes(id), layerId: id };
+    L[id] = layer;
+  }
+  // 严格按 Z 序重排：底 → 顶
+  for (const id of LAYER_ORDER) L[id].bringToFront();
+  L.overlay.data = { helper: true };
+  L.overlay.activate();
+}
+createLayers();
+
+function resizeStage() {
+  const rect = stageEl.getBoundingClientRect();
+  const w = Math.max(100, Math.floor(rect.width));
+  const h = Math.max(100, Math.floor(rect.height));
+  if (view.viewSize.width !== w || view.viewSize.height !== h) {
+    view.viewSize = new paper.Size(w, h);
+  }
+  for (const cv of [gridCanvas, hudCanvas]) {
+    const dpr = window.devicePixelRatio || 1;
+    cv.width = Math.floor(w * dpr);
+    cv.height = Math.floor(h * dpr);
+    cv.style.width = w + 'px';
+    cv.style.height = h + 'px';
+  }
+}
+
+/* ───────── 对象读取与几何克隆 ───────── */
+function getPrimary(item) {
+  return (item && item.data && item.data.primary) ? item.data.primary : item;
+}
+function objectFromItem(item) {
+  let cur = item;
+  while (cur) {
+    if (cur.data && cur.data.objId) return cur;
+    cur = cur.parent;
+  }
+  return null;
+}
+function getAllObjects() {
+  const out = [];
+  for (const id of EXPORT_LAYER_IDS) {
+    const layer = L[id];
+    if (!layer) continue;
+    for (const child of layer.children) {
+      if (child.data && child.data.objId) out.push(child);
+    }
+  }
+  return out;
+}
+function primaryPathsOf(primary) {
+  if (!primary) return [];
+  if (primary instanceof paper.CompoundPath) return primary.children.filter(c => c instanceof paper.Path);
+  return primary instanceof paper.Path ? [primary] : [];
+}
+function resetStyleDeep(item) {
+  item.fillColor = null;
+  item.strokeColor = null;
+  item.strokeWidth = 0;
+  item.dashArray = [];
+  item.opacity = 1;
+  item.clipped = false;
+  item.data = {};
+  if (item.children && item.children.length) item.children.forEach(resetStyleDeep);
+}
+function cloneGeometry(source) {
+  const c = source.clone(true);
+  if (c.parent) c.remove();
+  resetStyleDeep(c);
+  return c;
+}
+function pathToGeom(path) {
+  return {
+    closed: !!path.closed,
+    segments: path.segments.map(s => ({
+      p: [s.point.x, s.point.y],
+      hi: [s.handleIn.x, s.handleIn.y],
+      ho: [s.handleOut.x, s.handleOut.y]
+    }))
+  };
+}
+function primaryToGeom(primary) {
+  if (primary instanceof paper.CompoundPath) {
+    return { compound: true, paths: primary.children.filter(c => c instanceof paper.Path).map(pathToGeom) };
+  }
+  return pathToGeom(primary);
+}
+function segmentFromGeom(s) {
+  return new paper.Segment({
+    point: new paper.Point(s.p[0], s.p[1]),
+    handleIn: new paper.Point(s.hi[0], s.hi[1]),
+    handleOut: new paper.Point(s.ho[0], s.ho[1])
+  });
+}
+function primaryFromGeometry(geom) {
+  if (geom.compound) {
+    const children = geom.paths.map(p => new paper.Path({ segments: p.segments.map(segmentFromGeom), closed: !!p.closed }));
+    return new paper.CompoundPath({ children });
+  }
+  return new paper.Path({ segments: geom.segments.map(segmentFromGeom), closed: !!geom.closed });
+}
+
+/* ───────── 样式、Pattern 与线符号装饰 ───────── */
+function applyPrimaryStyle(primary, sym, preview = false) {
+  primary.fillColor = sym.fill ? new paper.Color(sym.fill) : null;
+  primary.strokeColor = sym.stroke && sym.kind !== 'point' ? new paper.Color(sym.stroke) : null;
+  primary.strokeWidth = sym.stroke ? (sym.sw || 1) : 0;
+  primary.dashArray = (sym.kind === 'line' && sym.dash) ? sym.dash.slice() : [];
+  primary.strokeJoin = 'round';
+  primary.strokeCap = 'round';
+  primary.opacity = preview ? 0.62 : 1;
+}
+
+function getPatternSpec(sym) {
+  switch (sym.pattern) {
+    case 'scatterTrees': return { kind: 'dots', spacing: 8, radius: 1.05, color: '#2e8b3d' };
+    case 'roughOpen': return { kind: 'dots', spacing: 8.5, radius: 0.78, color: 'rgba(255,255,255,.88)' };
+    case 'impassableGreen': return { kind: 'hatch', spacing: 4.5, width: 0.9, color: 'rgba(7,58,22,.55)' };
+    case 'forbidden': return { kind: 'hatch', spacing: 5.4, width: 1.15, color: '#a626aa' };
+    default: return null;
+  }
+}
+
+function insidePrimary(primary, pt) {
+  try { return primary.contains(pt); } catch (e) { return true; }
+}
+
+function populatePatternDecor(group, primary, sym) {
+  group.removeChildren();
+  const spec = getPatternSpec(sym);
+  if (!spec) return;
+  const bounds = primary.bounds;
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
+
+  if (spec.kind === 'dots') {
+    const sp = spec.spacing;
+    const rowStep = sp * 0.86;
+    let row = 0;
+    for (let y = bounds.top + sp * 0.55; y <= bounds.bottom + sp * 0.3; y += rowStep, row++) {
+      const offset = (row % 2) ? sp * 0.5 : 0;
+      for (let x = bounds.left + sp * 0.35 + offset; x <= bounds.right + sp * 0.3; x += sp) {
+        const pt = new paper.Point(x, y);
+        if (!insidePrimary(primary, pt)) continue;
+        const dot = new paper.Path.Circle({ center: pt, radius: spec.radius });
+        dot.fillColor = new paper.Color(spec.color);
+        dot.strokeColor = null;
+        group.addChild(dot);
+      }
+    }
+    return;
+  }
+
+  if (spec.kind === 'hatch') {
+    // 将 45° 斜线按奇偶相交区间裁剪为真实矢量线段：
+    // 画布、SVG 与 PNG 渲染完全一致，且缩放不失真。
+    const pad = 3;
+    const step = spec.spacing * Math.SQRT2;
+    const start = bounds.left + bounds.top - pad * 2;
+    const end = bounds.right + bounds.bottom + pad * 2;
+    const top = bounds.top - pad;
+    const bottom = bounds.bottom + pad;
+    for (let c = start; c <= end; c += step) {
+      const line = new paper.Path.Line({ from: [c - top, top], to: [c - bottom, bottom] });
+      let ints = [];
+      try { ints = primary.getIntersections(line); } catch (err) { ints = []; }
+      line.remove();
+      if (!ints.length) continue;
+      const pts = [];
+      for (const loc of ints) {
+        const pt = loc.point;
+        if (!pts.some(q => q.getDistance(pt) < 0.02)) pts.push(pt.clone());
+      }
+      pts.sort((a, b) => a.x - b.x);
+      for (let i = 0; i + 1 < pts.length; i += 2) {
+        const a = pts[i], b = pts[i + 1];
+        if (a.getDistance(b) < 0.15) continue;
+        const seg = new paper.Path.Line({
+          from: a, to: b,
+          strokeColor: new paper.Color(spec.color),
+          strokeWidth: spec.width,
+          strokeCap: 'butt'
+        });
+        group.addChild(seg);
+      }
+    }
+  }
+}
+
+function refreshPatternDecor(obj) {
+  const decor = obj.data && obj.data.decorGroup;
+  if (!decor) return;
+  const sym = SYMBOLS[obj.data.symbolId];
+  populatePatternDecor(decor, obj.data.primary, sym);
+}
+
+function populateLineDecor(group, primary, sym) {
+  group.removeChildren();
+  if (!(primary instanceof paper.Path)) return;
+  const total = primary.length;
+  if (!(total > 0.6)) return;
+  const spacing = sym.decorSpacing || 6;
+  const len = sym.decorLen || 2.5;
+  const count = Math.max(1, Math.floor(total / spacing));
+  const start = ((total - count * spacing) / 2) + spacing * 0.5;
+  for (let i = 0; i < count; i++) {
+    let d = start + i * spacing;
+    if (d >= total) d = total - 0.12;
+    if (d <= 0.02) d = 0.02;
+    const pt = primary.getPointAt(d);
+    if (!pt) continue;
+    const nrm = primary.getNormalAt(d);
+    if (!nrm) continue;
+    let a, b;
+    if (sym.decor === 'steps') {
+      a = pt.subtract(nrm.multiply(len * 0.5));
+      b = pt.add(nrm.multiply(len * 0.5));
+    } else {
+      a = pt;
+      b = pt.add(nrm.multiply(len));
+    }
+    const tick = new paper.Path.Line({
+      from: a, to: b,
+      strokeColor: new paper.Color(sym.decorColor || sym.stroke),
+      strokeWidth: sym.decorWidth || 1.1,
+      strokeCap: 'round'
+    });
+    group.addChild(tick);
+  }
+}
+
+function refreshLineDecor(obj) {
+  const decor = obj.data && obj.data.decorGroup;
+  if (!decor) return;
+  const sym = SYMBOLS[obj.data.symbolId];
+  populateLineDecor(decor, obj.data.primary, sym);
+}
+
+function syncDecor(obj) {
+  if (!obj || !obj.data || !obj.data.decorGroup) return;
+  const sym = SYMBOLS[obj.data.symbolId];
+  if (sym.pattern) refreshPatternDecor(obj);
+  else if (sym.decor) refreshLineDecor(obj);
+}
+
+/* ───────── 对象工厂 ───────── */
+function nextControlLabel(snapNumber) {
+  let num;
+  if (snapNumber !== undefined && snapNumber !== null && String(snapNumber).trim() !== '') {
+    num = String(snapNumber);
+  } else {
+    num = String(state.nextControlNumber++);
+  }
+  const n = parseInt(num, 10);
+  if (!Number.isNaN(n) && n >= state.nextControlNumber) state.nextControlNumber = n + 1;
+  return num;
+}
+
+function createPointObject(snap) {
+  const sym = SYMBOLS[snap.symbolId];
+  const g = new paper.Group();
+  const ax = snap.x, ay = snap.y;
+  const color = sym.stroke || '#a626aa';
+  if (sym.pointType === 'tree') {
+    const c = new paper.Path.Circle({ center: [ax, ay], radius: 3.4 });
+    c.fillColor = new paper.Color('#ffffff');
+    c.strokeColor = new paper.Color(color);
+    c.strokeWidth = 1.5;
+    g.addChild(c);
+  } else if (sym.pointType === 'start') {
+    const r = 6.8;
+    const p = new paper.Path({
+      segments: [
+        [ax, ay - r],
+        [ax + r * 0.866, ay + r * 0.5],
+        [ax - r * 0.866, ay + r * 0.5]
+      ],
+      closed: true,
+      strokeColor: new paper.Color(color),
+      strokeWidth: 2.1
+    });
+    p.strokeJoin = 'round';
+    g.addChild(p);
+  } else if (sym.pointType === 'control') {
+    const c = new paper.Path.Circle({ center: [ax, ay], radius: 9 });
+    c.strokeColor = new paper.Color(color);
+    c.strokeWidth = 2.1;
+    g.addChild(c);
+    const num = nextControlLabel(snap.number);
+    const txt = new paper.PointText({
+      point: [ax + 6.8, ay - 7.2],
+      content: num,
+      fillColor: new paper.Color(color),
+      fontFamily: 'Arial, "Segoe UI", sans-serif',
+      fontWeight: '700',
+      fontSize: 11
+    });
+    txt.data = { role: 'controlLabel' };
+    g.addChild(txt);
+    g.data.number = num;
+  } else if (sym.pointType === 'finish') {
+    const c1 = new paper.Path.Circle({ center: [ax, ay], radius: 9 });
+    c1.strokeColor = new paper.Color(color); c1.strokeWidth = 2.1;
+    const c2 = new paper.Path.Circle({ center: [ax, ay], radius: 5.6 });
+    c2.strokeColor = new paper.Color(color); c2.strokeWidth = 2.1;
+    g.addChild(c1); g.addChild(c2);
+  } else {
+    const c = new paper.Path.Circle({ center: [ax, ay], radius: 3.2 });
+    c.fillColor = new paper.Color(color);
+    g.addChild(c);
+  }
+  g.data.objId = snap.id;
+  g.data.symbolId = snap.symbolId;
+  g.data.kind = 'point';
+  g.data.primary = null;
+  g.data.anchor = new paper.Point(ax, ay);
+  const layer = L[sym.layer];
+  layer.addChild(g);
+  return g;
+}
+
+function createObjectFromSnapshot(snap) {
+  const sym = SYMBOLS[snap.symbolId];
+  if (!sym) throw new Error('Unknown symbol ' + snap.symbolId);
+  if (sym.kind === 'point') return createPointObject(snap);
+  const primary = primaryFromGeometry(snap.geometry);
+  const layer = L[sym.layer];
+
+  if (sym.pattern) {
+    applyPrimaryStyle(primary, sym);
+    const decor = new paper.Group();
+    decor.data = { role: 'patternDecor' };
+    populatePatternDecor(decor, primary, sym);
+    const g = new paper.Group();
+    g.data = { objId: snap.id, symbolId: snap.symbolId, kind: sym.kind, primary: null, decorGroup: null };
+    g.addChild(primary);
+    g.addChild(decor);
+    g.data.primary = primary;
+    g.data.decorGroup = decor;
+    layer.addChild(g);
+    return g;
+  }
+
+  if (sym.kind === 'line' && sym.decor) {
+    applyPrimaryStyle(primary, sym);
+    const decor = new paper.Group();
+    decor.data = { role: 'lineDecor' };
+    populateLineDecor(decor, primary, sym);
+    const g = new paper.Group();
+    g.data = { objId: snap.id, symbolId: snap.symbolId, kind: 'line', primary: null, decorGroup: null };
+    g.addChild(primary);
+    g.addChild(decor);
+    g.data.primary = primary;
+    g.data.decorGroup = decor;
+    layer.addChild(g);
+    return g;
+  }
+
+  applyPrimaryStyle(primary, sym);
+  primary.data = { objId: snap.id, symbolId: snap.symbolId, kind: sym.kind, primary };
+  layer.addChild(primary);
+  return primary;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   历史栈 · 对象转换 · UI 渲染 · 覆盖层
+   ═══════════════════════════════════════════════════════════════ */
+function esc(v) {
+  return String(v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+function serializeObject(item) {
+  const d = item.data;
+  const sym = SYMBOLS[d.symbolId];
+  if (sym.kind === 'point') {
+    return {
+      id: d.objId,
+      symbolId: d.symbolId,
+      kind: 'point',
+      x: d.anchor.x,
+      y: d.anchor.y,
+      number: d.number !== undefined ? d.number : null
+    };
+  }
+  return {
+    id: d.objId,
+    symbolId: d.symbolId,
+    kind: sym.kind,
+    geometry: primaryToGeom(getPrimary(item))
+  };
+}
+
+function captureState() {
+  return {
+    objects: getAllObjects().map(serializeObject),
+    nextObjId: state.nextObjId,
+    nextControlNumber: state.nextControlNumber
+  };
+}
+
+function restoreState(snap) {
+  if (!snap) return;
+  state.draft = null;
+  state.penDrag = null;
+  state.circleDrag = null;
+  state.nodeDrag = null;
+  state.objDrag = null;
+  state.selectedNode = null;
+  state.hoverSnap = null;
+  state.selection = [];
+  for (const id of EXPORT_LAYER_IDS) {
+    try { L[id].removeChildren(); } catch (e) { /* empty */ }
+  }
+  state.nextObjId = snap.nextObjId;
+  state.nextControlNumber = snap.nextControlNumber;
+  for (const s of snap.objects) {
+    try { createObjectFromSnapshot(s); } catch (err) { console.error('restore object failed', err, s); }
+  }
+  refreshAllUI();
+  renderOverlay();
+}
+
+function resetHistory() {
+  state.history = [captureState()];
+  state.historyIndex = 0;
+  updateHistoryButtons();
+}
+
+function pushHistory() {
+  const snap = captureState();
+  state.history = state.history.slice(0, state.historyIndex + 1);
+  state.history.push(snap);
+  if (state.history.length > 60) state.history.shift();
+  state.historyIndex = state.history.length - 1;
+  updateHistoryButtons();
+}
+
+function undo() {
+  if (state.draft) { cancelDraft(); showToast('已取消当前绘制'); return; }
+  if (state.nodeDrag || state.objDrag || state.panState) return;
+  if (state.historyIndex <= 0) { showToast('没有可撤销的操作'); return; }
+  state.historyIndex -= 1;
+  restoreState(state.history[state.historyIndex]);
+  updateHistoryButtons();
+  showToast('已撤销');
+}
+
+function redo() {
+  if (state.historyIndex >= state.history.length - 1) { showToast('没有可重做的操作'); return; }
+  state.historyIndex += 1;
+  restoreState(state.history[state.historyIndex]);
+  updateHistoryButtons();
+  showToast('已重做');
+}
+
+function updateHistoryButtons() {
+  $('btnUndo').disabled = !(state.historyIndex > 0 || state.draft);
+  $('btnRedo').disabled = !(state.historyIndex < state.history.length - 1);
+}
+
+/* ───────── 符号图标（内联 SVG） ───────── */
+function iconStroke(sym) {
+  if (sym.stroke) return sym.stroke;
+  switch (sym.code) {
+    case '401': case '403': return '#d7b143';
+    case '402': return '#d9c06c';
+    case '405': return '#cbd5e0';
+    case '406': return '#70b25f';
+    case '408': return '#338238';
+    case '410': return '#0c451b';
+    default: return '#cbd5e1';
+  }
+}
+
+function symbolIconHTML(sym) {
+  const sid = sym.code.replace(/[^a-zA-Z0-9]/g, '');
+  if (sym.kind === 'area') {
+    let fill = sym.fill || '#ffffff';
+    let defs = '';
+    if (sym.pattern === 'scatterTrees') {
+      defs = `<pattern id="ip-${sid}" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#fcd15b"/><circle cx="3" cy="3" r="1.05" fill="#2e8b3d"/></pattern>`;
+      fill = `url(#ip-${sid})`;
+    } else if (sym.pattern === 'roughOpen') {
+      defs = `<pattern id="ip-${sid}" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#fbe7a1"/><circle cx="3" cy="3" r="0.9" fill="#ffffff"/></pattern>`;
+      fill = `url(#ip-${sid})`;
+    } else if (sym.pattern === 'impassableGreen') {
+      defs = `<pattern id="ip-${sid}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="#1b6b2e"/><line x1="0" y1="0" x2="0" y2="5" stroke="#0a4219" stroke-width="1.5"/></pattern>`;
+      fill = `url(#ip-${sid})`;
+    } else if (sym.pattern === 'forbidden') {
+      defs = `<pattern id="ip-${sid}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="rgba(166,38,170,.11)"/><line x1="0" y1="0" x2="0" y2="5" stroke="#a626aa" stroke-width="1.5"/></pattern>`;
+      fill = `url(#ip-${sid})`;
+    }
+    const stroke = iconStroke(sym);
+    const sw = sym.code === '521' ? 1.6 : 1.1;
+    return `<svg viewBox="0 0 42 30" aria-hidden="true"><defs>${defs}</defs><rect x="5" y="5" width="32" height="20" rx="1.4" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${sw}"/></svg>`;
+  }
+  if (sym.kind === 'line') {
+    const color = sym.stroke || '#1c2229';
+    const lw = clamp((sym.sw || 1.2) * 1.35, 1.4, 5);
+    let body = '';
+    if (sym.code === '101' || sym.code === '104' || sym.code === '704' || sym.code === '708') {
+      body = `<path d="M4.5 18 C 11 7, 17 23, 23 14 S 32 8, 37.5 15" fill="none" stroke="${esc(color)}" stroke-width="${lw}" stroke-linecap="round"/>`;
+    } else {
+      const dash = sym.dash ? ` stroke-dasharray="${sym.dash.map(v => (v * 1.05).toFixed(1)).join(' ')}"` : '';
+      const sw = sym.code === '515' ? 1.7 : sym.code === '505' ? 2.0 : lw;
+      body = `<path d="M5 15 H37" fill="none" stroke="${esc(color)}" stroke-width="${sw}" stroke-linecap="round"${dash}/>`;
+    }
+    if (sym.decor === 'ticks') {
+      const y2 = sym.code === '104' ? 19.5 : 21.5;
+      body += `<path d="M11 14.5v${(y2 - 14.5).toFixed(1)}M19 14.5v${(y2 - 14.5).toFixed(1)}M27 14.5v${(y2 - 14.5).toFixed(1)}M35 14.5v${(y2 - 14.5).toFixed(1)}" stroke="${esc(sym.decorColor || color)}" stroke-width="1.25" stroke-linecap="round"/>`;
+    } else if (sym.decor === 'steps') {
+      body += `<path d="M10 10.8v8.4M16 10.8v8.4M22 10.8v8.4M28 10.8v8.4M34 10.8v8.4" stroke="${esc(sym.decorColor || color)}" stroke-width="1.25" stroke-linecap="round"/>`;
+    }
+    return `<svg viewBox="0 0 42 30" aria-hidden="true">${body}</svg>`;
+  }
+  // 点符号
+  const c = sym.stroke || '#a626aa';
+  if (sym.pointType === 'tree') {
+    return `<svg viewBox="0 0 42 30" aria-hidden="true"><circle cx="21" cy="15" r="6.8" fill="#ffffff" stroke="${esc(c)}" stroke-width="2.1"/></svg>`;
+  }
+  if (sym.pointType === 'start') {
+    return `<svg viewBox="0 0 42 30" aria-hidden="true"><path d="M21 6.3 28.8 21.6H13.2L21 6.3Z" fill="none" stroke="${esc(c)}" stroke-width="2.2" stroke-linejoin="round"/></svg>`;
+  }
+  if (sym.pointType === 'control') {
+    return `<svg viewBox="0 0 42 30" aria-hidden="true"><circle cx="18.5" cy="16.5" r="6.8" fill="none" stroke="${esc(c)}" stroke-width="2.1"/><text x="25.2" y="11.4" font-size="10" font-weight="700" fill="${esc(c)}" font-family="Arial, sans-serif">1</text></svg>`;
+  }
+  if (sym.pointType === 'finish') {
+    return `<svg viewBox="0 0 42 30" aria-hidden="true"><circle cx="21" cy="15" r="7.4" fill="none" stroke="${esc(c)}" stroke-width="2.1"/><circle cx="21" cy="15" r="4.4" fill="none" stroke="${esc(c)}" stroke-width="2.1"/></svg>`;
+  }
+  return `<svg viewBox="0 0 42 30" aria-hidden="true"><circle cx="21" cy="15" r="4" fill="${esc(c)}"/></svg>`;
+}
+
+/* ───────── 符号栏渲染 ───────── */
+function renderSymbolList() {
+  const list = $('symbolList');
+  list.innerHTML = '';
+  for (const group of SYMBOL_GROUPS) {
+    const section = document.createElement('section');
+    section.className = 'symbol-group' + (state.collapsedGroups[group.id] ? ' collapsed' : '');
+    section.dataset.group = group.id;
+    const header = document.createElement('button');
+    header.type = 'button';
+    header.className = 'group-header';
+    header.innerHTML = `
+      <span class="group-swatch" style="background:${group.swatch}"></span>
+      <span class="group-title">${esc(group.title)}</span>
+      <span class="group-count">${group.note} · ${group.symbols.length}</span>
+      <svg class="group-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
+    header.addEventListener('click', () => {
+      state.collapsedGroups[group.id] = !state.collapsedGroups[group.id];
+      section.classList.toggle('collapsed', !!state.collapsedGroups[group.id]);
+    });
+    const body = document.createElement('div');
+    body.className = 'group-body';
+    for (const id of group.symbols) {
+      const sym = SYMBOLS[id];
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'symbol-row' + (group.id === 'course' ? ' event-sym' : '');
+      row.dataset.symbol = id;
+      row.title = `${sym.code} ${sym.name} · ${kindLabel(sym)} · ${sym.desc || ''}`;
+      row.innerHTML = `
+        <span class="sym-icon">${symbolIconHTML(sym)}</span>
+        <span class="sym-text">
+          <span class="sym-line1"><span class="sym-code">${esc(sym.code)}</span><span class="sym-name">${esc(sym.name)}</span></span>
+          <span class="sym-desc">${esc(sym.desc || '')}</span>
+        </span>
+        <span class="sym-kind-dot ${sym.kind}" title="${esc(kindLabel(sym))}"></span>`;
+      row.addEventListener('click', () => onSymbolClick(id));
+      body.appendChild(row);
+    }
+    section.appendChild(header);
+    section.appendChild(body);
+    list.appendChild(section);
+  }
+  updateSymbolActiveUI();
+}
+
+function updateSymbolActiveUI() {
+  document.querySelectorAll('.symbol-row').forEach(row => {
+    row.classList.toggle('active', row.dataset.symbol === state.activeSymbolId);
+  });
+}
+
+function updateActiveSymbolUI() {
+  const sym = getActiveSymbol();
+  $('activeIcon').innerHTML = symbolIconHTML(sym);
+  $('activeName').innerHTML = `<span class="code">${esc(sym.code)}</span>${esc(sym.name)}`;
+  const tag = $('activeKind');
+  tag.textContent = kindLabel(sym);
+  tag.className = 'kind-tag ' + sym.kind + (isEventSym(sym) ? ' event' : '');
+  updateSymbolActiveUI();
+  updateStatus();
+}
+
+function updateToolButtons() {
+  const sym = getActiveSymbol();
+  document.querySelectorAll('[data-tool]').forEach(btn => {
+    const t = btn.dataset.tool;
+    let disabled = false;
+    if (sym.kind === 'point') disabled = !(t === 'select' || t === 'circle');
+    else if (sym.kind === 'line') disabled = (t === 'polygon');
+    btn.disabled = disabled;
+    btn.classList.toggle('active', t === state.tool);
+  });
+  document.querySelectorAll('[data-snap]').forEach(btn => {
+    btn.classList.toggle('on', !!state.snap[btn.dataset.snap]);
+  });
+  $('btnToggleGrid').classList.toggle('on', state.showGrid);
+  $('btnToggleRuler').classList.toggle('on', state.showRuler);
+}
+
+function toolAllowed(tool, sym) {
+  if (tool === 'select') return true;
+  if (tool === 'circle') return true;
+  if (tool === 'node') return sym.kind !== 'point';
+  if (sym.kind === 'point') return false;
+  if (sym.kind === 'line') return tool === 'pen' || tool === 'ortho';
+  return tool === 'pen' || tool === 'ortho' || tool === 'polygon';
+}
+
+function defaultToolFor(sym) {
+  if (sym.kind === 'point') return 'select';
+  if (sym.kind === 'line') return 'pen';
+  return 'polygon';
+}
+
+function ensureCompatibleTool(sym) {
+  if (!toolAllowed(state.tool, sym)) {
+    if (state.draft) cancelDraft();
+    state.tool = defaultToolFor(sym);
+    state.selectedNode = null;
+  }
+}
+
+/* ───────── 选中态与检查器 ───────── */
+function refreshSelectionUI() {
+  const n = state.selection.length;
+  const count = $('selectionCount');
+  const empty = $('selectionEmpty');
+  const detail = $('selectionDetail');
+  if (!n) {
+    count.textContent = '未选中';
+    empty.style.display = '';
+    empty.textContent = '单击画布对象进行选择；Shift+单击可多选，用于合并 / 挖洞。';
+    detail.style.display = 'none';
+    detail.innerHTML = '';
+    return;
+  }
+  empty.style.display = 'none';
+  detail.style.display = '';
+  count.textContent = n === 1 ? '1 个对象' : `${n} 个对象`;
+
+  if (n === 1) {
+    const obj = state.selection[0];
+    const sym = SYMBOLS[obj.data.symbolId];
+    const numberField = sym.code === '702'
+      ? `<label class="control-num-field">检查点编号 <input id="controlNumInput" type="text" maxlength="4" value="${esc(obj.data.number || '')}" title="编辑检查点编号后按 Enter 或失焦保存"></label>`
+      : '';
+    detail.innerHTML = `
+      <div class="selection-detail">已选：<strong>${esc(sym.code)} ${esc(sym.name)}</strong>（${esc(kindLabel(sym))}）</div>
+      ${numberField}
+      <div class="selection-actions">
+        <button class="mini-btn" id="btnClearSel">取消选择</button>
+        <button class="mini-btn danger" id="btnDeleteSel">删除对象</button>
+      </div>`;
+    $('btnClearSel').addEventListener('click', () => { clearSelection(); });
+    $('btnDeleteSel').addEventListener('click', () => deleteSelection());
+    const input = $('controlNumInput');
+    if (input) {
+      input.addEventListener('change', () => updateControlNumber(input));
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); input.blur(); }
+        ev.stopPropagation();
+      });
+    }
+  } else {
+    const allAreas = state.selection.every(o => SYMBOLS[o.data.symbolId].kind === 'area');
+    const chips = state.selection.map(o => {
+      const s = SYMBOLS[o.data.symbolId];
+      return `<span class="legend-pill">${esc(s.code)} ${esc(s.name)}</span>`;
+    }).join(' ');
+    detail.innerHTML = `
+      <div class="selection-detail">已选 ${n} 个对象：<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px">${chips}</div></div>
+      <div class="selection-detail" style="color:${allAreas ? '#2c5d3a' : '#9a5a00'}">${allAreas ? '可执行「合并」或「挖洞 / 裁剪」（挖洞时自动以最大面为基底）。' : '合并 / 裁剪仅支持面对象，请仅选择面对象。'}</div>
+      <div class="selection-actions">
+        <button class="mini-btn" id="btnClearSel">取消选择</button>
+        <button class="mini-btn danger" id="btnDeleteSel">删除所选</button>
+      </div>`;
+    $('btnClearSel').addEventListener('click', () => { clearSelection(); });
+    $('btnDeleteSel').addEventListener('click', () => deleteSelection());
+  }
+}
+
+function updateControlNumber(input) {
+  const obj = state.selection[0];
+  if (!obj || obj.data.symbolId !== '702') return;
+  const val = input.value.trim();
+  if (!val) { input.value = obj.data.number || ''; return; }
+  if (val === obj.data.number) return;
+  obj.data.number = val;
+  const label = obj.children.find(c => c.data && c.data.role === 'controlLabel');
+  if (label) label.content = val;
+  const num = parseInt(val, 10);
+  if (!Number.isNaN(num) && num >= state.nextControlNumber) state.nextControlNumber = num + 1;
+  pushHistory();
+  renderOverlay();
+  showToast(`检查点编号已更新为 ${val}`, 'ok');
+}
+
+function clearSelection(render = true) {
+  state.selection = [];
+  state.selectedNode = null;
+  if (render) {
+    refreshSelectionUI();
+    renderOverlay();
+    updateStatus();
+  }
+}
+
+function setSelection(items) {
+  state.selection = items.filter(Boolean);
+  state.selectedNode = null;
+  refreshSelectionUI();
+  renderOverlay();
+  updateStatus();
+}
+
+function deleteSelection() {
+  if (!state.selection.length) return;
+  const n = state.selection.length;
+  for (const obj of state.selection) {
+    try { obj.remove(); } catch (e) { /* noop */ }
+  }
+  state.selection = [];
+  state.selectedNode = null;
+  pushHistory();
+  refreshSelectionUI();
+  renderOverlay();
+  updateStatus();
+  showToast(`已删除 ${n} 个对象`, 'ok');
+}
+
+function convertObjectSymbol(obj, newSymbolId) {
+  const snap = serializeObject(obj);
+  const oldId = obj.data.objId;
+  snap.symbolId = newSymbolId;
+  snap.id = oldId;
+  const sym = SYMBOLS[newSymbolId];
+  if (sym.kind === 'point') {
+    snap.number = sym.code === '702' ? null : null;
+    if (sym.code !== '702') delete snap.number;
+  }
+  try { obj.remove(); } catch (e) { /* noop */ }
+  const fresh = createObjectFromSnapshot(snap);
+  state.selection = [fresh];
+  state.selectedNode = null;
+  pushHistory();
+  refreshSelectionUI();
+  renderOverlay();
+  updateStatus();
+  return fresh;
+}
+
+/* ───────── 状态栏 ───────── */
+function getToolHint() {
+  const sym = getActiveSymbol();
+  if (sym.kind === 'point' && state.tool === 'select') {
+    if (state.pointPlace) {
+      return `<b>点符号</b>：单击画布放置「${esc(sym.code)} ${esc(sym.name)}」；按 V / 点击选择工具可切回选择模式；Esc 取消选择`;
+    }
+    return `<b>选择</b>：拖拽移动对象；Shift+单击多选；再次点击右侧「${esc(sym.code)} ${esc(sym.name)}」可继续放置点符号`;
+  }
+  switch (state.tool) {
+    case 'select':
+      return '<b>选择</b>：拖拽移动对象；Shift+单击多选；参考底图未锁定时可 Alt+拖拽底图；滚轮缩放，空格 / 中键平移画布';
+    case 'node':
+      return '<b>节点编辑</b>：拖拽锚点与贝塞尔手柄；双击线段加点；选中节点按 Delete 删点';
+    case 'pen':
+      return '<b>曲线</b>：单击加点，按住 Shift 强制水平/垂直，Ctrl+单击闭合；拖拽拉出平滑手柄；双击或 Enter 结束';
+    case 'ortho':
+      return sym.kind === 'area'
+        ? '<b>直角</b>：依次单击直角顶点，自动吸附 90°；双击 / Enter 完成并自动闭合垂直角；Esc 取消'
+        : '<b>直角</b>：依次单击直角顶点；Ctrl+单击闭合；双击 / Enter 完成；Esc 取消';
+    case 'polygon':
+      return '<b>多边形</b>：单击添加顶点；Ctrl+单击闭合；双击或 Enter 闭合成面；Esc 取消';
+    case 'circle':
+      return sym.kind === 'point'
+        ? '<b>圆形 / 点符号</b>：单击画布放置点符号'
+        : '<b>圆形</b>：按住并拖拽绘制圆形；Esc 取消';
+    default:
+      return '';
+  }
+}
+
+function updateCoords(point) {
+  if (!point) return;
+  const mmX = mmOf(point.x), mmY = mmOf(point.y);
+  const mX = metersOf(point.x), mY = metersOf(point.y);
+  $('coordX').textContent = `${fmt(mmX)} mm / ${fmt(mX)} m`;
+  $('coordY').textContent = `${fmt(mmY)} mm / ${fmt(mY)} m`;
+}
+
+function updateStatus() {
+  const sym = getActiveSymbol();
+  $('statusHint').innerHTML = getToolHint();
+  let symHtml = `<span class="code">${esc(sym.code)}</span><span>${esc(sym.name)} · ${esc(kindLabel(sym))}</span>`;
+  if (state.selection.length === 1) {
+    const sel = state.selection[0];
+    const ss = SYMBOLS[sel.data.symbolId];
+    if (sel.data.symbolId !== state.activeSymbolId) {
+      symHtml += `<span style="color:#8fa0b6">｜已选</span><span class="code" style="background:rgba(166,38,170,.28)">${esc(ss.code)}</span>`;
+    }
+  } else if (state.selection.length > 1) {
+    symHtml += `<span style="color:#8fa0b6">｜已选 ${state.selection.length}</span>`;
+  }
+  $('statusSymbol').innerHTML = symHtml;
+  const pct = Math.round(view.zoom * 100) + '%';
+  $('zoomValue').textContent = pct;
+  $('statusZoom').textContent = pct;
+  $('stageBadgeText').textContent = `${state.docLabel} · 1:${state.mapScale}`;
+}
+
+function refreshAllUI() {
+  updateActiveSymbolUI();
+  updateToolButtons();
+  refreshSelectionUI();
+  updateStatus();
+  updateHistoryButtons();
+  syncRefControls();
+  updateRefAndGpxStyles();
+}
+
+/* ───────── 覆盖层（选择高亮 / 节点手柄 / 绘制预览 / 吸附） ───────── */
+function clearOverlay() {
+  L.overlay.removeChildren();
+  state.overlayHandles = [];
+}
+
+function makeOverlayHighlight(primary, color, zoom, dash) {
+  const clone = cloneGeometry(primary);
+  clone.strokeColor = new paper.Color(color);
+  clone.fillColor = null;
+  clone.strokeWidth = 1.7 / zoom;
+  clone.dashArray = dash ? [5 / zoom, 3.5 / zoom] : [];
+  clone.opacity = 0.95;
+  L.overlay.addChild(clone);
+  return clone;
+}
+
+function drawSelectionOverlay(zoom) {
+  for (const obj of state.selection) {
+    const sym = SYMBOLS[obj.data.symbolId];
+    const isNodeMode = state.tool === 'node';
+    if (sym.kind === 'point') {
+      const p = obj.data.anchor;
+      const ring = new paper.Path.Circle({
+        center: p,
+        radius: 12.5,
+        strokeColor: new paper.Color('#2b63d9'),
+        strokeWidth: 1.5 / zoom,
+        dashArray: [4 / zoom, 3 / zoom]
+      });
+      L.overlay.addChild(ring);
+      if (isNodeMode) {
+        state.overlayHandles.push({ type: 'anchor', pathRef: null, index: 0, point: p.clone(), pointObj: true });
+      }
+    } else {
+      const primary = getPrimary(obj);
+      makeOverlayHighlight(primary, '#2b63d9', zoom, !isNodeMode);
+    }
+  }
+}
+
+function drawNodeHandles(obj, zoom) {
+  const primary = getPrimary(obj);
+  const sym = SYMBOLS[obj.data.symbolId];
+  if (sym.kind === 'point') return;
+  const paths = primaryPathsOf(primary);
+  const sel = state.selectedNode;
+  for (const p of paths) {
+    p.segments.forEach((seg, i) => {
+      const pt = seg.point;
+      // 手柄
+      if (!seg.handleIn.isZero()) drawHandle(seg, p, i, 'in', pt.add(seg.handleIn), zoom, sel);
+      if (!seg.handleOut.isZero()) drawHandle(seg, p, i, 'out', pt.add(seg.handleOut), zoom, sel);
+      // 锚点
+      const size = 7 / zoom;
+      const active = sel && sel.pathRef === p && sel.index === i;
+      const rect = new paper.Path.Rectangle({
+        point: [pt.x - size / 2, pt.y - size / 2],
+        size: [size, size],
+        fillColor: new paper.Color(active ? '#2b63d9' : '#ffffff'),
+        strokeColor: new paper.Color('#2b63d9'),
+        strokeWidth: 1.5 / zoom
+      });
+      L.overlay.addChild(rect);
+      state.overlayHandles.push({ type: 'anchor', pathRef: p, index: i, point: pt.clone() });
+    });
+  }
+}
+
+function drawHandle(seg, pathRef, index, kind, handlePoint, zoom, sel) {
+  const pt = seg.point;
+  const line = new paper.Path.Line({
+    from: pt, to: handlePoint,
+    strokeColor: new paper.Color('#6b97ee'),
+    strokeWidth: 1.1 / zoom
+  });
+  L.overlay.addChild(line);
+  const dot = new paper.Path.Circle({
+    center: handlePoint,
+    radius: 4.2 / zoom,
+    fillColor: new paper.Color('#ffffff'),
+    strokeColor: new paper.Color('#2b63d9'),
+    strokeWidth: 1.6 / zoom
+  });
+  L.overlay.addChild(dot);
+  state.overlayHandles.push({ type: 'handle', kind, pathRef, index, point: handlePoint.clone() });
+}
+
+function computeOrthoConstraint(last, raw) {
+  const dx = raw.x - last.x;
+  const dy = raw.y - last.y;
+  return Math.abs(dx) >= Math.abs(dy)
+    ? new paper.Point(raw.x, last.y)
+    : new paper.Point(last.x, raw.y);
+}
+
+function computeOrthoCorner(first, second, last) {
+  if (!first || !second || !last) return null;
+  const eps = 0.001;
+  if (Math.abs(last.x - first.x) < eps || Math.abs(last.y - first.y) < eps) return null;
+  const firstHorizontal = Math.abs(second.x - first.x) >= Math.abs(second.y - first.y);
+  const corner = firstHorizontal
+    ? new paper.Point(first.x, last.y)
+    : new paper.Point(last.x, first.y);
+  if (corner.getDistance(first) < 0.01 || corner.getDistance(last) < 0.01) return null;
+  return corner;
+}
+
+function getDraftPointsWithHover() {
+  const d = state.draft;
+  if (!d) return [];
+  const pts = d.points.map(p => ({ point: p.point, handleIn: p.handleIn, handleOut: p.handleOut }));
+  if (d.hover && !d.draggingHandle) {
+    pts.push({ point: d.hover, handleIn: new paper.Point(0, 0), handleOut: new paper.Point(0, 0) });
+  }
+  return pts;
+}
+
+function previewPathFromDraft(pts, sym, closed) {
+  const segs = pts.map(p => ({
+    point: p.point,
+    handleIn: p.handleIn || new paper.Point(0, 0),
+    handleOut: p.handleOut || new paper.Point(0, 0)
+  }));
+  const path = new paper.Path({ segments: segs, closed: !!closed });
+  applyPrimaryStyle(path, sym, true);
+  if (sym.kind === 'line') {
+    path.fillColor = null;
+    path.opacity = 0.9;
+    path.strokeWidth = Math.max(0.8, (sym.sw || 1.5) / Math.max(0.8, Math.sqrt(view.zoom) * 0.72));
+  } else if (sym.pattern) {
+    path.fillColor = new paper.Color(sym.fill);
+    path.opacity = 0.62;
+  }
+  if (pts.length < (sym.kind === 'area' ? 3 : 2)) path.fillColor = null;
+  return path;
+}
+
+function drawDraftPreview(zoom) {
+  const sym = getActiveSymbol();
+  if (state.circleDrag) {
+    const cd = state.circleDrag;
+    const radius = cd.center.getDistance(cd.point);
+    if (radius > 0.01) {
+      const circle = new paper.Path.Circle({ center: cd.center, radius });
+      applyPrimaryStyle(circle, sym, true);
+      if (sym.kind === 'line') { circle.fillColor = null; circle.opacity = 0.9; }
+      else if (sym.pattern) { circle.fillColor = new paper.Color(sym.fill); }
+      L.overlay.addChild(circle);
+      const line = new paper.Path.Line({
+        from: cd.center, to: cd.point,
+        strokeColor: new paper.Color('#2b63d9'), strokeWidth: 1 / zoom, dashArray: [3 / zoom, 3 / zoom]
+      });
+      L.overlay.addChild(line);
+      const c = new paper.Path.Circle({ center: cd.center, radius: 3.2 / zoom, fillColor: new paper.Color('#2b63d9') });
+      L.overlay.addChild(c);
+      if (state.hoverSnap && state.hoverSnap.type) drawSnapMarker(state.hoverSnap.point, zoom);
+    }
+    return;
+  }
+  const d = state.draft;
+  if (!d || !d.points.length) return;
+  const pts = getDraftPointsWithHover();
+  const need = sym.kind === 'area' ? 3 : 2;
+  const closed = sym.kind === 'area' && pts.length >= 3;
+  if (pts.length >= 2) {
+    const preview = previewPathFromDraft(pts, sym, closed);
+    L.overlay.addChild(preview);
+  }
+  // 直角闭合垂直角预览
+  if (state.tool === 'ortho' && sym.kind === 'area' && pts.length >= 3) {
+    const first = d.points[0].point;
+    const second = d.points.length > 1 ? d.points[1].point : (d.hover || pts[1].point);
+    const last = pts[pts.length - 1].point;
+    const corner = computeOrthoCorner(first, second, last);
+    if (corner) {
+      const hint = new paper.Path({
+        segments: [last, corner, first],
+        strokeColor: new paper.Color('#6b97ee'),
+        strokeWidth: 1.2 / zoom,
+        dashArray: [4 / zoom, 3 / zoom],
+        opacity: 0.85
+      });
+      L.overlay.addChild(hint);
+      const dot = new paper.Path.Circle({ center: corner, radius: 3 / zoom, fillColor: new paper.Color('#6b97ee') });
+      L.overlay.addChild(dot);
+    }
+  }
+  // 已落点
+  for (const p of d.points) {
+    const dot = new paper.Path.Circle({
+      center: p.point, radius: 3.6 / zoom,
+      fillColor: new paper.Color('#ffffff'), strokeColor: new paper.Color('#2b63d9'), strokeWidth: 1.5 / zoom
+    });
+    L.overlay.addChild(dot);
+    if ((!p.handleIn.isZero() || !p.handleOut.isZero())) {
+      if (!p.handleIn.isZero()) {
+        L.overlay.addChild(new paper.Path.Line({ from: p.point, to: p.point.add(p.handleIn), strokeColor: new paper.Color('#6b97ee'), strokeWidth: 1 / zoom }));
+        L.overlay.addChild(new paper.Path.Circle({ center: p.point.add(p.handleIn), radius: 3.2 / zoom, fillColor: new paper.Color('#ffffff'), strokeColor: new paper.Color('#2b63d9'), strokeWidth: 1.3 / zoom }));
+      }
+      if (!p.handleOut.isZero()) {
+        L.overlay.addChild(new paper.Path.Line({ from: p.point, to: p.point.add(p.handleOut), strokeColor: new paper.Color('#6b97ee'), strokeWidth: 1 / zoom }));
+        L.overlay.addChild(new paper.Path.Circle({ center: p.point.add(p.handleOut), radius: 3.2 / zoom, fillColor: new paper.Color('#ffffff'), strokeColor: new paper.Color('#2b63d9'), strokeWidth: 1.3 / zoom }));
+      }
+    }
+  }
+  if (state.hoverSnap && state.hoverSnap.type) drawSnapMarker(state.hoverSnap.point, zoom);
+}
+
+function drawSnapMarker(point, zoom) {
+  const ring = new paper.Path.Circle({
+    center: point, radius: 6.5 / zoom,
+    strokeColor: new paper.Color('#0ea5e9'), strokeWidth: 1.8 / zoom
+  });
+  L.overlay.addChild(ring);
+  const len = 4 / zoom;
+  const cross = new paper.Path({
+    segments: [[point.x - len, point.y], [point.x + len, point.y], [point.x, point.y - len], [point.x, point.y + len]],
+    strokeColor: new paper.Color('#0ea5e9'), strokeWidth: 1.2 / zoom
+  });
+  L.overlay.addChild(cross);
+}
+
+function renderOverlay() {
+  clearOverlay();
+  const zoom = view.zoom;
+  if (state.selection.length) drawSelectionOverlay(zoom);
+  if (state.tool === 'node' && state.selection.length === 1) drawNodeHandles(state.selection[0], zoom);
+  if (state.draft || state.circleDrag) drawDraftPreview(zoom);
+  if (!state.draft && !state.circleDrag && state.hoverSnap && state.hoverSnap.type && state.tool !== 'select') {
+    drawSnapMarker(state.hoverSnap.point, zoom);
+  }
+  if (paper.view) paper.view.update();
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   交互引擎：吸附 / 命中 / 绘制 / 节点编辑 / 选择移动 / 平移缩放
+   ═══════════════════════════════════════════════════════════════ */
+function eventScreenPoint(e) {
+  const rect = paperCanvas.getBoundingClientRect();
+  return new paper.Point(e.clientX - rect.left, e.clientY - rect.top);
+}
+function setCanvasCursor(cursor) {
+  paperCanvas.style.cursor = cursor || 'default';
+}
+function updateCanvasCursor() {
+  if (state.panState) { setCanvasCursor('grabbing'); return; }
+  if (state.spaceDown) { setCanvasCursor('grab'); return; }
+  if (state.objDrag || state.refDrag || state.nodeDrag) { setCanvasCursor('move'); return; }
+  const sym = getActiveSymbol();
+  if (state.tool === 'select') {
+    setCanvasCursor(sym.kind === 'point' && state.pointPlace ? 'crosshair' : 'default');
+  } else if (state.tool === 'node') {
+    setCanvasCursor('default');
+  } else {
+    setCanvasCursor('crosshair');
+  }
+}
+
+function getSnapData() {
+  const endpoints = [];
+  const paths = [];
+  for (const obj of getAllObjects()) {
+    const sym = SYMBOLS[obj.data.symbolId];
+    if (sym.kind === 'point') {
+      if (obj.data.anchor) endpoints.push(obj.data.anchor);
+      continue;
+    }
+    const primary = getPrimary(obj);
+    for (const p of primaryPathsOf(primary)) {
+      paths.push(p);
+      for (const seg of p.segments) endpoints.push(seg.point);
+    }
+  }
+  return { endpoints, paths };
+}
+
+function snapPoint(raw, opts = {}) {
+  const tol = 11 / view.zoom;
+  const data = getSnapData();
+  if (state.snap.endpoint && opts.endpoint !== false) {
+    let best = null, bestD = tol;
+    for (const pt of data.endpoints) {
+      const d = raw.getDistance(pt);
+      if (d < bestD) { bestD = d; best = pt; }
+    }
+    if (best) return { point: best.clone(), type: '端点吸附' };
+  }
+  if (state.snap.edge && opts.edge !== false) {
+    let best = null, bestD = tol;
+    for (const p of data.paths) {
+      let np = null;
+      try { np = p.getNearestPoint(raw); } catch (err) { np = null; }
+      if (!np) continue;
+      const d = raw.getDistance(np);
+      if (d < bestD) { bestD = d; best = np; }
+    }
+    if (best) return { point: best.clone(), type: '边缘吸附' };
+  }
+  if (state.snap.grid && opts.grid !== false) {
+    return {
+      point: new paper.Point(
+        Math.round(raw.x / GRID_WORLD) * GRID_WORLD,
+        Math.round(raw.y / GRID_WORLD) * GRID_WORLD
+      ),
+      type: '网格吸附'
+    };
+  }
+  return { point: raw.clone(), type: null };
+}
+
+function applyOrthoSnap(last, raw) {
+  let p = computeOrthoConstraint(last, raw);
+  let type = '90° 正交';
+  const vertical = Math.abs(p.x - last.x) < 1e-6;
+  if (state.snap.endpoint) {
+    const tol = 12 / view.zoom;
+    const data = getSnapData();
+    let best = null, bestD = tol;
+    for (const ep of data.endpoints) {
+      const aligned = Math.abs(ep.x - last.x) < 0.8 || Math.abs(ep.y - last.y) < 0.8;
+      if (!aligned) continue;
+      const d = raw.getDistance(ep);
+      if (d < bestD) { bestD = d; best = ep; }
+    }
+    if (best) {
+      if (vertical) return { point: new paper.Point(last.x, best.y), type: '端点吸附' };
+      return { point: new paper.Point(best.x, last.y), type: '端点吸附' };
+    }
+  }
+  if (state.snap.grid) {
+    if (vertical) p = new paper.Point(last.x, Math.round(p.y / GRID_WORLD) * GRID_WORLD);
+    else p = new paper.Point(Math.round(p.x / GRID_WORLD) * GRID_WORLD, last.y);
+    type = '网格吸附';
+  }
+  return { point: p, type };
+}
+
+function hitTestObject(point, tolPx = 9) {
+  // 点符号优先按锚点距离命中（无填充圆环 / 三角形同样可点选）
+  let bestPoint = null, bestPD = Infinity;
+  const ptTol = tolPx / view.zoom;
+  for (const obj of getAllObjects()) {
+    const sym = SYMBOLS[obj.data.symbolId];
+    if (sym.kind !== 'point') continue;
+    const r = (sym.code === '702' || sym.code === '706' || sym.code === '701') ? 10.5 : 5.2;
+    const d = point.getDistance(obj.data.anchor);
+    if (d <= r + ptTol && d < bestPD) { bestPD = d; bestPoint = obj; }
+  }
+  if (bestPoint) return bestPoint;
+
+  const hidden = [];
+  for (const id of HELPER_LAYER_IDS) {
+    const l = L[id];
+    if (l.visible) { l.visible = false; hidden.push(l); }
+  }
+  let hit = null;
+  try {
+    // 辅助层已隐藏，命中的顶层对象即为可见矢量对象
+    hit = paper.project.hitTest(point, {
+      fill: true,
+      stroke: true,
+      segments: false,
+      handles: false,
+      tolerance: tolPx / view.zoom
+    });
+  } catch (err) {
+    hit = null;
+  } finally {
+    for (const l of hidden) l.visible = true;
+  }
+  if (hit) {
+    const obj = objectFromItem(hit.item);
+    if (obj) return obj;
+  }
+  // 兜底：按边界距离扫描线 / 面对象
+  let best = null, bestD = tolPx / view.zoom;
+  for (const obj of getAllObjects()) {
+    const sym = SYMBOLS[obj.data.symbolId];
+    if (sym.kind === 'point') continue;
+    const primary = getPrimary(obj);
+    let np = null;
+    try { np = primary.getNearestPoint(point); } catch (err) { np = null; }
+    if (!np) continue;
+    const d = point.getDistance(np);
+    if (d <= bestD) { bestD = d; best = obj; }
+  }
+  return best;
+}
+
+function hitOverlayHandle(point, tolPx = 10) {
+  const tol = tolPx / view.zoom;
+  let best = null, bestD = tol;
+  for (const h of state.overlayHandles) {
+    const d = point.getDistance(h.point);
+    if (d <= bestD) { bestD = d; best = h; }
+  }
+  return best;
+}
+
+function detectDoubleClick(screenPt) {
+  const now = performance.now();
+  const last = state.lastClick;
+  const isDbl = (now - last.time < 340) && Math.hypot(screenPt.x - last.x, screenPt.y - last.y) < 7;
+  state.lastClick = isDbl ? { time: 0, x: 0, y: 0 } : { time: now, x: screenPt.x, y: screenPt.y };
+  return isDbl;
+}
+
+/* ───────── 视图变化 ───────── */
+function afterViewChange(zoomChanged) {
+  if (zoomChanged) updateRefAndGpxStyles();
+  drawGrid();
+  drawHud();
+  renderOverlay();
+  updateStatus();
+}
+
+function zoomAt(screenPt, factor) {
+  const before = view.viewToProject(screenPt);
+  const newZoom = clamp(view.zoom * factor, 0.25, 8);
+  if (Math.abs(newZoom - view.zoom) < 1e-6) return;
+  view.zoom = newZoom;
+  const after = view.viewToProject(screenPt);
+  view.center = view.center.add(before.subtract(after));
+  afterViewChange(true);
+}
+
+function zoomBy(factor) {
+  const rect = paperCanvas.getBoundingClientRect();
+  zoomAt(new paper.Point(rect.width / 2, rect.height / 2), factor);
+}
+
+function getSceneBounds() {
+  const objs = getAllObjects();
+  if (!objs.length) return null;
+  let box = null;
+  for (const obj of objs) {
+    const b = obj.data.kind === 'point'
+      ? new paper.Rectangle(obj.data.anchor.x - 13, obj.data.anchor.y - 13, 26, 26)
+      : getPrimary(obj).bounds;
+    if (!b || b.width === 0 && b.height === 0) continue;
+    box = box ? box.unite(b) : b.clone();
+  }
+  if (!box) return null;
+  return box;
+}
+
+function fitToContent() {
+  const box = getSceneBounds();
+  const rect = paperCanvas.getBoundingClientRect();
+  const w = Math.max(100, rect.width);
+  const h = Math.max(100, rect.height);
+  if (!box) {
+    view.zoom = HOME_ZOOM;
+    view.center = new paper.Point(HOME_CENTER.x, HOME_CENTER.y);
+    afterViewChange(true);
+    return;
+  }
+  const pad = 82;
+  const zx = (w - pad * 2) / Math.max(10, box.width);
+  const zy = (h - pad * 2) / Math.max(10, box.height);
+  view.zoom = clamp(Math.min(zx, zy), 0.3, 3.4);
+  view.center = box.center.clone();
+  afterViewChange(true);
+}
+
+/* ───────── 覆盖层命中与节点操作 ───────── */
+function deleteSelectedNode() {
+  const sel = state.selectedNode;
+  if (!sel || !sel.pathRef) {
+    showToast('请先单击选中一个节点，再按 Delete 删除', 'warn');
+    return;
+  }
+  const obj = state.selection[0];
+  if (!obj) return;
+  const sym = SYMBOLS[obj.data.symbolId];
+  const p = sel.pathRef;
+  const min = sym.kind === 'area' ? 3 : 2;
+  if (p.segments.length <= min) {
+    showToast(`${sym.kind === 'area' ? '面' : '线'}对象至少保留 ${min} 个节点`, 'warn');
+    return;
+  }
+  p.removeSegment(sel.index);
+  state.selectedNode = null;
+  syncDecor(obj);
+  pushHistory();
+  renderOverlay();
+  showToast('已删除节点', 'ok');
+}
+
+function addNodeAtNearest(raw) {
+  const obj = state.selection[0];
+  if (!obj) return;
+  const sym = SYMBOLS[obj.data.symbolId];
+  if (sym.kind === 'point') {
+    showToast('点符号没有可编辑的线段节点', 'warn');
+    return;
+  }
+  const primary = getPrimary(obj);
+  const paths = primaryPathsOf(primary);
+  let best = null;
+  for (const p of paths) {
+    let loc = null;
+    try { loc = p.getNearestLocation(raw); } catch (err) { loc = null; }
+    if (!loc) continue;
+    const d = loc.point.getDistance(raw);
+    if (!best || d < best.dist) best = { path: p, loc, dist: d };
+  }
+  if (!best || best.dist > 16 / view.zoom) {
+    showToast('请双击线段附近以添加节点', 'warn');
+    return;
+  }
+  const p = best.path;
+  const loc = best.loc;
+  let index = (typeof loc.index === 'number' ? loc.index : p.segments.length - 1) + 1;
+  if (index > p.segments.length) index = p.segments.length;
+  const newSeg = p.insert(index, loc.point.clone());
+  if (!newSeg) return;
+  // 若原曲线为平滑曲线，为新增节点补上较小手柄以保持顺畅
+  const prev = p.segments[index > 0 ? index - 1 : p.segments.length - 1];
+  const next = p.segments[(index + 1) % p.segments.length];
+  if (prev && next) {
+    const tangent = next.point.subtract(prev.point);
+    if (tangent.length > 0.01 && (!prev.handleOut.isZero() || !next.handleIn.isZero())) {
+      const h = tangent.multiply(0.12);
+      newSeg.handleIn = h.multiply(-1);
+      newSeg.handleOut = h.clone();
+    }
+  }
+  state.selectedNode = { pathRef: p, index };
+  syncDecor(obj);
+  pushHistory();
+  renderOverlay();
+  showToast('已在线段上添加节点', 'ok');
+}
+
+/* ───────── 点放置 / 绘制状态 ───────── */
+function placePointAt(pt, snapType) {
+  const sym = getActiveSymbol();
+  if (sym.kind !== 'point') return;
+  const snap = { id: state.nextObjId++, symbolId: state.activeSymbolId, kind: 'point', x: pt.x, y: pt.y };
+  const obj = createObjectFromSnapshot(snap);
+  state.hoverSnap = null;
+  state.selection = [obj];
+  state.selectedNode = null;
+  pushHistory();
+  refreshSelectionUI();
+  renderOverlay();
+  updateStatus();
+  showToast(`已放置 ${sym.code} ${sym.name}${snapType ? '（' + snapType + '）' : ''}`, 'ok');
+}
+
+function startDraft(tool, pt) {
+  state.draft = {
+    tool,
+    points: [{ point: pt.clone(), handleIn: new paper.Point(0, 0), handleOut: new paper.Point(0, 0) }],
+    hover: null,
+    draggingHandle: false
+  };
+}
+
+function addDraftPoint(d, pt) {
+  d.points.push({
+    point: pt.clone(),
+    handleIn: new paper.Point(0, 0),
+    handleOut: new paper.Point(0, 0)
+  });
+}
+
+function cancelDraft(render = true) {
+  state.draft = null;
+  state.penDrag = null;
+  state.circleDrag = null;
+  state.hoverSnap = null;
+  updateHistoryButtons();
+  if (render) renderOverlay();
+}
+
+function circleGeometry(center, radius) {
+  const k = 0.5522847498307936 * radius;
+  const cx = center.x, cy = center.y;
+  const seg = (px, py, hix, hiy, hox, hoy) => ({ p: [px, py], hi: [hix, hiy], ho: [hox, hoy] });
+  return {
+    compound: false,
+    closed: true,
+    segments: [
+      seg(cx + radius, cy, 0, -k, 0, k),
+      seg(cx, cy + radius, k, 0, -k, 0),
+      seg(cx - radius, cy, 0, k, 0, -k),
+      seg(cx, cy - radius, -k, 0, k, 0)
+    ]
+  };
+}
+
+function finishCircle() {
+  const cd = state.circleDrag;
+  if (!cd) return;
+  state.circleDrag = null;
+  state.hoverSnap = null;
+  const sym = getActiveSymbol();
+  const radius = cd.center.getDistance(cd.point);
+  if (radius < 1.2 / view.zoom) { renderOverlay(); return; }
+  const snap = {
+    id: state.nextObjId++,
+    symbolId: state.activeSymbolId,
+    kind: sym.kind,
+    geometry: circleGeometry(cd.center, radius)
+  };
+  const obj = createObjectFromSnapshot(snap);
+  state.selection = [obj];
+  state.selectedNode = null;
+  pushHistory();
+  refreshSelectionUI();
+  renderOverlay();
+  updateStatus();
+  showToast(`已创建圆形 ${sym.code} ${sym.name}`, 'ok');
+}
+
+function finishDrawing(options = {}) {
+  const d = state.draft;
+  if (!d) return;
+  const sym = getActiveSymbol();
+  const minPts = sym.kind === 'area' ? 3 : 2;
+  let pts = d.points.map(p => ({
+    point: p.point.clone(),
+    handleIn: p.handleIn.clone(),
+    handleOut: p.handleOut.clone()
+  }));
+  // 清理连续重复点（双击结束时的重复落点）
+  const cleaned = [];
+  for (const pt of pts) {
+    if (!cleaned.length) { cleaned.push(pt); continue; }
+    const prev = cleaned[cleaned.length - 1];
+    const dup = prev.point.getDistance(pt.point) < 1.0 / view.zoom
+      && prev.handleIn.isZero() && prev.handleOut.isZero()
+      && pt.handleIn.isZero() && pt.handleOut.isZero();
+    if (!dup) cleaned.push(pt);
+  }
+  pts = cleaned;
+  const closed = sym.kind === 'area' || !!options.closed;
+
+  if (closed && pts.length > minPts) {
+    const first = pts[0].point, last = pts[pts.length - 1].point;
+    if (first.getDistance(last) < 1.8 / view.zoom) pts.pop();
+  }
+  if (pts.length < minPts) {
+    showToast(sym.kind === 'area' ? '面对象至少需要 3 个顶点' : '线对象至少需要 2 个顶点', 'warn');
+    cancelDraft();
+    return;
+  }
+
+  if (d.tool === 'ortho' && closed && pts.length >= 3) {
+    const first = pts[0].point, last = pts[pts.length - 1].point;
+    const eps = 0.0001;
+    if (Math.abs(last.x - first.x) > eps && Math.abs(last.y - first.y) > eps) {
+      const second = pts[1].point;
+      const firstHorizontal = Math.abs(second.x - first.x) >= Math.abs(second.y - first.y);
+      const corner = firstHorizontal
+        ? new paper.Point(first.x, last.y)
+        : new paper.Point(last.x, first.y);
+      if (corner.getDistance(last) > eps && corner.getDistance(first) > eps) {
+        pts.push({ point: corner, handleIn: new paper.Point(0, 0), handleOut: new paper.Point(0, 0) });
+      }
+    }
+  }
+
+  const geometry = {
+    compound: false,
+    closed,
+    segments: pts.map(p => ({
+      p: [p.point.x, p.point.y],
+      hi: [p.handleIn.x, p.handleIn.y],
+      ho: [p.handleOut.x, p.handleOut.y]
+    }))
+  };
+  const snap = { id: state.nextObjId++, symbolId: state.activeSymbolId, kind: sym.kind, geometry };
+  let obj;
+  try {
+    obj = createObjectFromSnapshot(snap);
+  } catch (err) {
+    console.error(err);
+    showToast('创建对象失败，请重试', 'warn');
+    cancelDraft();
+    return;
+  }
+  state.draft = null;
+  state.penDrag = null;
+  state.hoverSnap = null;
+  state.selection = [obj];
+  state.selectedNode = null;
+  pushHistory();
+  refreshSelectionUI();
+  renderOverlay();
+  updateStatus();
+  showToast(`已创建 ${sym.code} ${sym.name}`, 'ok');
+}
+
+/* ───────── 指针按下分派 ───────── */
+function onPointerDown(e) {
+  if (e.target !== paperCanvas) return;
+  if (e.button !== 0 && e.button !== 1) return;
+  const screenPt = eventScreenPoint(e);
+  const raw = view.viewToProject(screenPt);
+  updateCoords(raw);
+
+  // 平移：空格 + 左键 / 中键
+  if (e.button === 1 || (state.spaceDown && e.button === 0)) {
+    e.preventDefault();
+    state.panState = {
+      startScreen: screenPt.clone(),
+      startCenter: view.center.clone(),
+      pointerId: e.pointerId
+    };
+    try { paperCanvas.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+    updateCanvasCursor();
+    return;
+  }
+  if (e.button !== 0) return;
+
+  if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+    document.activeElement.blur();
+  }
+  const isDbl = detectDoubleClick(screenPt);
+  try { paperCanvas.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+  state.pointerId = e.pointerId;
+  const sym = getActiveSymbol();
+  const tool = state.tool;
+
+  if (tool === 'select') {
+    handleSelectDown(raw, screenPt, e, isDbl, sym);
+  } else if (tool === 'node') {
+    handleNodeDown(raw, screenPt, e, isDbl);
+  } else if (tool === 'pen' || tool === 'ortho' || tool === 'polygon') {
+    handlePathDrawDown(raw, screenPt, e, isDbl, sym, tool);
+  } else if (tool === 'circle') {
+    handleCircleDown(raw, screenPt, e, isDbl, sym);
+  }
+}
+
+function handleSelectDown(raw, screenPt, e, isDbl, sym) {
+  // 未锁定参考底图：Alt+拖拽可在任意位置移动底图（含对象上方）
+  if (state.refImage && !state.refLocked && e.altKey) {
+    state.refDrag = { lastProj: raw.clone(), moved: false };
+    updateCanvasCursor();
+    return;
+  }
+  const hit = hitTestObject(raw, 9);
+  const hitIsPoint = hit && SYMBOLS[hit.data.symbolId].kind === 'point';
+  // 点符号放置模式：直接单击放置（即使落点位于面 / 线对象之上）；单击已有同类点符号仍可选中编辑
+  if (sym.kind === 'point' && state.pointPlace && !e.shiftKey && !hitIsPoint) {
+    const res = snapPoint(raw);
+    placePointAt(res.point, res.type);
+    return;
+  }
+  if (hit) {
+    const already = state.selection.includes(hit);
+    if (e.shiftKey) {
+      if (already) setSelection(state.selection.filter(o => o !== hit));
+      else setSelection([...state.selection, hit]);
+      return;
+    }
+    if (!already) setSelection([hit]);
+    else { refreshSelectionUI(); renderOverlay(); updateStatus(); }
+    if (isDbl) {
+      const hs = SYMBOLS[hit.data.symbolId];
+      if (hs.code === '702') {
+        const input = $('controlNumInput');
+        if (input) { input.focus(); input.select(); }
+      }
+      return;
+    }
+    state.objDrag = {
+      obj: hit,
+      lastProj: raw.clone(),
+      startScreen: screenPt.clone(),
+      moved: false
+    };
+    updateCanvasCursor();
+    return;
+  }
+
+  if (!e.shiftKey && state.selection.length) clearSelection();
+  // 未锁定参考底图：拖拽移动底图
+  if (state.refImage && !state.refLocked) {
+    const raster = getRefRaster();
+    if (raster && raster.bounds.contains(raw)) {
+      state.refDrag = { lastProj: raw.clone(), moved: false };
+      updateCanvasCursor();
+      return;
+    }
+  }
+  refreshSelectionUI();
+  renderOverlay();
+  updateStatus();
+}
+
+function handleNodeDown(raw, screenPt, e, isDbl) {
+  const handle = hitOverlayHandle(raw, 11);
+  if (handle) {
+    if (handle.pointObj) {
+      const obj = state.selection[0];
+      if (obj && obj.data.kind === 'point') {
+        state.nodeDrag = { kind: 'point', obj, lastProj: raw.clone(), startScreen: screenPt.clone(), moved: false };
+        return;
+      }
+    }
+    if (handle.type === 'anchor') {
+      state.selectedNode = { pathRef: handle.pathRef, index: handle.index };
+      state.nodeDrag = { kind: 'anchor', pathRef: handle.pathRef, index: handle.index, lastProj: raw.clone(), startScreen: screenPt.clone(), moved: false };
+      renderOverlay();
+      return;
+    }
+    if (handle.type === 'handle') {
+      state.selectedNode = { pathRef: handle.pathRef, index: handle.index };
+      state.nodeDrag = {
+        kind: 'handle', handleKind: handle.kind,
+        pathRef: handle.pathRef, index: handle.index,
+        lastProj: raw.clone(), startScreen: screenPt.clone(), moved: false
+      };
+      renderOverlay();
+      return;
+    }
+  }
+  if (isDbl) {
+    if (state.selection.length === 1) addNodeAtNearest(raw);
+    return;
+  }
+  const hit = hitTestObject(raw, 9);
+  if (hit) {
+    if (!state.selection.includes(hit) || state.selection.length !== 1) setSelection([hit]);
+    else { renderOverlay(); updateStatus(); }
+    return;
+  }
+  if (state.selection.length) clearSelection();
+}
+
+function handlePathDrawDown(raw, screenPt, e, isDbl, sym, tool) {
+  if (sym.kind === 'point') {
+    const res = snapPoint(raw);
+    placePointAt(res.point, res.type);
+    return;
+  }
+  if (isDbl) {
+    if (state.draft && state.draft.points.length) finishDrawing();
+    return;
+  }
+  if (!state.draft) {
+    const res = snapPoint(raw);
+    startDraft(tool, res.point);
+    state.hoverSnap = res.type ? { point: res.point.clone(), type: res.type } : null;
+    if (tool === 'pen') {
+      state.penDrag = { index: 0, startScreen: screenPt.clone(), active: false };
+    }
+    updateHistoryButtons();
+    renderOverlay();
+    return;
+  }
+  const d = state.draft;
+  if (d.tool !== tool) { cancelDraft(); return; }
+  const lastPt = d.points[d.points.length - 1].point;
+
+  if (e.ctrlKey || e.metaKey) {
+    if (tool === 'ortho') {
+      const res = applyOrthoSnap(lastPt, raw);
+      if (res.point.getDistance(lastPt) > 1.2 / view.zoom) addDraftPoint(d, res.point);
+      finishDrawing({ closed: true });
+    } else {
+      const res = snapPoint(raw);
+      if (res.point.getDistance(d.points[0].point) >= 10 / view.zoom) {
+        if (res.point.getDistance(lastPt) > 1.2 / view.zoom) addDraftPoint(d, res.point);
+      }
+      finishDrawing({ closed: true });
+    }
+    return;
+  }
+
+  let target, snapType;
+  if (tool === 'ortho') {
+    const res = applyOrthoSnap(lastPt, raw);
+    target = res.point;
+    snapType = res.type;
+  } else if (tool === 'pen' && e.shiftKey) {
+    target = computeOrthoConstraint(lastPt, raw);
+    if (state.snap.grid) {
+      if (Math.abs(target.x - lastPt.x) < 1e-6) target.y = Math.round(target.y / GRID_WORLD) * GRID_WORLD;
+      else target.x = Math.round(target.x / GRID_WORLD) * GRID_WORLD;
+    }
+    snapType = '水平/垂直';
+  } else {
+    const res = snapPoint(raw);
+    target = res.point;
+    snapType = res.type;
+  }
+  if (target.getDistance(lastPt) < 1.8 / view.zoom) return;
+  addDraftPoint(d, target);
+  d.hover = null;
+  d.draggingHandle = false;
+  state.hoverSnap = snapType ? { point: target.clone(), type: snapType } : null;
+  if (tool === 'pen') {
+    state.penDrag = { index: d.points.length - 1, startScreen: screenPt.clone(), active: false };
+  }
+  renderOverlay();
+}
+
+function handleCircleDown(raw, screenPt, e, isDbl, sym) {
+  if (sym.kind === 'point') {
+    const res = snapPoint(raw);
+    placePointAt(res.point, res.type);
+    return;
+  }
+  if (state.draft) cancelDraft(false);
+  const res = snapPoint(raw);
+  state.circleDrag = { center: res.point.clone(), point: res.point.clone(), startScreen: screenPt.clone() };
+  state.hoverSnap = res.type ? { point: res.point.clone(), type: res.type } : null;
+  renderOverlay();
+}
+
+/* ───────── 指针移动 ───────── */
+function onPointerMove(e) {
+  const screenPt = eventScreenPoint(e);
+  const raw = view.viewToProject(screenPt);
+  updateCoords(raw);
+
+  if (state.panState) {
+    const ps = state.panState;
+    const dx = (screenPt.x - ps.startScreen.x) / view.zoom;
+    const dy = (screenPt.y - ps.startScreen.y) / view.zoom;
+    view.center = ps.startCenter.subtract(new paper.Point(dx, dy));
+    drawGrid();
+    drawHud();
+    renderOverlay();
+    return;
+  }
+
+  if (state.nodeDrag) {
+    const nd = state.nodeDrag;
+    const delta = raw.subtract(nd.lastProj);
+    if (delta.length < 1e-7) return;
+    if (!nd.moved && Math.hypot(screenPt.x - nd.startScreen.x, screenPt.y - nd.startScreen.y) < 1.2) return;
+    nd.lastProj = raw.clone();
+    nd.moved = true;
+    if (nd.kind === 'point') {
+      nd.obj.translate(delta);
+      nd.obj.data.anchor = nd.obj.data.anchor.add(delta);
+    } else if (nd.kind === 'anchor') {
+      const seg = nd.pathRef.segments[nd.index];
+      if (seg) seg.point = seg.point.add(delta);
+    } else if (nd.kind === 'handle') {
+      const seg = nd.pathRef.segments[nd.index];
+      if (seg) {
+        if (nd.handleKind === 'in') seg.handleIn = seg.handleIn.add(delta);
+        else seg.handleOut = seg.handleOut.add(delta);
+      }
+    }
+    renderOverlay();
+    return;
+  }
+
+  if (state.objDrag) {
+    const od = state.objDrag;
+    const delta = raw.subtract(od.lastProj);
+    if (delta.length < 1e-7) return;
+    if (!od.moved && Math.hypot(screenPt.x - od.startScreen.x, screenPt.y - od.startScreen.y) < 1.2) return;
+    od.lastProj = raw.clone();
+    od.moved = true;
+    od.obj.translate(delta);
+    if (od.obj.data.kind === 'point' && od.obj.data.anchor) {
+      od.obj.data.anchor = od.obj.data.anchor.add(delta);
+    }
+    renderOverlay();
+    return;
+  }
+
+  if (state.refDrag) {
+    const rd = state.refDrag;
+    const delta = raw.subtract(rd.lastProj);
+    if (delta.length < 1e-7) return;
+    rd.lastProj = raw.clone();
+    rd.moved = true;
+    L.ref.translate(delta);
+    renderOverlay();
+    return;
+  }
+
+  if (state.circleDrag) {
+    const cd = state.circleDrag;
+    const res = snapPoint(raw, { edge: false });
+    cd.point = res.point.clone();
+    state.hoverSnap = res.type ? { point: res.point.clone(), type: res.type } : null;
+    renderOverlay();
+    return;
+  }
+
+  if (state.draft) {
+    updateDraftHover(raw, screenPt, e);
+    renderOverlay();
+    return;
+  }
+}
+
+function updateDraftHover(raw, screenPt, e) {
+  const d = state.draft;
+  if (!d) return;
+  const tool = d.tool;
+  if (state.penDrag && d.points[state.penDrag.index]) {
+    const pd = state.penDrag;
+    if (!pd.active) {
+      const dist = Math.hypot(screenPt.x - pd.startScreen.x, screenPt.y - pd.startScreen.y);
+      if (dist > 3.5) pd.active = true;
+    }
+    if (pd.active) {
+      const seg = d.points[pd.index];
+      const h = raw.subtract(seg.point);
+      seg.handleOut = h.clone();
+      seg.handleIn = h.multiply(-1);
+      d.draggingHandle = true;
+      d.hover = null;
+      state.hoverSnap = null;
+      return;
+    }
+  }
+  d.draggingHandle = false;
+  const lastPt = d.points[d.points.length - 1].point;
+  if (tool === 'ortho') {
+    const res = applyOrthoSnap(lastPt, raw);
+    d.hover = res.point;
+    state.hoverSnap = res.type ? { point: res.point.clone(), type: res.type } : null;
+  } else if (tool === 'pen' && e.shiftKey) {
+    let target = computeOrthoConstraint(lastPt, raw);
+    if (state.snap.grid) {
+      if (Math.abs(target.x - lastPt.x) < 1e-6) target.y = Math.round(target.y / GRID_WORLD) * GRID_WORLD;
+      else target.x = Math.round(target.x / GRID_WORLD) * GRID_WORLD;
+    }
+    d.hover = target;
+    state.hoverSnap = { point: target.clone(), type: '水平/垂直' };
+  } else {
+    const res = snapPoint(raw);
+    d.hover = res.point;
+    state.hoverSnap = res.type ? { point: res.point.clone(), type: res.type } : null;
+  }
+}
+
+/* ───────── 指针抬起 / 取消 ───────── */
+function releaseCapture(e) {
+  try {
+    if (e && state.pointerId !== null) paperCanvas.releasePointerCapture(state.pointerId);
+  } catch (err) { /* noop */ }
+  state.pointerId = null;
+}
+
+function onPointerUp(e) {
+  if (state.panState) {
+    state.panState = null;
+    releaseCapture(e);
+    updateCanvasCursor();
+    return;
+  }
+  if (state.nodeDrag) {
+    const nd = state.nodeDrag;
+    state.nodeDrag = null;
+    if (nd.moved) {
+      const obj = state.selection[0];
+      if (obj) syncDecor(obj);
+      pushHistory();
+      refreshSelectionUI();
+    }
+    renderOverlay();
+    releaseCapture(e);
+    updateCanvasCursor();
+    return;
+  }
+  if (state.objDrag) {
+    const od = state.objDrag;
+    state.objDrag = null;
+    if (od.moved) {
+      pushHistory();
+      refreshSelectionUI();
+    }
+    renderOverlay();
+    releaseCapture(e);
+    updateCanvasCursor();
+    return;
+  }
+  if (state.refDrag) {
+    const rd = state.refDrag;
+    state.refDrag = null;
+    if (rd.moved) showToast('已移动参考底图', 'ok');
+    renderOverlay();
+    releaseCapture(e);
+    updateCanvasCursor();
+    return;
+  }
+  if (state.penDrag) {
+    state.penDrag = null;
+    if (state.draft) state.draft.draggingHandle = false;
+    renderOverlay();
+    releaseCapture(e);
+    return;
+  }
+  if (state.circleDrag) {
+    finishCircle();
+    releaseCapture(e);
+    updateCanvasCursor();
+    return;
+  }
+  releaseCapture(e);
+}
+
+function onPointerCancel(e) {
+  state.panState = null;
+  if (state.nodeDrag) {
+    const nd = state.nodeDrag;
+    state.nodeDrag = null;
+    if (nd.moved) { const obj = state.selection[0]; if (obj) syncDecor(obj); pushHistory(); }
+  }
+  state.objDrag = null;
+  state.refDrag = null;
+  state.penDrag = null;
+  if (state.draft) state.draft.draggingHandle = false;
+  state.circleDrag = null;
+  releaseCapture(e);
+  renderOverlay();
+  updateCanvasCursor();
+}
+
+/* ───────── 符号切换 / 工具切换 ───────── */
+function onSymbolClick(id) {
+  const newSym = SYMBOLS[id];
+  if (!newSym) return;
+  if (state.selection.length === 1) {
+    const obj = state.selection[0];
+    const objSym = SYMBOLS[obj.data.symbolId];
+    state.activeSymbolId = id;
+    state.pointPlace = false;
+    ensureCompatibleTool(newSym);
+    if (objSym.kind === newSym.kind) {
+      convertObjectSymbol(obj, id);
+      showToast(`已转换为 ${newSym.code} ${newSym.name}`, 'ok');
+      updateActiveSymbolUI();
+      updateToolButtons();
+      updateCanvasCursor();
+      renderOverlay();
+      updateStatus();
+    } else {
+      refreshSelectionUI();
+      updateActiveSymbolUI();
+      updateToolButtons();
+      updateCanvasCursor();
+      renderOverlay();
+      updateStatus();
+      showToast(`类型不同：已切换画笔为 ${newSym.code} ${newSym.name}，点击「填写 / 使边界」可在线 / 面之间转换`, 'warn');
+    }
+    return;
+  }
+  if (state.selection.length > 1) {
+    state.activeSymbolId = id;
+    state.pointPlace = false;
+    ensureCompatibleTool(newSym);
+    refreshSelectionUI();
+    updateActiveSymbolUI();
+    updateToolButtons();
+    updateCanvasCursor();
+    renderOverlay();
+    updateStatus();
+    showToast('已切换画笔；批量转换请先单选对象', 'warn');
+    return;
+  }
+  // 无选中：切换画笔并选择合适默认工具
+  state.activeSymbolId = id;
+  if (state.draft) cancelDraft(false);
+  state.pointPlace = false;
+  if (newSym.kind === 'point') {
+    state.tool = 'select';
+    state.pointPlace = true;
+  } else if (newSym.kind === 'line') {
+    if (!['pen', 'ortho', 'circle'].includes(state.tool)) state.tool = 'pen';
+  } else if (newSym.kind === 'area') {
+    if (!['ortho', 'polygon', 'pen', 'circle'].includes(state.tool)) state.tool = 'polygon';
+  }
+  state.selectedNode = null;
+  updateActiveSymbolUI();
+  updateToolButtons();
+  refreshSelectionUI();
+  updateCanvasCursor();
+  renderOverlay();
+  updateStatus();
+}
+
+function setTool(tool) {
+  const sym = getActiveSymbol();
+  if (!toolAllowed(tool, sym)) {
+    const names = { select: '选择', node: '节点编辑', pen: '曲线', ortho: '直角', polygon: '多边形', circle: '圆形' };
+    let extra = '';
+    if (sym.kind === 'line' && tool === 'polygon') extra = '；多边形工具仅用于面符号';
+    if (sym.kind === 'point') extra = '；点符号直接单击放置';
+    showToast(`当前为${kindLabel(sym)}符号「${sym.code} ${sym.name}」，不能使用「${names[tool]}」工具${extra}`, 'warn');
+    return;
+  }
+  if (state.tool !== tool && state.draft) cancelDraft(false);
+  state.tool = tool;
+  state.pointPlace = false;
+  state.selectedNode = null;
+  state.hoverSnap = null;
+  updateToolButtons();
+  refreshSelectionUI();
+  updateCanvasCursor();
+  renderOverlay();
+  updateStatus();
+}
+
+/* ───────── 键盘 ───────── */
+function onKeyDown(e) {
+  const el = e.target;
+  const tag = el && el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el && el.isContentEditable)) return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (!state.spaceDown) { state.spaceDown = true; updateCanvasCursor(); }
+    return;
+  }
+  const ctrl = e.ctrlKey || e.metaKey;
+  const key = (e.key || '').toLowerCase();
+  if (ctrl && key === 'z') {
+    e.preventDefault();
+    if (e.shiftKey) redo(); else undo();
+    return;
+  }
+  if (ctrl && key === 'y') {
+    e.preventDefault();
+    redo();
+    return;
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (state.draft || state.circleDrag) {
+      cancelDraft();
+      showToast('已取消当前绘制');
+    } else if (state.tool === 'node' && state.selectedNode) {
+      state.selectedNode = null;
+      renderOverlay();
+    } else if (state.selection.length) {
+      clearSelection();
+    }
+    return;
+  }
+  if (e.key === 'Enter') {
+    if (state.draft) { e.preventDefault(); finishDrawing(); }
+    return;
+  }
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (state.tool === 'node' && state.selectedNode) {
+      e.preventDefault();
+      deleteSelectedNode();
+    } else if (state.tool === 'node' && state.selection.length === 1) {
+      e.preventDefault();
+      deleteSelectedNode();
+    } else if (state.selection.length && state.tool !== 'node') {
+      e.preventDefault();
+      deleteSelection();
+    }
+    return;
+  }
+  if (ctrl || e.altKey) return;
+  switch (key) {
+    case 'v': setTool('select'); break;
+    case 'a': setTool('node'); break;
+    case 'p': setTool('pen'); break;
+    case 'r': setTool('ortho'); break;
+    case 'g': setTool('polygon'); break;
+    case 'c': setTool('circle'); break;
+    default: break;
+  }
+}
+
+function onKeyUp(e) {
+  if (e.code === 'Space') {
+    state.spaceDown = false;
+    updateCanvasCursor();
+  }
+}
+
+function onWheel(e) {
+  e.preventDefault();
+  const screenPt = eventScreenPoint(e);
+  const unit = e.deltaMode === 1 ? 0.045 : 0.0014;
+  const factor = Math.exp(-e.deltaY * unit);
+  zoomAt(screenPt, factor);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   网格 / 标尺 / 参考底图 / GPX
+   ═══════════════════════════════════════════════════════════════ */
+function drawGrid() {
+  if (!gridCanvas) return;
+  const ctx = gridCanvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const w = view.viewSize.width, h = view.viewSize.height;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#f3f0e7';
+  ctx.fillRect(0, 0, w, h);
+  if (!state.showGrid) return;
+
+  const tl = view.viewToProject(new paper.Point(0, 0));
+  const br = view.viewToProject(new paper.Point(w, h));
+  let step = GRID_WORLD;
+  while (step * view.zoom < 11) step *= 2;
+  while (step * view.zoom > 64 && step > 2) step /= 2;
+
+  let guard = 0;
+  const xStart = Math.floor(tl.x / step) * step;
+  for (let x = xStart; x <= br.x && guard < 500; x += step, guard++) {
+    const sx = view.projectToView(new paper.Point(x, tl.y)).x;
+    const idx = Math.round(x / step);
+    const major = idx % 5 === 0;
+    const origin = Math.abs(x) < 1e-6;
+    ctx.beginPath();
+    ctx.moveTo(sx + 0.5, 0);
+    ctx.lineTo(sx + 0.5, h);
+    ctx.lineWidth = origin ? 1.25 : 1;
+    ctx.strokeStyle = origin ? 'rgba(43,99,217,.22)' : major ? 'rgba(71,85,105,.17)' : 'rgba(71,85,105,.075)';
+    ctx.stroke();
+  }
+  guard = 0;
+  const yStart = Math.floor(tl.y / step) * step;
+  for (let y = yStart; y <= br.y && guard < 500; y += step, guard++) {
+    const sy = view.projectToView(new paper.Point(tl.x, y)).y;
+    const idx = Math.round(y / step);
+    const major = idx % 5 === 0;
+    const origin = Math.abs(y) < 1e-6;
+    ctx.beginPath();
+    ctx.moveTo(0, sy + 0.5);
+    ctx.lineTo(w, sy + 0.5);
+    ctx.lineWidth = origin ? 1.25 : 1;
+    ctx.strokeStyle = origin ? 'rgba(43,99,217,.22)' : major ? 'rgba(71,85,105,.17)' : 'rgba(71,85,105,.075)';
+    ctx.stroke();
+  }
+}
+
+function fmtRuler(v) {
+  const mm = v * MM_PER_UNIT;
+  const rounded = Math.round(mm * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+function drawHud() {
+  if (!hudCanvas) return;
+  const ctx = hudCanvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const w = view.viewSize.width, h = view.viewSize.height;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  if (!state.showRuler) return;
+
+  const rulerH = 20, rulerW = 28;
+  ctx.fillStyle = 'rgba(255,255,255,.86)';
+  ctx.fillRect(0, 0, w, rulerH);
+  ctx.fillRect(0, 0, rulerW, h);
+  ctx.fillStyle = 'rgba(246,248,251,.97)';
+  ctx.fillRect(0, 0, rulerW, rulerH);
+  ctx.strokeStyle = '#d2dae5';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, rulerH + 0.5); ctx.lineTo(w, rulerH + 0.5);
+  ctx.moveTo(rulerW + 0.5, 0); ctx.lineTo(rulerW + 0.5, h);
+  ctx.stroke();
+
+  const tl = view.viewToProject(new paper.Point(0, 0));
+  const br = view.viewToProject(new paper.Point(w, h));
+  let base = 20; // 20 世界单位 = 5 mm 纸面
+  while (base * view.zoom < 44) base *= 2;
+  const minor = base / 2;
+
+  // 顶部标尺
+  ctx.font = '9px "Cascadia Mono", Consolas, monospace';
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  let guard = 0;
+  const xStart = Math.ceil(tl.x / minor) * minor;
+  for (let x = xStart; x <= br.x && guard < 600; x += minor, guard++) {
+    const sx = view.projectToView(new paper.Point(x, tl.y)).x;
+    if (sx < rulerW) continue;
+    const major = Math.abs(x / base - Math.round(x / base)) < 1e-6;
+    ctx.beginPath();
+    if (major) {
+      ctx.moveTo(sx + 0.5, rulerH);
+      ctx.lineTo(sx + 0.5, 6);
+      ctx.strokeStyle = '#7c8899';
+      ctx.stroke();
+      ctx.fillStyle = '#556274';
+      ctx.fillText(fmtRuler(x), sx + 3, 12);
+    } else {
+      ctx.moveTo(sx + 0.5, rulerH);
+      ctx.lineTo(sx + 0.5, rulerH - 5);
+      ctx.strokeStyle = '#b8c2cf';
+      ctx.stroke();
+    }
+  }
+  // 左侧标尺
+  ctx.textBaseline = 'middle';
+  guard = 0;
+  const yStart = Math.ceil(tl.y / minor) * minor;
+  for (let y = yStart; y <= br.y && guard < 600; y += minor, guard++) {
+    const sy = view.projectToView(new paper.Point(tl.x, y)).y;
+    if (sy < rulerH) continue;
+    const major = Math.abs(y / base - Math.round(y / base)) < 1e-6;
+    ctx.beginPath();
+    if (major) {
+      ctx.moveTo(rulerW, sy + 0.5);
+      ctx.lineTo(6, sy + 0.5);
+      ctx.strokeStyle = '#7c8899';
+      ctx.stroke();
+      ctx.fillStyle = '#556274';
+      ctx.fillText(fmtRuler(y), 3, sy + 0.5);
+    } else {
+      ctx.moveTo(rulerW, sy + 0.5);
+      ctx.lineTo(rulerW - 5, sy + 0.5);
+      ctx.strokeStyle = '#b8c2cf';
+      ctx.stroke();
+    }
+  }
+
+  // 比例尺（左下角）
+  const metersPerUnit = state.mapScale / 4000;
+  const niceList = [5, 10, 20, 25, 50, 100, 200, 500, 1000];
+  let chosen = niceList[niceList.length - 1];
+  for (const m of niceList) {
+    const px = m / metersPerUnit * view.zoom;
+    if (px >= 58) { chosen = m; break; }
+  }
+  let barPx = chosen / metersPerUnit * view.zoom;
+  if (barPx > 190) {
+    for (const m of niceList) {
+      const px = m / metersPerUnit * view.zoom;
+      if (px >= 48 && px <= 170) { chosen = m; barPx = px; break; }
+    }
+  }
+  const mmShown = chosen * 1000 / state.mapScale;
+  const meterLabel = `${chosen} m`;
+  const infoLabel = `${mmShown.toFixed(1)} mm · 1:${state.mapScale}`;
+  ctx.font = '700 10.5px "Segoe UI", "Microsoft YaHei", sans-serif';
+  const meterW = ctx.measureText(meterLabel).width;
+  ctx.font = '9px "Cascadia Mono", Consolas, monospace';
+  const infoW = ctx.measureText(infoLabel).width;
+  const boxW = Math.max(barPx + 46, 11 + meterW + 8 + infoW + 12);
+  const boxH = 43;
+  const bx = 40;
+  const by = h - boxH - 14;
+  ctx.save();
+  ctx.shadowColor = 'rgba(15,23,42,.12)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = 'rgba(255,255,255,.94)';
+  ctx.strokeStyle = '#cdd6e2';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, boxW, boxH, 7);
+  ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = '#cdd6e2';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, boxW, boxH, 7);
+  ctx.stroke();
+
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#1f2d3f';
+  ctx.font = '700 10.5px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.fillText(meterLabel, bx + 11, by + 15);
+  ctx.fillStyle = '#728096';
+  ctx.font = '9px "Cascadia Mono", Consolas, monospace';
+  ctx.fillText(infoLabel, bx + 11 + meterW + 8, by + 15);
+
+  const lx1 = bx + 12, lx2 = lx1 + barPx, ly = by + 30;
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(lx1, ly); ctx.lineTo(lx2, ly);
+  ctx.moveTo(lx1, ly - 5); ctx.lineTo(lx1, ly + 3);
+  ctx.moveTo(lx2, ly - 5); ctx.lineTo(lx2, ly + 3);
+  const mid = (lx1 + lx2) / 2;
+  ctx.moveTo(mid, ly - 3); ctx.lineTo(mid, ly + 2);
+  ctx.stroke();
+}
+
+/* ───────── 参考底图 ───────── */
+function getRefRaster() {
+  if (!L.ref) return null;
+  return L.ref.children.find(c => c.data && c.data.role === 'refRaster') || null;
+}
+
+const LOCK_SVG_LOCKED = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7"/></svg>';
+const LOCK_SVG_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 6.7-1.4"/></svg>';
+
+function syncRefControls() {
+  const has = !!state.refImage;
+  const pct = Math.round(state.refOpacity * 100);
+  const slider = $('refOpacity');
+  slider.disabled = !has;
+  slider.value = pct;
+  $('refOpacityVal').textContent = pct + '%';
+  const btn = $('btnLockRef');
+  btn.disabled = !has;
+  btn.classList.toggle('lock-on', !!state.refLocked);
+  btn.title = state.refLocked ? '参考底图已锁定（点击解锁）' : '锁定参考底图（锁定后不可拖动）';
+  btn.innerHTML = state.refLocked ? LOCK_SVG_LOCKED : LOCK_SVG_OPEN;
+}
+
+function updateRefOpacityFromSlider() {
+  state.refOpacity = clamp(parseInt($('refOpacity').value, 10) || 0, 0, 100) / 100;
+  $('refOpacityVal').textContent = Math.round(state.refOpacity * 100) + '%';
+  const raster = getRefRaster();
+  if (raster) raster.opacity = state.refOpacity;
+  renderOverlay();
+}
+
+function toggleRefLock() {
+  if (!state.refImage) return;
+  state.refLocked = !state.refLocked;
+  syncRefControls();
+  showToast(state.refLocked ? '参考底图已锁定' : '参考底图已解锁，可用选择工具拖动', 'ok');
+}
+
+function importReferenceImage(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        L.ref.removeChildren();
+        const raster = new paper.Raster(img);
+        raster.data = { role: 'refRaster' };
+        const vw = view.viewSize.width / view.zoom;
+        const vh = view.viewSize.height / view.zoom;
+        const maxW = vw * 0.66;
+        const maxH = vh * 0.66;
+        const scaleFactor = Math.min(maxW / img.width, maxH / img.height);
+        raster.width = img.width * scaleFactor;
+        raster.height = img.height * scaleFactor;
+        raster.position = view.center.clone();
+        raster.opacity = state.refOpacity;
+        L.ref.addChild(raster);
+        raster.sendToBack();
+        L.ref.visible = true;
+        state.refImage = { name: file.name, width: img.width, height: img.height };
+        syncRefControls();
+        renderOverlay();
+        showToast(`已导入参考底图：${file.name}（可调透明度 / 锁定后拖动）`, 'ok');
+      } catch (err) {
+        console.error(err);
+        showToast('参考底图加载失败', 'warn');
+      }
+    };
+    img.onerror = () => showToast('图片加载失败，请更换文件', 'warn');
+    img.src = String(reader.result);
+  };
+  reader.onerror = () => showToast('读取图片失败', 'warn');
+  reader.readAsDataURL(file);
+}
+
+/* ───────── GPX 轨迹 ───────── */
+function parseGpxText(text) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  const perr = doc.getElementsByTagName('parsererror');
+  if (perr && perr.length) throw new Error('XML 格式不合法');
+  const trkpts = Array.from(doc.getElementsByTagName('trkpt'));
+  const rtepts = Array.from(doc.getElementsByTagName('rtept'));
+  const wpts = Array.from(doc.getElementsByTagName('wpt'));
+  if (!trkpts.length && !rtepts.length && !wpts.length) throw new Error('未找到 trkpt / rtept / wpt 点');
+  const first = trkpts[0] || rtepts[0] || wpts[0];
+  const lat0 = parseFloat(first.getAttribute('lat'));
+  const lon0 = parseFloat(first.getAttribute('lon'));
+  if (Number.isNaN(lat0) || Number.isNaN(lon0)) throw new Error('GPX 坐标无效');
+  const cosLat = Math.cos(lat0 * Math.PI / 180);
+  const k = 4000 / state.mapScale;
+  const toWorld = (el) => {
+    const lat = parseFloat(el.getAttribute('lat'));
+    const lon = parseFloat(el.getAttribute('lon'));
+    if (Number.isNaN(lat) || Number.isNaN(lon)) return null;
+    const xm = (lon - lon0) * 111320 * cosLat;
+    const ym = -(lat - lat0) * 111320;
+    return new paper.Point(xm * k, ym * k);
+  };
+  const segments = [];
+  for (const seg of Array.from(doc.getElementsByTagName('trkseg'))) {
+    const pts = Array.from(seg.getElementsByTagName('trkpt')).map(toWorld).filter(Boolean);
+    if (pts.length) segments.push(pts);
+  }
+  if (!segments.length && rtepts.length) {
+    const pts = rtepts.map(toWorld).filter(Boolean);
+    if (pts.length) segments.push(pts);
+  }
+  if (!segments.length && trkpts.length) {
+    const pts = trkpts.map(toWorld).filter(Boolean);
+    if (pts.length) segments.push(pts);
+  }
+  const waypoints = [];
+  for (const w of wpts) {
+    const pos = toWorld(w);
+    if (!pos) continue;
+    const nameEl = w.getElementsByTagName('name')[0];
+    waypoints.push({ pos, name: (nameEl && nameEl.textContent.trim()) || 'WPT' });
+  }
+  let box = null;
+  for (const seg of segments) for (const p of seg) box = box ? box.include(p) : new paper.Rectangle(p.x, p.y, 0, 0);
+  for (const wp of waypoints) box = box ? box.include(wp.pos) : new paper.Rectangle(wp.pos.x, wp.pos.y, 0, 0);
+  return { segments, waypoints, bbox: box };
+}
+
+function redrawGpxLayer() {
+  if (!L.gpx) return;
+  L.gpx.removeChildren();
+  if (!state.gpxData) return;
+  const zoom = view.zoom;
+  for (const seg of state.gpxData.segments) {
+    if (seg.length < 2) continue;
+    const path = new paper.Path({
+      segments: seg.map(p => p.clone()),
+      strokeColor: new paper.Color('#0e7fd6'),
+      strokeWidth: 2.3 / zoom,
+      strokeCap: 'round',
+      strokeJoin: 'round',
+      opacity: 0.9
+    });
+    path.dashArray = [7 / zoom, 4 / zoom];
+    path.data = { helper: true, role: 'gpxTrack' };
+    L.gpx.addChild(path);
+  }
+  for (const wp of state.gpxData.waypoints) {
+    const circle = new paper.Path.Circle({
+      center: wp.pos.clone(), radius: 4 / zoom,
+      fillColor: new paper.Color('#ffffff'),
+      strokeColor: new paper.Color('#0e7fd6'),
+      strokeWidth: 1.8 / zoom
+    });
+    circle.data = { helper: true, role: 'gpxWpt' };
+    L.gpx.addChild(circle);
+    const label = new paper.PointText({
+      point: [wp.pos.x + 6 / zoom, wp.pos.y - 5 / zoom],
+      content: wp.name,
+      fillColor: new paper.Color('#0b5fa5'),
+      fontFamily: '"Segoe UI", "Microsoft YaHei", sans-serif',
+      fontSize: 10.5 / zoom,
+      fontWeight: '600'
+    });
+    label.data = { helper: true, role: 'gpxLabel' };
+    L.gpx.addChild(label);
+  }
+  L.gpx.visible = true;
+}
+
+function updateRefAndGpxStyles() {
+  const raster = getRefRaster();
+  if (raster) raster.opacity = state.refOpacity;
+  if (state.gpxData && state.hasGpx) redrawGpxLayer();
+}
+
+function importGpxFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = parseGpxText(String(reader.result || ''));
+      state.gpxData = data;
+      state.hasGpx = true;
+      redrawGpxLayer();
+      const rect = paperCanvas.getBoundingClientRect();
+      const bw = Math.max(20, data.bbox.width);
+      const bh = Math.max(20, data.bbox.height);
+      const zx = (rect.width - 180) / bw;
+      const zy = (rect.height - 180) / bh;
+      view.zoom = clamp(Math.min(zx, zy, 3.2), 0.3, 3.2);
+      view.center = data.bbox.center.clone();
+      afterViewChange(true);
+      const ptCount = data.segments.reduce((a, s) => a + s.length, 0);
+      showToast(`已导入 GPX：${data.segments.length} 段轨迹 / ${ptCount} 个轨迹点，${data.waypoints.length} 个航点`, 'ok');
+    } catch (err) {
+      console.error(err);
+      showToast('GPX 解析失败：' + err.message, 'warn');
+    }
+  };
+  reader.onerror = () => showToast('读取 GPX 文件失败', 'warn');
+  reader.readAsText(file);
+}
+
+function clearReferenceAndGpx() {
+  L.ref.removeChildren();
+  L.gpx.removeChildren();
+  state.refImage = null;
+  state.refOpacity = 0.65;
+  state.refLocked = false;
+  state.hasGpx = false;
+  state.gpxData = null;
+  syncRefControls();
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   矢量编辑：填写或使边界 / 合并 / 挖洞裁剪
+   ═══════════════════════════════════════════════════════════════ */
+function absArea(primary) {
+  try { return Math.abs(primary.area || 0); } catch (err) { return 0; }
+}
+
+function handleFillBorder() {
+  if (state.selection.length !== 1) {
+    showToast('请先单选一个对象，再使用「填写 / 使边界」', 'warn');
+    return;
+  }
+  const obj = state.selection[0];
+  const objSym = SYMBOLS[obj.data.symbolId];
+  const active = getActiveSymbol();
+
+  if (objSym.kind === 'area' && active.kind === 'line') {
+    const primary = getPrimary(obj);
+    const paths = primaryPathsOf(primary);
+    if (!paths.length) { showToast('对象没有可提取的轮廓', 'warn'); return; }
+    let outer = paths[0];
+    let best = absArea(outer);
+    for (const p of paths.slice(1)) {
+      const a = absArea(p);
+      if (a > best) { best = a; outer = p; }
+    }
+    const outline = cloneGeometry(outer);
+    outline.closed = true;
+    const geom = primaryToGeom(outline);
+    const snap = { id: state.nextObjId++, symbolId: state.activeSymbolId, kind: 'line', geometry: geom };
+    try {
+      obj.remove();
+      const fresh = createObjectFromSnapshot(snap);
+      state.selection = [fresh];
+      state.selectedNode = null;
+      pushHistory();
+      refreshSelectionUI();
+      renderOverlay();
+      updateStatus();
+      showToast(`已提取外轮廓并转为 ${active.code} ${active.name}`, 'ok');
+    } catch (err) {
+      console.error(err);
+      showToast('提取外轮廓失败', 'warn');
+    }
+    return;
+  }
+
+  if (objSym.kind === 'line' && active.kind === 'area') {
+    const primary = getPrimary(obj);
+    if (!(primary instanceof paper.Path) || !primary.closed) {
+      showToast('请先使用闭合线对象（Ctrl+单击闭合，或直角工具闭合）再填充为面', 'warn');
+      return;
+    }
+    const geom = primaryToGeom(primary);
+    geom.closed = true;
+    const snap = { id: state.nextObjId++, symbolId: state.activeSymbolId, kind: 'area', geometry: geom };
+    try {
+      obj.remove();
+      const fresh = createObjectFromSnapshot(snap);
+      state.selection = [fresh];
+      state.selectedNode = null;
+      pushHistory();
+      refreshSelectionUI();
+      renderOverlay();
+      updateStatus();
+      showToast(`已填充为面 ${active.code} ${active.name}`, 'ok');
+    } catch (err) {
+      console.error(err);
+      showToast('填充为面失败', 'warn');
+    }
+    return;
+  }
+
+  if (objSym.kind === 'area' && active.kind === 'area') {
+    showToast('当前画笔是面符号；请先选择一个线符号，才能将面对象「使边界」为轮廓线', 'warn');
+  } else if (objSym.kind === 'line' && active.kind === 'line') {
+    showToast('当前画笔是线符号；请先选择一个面符号，才能将闭合线「填写」为面', 'warn');
+  } else {
+    showToast('「填写 / 使边界」适用于：面对象 + 线符号（使边界），或闭合线对象 + 面符号（填写为面）', 'warn');
+  }
+}
+
+function handleUnite() {
+  if (state.selection.length < 2) {
+    showToast('请先选择至少 2 个面对象（Shift+单击多选）再执行「合并」', 'warn');
+    return;
+  }
+  const areaObjs = state.selection.filter(o => SYMBOLS[o.data.symbolId].kind === 'area');
+  if (areaObjs.length !== state.selection.length) {
+    showToast('「合并」仅支持面对象，请移除点 / 线对象后重试', 'warn');
+    return;
+  }
+  const baseSymbolId = areaObjs[0].data.symbolId;
+  let temp = null;
+  try {
+    temp = new paper.Layer();
+    temp.name = '__bool_unite';
+    temp.visible = false;
+    const work = areaObjs.map(o => {
+      const c = cloneGeometry(getPrimary(o));
+      c.closed = true;
+      temp.addChild(c);
+      return c;
+    });
+    let cur = work[0];
+    for (let i = 1; i < work.length; i++) {
+      const res = cur.unite(work[i], { insert: false });
+      if (!res) throw new Error('unite returned null');
+      cur = res;
+    }
+    const geom = primaryToGeom(cur);
+    if (!geom || (geom.compound && !geom.paths.length) || (!geom.compound && !geom.segments.length)) throw new Error('empty geometry');
+    const snap = { id: state.nextObjId++, symbolId: baseSymbolId, kind: 'area', geometry: geom };
+    for (const o of areaObjs) o.remove();
+    const fresh = createObjectFromSnapshot(snap);
+    state.selection = [fresh];
+    state.selectedNode = null;
+    pushHistory();
+    refreshSelectionUI();
+    renderOverlay();
+    updateStatus();
+    const sym = SYMBOLS[baseSymbolId];
+    showToast(`已合并 ${areaObjs.length} 个面对象 → ${sym.code} ${sym.name}`, 'ok');
+  } catch (err) {
+    console.error(err);
+    showToast('多边形合并失败，请检查选中的面是否有效', 'warn');
+  } finally {
+    if (temp) { try { temp.remove(); } catch (e) { /* noop */ } }
+    view.update();
+  }
+}
+
+function handleSubtract() {
+  if (state.selection.length < 2) {
+    showToast('请先选择至少 2 个面对象（先选基底，再 Shift+单击裁剪面）再执行「挖洞 / 裁剪」', 'warn');
+    return;
+  }
+  const areaObjs = state.selection.filter(o => SYMBOLS[o.data.symbolId].kind === 'area');
+  if (areaObjs.length !== state.selection.length) {
+    showToast('「挖洞 / 裁剪」仅支持面对象，请移除点 / 线对象后重试', 'warn');
+    return;
+  }
+  const sorted = areaObjs.slice().sort((a, b) => absArea(getPrimary(b)) - absArea(getPrimary(a)));
+  const baseObj = sorted[0];
+  const baseSymbolId = baseObj.data.symbolId;
+  const cutters = sorted.slice(1);
+  let temp = null;
+  try {
+    temp = new paper.Layer();
+    temp.name = '__bool_subtract';
+    temp.visible = false;
+    const baseClone = cloneGeometry(getPrimary(baseObj));
+    baseClone.closed = true;
+    temp.addChild(baseClone);
+    let cur = baseClone;
+    for (const cutterObj of cutters) {
+      const cc = cloneGeometry(getPrimary(cutterObj));
+      cc.closed = true;
+      temp.addChild(cc);
+      const res = cur.subtract(cc, { insert: false });
+      if (!res) throw new Error('subtract returned null');
+      cur = res;
+    }
+    const geom = primaryToGeom(cur);
+    if (!geom || (geom.compound && !geom.paths.length) || (!geom.compound && !geom.segments.length)) throw new Error('empty geometry');
+    const snap = { id: state.nextObjId++, symbolId: baseSymbolId, kind: 'area', geometry: geom };
+    for (const o of areaObjs) o.remove();
+    const fresh = createObjectFromSnapshot(snap);
+    state.selection = [fresh];
+    state.selectedNode = null;
+    pushHistory();
+    refreshSelectionUI();
+    renderOverlay();
+    updateStatus();
+    const sym = SYMBOLS[baseSymbolId];
+    showToast(`已从 ${sym.code} ${sym.name} 中减去 ${cutters.length} 个面（挖洞 / 裁剪）`, 'ok');
+  } catch (err) {
+    console.error(err);
+    showToast('挖洞 / 裁剪失败，结果可能为空，请检查选中的面', 'warn');
+  } finally {
+    if (temp) { try { temp.remove(); } catch (e) { /* noop */ } }
+    view.update();
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   导出：SVG / PNG / .omap
+   ═══════════════════════════════════════════════════════════════ */
+function timestampForFile() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    try { a.remove(); } catch (e) { /* noop */ }
+    URL.revokeObjectURL(url);
+  }, 800);
+}
+
+function withHelpersHidden(fn) {
+  // Paper.js 的 exportSVG 会输出隐藏图层内的内容；导出期间临时移出辅助层子项
+  const saved = [];
+  for (const id of HELPER_LAYER_IDS) {
+    const layer = L[id];
+    if (!layer) continue;
+    const children = layer.children.slice();
+    for (const child of children) child.remove();
+    saved.push({ layer, children, visible: layer.visible });
+    layer.visible = false;
+  }
+  try {
+    return fn();
+  } finally {
+    for (const h of saved) {
+      for (const child of h.children) h.layer.addChild(child);
+      h.layer.visible = h.visible;
+    }
+    view.update();
+  }
+}
+
+function collectItemsWithData(item, out) {
+  if (item.data && Object.keys(item.data).length) out.push(item);
+  if (item.children) {
+    for (const child of item.children) collectItemsWithData(child, out);
+  }
+}
+
+function withPlainItemData(fn) {
+  // Paper.js 的 exportSVG 会递归序列化 item.data；临时移除非序列化引用（primary / clipGroup 等）
+  const items = [];
+  for (const layer of paper.project.layers) collectItemsWithData(layer, items);
+  const saved = items.map(item => ({ item, data: item.data }));
+  for (const item of items) item.data = {};
+  try {
+    return fn();
+  } finally {
+    for (const s of saved) s.item.data = s.data;
+  }
+}
+
+function exportSvgString() {
+  if (!getAllObjects().length) return null;
+  return withHelpersHidden(() => withPlainItemData(() => {
+    const svg = paper.project.exportSVG({ asString: true, bounds: 'content', precision: 3 });
+    return svg ? String(svg) : null;
+  }));
+}
+
+function handleExportSvg() {
+  try {
+    const svg = exportSvgString();
+    if (!svg) { showToast('画布为空，无可导出的矢量对象', 'warn'); return; }
+    downloadBlob(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), `web-ocad-lite-${timestampForFile()}.svg`);
+    showToast('已导出 SVG 矢量文件（' + Math.round(svg.length / 1024) + ' KB）', 'ok');
+  } catch (err) {
+    console.error(err);
+    showToast('SVG 导出失败：' + err.message, 'warn');
+  }
+}
+
+async function handleExportPng() {
+  try {
+    const svg = exportSvgString();
+    if (!svg) { showToast('画布为空，无可导出的图像内容', 'warn'); return; }
+    const factor = parseInt($('pngScale').value, 10) || 2;
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    if (doc.getElementsByTagName('parsererror').length) throw new Error('SVG 序列化异常');
+    const root = doc.documentElement;
+    let minX = 0, minY = 0, vbW = 0, vbH = 0;
+    const vb = root.getAttribute('viewBox');
+    if (vb) {
+      const nums = vb.trim().split(/[\s,]+/).map(Number);
+      if (nums.length === 4 && nums.every(n => Number.isFinite(n))) {
+        [minX, minY, vbW, vbH] = nums;
+      }
+    }
+    if (!(vbW > 0 && vbH > 0)) {
+      vbW = parseFloat(root.getAttribute('width')) || 0;
+      vbH = parseFloat(root.getAttribute('height')) || 0;
+      root.setAttribute('viewBox', `0 0 ${vbW} ${vbH}`);
+    }
+    if (!(vbW > 0 && vbH > 0)) throw new Error('无法计算导出边界');
+
+    // 白色纸张留边（1.5 mm 纸面），确保边缘干净且不裁切轮廓
+    const margin = 6;
+    minX -= margin; minY -= margin; vbW += margin * 2; vbH += margin * 2;
+    root.setAttribute('viewBox', `${minX} ${minY} ${vbW} ${vbH}`);
+
+    const pxPerUnit = 4 * factor; // 2× → 8px/世界单位 ≈ 32px/mm；3× → 12px/世界单位
+    let outW = Math.max(1, Math.round(vbW * pxPerUnit));
+    let outH = Math.max(1, Math.round(vbH * pxPerUnit));
+    const maxSide = 9000;
+    const limit = Math.min(1, maxSide / Math.max(outW, outH));
+    outW = Math.max(1, Math.round(outW * limit));
+    outH = Math.max(1, Math.round(outH * limit));
+    root.setAttribute('width', String(outW));
+    root.setAttribute('height', String(outH));
+
+    const bg = doc.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    bg.setAttribute('x', String(minX));
+    bg.setAttribute('y', String(minY));
+    bg.setAttribute('width', String(vbW));
+    bg.setAttribute('height', String(vbH));
+    bg.setAttribute('fill', '#ffffff');
+    root.insertBefore(bg, root.firstChild);
+
+    const svgText = new XMLSerializer().serializeToString(doc);
+    const svgBlob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+    try {
+      const img = new Image();
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = () => reject(new Error('SVG 渲染为 Canvas 失败'));
+        img.src = url;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, outW, outH);
+      ctx.drawImage(img, 0, 0, outW, outH);
+      const pngBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!pngBlob) throw new Error('PNG 编码失败');
+      downloadBlob(pngBlob, `web-ocad-lite-${timestampForFile()}.png`);
+      showToast(`已导出 PNG（${factor}× · ${outW}×${outH}px，白底无辅助线）`, 'ok');
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  } catch (err) {
+    console.error(err);
+    showToast('PNG 导出失败：' + err.message, 'warn');
+  }
+}
+
+/* ───────── .omap（OpenOrienteering Mapper XML 基本结构） ───────── */
+const OMAP_COLORS = [
+  { name: 'Purple for course overprint', hex: '#a626aa' },
+  { name: 'White', hex: '#ffffff' },
+  { name: 'Black', hex: '#000000' },
+  { name: 'Grey', hex: '#4b5563' },
+  { name: 'Light grey', hex: '#cfd5dc' },
+  { name: 'Yellow', hex: '#fcd15b' },
+  { name: 'Light yellow', hex: '#fbe7a1' },
+  { name: 'Light green', hex: '#9fd683' },
+  { name: 'Green', hex: '#4caf50' },
+  { name: 'Dark green', hex: '#1b6b2e' },
+  { name: 'Blue', hex: '#5bc2e7' },
+  { name: 'Brown', hex: '#b86b29' },
+  { name: 'Buff / paved', hex: '#e8b87d' },
+  { name: 'Dark grey / building', hex: '#2f353b' }
+];
+const OMAP_COLOR_INDEX = {
+  '521': 13, '521.1': 4, '501': 12, '505': 2, '515': 3, '518': 2, '520': 2,
+  '401': 5, '402': 6, '403': 5, '405': 1, '406': 7, '408': 8, '410': 9, '418': 9,
+  '301': 10, '101': 11, '104': 11,
+  '701': 0, '702': 0, '706': 0, '704': 0, '709': 0, '708': 0
+};
+function omapSymbolId(sym) {
+  return sym.code.replace(/[^0-9]/g, '');
+}
+function hexToRgb01(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return [0, 0, 0];
+  const n = parseInt(m[1], 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+function xmlEsc(v) {
+  return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function buildOmapXml() {
+  const lines = [];
+  lines.push('<?xml version="1.0" encoding="UTF-8"?>');
+  lines.push('<map xmlns="http://openorienteering.org/apps/mapper/xml/v2" version="9">');
+  lines.push('  <notes>Web-OCAD Lite prototype export · ISSprOM 2019-2 · scale 1:' + state.mapScale + '</notes>');
+  lines.push('  <georeferencing scale="' + state.mapScale + '">');
+  lines.push('    <projected_crs id="Local"/>');
+  lines.push('  </georeferencing>');
+  // colors
+  lines.push('  <colors count="' + OMAP_COLORS.length + '">');
+  OMAP_COLORS.forEach((c, i) => {
+    const [r, g, b] = hexToRgb01(c.hex);
+    lines.push(`    <color priority="${i}" name="${xmlEsc(c.name)}" opacity="1"><rgb method="custom" r="${r.toFixed(4)}" g="${g.toFixed(4)}" b="${b.toFixed(4)}"/></color>`);
+  });
+  lines.push('  </colors>');
+  // symbols
+  const allSymbolIds = Object.keys(SYMBOLS);
+  lines.push('  <symbols count="' + allSymbolIds.length + '" id="ISSprOM 2019-2">');
+  for (const key of allSymbolIds) {
+    const sym = SYMBOLS[key];
+    const sid = omapSymbolId(sym);
+    const ci = OMAP_COLOR_INDEX[key] !== undefined ? OMAP_COLOR_INDEX[key] : 2;
+    if (sym.kind === 'point') {
+      lines.push(`    <symbol type="1" id="${sid}" code="${xmlEsc(sym.code)}" name="${xmlEsc(sym.name)}">`);
+      lines.push('      <point_symbol rotatable="false" inner_radius="0" inner_color="-1" outer_width="0" outer_color="-1" elements="0"/>');
+      lines.push('    </symbol>');
+    } else if (sym.kind === 'line') {
+      const lw = Math.round((sym.sw || 1) * 250);
+      const dashLen = sym.dash ? Math.round(sym.dash[0] * 250) : 4000;
+      const breakLen = sym.dash ? Math.round(sym.dash[1] * 250) : 1000;
+      lines.push(`    <symbol type="2" id="${sid}" code="${xmlEsc(sym.code)}" name="${xmlEsc(sym.name)}">`);
+      lines.push(`      <line_symbol color="${ci}" line_width="${lw}" minimum_length="0" join_style="1" cap_style="0" start_offset="0" end_offset="0" segment_length="4000" end_length="0" show_at_least_one_symbol="true" minimum_mid_symbol_count="0" minimum_mid_symbol_count_when_closed="0" dash_length="${dashLen}" break_length="${breakLen}" dashes_in_group="1" in_group_break_length="500" mid_symbols_per_spot="1" mid_symbol_distance="0"/>`);
+      lines.push('    </symbol>');
+    } else {
+      lines.push(`    <symbol type="4" id="${sid}" code="${xmlEsc(sym.code)}" name="${xmlEsc(sym.name)}">`);
+      lines.push(`      <area_symbol inner_color="${ci}" min_area="0" patterns="${sym.pattern ? 1 : 0}"/>`);
+      lines.push('    </symbol>');
+    }
+  }
+  lines.push('  </symbols>');
+
+  // objects
+  const objects = [];
+  for (const obj of getAllObjects()) {
+    const sym = SYMBOLS[obj.data.symbolId];
+    const sid = omapSymbolId(sym);
+    const coord = (pt, flags) => {
+      const x = Math.round(pt.x * 250);
+      const y = Math.round(pt.y * 250);
+      return flags !== undefined ? `<coord x="${x}" y="${y}" flags="${flags}"/>` : `<coord x="${x}" y="${y}"/>`;
+    };
+    if (sym.kind === 'point') {
+      objects.push([
+        `      <object type="0" symbol="${sid}">`,
+        '        <coords count="1">',
+        '          ' + coord(obj.data.anchor),
+        '        </coords>',
+        '      </object>'
+      ].join('\n'));
+      continue;
+    }
+    const paths = primaryPathsOf(getPrimary(obj));
+    for (const p of paths) {
+      if (!p.segments.length) continue;
+      const pts = [];
+      const curves = p.curves;
+      if (curves.length) {
+        for (let i = 0; i < curves.length; i++) {
+          const c = curves[i];
+          const s1 = c.segment1, s2 = c.segment2;
+          const linear = s1 && s2 && s1.handleOut.isZero() && s2.handleIn.isZero();
+          if (i === 0) pts.push(c.point1.clone());
+          if (linear) {
+            pts.push(c.point2.clone());
+          } else {
+            for (let s = 1; s <= 8; s++) pts.push(c.getPointAtTime(s / 8));
+          }
+        }
+      } else {
+        for (const seg of p.segments) pts.push(seg.point.clone());
+      }
+      if (!pts.length) continue;
+      // 避免相邻重复点
+      const clean = [];
+      for (const pt of pts) {
+        if (!clean.length || clean[clean.length - 1].getDistance(pt) > 0.4) clean.push(pt);
+      }
+      // 去重后若首尾闭合检查
+      const closed = !!p.closed;
+      if (closed && clean.length > 1) {
+        const first = clean[0], last = clean[clean.length - 1];
+        if (first.getDistance(last) > 0.5) clean.push(first.clone());
+      }
+      const out = [];
+      out.push(`      <object type="1" symbol="${sid}">`);
+      out.push(`        <coords count="${clean.length}">`);
+      clean.forEach((pt, idx) => {
+        const isClosing = closed && idx === clean.length - 1 && idx > 0;
+        out.push('          ' + coord(pt, isClosing ? 18 : undefined));
+      });
+      out.push('        </coords>');
+      if (sym.kind === 'area') {
+        out.push('        <pattern rotation="0">');
+        out.push('          <coord x="0" y="0"/>');
+        out.push('        </pattern>');
+      }
+      out.push('      </object>');
+      objects.push(out.join('\n'));
+    }
+  }
+  lines.push('  <parts count="1" current="0">');
+  lines.push('    <part name="main layer">');
+  lines.push(`      <objects count="${objects.length}">`);
+  for (const o of objects) lines.push(o);
+  lines.push('      </objects>');
+  lines.push('    </part>');
+  lines.push('  </parts>');
+  lines.push('</map>');
+  return lines.join('\n') + '\n';
+}
+
+function handleExportOmap() {
+  try {
+    if (!getAllObjects().length) { showToast('画布为空，无可导出的对象', 'warn'); return; }
+    const xml = buildOmapXml();
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) throw new Error('生成的 XML 未通过解析校验');
+    downloadBlob(new Blob([xml], { type: 'application/xml;charset=utf-8' }), `web-ocad-lite-${timestampForFile()}.omap`);
+    showToast('已导出 .omap（OpenOrienteering Mapper XML 基本结构）', 'ok');
+  } catch (err) {
+    console.error(err);
+    showToast('omap 导出失败：' + err.message, 'warn');
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   示范校园片段 / 新建画布 / 事件绑定 / 启动
+   ═══════════════════════════════════════════════════════════════ */
+function polyGeom(points, closed = true) {
+  return {
+    compound: false,
+    closed,
+    segments: points.map(([x, y]) => ({ p: [x, y], hi: [0, 0], ho: [0, 0] }))
+  };
+}
+function rectGeom(x, y, w, h) {
+  return polyGeom([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], true);
+}
+function smoothGeom(anchors, closed = false) {
+  return {
+    compound: false,
+    closed,
+    segments: anchors.map(a => ({ p: [a.x, a.y], hi: a.hi || [0, 0], ho: a.ho || [0, 0] }))
+  };
+}
+function ellipseGeom(cx, cy, rx, ry) {
+  const k = 0.5522847498307936;
+  const kx = k * rx, ky = k * ry;
+  const seg = (px, py, hix, hiy, hox, hoy) => ({ p: [px, py], hi: [hix, hiy], ho: [hox, hoy] });
+  return {
+    compound: false,
+    closed: true,
+    segments: [
+      seg(cx + rx, cy, 0, -ky, 0, ky),
+      seg(cx, cy + ry, kx, 0, -kx, 0),
+      seg(cx - rx, cy, 0, ky, 0, -ky),
+      seg(cx, cy - ry, -kx, 0, kx, 0)
+    ]
+  };
+}
+
+function buildDemoSpecs() {
+  const specs = [];
+  const area = (symbolId, geometry) => specs.push({ symbolId, geometry });
+  const line = (symbolId, geometry) => specs.push({ symbolId, geometry });
+  const point = (symbolId, x, y, number) => {
+    const s = { symbolId, kind: 'point', x, y };
+    if (number !== undefined) s.number = number;
+    specs.push(s);
+  };
+
+  // 校园底图：405 可跑林地（白色纸面区域）→ 植被 / 水体
+  area('405', polyGeom([[8, 14], [332, 14], [336, 230], [8, 230]]));
+  area('402', polyGeom([[22, 92], [46, 92], [46, 128], [22, 128]]));
+  area('406', polyGeom([[18, 148], [100, 146], [112, 224], [22, 226]]));
+  area('408', polyGeom([[116, 150], [168, 154], [172, 208], [118, 220]]));
+  area('410', polyGeom([[176, 158], [216, 158], [216, 208], [180, 211]]));
+  area('406', polyGeom([[216, 150], [328, 150], [332, 226], [210, 226]]));
+  area('301', ellipseGeom(274, 189, 37, 23));
+  area('401', rectGeom(220, 34, 86, 58));
+  area('403', rectGeom(220, 102, 88, 50));
+
+  // 硬质铺装与建筑
+  area('501', polyGeom([[48, 30], [204, 30], [208, 130], [50, 130]]));
+  area('521.1', rectGeom(146, 112, 27, 9));
+  // 521 建筑：外轮廓顺时针，中庭天井逆时针形成洞（演示挖洞结果与复合路径）
+  const building = {
+    compound: true,
+    paths: [
+      {
+        closed: true,
+        segments: [[58, 42], [166, 42], [166, 112], [58, 112]].map(([x, y]) => ({ p: [x, y], hi: [0, 0], ho: [0, 0] }))
+      },
+      {
+        closed: true,
+        segments: [[93, 65], [93, 92], [131, 92], [131, 65]].map(([x, y]) => ({ p: [x, y], hi: [0, 0], ho: [0, 0] }))
+      }
+    ]
+  };
+  area('521', building);
+  line('520', polyGeom([[158, 123], [158, 132]], false));
+
+  // 道路与线条
+  line('505', smoothGeom([
+    { x: 208, y: 98, hi: [0, 0], ho: [14, 10] },
+    { x: 240, y: 118, hi: [-10, -6], ho: [4, 14] },
+    { x: 252, y: 150, hi: [-2, -12], ho: [-2, 8] },
+    { x: 246, y: 166, hi: [0, -6], ho: [0, 0] }
+  ], false));
+  line('505', smoothGeom([
+    { x: 120, y: 131, hi: [0, 0], ho: [0, 16] },
+    { x: 118, y: 175, hi: [0, -14], ho: [0, 16] },
+    { x: 116, y: 222, hi: [0, -14], ho: [0, 0] }
+  ], false));
+  line('515', polyGeom([[210, 118], [210, 150]], false));
+  line('518', polyGeom([[14, 36], [14, 142], [24, 142]], false));
+
+  // 等高线 / 土崖
+  line('101', smoothGeom([
+    { x: 26, y: 140, hi: [0, 0], ho: [12, 4] },
+    { x: 52, y: 158, hi: [-8, -8], ho: [10, 10] },
+    { x: 64, y: 188, hi: [-2, -12], ho: [0, 12] },
+    { x: 54, y: 218, hi: [4, -10], ho: [0, 0] }
+  ], false));
+  line('101', smoothGeom([
+    { x: 38, y: 142, hi: [0, 0], ho: [12, 4] },
+    { x: 64, y: 160, hi: [-8, -8], ho: [10, 10] },
+    { x: 78, y: 188, hi: [-2, -12], ho: [0, 12] },
+    { x: 68, y: 222, hi: [4, -10], ho: [0, 0] }
+  ], false));
+  line('104', smoothGeom([
+    { x: 166, y: 182, hi: [0, 0], ho: [4, 8] },
+    { x: 173, y: 196, hi: [-2, -6], ho: [1, 6] },
+    { x: 174, y: 210, hi: [0, -5], ho: [0, 0] }
+  ], false));
+
+  // 紫色赛事层：禁入区 / 边界 / 赛段 / 起点 / 检查点 / 终点
+  area('709', rectGeom(178, 72, 24, 38));
+  line('708', polyGeom([[174, 66], [208, 66], [208, 116], [174, 116]], false));
+  line('704', polyGeom([[190, 46], [300, 42]], false));
+  line('704', polyGeom([[300, 42], [286, 148]], false));
+  line('704', polyGeom([[286, 148], [234, 188]], false));
+  line('704', polyGeom([[234, 188], [176, 126]], false));
+  point('701', 190, 46);
+  point('702', 300, 42, 1);
+  point('702', 286, 148, 2);
+  point('702', 234, 188, 3);
+  point('706', 176, 126);
+
+  // 独立树
+  for (const [x, y] of [[213, 48], [213, 92], [196, 140], [64, 139], [188, 200], [318, 164]]) {
+    point('418', x, y);
+  }
+  return specs;
+}
+
+function clearCanvasCore() {
+  for (const id of EXPORT_LAYER_IDS) {
+    try { L[id].removeChildren(); } catch (err) { /* noop */ }
+  }
+  clearReferenceAndGpx();
+  clearOverlay();
+  state.selection = [];
+  state.selectedNode = null;
+  state.draft = null;
+  state.penDrag = null;
+  state.circleDrag = null;
+  state.nodeDrag = null;
+  state.objDrag = null;
+  state.panState = null;
+  state.refDrag = null;
+  state.hoverSnap = null;
+  state.overlayHandles = [];
+  state.pointPlace = false;
+  state.lastClick = { time: 0, x: 0, y: 0 };
+  state.nextObjId = 1;
+  state.nextControlNumber = 1;
+}
+
+function newBlankCanvas() {
+  state.mapScale = parseInt($('mapScale').value, 10) || 4000;
+  clearCanvasCore();
+  state.docLabel = '空白画布';
+  state.activeSymbolId = '521';
+  state.tool = 'ortho';
+  view.zoom = HOME_ZOOM;
+  view.center = new paper.Point(HOME_CENTER.x, HOME_CENTER.y);
+  resetHistory();
+  refreshAllUI();
+  afterViewChange(true);
+  updateCanvasCursor();
+  updateCoords(new paper.Point(HOME_CENTER.x, HOME_CENTER.y));
+  showToast(`已新建 1:${state.mapScale} 空白画布`, 'ok');
+}
+
+function loadDemoCampus() {
+  state.mapScale = parseInt($('mapScale').value, 10) || 4000;
+  clearCanvasCore();
+  state.docLabel = '示范校园';
+  const specs = buildDemoSpecs();
+  for (const s of specs) {
+    const snap = Object.assign({ id: state.nextObjId++ }, s);
+    try {
+      createObjectFromSnapshot(snap);
+    } catch (err) {
+      console.error('demo object failed', err, snap);
+    }
+  }
+  state.selection = [];
+  state.selectedNode = null;
+  state.activeSymbolId = '521';
+  state.tool = 'select';
+  resetHistory();
+  fitToContent();
+  refreshAllUI();
+  renderOverlay();
+  updateCanvasCursor();
+  showToast('已加载示范校园片段：可试用节点编辑、建筑挖洞、填写 / 使边界与导出', 'ok');
+}
+
+function isCanvasDirty() {
+  return getAllObjects().length > 0 || !!state.refImage || state.hasGpx;
+}
+
+function confirmReplace(title, body, okText, fn) {
+  if (isCanvasDirty()) askConfirm(title, body, fn, okText);
+  else fn();
+}
+
+/* ───────── 事件绑定 ───────── */
+function bindUI() {
+  document.querySelectorAll('[data-tool]').forEach(btn => {
+    btn.addEventListener('click', () => setTool(btn.dataset.tool));
+  });
+  document.querySelectorAll('[data-snap]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const k = btn.dataset.snap;
+      state.snap[k] = !state.snap[k];
+      updateToolButtons();
+      const names = { endpoint: '端点吸附', edge: '边缘吸附', grid: '网格吸附' };
+      showToast(`${names[k]}已${state.snap[k] ? '开启' : '关闭'}`);
+    });
+  });
+  $('btnToggleGrid').addEventListener('click', () => {
+    state.showGrid = !state.showGrid;
+    updateToolButtons();
+    drawGrid();
+    renderOverlay();
+    showToast(state.showGrid ? '已显示参考网格' : '已隐藏参考网格');
+  });
+  $('btnToggleRuler').addEventListener('click', () => {
+    state.showRuler = !state.showRuler;
+    updateToolButtons();
+    drawHud();
+    renderOverlay();
+    showToast(state.showRuler ? '已显示比例尺与标尺' : '已隐藏比例尺与标尺');
+  });
+  $('btnZoomIn').addEventListener('click', () => zoomBy(1.25));
+  $('btnZoomOut').addEventListener('click', () => zoomBy(0.8));
+  $('btnZoomFit').addEventListener('click', () => fitToContent());
+  $('btnUndo').addEventListener('click', undo);
+  $('btnRedo').addEventListener('click', redo);
+  $('btnNew').addEventListener('click', () => {
+    const scale = $('mapScale').value;
+    confirmReplace(
+      '新建空白画布',
+      `当前画布内容、参考底图与历史记录将被清空，并新建 1:${scale} 空白画布。是否继续？`,
+      '清空并新建',
+      newBlankCanvas
+    );
+  });
+  $('btnDemo').addEventListener('click', () => {
+    confirmReplace(
+      '加载示范校园片段',
+      '将用示范校园片段替换当前画布内容（含参考底图与历史记录）。是否继续？',
+      '加载示范',
+      loadDemoCampus
+    );
+  });
+  $('mapScale').addEventListener('change', () => {
+    state.mapScale = parseInt($('mapScale').value, 10) || 4000;
+    drawHud();
+    updateStatus();
+  });
+  $('btnFillBorder').addEventListener('click', handleFillBorder);
+  $('btnUnite').addEventListener('click', handleUnite);
+  $('btnSubtract').addEventListener('click', handleSubtract);
+  $('btnImportImage').addEventListener('click', () => $('fileImage').click());
+  $('btnImportGpx').addEventListener('click', () => $('fileGpx').click());
+  $('fileImage').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) importReferenceImage(f);
+    e.target.value = '';
+  });
+  $('fileGpx').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) importGpxFile(f);
+    e.target.value = '';
+  });
+  $('refOpacity').addEventListener('input', updateRefOpacityFromSlider);
+  $('btnLockRef').addEventListener('click', toggleRefLock);
+  $('btnExportPng').addEventListener('click', handleExportPng);
+  $('btnExportSvg').addEventListener('click', handleExportSvg);
+  $('btnExportOmap').addEventListener('click', handleExportOmap);
+  $('modalCancel').addEventListener('click', () => closeModal(false));
+  $('modalOk').addEventListener('click', () => closeModal(true));
+  $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(false); });
+  window.addEventListener('keydown', (e) => {
+    if (!$('modal').classList.contains('hidden') && e.key === 'Escape') {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      closeModal(false);
+    }
+  }, true);
+
+  paperCanvas.addEventListener('pointerdown', onPointerDown);
+  paperCanvas.addEventListener('pointermove', onPointerMove);
+  paperCanvas.addEventListener('pointerup', onPointerUp);
+  paperCanvas.addEventListener('pointercancel', onPointerCancel);
+  stageEl.addEventListener('wheel', onWheel, { passive: false });
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', () => {
+    state.spaceDown = false;
+    updateCanvasCursor();
+  });
+
+  let resizeRaf = null;
+  const onResize = () => {
+    if (resizeRaf) cancelAnimationFrame(resizeRaf);
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = null;
+      resizeStage();
+      afterViewChange(false);
+    });
+  };
+  if (window.ResizeObserver) new ResizeObserver(onResize).observe(stageEl);
+  window.addEventListener('resize', onResize);
+}
+
+function initApp() {
+  resizeStage();
+  state.mapScale = parseInt($('mapScale').value, 10) || 4000;
+  state.activeSymbolId = '521';
+  state.tool = 'ortho';
+  state.pointPlace = false;
+  view.zoom = HOME_ZOOM;
+  view.center = new paper.Point(HOME_CENTER.x, HOME_CENTER.y);
+  renderSymbolList();
+  resetHistory();
+  refreshAllUI();
+  drawGrid();
+  drawHud();
+  renderOverlay();
+  updateCoords(new paper.Point(HOME_CENTER.x, HOME_CENTER.y));
+  updateCanvasCursor();
+  bindUI();
+}
+
+initApp();
+</script>
+</body>
+</html>
