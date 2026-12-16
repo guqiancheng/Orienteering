@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button } from '../../shared/ui';
+import { SpotlightCard, StatusPulse, TopoBeamsBackground } from '../ui';
 import {
   clearImageDraftIntent,
   getAdminEvent,
@@ -145,24 +146,28 @@ export function MapStudioBlockedCard({
   onBackToEvents: () => void;
 }) {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#F4F6EF] px-6 py-10">
-      <section
+    <main className="web-tactical relative flex min-h-screen items-center justify-center overflow-hidden bg-tactical-bg px-6 py-10 text-tactical-ink">
+      <TopoBeamsBackground />
+      <SpotlightCard
+        interactive={false}
         data-testid="map-studio-guard"
-        className="grid w-full max-w-xl gap-4 rounded-xl border border-[#C9D4CB] bg-white p-6 text-[#172E2A]"
+        className="relative z-10 w-full max-w-xl p-6"
       >
-        <h1 className="text-xl font-bold">当前赛事已发布或已结束，无法打开 Web 制图工作台</h1>
-        <p className="text-sm leading-6 text-[#465F59]">
-          Web 制图工作台仅支持草稿赛事。「{eventName}」当前为
-          {status === 'PUBLISHED' ? '已发布' : '已结束'}
-          状态，不能修改赛场底图。如需修改，请先在赛事详情撤回发布（仅限尚无选手报名时），或新建草稿赛事。
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={onBackToEvent}>返回赛事详情</Button>
-          <Button variant="secondary" onClick={onBackToEvents}>
-            返回赛事列表
-          </Button>
+        <div className="grid gap-4">
+          <h1 className="text-xl font-bold">当前赛事已发布或已结束，无法打开 Web 制图工作台</h1>
+          <p className="text-sm leading-6 text-tactical-muted">
+            Web 制图工作台仅支持草稿赛事。「{eventName}」当前为
+            {status === 'PUBLISHED' ? '已发布' : '已结束'}
+            状态，不能修改赛场底图。如需修改，请先在赛事详情撤回发布（仅限尚无选手报名时），或新建草稿赛事。
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={onBackToEvent}>返回赛事详情</Button>
+            <Button variant="secondary" onClick={onBackToEvents}>
+              返回赛事列表
+            </Button>
+          </div>
         </div>
-      </section>
+      </SpotlightCard>
     </main>
   );
 }
@@ -212,8 +217,8 @@ function EventStudioGate() {
 
   if (state.phase === 'loading') {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#F4F6EF] px-6 text-sm text-[#465F59]">
-        正在核对赛事状态…
+      <main className="web-tactical flex min-h-screen items-center justify-center bg-tactical-bg px-6 text-sm text-tactical-muted">
+        <StatusPulse tone="live" label="正在核对赛事状态…" />
       </main>
     );
   }
@@ -229,24 +234,28 @@ function EventStudioGate() {
     );
   }
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#F4F6EF] px-6 py-10">
-      <section
+    <main className="web-tactical relative flex min-h-screen items-center justify-center overflow-hidden bg-tactical-bg px-6 py-10 text-tactical-ink">
+      <TopoBeamsBackground />
+      <SpotlightCard
+        interactive={false}
         data-testid="map-studio-guard"
-        className="grid w-full max-w-xl gap-4 rounded-xl border border-[#C9D4CB] bg-white p-6 text-[#172E2A]"
+        className="relative z-10 w-full max-w-xl p-6"
       >
-        <h1 className="text-xl font-bold">无法打开 Web 制图工作台</h1>
-        <p role="alert" className="text-sm leading-6 text-[#A22D25]">
-          {state.message || '无法读取赛事信息，请返回赛事详情后重试。'}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {Number.isInteger(numericEventId) && numericEventId > 0 ? (
-            <Button onClick={() => navigate(eventDetailPath(numericEventId))}>返回赛事详情</Button>
-          ) : null}
-          <Button variant="secondary" onClick={() => navigate(WEB_ROUTES.EVENTS)}>
-            返回赛事列表
-          </Button>
+        <div className="grid gap-4">
+          <h1 className="text-xl font-bold">无法打开 Web 制图工作台</h1>
+          <p role="alert" className="text-sm leading-6 text-tactical-danger">
+            {state.message || '无法读取赛事信息，请返回赛事详情后重试。'}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {Number.isInteger(numericEventId) && numericEventId > 0 ? (
+              <Button onClick={() => navigate(eventDetailPath(numericEventId))}>返回赛事详情</Button>
+            ) : null}
+            <Button variant="secondary" onClick={() => navigate(WEB_ROUTES.EVENTS)}>
+              返回赛事列表
+            </Button>
+          </div>
         </div>
-      </section>
+      </SpotlightCard>
     </main>
   );
 }
@@ -474,7 +483,7 @@ function StudioWorkbench() {
   const engine = engineRef.current;
 
   return (
-    <div className="ms-root" data-testid="map-studio-root">
+    <div className="ms-root web-tactical" data-testid="map-studio-root">
       <header className="topbar">
         <div className="topbar-row topbar-main">
           <div className="brand">
@@ -987,7 +996,11 @@ function StudioWorkbench() {
                   </div>
                   <div
                     className="selection-detail"
-                    style={{ color: allSelectedAreas ? '#2c5d3a' : '#9a5a00' }}
+                    style={{
+                      color: allSelectedAreas
+                        ? 'var(--tactical-green, #10b981)'
+                        : 'var(--tactical-amber, #f59e0b)',
+                    }}
                   >
                     {allSelectedAreas
                       ? '可执行「合并」或「挖洞 / 裁剪」（挖洞时自动以最大面为基底）。'
@@ -1098,16 +1111,18 @@ function StudioWorkbench() {
           </span>
           {ui.selection.length === 1 && ui.selection[0].symbolId !== ui.activeSymbolId ? (
             <>
-              <span style={{ color: '#8fa0b6' }}>｜已选</span>
+              <span style={{ color: 'var(--tactical-ink-muted, #a1a1aa)' }}>｜已选</span>
               <span
                 className="code"
-                style={{ background: 'rgba(166,38,170,.28)' }}
+                style={{ background: 'rgba(217,70,239,.22)' }}
               >
                 {SYMBOLS[ui.selection[0].symbolId]?.code}
               </span>
             </>
           ) : ui.selection.length > 1 ? (
-            <span style={{ color: '#8fa0b6' }}>｜已选 {ui.selection.length}</span>
+            <span style={{ color: 'var(--tactical-ink-muted, #a1a1aa)' }}>
+              ｜已选 {ui.selection.length}
+            </span>
           ) : null}
         </div>
         <div className="status-sep" />

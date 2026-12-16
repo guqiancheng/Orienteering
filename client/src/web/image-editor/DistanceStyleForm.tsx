@@ -140,22 +140,22 @@ export function DistanceStyleForm({
   return (
     <section
       aria-labelledby="distance-style-title"
-      className="grid min-w-0 gap-3 rounded-lg border border-[#C9D4CB] p-4"
+      className="grid min-w-0 gap-3 rounded-xl border border-tactical-border bg-tactical-glass p-4"
     >
       <div>
-        <h4 id="distance-style-title" className="text-base font-bold text-[#172E2A]">
+        <h4 id="distance-style-title" className="text-base font-bold text-tactical-ink">
           分段距离样式
         </h4>
-        <p className="mt-1 text-xs leading-5 text-[#465F59]">
+        <p className="mt-1 text-xs leading-5 text-tactical-muted">
           控制地图上路线旁的分段距离数字，选手版与工作人员版共用。保存后画布预览立即更新。
         </p>
       </div>
 
       <fieldset className="grid gap-3 border-0 p-0">
-        <legend className="text-sm font-bold text-[#172E2A]">文字样式</legend>
+        <legend className="text-sm font-bold text-tactical-ink">文字样式</legend>
 
         <div className="grid grid-cols-2 gap-3">
-          <label className="grid gap-1 text-sm font-bold text-[#172E2A]">
+          <label className="grid gap-1 text-sm font-bold text-tactical-ink">
             字号（pt，6–24）
             <Input
               type="number"
@@ -169,7 +169,7 @@ export function DistanceStyleForm({
               onChange={(event) => patchText({ font_size_pt: Number(event.target.value) })}
             />
           </label>
-          <label className="grid gap-1 text-sm font-bold text-[#172E2A]">
+          <label className="grid gap-1 text-sm font-bold text-tactical-ink">
             描边宽度（px，0–8）
             <Input
               type="number"
@@ -183,34 +183,34 @@ export function DistanceStyleForm({
               onChange={(event) => patchText({ stroke_width_px: Number(event.target.value) })}
             />
           </label>
-          <label className="grid gap-1 text-sm font-bold text-[#172E2A]">
+          <label className="grid gap-1 text-sm font-bold text-tactical-ink">
             文字颜色
             <input
               type="color"
               value={textDraft.color}
               disabled={disabled}
               aria-label="分段距离文字颜色"
-              className="h-12 w-full rounded-lg border border-[#9AAA9F] bg-white p-1"
+              className="h-12 w-full rounded-lg border border-tactical-border bg-tactical-surface-2 p-1"
               onChange={(event) => patchText({ color: event.target.value })}
             />
           </label>
-          <label className="grid gap-1 text-sm font-bold text-[#172E2A]">
+          <label className="grid gap-1 text-sm font-bold text-tactical-ink">
             描边颜色
             <input
               type="color"
               value={textDraft.stroke_color}
               disabled={disabled}
               aria-label="分段距离描边颜色"
-              className="h-12 w-full rounded-lg border border-[#9AAA9F] bg-white p-1"
+              className="h-12 w-full rounded-lg border border-tactical-border bg-tactical-surface-2 p-1"
               onChange={(event) => patchText({ stroke_color: event.target.value })}
             />
           </label>
-          <label className="grid gap-1 text-sm font-bold text-[#172E2A]">
+          <label className="grid gap-1 text-sm font-bold text-tactical-ink">
             衬底
             <select
               value={textDraft.backdrop}
               disabled={disabled}
-              className="min-h-12 w-full min-w-0 rounded-lg border border-[#9AAA9F] bg-white px-3 text-[#172E2A]"
+              className="min-h-12 w-full min-w-0 rounded-lg border border-tactical-border bg-tactical-surface-2 px-3 text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
               onChange={(event) =>
                 patchText({ backdrop: event.target.value === 'DARK' ? 'DARK' : 'LIGHT' })
               }
@@ -223,7 +223,7 @@ export function DistanceStyleForm({
       </fieldset>
 
       {textError ? (
-        <p role="alert" className="text-sm font-bold text-[#A22D25]">
+        <p role="alert" className="text-sm font-bold text-tactical-danger">
           {textError}
         </p>
       ) : null}
@@ -235,7 +235,7 @@ export function DistanceStyleForm({
         >
           {textSaving ? '正在保存样式…' : '保存距离样式'}
         </Button>
-        <span className="text-xs leading-5 text-[#465F59]">
+        <span className="text-xs leading-5 text-tactical-muted">
           {textValid
             ? textDirty
               ? '有未保存的修改；保存后画布预览更新，需重新生成整套产物。'
@@ -244,11 +244,11 @@ export function DistanceStyleForm({
         </span>
       </div>
 
-      <hr className="border-t border-[#D7E0D6]" aria-hidden="true" />
+      <hr className="border-t border-tactical-border" aria-hidden="true" />
 
-      <div className="grid gap-2 rounded-lg border border-[#D4DFD5] bg-[#F7FAF6] p-3">
+      <div className="grid gap-2 rounded-xl border border-tactical-border bg-tactical-surface-2 p-3">
         <label
-          className={`flex items-start gap-2 text-sm font-bold text-[#172E2A] ${
+          className={`flex items-start gap-2 text-sm font-bold text-tactical-ink ${
             disabled || legTableBusy ? 'pointer-events-none opacity-50' : 'cursor-pointer'
           }`}
         >
@@ -257,25 +257,25 @@ export function DistanceStyleForm({
             checked={legTableDisplayValue}
             disabled={disabled || legTableBusy}
             aria-busy={legTableBusy || undefined}
-            className="mt-0.5 h-5 w-5"
+            className="mt-0.5 h-5 w-5 accent-[var(--tactical-accent,#d946ef)]"
             onChange={(event) => void handleLegTableChange(event.target.checked)}
           />
           <span>在选手版地图底部印出分段距离表</span>
         </label>
-        <p className="text-xs leading-5 text-[#465F59]">
+        <p className="text-xs leading-5 text-tactical-muted">
           在地图下方列出各段纸面距离（单位：厘米，例如「起点→1　5.3cm」）。
         </p>
-        <p className="text-xs leading-5 text-[#465F59]">
+        <p className="text-xs leading-5 text-tactical-muted">
           仅影响重新生成的选手版地图产物，不改变上方画布预览，也不修改已生成的旧产物；修改后立即保存，需重新生成整套产物。工作人员版固定印点标卡对照表，不显示此表。
         </p>
         {legTableBusy ? (
-          <p className="text-xs font-bold text-[#185B48]">正在保存底表设置…</p>
+          <p className="text-xs font-bold text-tactical-green">正在保存底表设置…</p>
         ) : legTableSuccess ? (
-          <p className="text-xs font-bold text-[#185B48]">
+          <p className="text-xs font-bold text-tactical-green">
             已保存底表设置；重新生成整套产物后生效。
           </p>
         ) : legTableError ? (
-          <p role="alert" className="text-xs font-bold text-[#A22D25]">
+          <p role="alert" className="text-xs font-bold text-tactical-danger">
             {legTableError}
           </p>
         ) : null}

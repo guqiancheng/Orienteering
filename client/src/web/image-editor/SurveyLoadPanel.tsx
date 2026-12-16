@@ -80,14 +80,14 @@ export function SurveyLoadPanel({ event, disabled = false, onLoaded }: SurveyLoa
   return (
     <section
       aria-labelledby="survey-load-title"
-      className="grid min-w-0 gap-3 rounded-lg border border-[#C9D4CB] p-4"
+      className="grid min-w-0 gap-3 rounded-xl border border-tactical-border bg-tactical-glass p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h4 id="survey-load-title" className="text-base font-bold text-[#172E2A]">
+          <h4 id="survey-load-title" className="text-base font-bold text-tactical-ink">
             载入手机采集集合
           </h4>
-          <p className="mt-1 text-xs leading-5 text-[#465F59]">
+          <p className="mt-1 text-xs leading-5 text-tactical-muted">
             只载入已上传成功的集合；点「确认载入」才会写入正式路线。第一个点为起点，最后一点为终点。
           </p>
         </div>
@@ -98,34 +98,34 @@ export function SurveyLoadPanel({ event, disabled = false, onLoaded }: SurveyLoa
       </div>
 
       {loadError ? (
-        <p role="alert" className="text-sm font-bold text-[#A22D25]">
+        <p role="alert" className="text-sm font-bold text-tactical-danger">
           {loadError}
         </p>
       ) : null}
       {notice ? (
-        <p role="status" className="text-sm font-bold text-[#185B48]">
+        <p role="status" className="text-sm font-bold text-tactical-green">
           {notice}
         </p>
       ) : null}
 
       {collections === null ? (
-        <p className="text-sm leading-6 text-[#465F59]">
+        <p className="text-sm leading-6 text-tactical-muted">
           {loading ? '正在读取采集集合…' : '尚未取得采集集合列表，请点「刷新集合」。'}
         </p>
       ) : collections.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-[#9AAA9F] p-3 text-sm leading-6 text-[#465F59]">
+        <p className="rounded-xl border border-dashed border-tactical-border p-3 text-sm leading-6 text-tactical-muted">
           还没有已上传的采集集合。请现场管理员用 App 扫码进入草稿采点，并确认集合状态为「已上传」。
         </p>
       ) : (
         <div className="grid min-w-0 gap-2">
-          <label htmlFor="survey-collection-select" className="text-sm font-bold text-[#172E2A]">
+          <label htmlFor="survey-collection-select" className="text-sm font-bold text-tactical-ink">
             选择采集集合
           </label>
           <select
             id="survey-collection-select"
             value={selectedId}
             disabled={disabled || busy}
-            className="min-h-12 w-full min-w-0 rounded-lg border border-[#9AAA9F] bg-white px-3 text-[#172E2A]"
+            className="min-h-12 w-full min-w-0 rounded-lg border border-tactical-border bg-tactical-surface-2 px-3 text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
             onChange={(event) => setSelectedId(event.target.value)}
           >
             <option value="">请选择一个采集集合</option>
@@ -141,7 +141,7 @@ export function SurveyLoadPanel({ event, disabled = false, onLoaded }: SurveyLoa
             </Button>
             {selected ? <Badge tone="neutral">{selected.point_count} 个采集点</Badge> : null}
           </div>
-          <p className="text-xs leading-5 text-[#465F59]">
+          <p className="text-xs leading-5 text-tactical-muted">
             载入会替换现有路线与点标符号；同一稳定点位 ID 已标过的圆心会保留，载入后请逐一复核。
           </p>
         </div>

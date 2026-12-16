@@ -328,7 +328,7 @@ export function CourseMap({
   const routeIsEmpty = courseRoute(model).length === 0;
 
   return (
-    <div className="relative h-[440px] min-h-[440px] overflow-hidden rounded-xl border border-[#9aaa9f] bg-[#dfe8e0] lg:h-full lg:min-h-[520px]">
+    <div className="relative h-full min-h-[320px] w-full overflow-hidden bg-[#dfe8e0]">
       <div
         ref={containerRef}
         className="absolute inset-0"
@@ -342,16 +342,22 @@ export function CourseMap({
       </p>
 
       {status === 'loading' ? (
-        <div className="absolute inset-0 grid place-items-center bg-white/85" aria-busy="true">
-          <p className="text-sm font-bold text-[#172E2A]">正在加载高德地图…</p>
+        <div
+          className="absolute inset-0 grid place-items-center bg-tactical-surface backdrop-blur-sm"
+          aria-busy="true"
+        >
+          <p className="text-sm font-bold text-tactical-ink">正在加载高德地图…</p>
         </div>
       ) : null}
 
       {status === 'error' ? (
-        <div role="alert" className="absolute inset-0 grid place-items-center bg-white/95 p-6">
+        <div
+          role="alert"
+          className="absolute inset-0 grid place-items-center bg-[var(--tactical-glass-strong,rgba(17,19,24,0.88))] p-6 backdrop-blur-sm"
+        >
           <div className="max-w-sm text-center">
-            <p className="text-base font-bold text-[#A22D25]">地图加载失败</p>
-            <p className="mt-2 text-sm leading-6 text-[#465F59]">{errorMessage}</p>
+            <p className="text-base font-bold text-tactical-danger">地图加载失败</p>
+            <p className="mt-2 text-sm leading-6 text-tactical-muted">{errorMessage}</p>
             <Button
               variant="secondary"
               className="mt-4"
@@ -365,7 +371,7 @@ export function CourseMap({
 
       {status === 'ready' ? (
         <>
-          <div className="absolute right-3 top-3 flex flex-col gap-2">
+          <div className="absolute bottom-3 left-3 z-10 flex flex-col gap-2">
             <Button
               variant="secondary"
               className="!min-h-0 !p-0 h-12 w-12"
@@ -384,7 +390,7 @@ export function CourseMap({
             </Button>
           </div>
           {routeIsEmpty ? (
-            <p className="pointer-events-none absolute inset-x-0 bottom-6 mx-auto w-fit rounded-full bg-white/95 px-4 py-2 text-sm font-bold text-[#172E2A] shadow">
+            <p className="pointer-events-none absolute inset-x-0 bottom-6 mx-auto w-fit rounded-full border border-tactical-border bg-tactical-glass px-4 py-2 text-sm font-bold text-tactical-ink shadow backdrop-blur">
               点击地图放置第一个打卡点
             </p>
           ) : null}
