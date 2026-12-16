@@ -284,10 +284,13 @@ class CheckpointResponse(BaseModel):
     event_id: int
     kind: CheckpointKind
     seq: int
-    lng_gcj02: float
-    lat_gcj02: float
+    #: IMAGE-mode draft points may exist with a canvas centre before a real
+    #: coordinate is bound; both stay ``None`` until binding succeeds.
+    lng_gcj02: float | None = None
+    lat_gcj02: float | None = None
     code: str | None = None
     image_marker: ImageMarker | None = None
+    bound_survey_point_id: int | None = None
 
 
 class AdminEventSummary(BaseModel):
@@ -322,6 +325,9 @@ class CreateEventRequest(BaseModel):
     gps_radius_m: int = Field(25, ge=5, le=100)
     admin_pin: str = Field(..., min_length=4, max_length=32)
     max_runners: int = Field(50, ge=1, le=50)
+    #: Chosen once at creation: ONLINE goes straight to AMap picking, IMAGE
+    #: imports a base/finished picture first. Defaults to the legacy ONLINE mode.
+    map_mode: MapMode = MapMode.ONLINE
 
 
 class UpdateEventRequest(BaseModel):
@@ -918,6 +924,8 @@ class SurveyCollectionUploadResponse(BaseModel):
 
 
 class SurveyPointResponse(BaseModel):
+    #: Server row ID used by the V1.7 route-point binding contract.
+    id: int
     client_point_id: str
     seq: int
     lng_wgs84: float
@@ -944,3 +952,104 @@ class SurveyCollectionListResponse(BaseModel):
 
 class SurveyCollectionDetailResponse(SurveyCollectionSummary):
     points: list[SurveyPointResponse] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# 5.5 V1.7 Online Map Library
+# ---------------------------------------------------------------------------
+
+
+class MapLibraryAssetResponse(BaseModel):
+    """Metadata of one picture stored in the shared online map library."""
+
+    id: int
+    name: str
+    render_mode: RenderMode
+    mime_type: BaseImageMime
+    original_filename: str
+    width_px: int
+    height_px: int
+    size_bytes: int
+    sha256: str
+    image_url: str
+    created_at: int
+
+
+class MapLibraryAssetListResponse(BaseModel):
+    items: list[MapLibraryAssetResponse] = Field(default_factory=list)
+
+
+class DeleteMapLibraryAssetResponse(BaseModel):
+    deleted: bool = True
+    asset_id: int
+
+
+class ImportBaseImageFromLibraryRequest(BaseModel):
+    asset_id: int = Field(..., ge=1)
+
+
+# ---------------------------------------------------------------------------
+# 5.6 V1.7 IMAGE-mode route points and GPS binding
+# ---------------------------------------------------------------------------
+
+
+class ImageCoursePointInput(BaseModel):
+    """One route point placed on the picture, optionally bound to a survey point."""
+
+    kind: CheckpointKind
+    x: float = Field(..., ge=0.0, le=1.0)
+    y: float = Field(..., ge=0.0, le=1.0)
+    label_dx_mm: float = Field(0.0, ge=-100.0, le=100.0)
+    label_dy_mm: float = Field(0.0, ge=-100.0, le=100.0)
+    code: str | None = Field(default=None, min_length=2, max_length=2)
+    #: One of this event's uploaded ``survey_points``; ``None`` keeps the point
+    #: unbound in the draft so it can be bound later.
+    survey_point_id: int | None = Field(default=None, ge=1)
+
+
+class SaveImageCoursePointsRequest(BaseModel):
+    points: list[ImageCoursePointInput] = Field(..., min_length=1, max_length=32)
+
+    @model_validator(mode="after")
+    def _validate_order(self) -> SaveImageCoursePointsRequest:
+        kinds = [point.kind for point in self.points]
+        seen: list[CheckpointKind] = []
+        rank = {
+            CheckpointKind.START: 0,
+            CheckpointKind.CONTROL: 1,
+            CheckpointKind.FINISH: 2,
+        }
+        for point, kind in zip(self.points, kinds):
+            if kind in (CheckpointKind.START, CheckpointKind.FINISH) and kind in seen:
+                raise PydanticCustomError(
+                    "duplicate_endpoint_kind",
+                    f"points must not repeat {kind.value}",
+                )
+            if point.code is not None and kind != CheckpointKind.CONTROL:
+                raise PydanticCustomError(
+                    "code_only_for_control",
+                    "Only CONTROL points may carry a control code",
+                )
+            seen.append(kind)
+        if kinds != sorted(kinds, key=lambda kind: rank[kind]):
+            raise PydanticCustomError(
+                "invalid_point_order",
+                "points must be ordered START, then CONTROLs, then FINISH",
+            )
+        return self
+
+
+class CheckpointBindingRequest(BaseModel):
+    """Bind or rebind a route point; ``null`` unbinds it from real coordinates."""
+
+    survey_point_id: int | None = Field(default=None, ge=1)
+
+
+class ImageCourseResponse(BaseModel):
+    event_id: int
+    course_revision: int
+    total_distance_m: float | None = None
+    control_count: int
+    bound_count: int
+    unbound_count: int
+    checkpoints: list[CheckpointResponse] = Field(default_factory=list)

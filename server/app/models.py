@@ -91,6 +91,7 @@ class Checkpoint(Base):
     __table_args__ = (
         UniqueConstraint("event_id", "seq", name="uq_checkpoints_event_seq"),
         UniqueConstraint("event_id", "code", name="uq_checkpoints_event_code"),
+        UniqueConstraint("bound_survey_point_id", name="uq_checkpoints_bound_survey_point"),
         CheckConstraint("kind IN ('START', 'CONTROL', 'FINISH')", name="ck_checkpoints_kind"),
         CheckConstraint("(kind != 'CONTROL') OR (code IS NOT NULL)", name="ck_checkpoints_control_code"),
         CheckConstraint(
@@ -98,6 +99,11 @@ class Checkpoint(Base):
             "(image_x IS NOT NULL AND image_y IS NOT NULL "
             "AND image_x >= 0 AND image_x <= 1 AND image_y >= 0 AND image_y <= 1)",
             name="ck_checkpoints_image_marker",
+        ),
+        CheckConstraint(
+            "(lng_gcj02 IS NULL AND lat_gcj02 IS NULL) OR "
+            "(lng_gcj02 IS NOT NULL AND lat_gcj02 IS NOT NULL)",
+            name="ck_checkpoints_coordinates_pair",
         ),
     )
 
@@ -110,8 +116,10 @@ class Checkpoint(Base):
     )
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     seq: Mapped[int] = mapped_column(Integer, nullable=False)
-    lng_gcj02: Mapped[float] = mapped_column(Float, nullable=False)
-    lat_gcj02: Mapped[float] = mapped_column(Float, nullable=False)
+    #: NULL only for IMAGE-mode draft points saved with a canvas centre before
+    #: they are bound to a real survey point; ONLINE mode always writes both.
+    lng_gcj02: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lat_gcj02: Mapped[float | None] = mapped_column(Float, nullable=True)
     code: Mapped[str | None] = mapped_column(String(16), nullable=True)
     #: Image-mode centre tapped on the uploaded picture, normalised to 0..1 of
     #: the *normalised* image (EXIF already applied). Both stay NULL until the
@@ -124,6 +132,14 @@ class Checkpoint(Base):
     #: Stable client ID of the survey point this checkpoint was loaded from, so
     #: reloading a collection keeps already-marked centres for review.
     survey_point_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    #: The event's uploaded ``survey_points`` row this route point is bound to;
+    #: its WGS84 coordinate was converted to ``lng_gcj02/lat_gcj02``. A survey
+    #: point binds at most one checkpoint.
+    bound_survey_point_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("survey_points.id", ondelete="SET NULL"),
+        nullable=True,
+    )
 
     event: Mapped[Event] = relationship(back_populates="checkpoints")
 
@@ -179,6 +195,47 @@ class BaseImage(Base):
     created_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=utc_now_ms)
 
     event: Mapped[Event] = relationship(back_populates="base_image")
+
+
+class MapLibraryAsset(Base):
+    """One picture saved to the shared online map library.
+
+    Decoupled from any event: the Web map studio stores BASE_MAP (clean base)
+    or FINISHED_MAP (course already drawn) exports here, and any IMAGE-mode
+    draft event can import a copy as its ``BaseImage``.
+    """
+
+    __tablename__ = "map_library_assets"
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_map_library_assets_name"),
+        CheckConstraint("mime_type IN ('image/jpeg', 'image/png')", name="ck_map_library_assets_mime_type"),
+        CheckConstraint(
+            "render_mode IN ('BASE_MAP', 'FINISHED_MAP')",
+            name="ck_map_library_assets_render_mode",
+        ),
+        CheckConstraint("size_bytes > 0", name="ck_map_library_assets_size_bytes"),
+        CheckConstraint("width_px > 0 AND height_px > 0", name="ck_map_library_assets_size_px"),
+        CheckConstraint(
+            "exif_orientation >= 1 AND exif_orientation <= 8",
+            name="ck_map_library_assets_exif_orientation",
+        ),
+        Index("ix_map_library_assets_render_mode", "render_mode"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    storage_key: Mapped[str] = mapped_column(Text, nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    render_mode: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="BASE_MAP", server_default="BASE_MAP"
+    )
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    width_px: Mapped[int] = mapped_column(Integer, nullable=False)
+    height_px: Mapped[int] = mapped_column(Integer, nullable=False)
+    exif_orientation: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=utc_now_ms)
 
 
 class SurveyCollection(Base):

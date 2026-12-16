@@ -237,6 +237,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/map-library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List online map library assets, optionally filtered by render mode */
+        get: operations["listMapLibraryAssets"];
+        put?: never;
+        /** Save a JPG/PNG picture to the shared online map library */
+        post: operations["saveMapLibraryAsset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/map-library/{asset_id}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download the normalised picture of one online map library asset */
+        get: operations["downloadMapLibraryAssetImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/map-library/{asset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete one online map library asset */
+        delete: operations["deleteMapLibraryAsset"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/events/{id}/base-image/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import an online map library picture as a draft event's base image */
+        post: operations["importEventBaseImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/events/{id}/course/image-points": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save IMAGE-mode draft route points with canvas centres and optional GPS bindings */
+        put: operations["saveEventImageCoursePoints"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/events/{id}/checkpoints/{checkpoint_id}/binding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Bind, rebind or unbind an IMAGE-mode route point to a survey point */
+        put: operations["updateEventCheckpointBinding"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/by-code/{join_code}": {
         parameters: {
             query?: never;
@@ -939,6 +1042,18 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** Body_saveMapLibraryAsset */
+        Body_saveMapLibraryAsset: {
+            /**
+             * File
+             * Format: binary
+             * @description JPG or PNG picture
+             */
+            file: string;
+            /** Name */
+            name: string;
+            render_mode: components["schemas"]["RenderMode"];
+        };
         /** Body_uploadEventBaseImage */
         Body_uploadEventBaseImage: {
             /**
@@ -978,6 +1093,14 @@ export interface components {
             photo: string;
         };
         /**
+         * CheckpointBindingRequest
+         * @description Bind or rebind a route point; ``null`` unbinds it from real coordinates.
+         */
+        CheckpointBindingRequest: {
+            /** Survey Point Id */
+            survey_point_id?: number | null;
+        };
+        /**
          * CheckpointKind
          * @enum {string}
          */
@@ -992,12 +1115,14 @@ export interface components {
             /** Seq */
             seq: number;
             /** Lng Gcj02 */
-            lng_gcj02: number;
+            lng_gcj02?: number | null;
             /** Lat Gcj02 */
-            lat_gcj02: number;
+            lat_gcj02?: number | null;
             /** Code */
             code?: string | null;
             image_marker?: components["schemas"]["ImageMarker"] | null;
+            /** Bound Survey Point Id */
+            bound_survey_point_id?: number | null;
         };
         /**
          * ClockReviewDecision
@@ -1121,6 +1246,8 @@ export interface components {
              * @default 50
              */
             max_runners: number;
+            /** @default ONLINE */
+            map_mode: components["schemas"]["MapMode"];
         };
         /** DeleteEventResponse */
         DeleteEventResponse: {
@@ -1131,6 +1258,16 @@ export interface components {
             deleted: boolean;
             /** Event Id */
             event_id: number;
+        };
+        /** DeleteMapLibraryAssetResponse */
+        DeleteMapLibraryAssetResponse: {
+            /**
+             * Deleted
+             * @default true
+             */
+            deleted: boolean;
+            /** Asset Id */
+            asset_id: number;
         };
         /**
          * DistanceBackdrop
@@ -1518,6 +1655,48 @@ export interface components {
             status: string;
         };
         /**
+         * ImageCoursePointInput
+         * @description One route point placed on the picture, optionally bound to a survey point.
+         */
+        ImageCoursePointInput: {
+            kind: components["schemas"]["CheckpointKind"];
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /**
+             * Label Dx Mm
+             * @default 0
+             */
+            label_dx_mm: number;
+            /**
+             * Label Dy Mm
+             * @default 0
+             */
+            label_dy_mm: number;
+            /** Code */
+            code?: string | null;
+            /** Survey Point Id */
+            survey_point_id?: number | null;
+        };
+        /** ImageCourseResponse */
+        ImageCourseResponse: {
+            /** Event Id */
+            event_id: number;
+            /** Course Revision */
+            course_revision: number;
+            /** Total Distance M */
+            total_distance_m?: number | null;
+            /** Control Count */
+            control_count: number;
+            /** Bound Count */
+            bound_count: number;
+            /** Unbound Count */
+            unbound_count: number;
+            /** Checkpoints */
+            checkpoints?: components["schemas"]["CheckpointResponse"][];
+        };
+        /**
          * ImageMapMeta
          * @description Normalised metadata of the uploaded picture behind ``map_mode == "IMAGE"``.
          *
@@ -1607,6 +1786,11 @@ export interface components {
             };
             image_meta: components["schemas"]["ImageMapMeta"];
         };
+        /** ImportBaseImageFromLibraryRequest */
+        ImportBaseImageFromLibraryRequest: {
+            /** Asset Id */
+            asset_id: number;
+        };
         /** IssueTakeoverCodeRequest */
         IssueTakeoverCodeRequest: {
             /** Request Id */
@@ -1694,6 +1878,37 @@ export interface components {
         LoadSurveyCollectionRequest: {
             /** Collection Id */
             collection_id: number;
+        };
+        /** MapLibraryAssetListResponse */
+        MapLibraryAssetListResponse: {
+            /** Items */
+            items?: components["schemas"]["MapLibraryAssetResponse"][];
+        };
+        /**
+         * MapLibraryAssetResponse
+         * @description Metadata of one picture stored in the shared online map library.
+         */
+        MapLibraryAssetResponse: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            render_mode: components["schemas"]["RenderMode"];
+            mime_type: components["schemas"]["BaseImageMime"];
+            /** Original Filename */
+            original_filename: string;
+            /** Width Px */
+            width_px: number;
+            /** Height Px */
+            height_px: number;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Sha256 */
+            sha256: string;
+            /** Image Url */
+            image_url: string;
+            /** Created At */
+            created_at: number;
         };
         /**
          * MapMode
@@ -2015,6 +2230,11 @@ export interface components {
             /** Attempts */
             attempts?: components["schemas"]["ReviewAttemptDetail"][];
         };
+        /** SaveImageCoursePointsRequest */
+        SaveImageCoursePointsRequest: {
+            /** Points */
+            points: components["schemas"]["ImageCoursePointInput"][];
+        };
         /** StartRunRequest */
         StartRunRequest: {
             /** Started At Device */
@@ -2141,6 +2361,8 @@ export interface components {
         };
         /** SurveyPointResponse */
         SurveyPointResponse: {
+            /** Id */
+            id: number;
             /** Client Point Id */
             client_point_id: string;
             /** Seq */
@@ -3366,6 +3588,553 @@ export interface operations {
                     "application/json": unknown;
                     "image/png": string;
                     "application/pdf": string;
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listMapLibraryAssets: {
+        parameters: {
+            query?: {
+                render_mode?: components["schemas"]["RenderMode"] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapLibraryAssetListResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    saveMapLibraryAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_saveMapLibraryAsset"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapLibraryAssetResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description An asset with the same name already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    downloadMapLibraryAssetImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Normalised JPG or PNG picture */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "image/jpeg": string;
+                    "image/png": string;
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteMapLibraryAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteMapLibraryAssetResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    importEventBaseImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportBaseImageFromLibraryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageMapMeta"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    saveEventImageCoursePoints: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveImageCoursePointsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageCourseResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    updateEventCheckpointBinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                checkpoint_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckpointBindingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageCourseResponse"];
                 };
             };
             /** @description Authentication required or invalid token */
