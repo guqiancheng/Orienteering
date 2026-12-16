@@ -127,15 +127,35 @@ export function isUnauthorized(error: unknown): boolean {
   return isApiClientError(error) && error.status === 401;
 }
 
+export const EVENT_NOT_DRAFT_MESSAGE =
+  '当前赛事已发布或已结束，只有草稿赛事可修改赛场底图。如需修改，请先在赛事详情撤回发布（仅限尚无选手报名时），或新建草稿赛事。';
+
+/** True when the backend rejected a draft-only write for a published or ended event. */
+export function isEventNotDraftError(error: unknown): boolean {
+  return isApiClientError(error) && error.code === 'EVENT_NOT_DRAFT';
+}
+
+/** Normalizes the studio query value; anything other than FINISHED_MAP uses BASE_MAP. */
+export function normalizeRenderMode(value: string | null | undefined): RenderMode {
+  return value === 'FINISHED_MAP' ? 'FINISHED_MAP' : 'BASE_MAP';
+}
+
+/** Only draft events may use the Web map studio or modify draft-only image assets. */
+export function isDraftEventStatus(status: EventStatus | null | undefined): boolean {
+  return status === 'DRAFT';
+}
+
 /**
- * Text for the unified `ErrorResponse` envelope.  Only the generic
- * conflict/unavailable hints are added; every other failure shows the server
- * `code` and `message` as-is.
+ * Text for the unified `ErrorResponse` envelope.  EVENT_NOT_DRAFT gets a
+ * direct Chinese explanation without the generic conflict "retry" hint; other
+ * 409/503 failures keep the generic hints, and everything else shows the
+ * server `code` and `message` as-is.
  */
 export function describeApiError(error: unknown): string {
   if (!isApiClientError(error)) {
     return error instanceof Error && error.message ? error.message : '请求失败，请稍后重试。';
   }
+  if (isEventNotDraftError(error)) return EVENT_NOT_DRAFT_MESSAGE;
   const message = error.message?.trim() || '请求失败';
   const code = error.code ? `（${error.code}）` : '';
   if (error.status === 409) return `${message}${code} 当前状态或版本已变化，请刷新后重试。`;

@@ -7,6 +7,7 @@ import {
   clearImageDraftIntent,
   deleteAdminEvent,
   getAdminEvent,
+  isDraftEventStatus,
   readImageDraftIntent,
   type AdminEventDetail,
 } from './adminApi';
@@ -18,6 +19,31 @@ import { useAdminFailure } from './useAdminFailure';
 import { STATUS_LABELS, formatMeters, formatTimestamp, statusTone } from './view';
 
 const KIND_LABELS = { START: '起点', CONTROL: '打卡点', FINISH: '终点' } as const;
+
+export function EventDetailActions({
+  event,
+  initialRenderMode,
+}: {
+  event: AdminEventDetail;
+  initialRenderMode: 'BASE_MAP' | 'FINISHED_MAP';
+}) {
+  const navigate = useNavigate();
+  if (!isDraftEventStatus(event.status)) return null;
+  return (
+    <>
+      <Button
+        variant="secondary"
+        onClick={() => navigate(eventMapStudioPath(event.id, initialRenderMode))}
+      >
+        Web 制图工作台
+      </Button>
+      <Button onClick={() => navigate(eventCoursePath(event.id))}>
+        <MapIcon size={18} aria-hidden="true" />
+        编辑路线
+      </Button>
+    </>
+  );
+}
 
 export function EventDetailPage() {
   const { eventId } = useParams();
@@ -75,7 +101,7 @@ export function EventDetailPage() {
     }
   };
 
-  const isDraft = event?.status === 'DRAFT';
+  const isDraft = isDraftEventStatus(event?.status);
   const checkpoints = event?.checkpoints ?? [];
   const urlRenderMode = searchParams.get('render_mode');
   const draftIntent = event ? readImageDraftIntent(event.id) : null;
@@ -90,22 +116,7 @@ export function EventDetailPage() {
       title={event ? event.name : '赛事详情'}
       description="查看赛事信息、编辑路线、生成产物并发布。"
       actions={
-        event ? (
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => navigate(eventMapStudioPath(event.id, initialRenderMode))}
-            >
-              Web 制图工作台
-            </Button>
-            {isDraft ? (
-              <Button onClick={() => navigate(eventCoursePath(numericId))}>
-                <MapIcon size={18} aria-hidden="true" />
-                编辑路线
-              </Button>
-            ) : null}
-          </>
-        ) : null
+        event ? <EventDetailActions event={event} initialRenderMode={initialRenderMode} /> : null
       }
     >
       {loading ? <p className="text-sm leading-6 text-[#465F59]">正在加载赛事…</p> : null}

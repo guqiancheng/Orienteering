@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { hasValidAdminToken, uploadEventBaseImage, clearImageDraftIntent } from '../pages/adminApi';
+import { Button } from '../../shared/ui';
+import {
+  clearImageDraftIntent,
+  getAdminEvent,
+  hasValidAdminToken,
+  isDraftEventStatus,
+  normalizeRenderMode,
+  uploadEventBaseImage,
+  type AdminEventDetail,
+} from '../pages/adminApi';
 import { useAdminFailure } from '../pages/useAdminFailure';
 import { WEB_ROUTES, eventCoursePath, eventDetailPath } from '../routes';
 import { downloadBlob, exportFileName } from './exporters';
@@ -120,6 +129,128 @@ interface ConfirmState {
   onOk: () => void;
 }
 
+export function resolveStudioGateStatus(status: AdminEventDetail['status']): 'ready' | 'blocked' {
+  return isDraftEventStatus(status) ? 'ready' : 'blocked';
+}
+
+export function MapStudioBlockedCard({
+  eventName,
+  status,
+  onBackToEvent,
+  onBackToEvents,
+}: {
+  eventName: string;
+  status: 'PUBLISHED' | 'ENDED';
+  onBackToEvent: () => void;
+  onBackToEvents: () => void;
+}) {
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-[#F4F6EF] px-6 py-10">
+      <section
+        data-testid="map-studio-guard"
+        className="grid w-full max-w-xl gap-4 rounded-xl border border-[#C9D4CB] bg-white p-6 text-[#172E2A]"
+      >
+        <h1 className="text-xl font-bold">当前赛事已发布或已结束，无法打开 Web 制图工作台</h1>
+        <p className="text-sm leading-6 text-[#465F59]">
+          Web 制图工作台仅支持草稿赛事。「{eventName}」当前为
+          {status === 'PUBLISHED' ? '已发布' : '已结束'}
+          状态，不能修改赛场底图。如需修改，请先在赛事详情撤回发布（仅限尚无选手报名时），或新建草稿赛事。
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={onBackToEvent}>返回赛事详情</Button>
+          <Button variant="secondary" onClick={onBackToEvents}>
+            返回赛事列表
+          </Button>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+type EventStudioGateState =
+  | { phase: 'loading' }
+  | { phase: 'ready' }
+  | { phase: 'blocked'; eventName: string; status: 'PUBLISHED' | 'ENDED' }
+  | { phase: 'error'; message: string };
+
+function EventStudioGate() {
+  const { eventId } = useParams();
+  const numericEventId = Number(eventId);
+  const navigate = useNavigate();
+  const reportFailure = useAdminFailure();
+  const [state, setState] = useState<EventStudioGateState>({ phase: 'loading' });
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ phase: 'loading' });
+    if (!Number.isInteger(numericEventId) || numericEventId <= 0) {
+      setState({ phase: 'error', message: '赛事编号无效。' });
+      return undefined;
+    }
+    getAdminEvent(numericEventId)
+      .then((event) => {
+        if (cancelled) return;
+        if (resolveStudioGateStatus(event.status) === 'ready') {
+          setState({ phase: 'ready' });
+        } else {
+          setState({
+            phase: 'blocked',
+            eventName: event.name,
+            status: event.status === 'ENDED' ? 'ENDED' : 'PUBLISHED',
+          });
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const message = reportFailure(err);
+        setState({ phase: 'error', message });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [numericEventId, reportFailure]);
+
+  if (state.phase === 'loading') {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#F4F6EF] px-6 text-sm text-[#465F59]">
+        正在核对赛事状态…
+      </main>
+    );
+  }
+  if (state.phase === 'ready') return <StudioWorkbench />;
+  if (state.phase === 'blocked') {
+    return (
+      <MapStudioBlockedCard
+        eventName={state.eventName}
+        status={state.status}
+        onBackToEvent={() => navigate(eventDetailPath(numericEventId))}
+        onBackToEvents={() => navigate(WEB_ROUTES.EVENTS)}
+      />
+    );
+  }
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-[#F4F6EF] px-6 py-10">
+      <section
+        data-testid="map-studio-guard"
+        className="grid w-full max-w-xl gap-4 rounded-xl border border-[#C9D4CB] bg-white p-6 text-[#172E2A]"
+      >
+        <h1 className="text-xl font-bold">无法打开 Web 制图工作台</h1>
+        <p role="alert" className="text-sm leading-6 text-[#A22D25]">
+          {state.message || '无法读取赛事信息，请返回赛事详情后重试。'}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {Number.isInteger(numericEventId) && numericEventId > 0 ? (
+            <Button onClick={() => navigate(eventDetailPath(numericEventId))}>返回赛事详情</Button>
+          ) : null}
+          <Button variant="secondary" onClick={() => navigate(WEB_ROUTES.EVENTS)}>
+            返回赛事列表
+          </Button>
+        </div>
+      </section>
+    </main>
+  );
+}
+
 function StudioWorkbench() {
   const { eventId } = useParams();
   const numericEventId = Number(eventId);
@@ -128,8 +259,7 @@ function StudioWorkbench() {
       ? numericEventId
       : null;
   const [searchParams] = useSearchParams();
-  const renderMode: 'BASE_MAP' | 'FINISHED_MAP' =
-    searchParams.get('render_mode') === 'FINISHED_MAP' ? 'FINISHED_MAP' : 'BASE_MAP';
+  const renderMode = normalizeRenderMode(searchParams.get('render_mode'));
   const navigate = useNavigate();
   const reportFailure = useAdminFailure();
 
@@ -1039,8 +1169,9 @@ function StudioWorkbench() {
 
 export function MapStudioPage() {
   const location = useLocation();
+  const { eventId } = useParams();
   if (!hasValidAdminToken()) {
     return <Navigate to={WEB_ROUTES.LOGIN} replace state={{ from: location.pathname }} />;
   }
-  return <StudioWorkbench />;
+  return eventId !== undefined ? <EventStudioGate /> : <StudioWorkbench />;
 }

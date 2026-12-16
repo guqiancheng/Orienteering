@@ -3,8 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { EventNewPage } from '../../../src/web/pages/EventNewPage';
+import { EventDetailActions } from '../../../src/web/pages/EventDetailPage';
+import { EventCourseHeaderActions } from '../../../src/web/pages/EventCoursePage';
 import { ImageMaterialsPanel } from '../../../src/web/pages/ImageMaterialsPanel';
 import type { AdminEventDetail } from '../../../src/web/pages/adminApi';
+import {
+  MapStudioBlockedCard,
+  resolveStudioGateStatus,
+} from '../../../src/web/map-studio/MapStudioPage';
 import { eventMapStudioPath } from '../../../src/web/routes';
 
 const TOKEN_KEY = 'orienteering.admin.token.v1';
@@ -96,6 +102,77 @@ describe('EventNewPage image entry', () => {
     expect(html).not.toContain('旧底图');
     expect(html).not.toContain('成品图');
     expect(html).not.toContain('name="render-mode"');
+  });
+});
+
+describe('published event studio guards', () => {
+  it('hides the detail page studio and route actions outside DRAFT', () => {
+    const draft = render(
+      <EventDetailActions event={DRAFT_EVENT} initialRenderMode="BASE_MAP" />,
+      '/events/4',
+    );
+    expect(draft).toContain('Web 制图工作台');
+    expect(draft).toContain('编辑路线');
+
+    for (const status of ['PUBLISHED', 'ENDED'] as const) {
+      const html = render(
+        <EventDetailActions
+          event={{ ...DRAFT_EVENT, status }}
+          initialRenderMode="BASE_MAP"
+        />,
+        '/events/4',
+      );
+      expect(html).not.toContain('Web 制图工作台');
+      expect(html).not.toContain('编辑路线');
+    }
+  });
+
+  it('hides only the studio button on the course page outside DRAFT', () => {
+    const draft = render(<EventCourseHeaderActions event={DRAFT_EVENT} />, '/events/4/course');
+    expect(draft).toContain('Web 制图工作台');
+    expect(draft).toContain('返回赛事详情');
+
+    const published = render(
+      <EventCourseHeaderActions event={{ ...DRAFT_EVENT, status: 'PUBLISHED' }} />,
+      '/events/4/course',
+    );
+    expect(published).not.toContain('Web 制图工作台');
+    expect(published).toContain('返回赛事详情');
+  });
+
+  it('only admits DRAFT events to the event map studio', () => {
+    expect(resolveStudioGateStatus('DRAFT')).toBe('ready');
+    expect(resolveStudioGateStatus('PUBLISHED')).toBe('blocked');
+    expect(resolveStudioGateStatus('ENDED')).toBe('blocked');
+  });
+
+  it('shows a Chinese blocking card with return entries for published and ended events', () => {
+    const published = renderToStaticMarkup(
+      <MapStudioBlockedCard
+        eventName="已发布测试赛"
+        status="PUBLISHED"
+        onBackToEvent={() => undefined}
+        onBackToEvents={() => undefined}
+      />,
+    );
+    expect(published).toContain('当前赛事已发布或已结束，无法打开 Web 制图工作台');
+    expect(published).toContain('已发布测试赛');
+    expect(published).toContain('已发布');
+    expect(published).toContain('返回赛事详情');
+    expect(published).toContain('返回赛事列表');
+    expect(published).not.toContain('保存为赛场底图并去布点');
+
+    const ended = renderToStaticMarkup(
+      <MapStudioBlockedCard
+        eventName="已结束测试赛"
+        status="ENDED"
+        onBackToEvent={() => undefined}
+        onBackToEvents={() => undefined}
+      />,
+    );
+    expect(ended).toContain('已结束测试赛');
+    expect(ended).toContain('已结束');
+    expect(ended).not.toContain('保存为赛场底图并去布点');
   });
 });
 
