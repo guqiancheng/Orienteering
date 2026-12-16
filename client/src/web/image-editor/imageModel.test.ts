@@ -5,6 +5,7 @@ import {
   changedMarkerPayload,
   clampViewport,
   DEFAULT_DISTANCE_STYLE,
+  fitStageSize,
   imageCourseStatus,
   imageLegs,
   imagePointsFromCheckpoints,
@@ -218,6 +219,15 @@ describe('printed geometry', () => {
 describe('viewport maths', () => {
   const stage = { width: 400, height: 300 };
 
+  it('fits tall and wide pictures completely inside the viewport', () => {
+    // imageAspect is height / width.
+    expect(fitStageSize(stage, 1.5)).toEqual({ width: 200, height: 300 });
+    expect(fitStageSize(stage, 0.5)).toEqual({ width: 400, height: 200 });
+    expect(fitStageSize(stage, 1)).toEqual({ width: 300, height: 300 });
+    expect(fitStageSize({ width: 0, height: 0 }, 1)).toEqual({ width: 0, height: 0 });
+    expect(fitStageSize(stage, 0)).toEqual({ width: 0, height: 0 });
+  });
+
   it('clamps pointer positions into the picture', () => {
     const rect = { left: 10, top: 20, width: 200, height: 100 };
     expect(normalizePoint(110, 70, rect)).toEqual({ x: 0.5, y: 0.5 });
@@ -225,10 +235,10 @@ describe('viewport maths', () => {
     expect(normalizePoint(0, 0, { left: 0, top: 0, width: 0, height: 0 })).toEqual({ x: 0, y: 0 });
   });
 
-  it('keeps zoom and pan inside the picture', () => {
+  it('keeps zoom in range and allows pan only when the scaled picture overflows', () => {
     expect(clampViewport({ zoom: 99, panX: 100, panY: -100 }, stage)).toEqual({
       zoom: 8,
-      panX: 0,
+      panX: 100,
       panY: -100,
     });
     expect(clampViewport({ zoom: 0.1, panX: -50, panY: 50 }, stage)).toEqual({
@@ -238,19 +248,29 @@ describe('viewport maths', () => {
     });
     expect(clampViewport({ zoom: 2, panX: -500, panY: -500 }, stage)).toEqual({
       zoom: 2,
-      panX: -400,
-      panY: -300,
+      panX: -200,
+      panY: -150,
+    });
+
+    // A fitted portrait picture stays horizontally centred, but pans vertically.
+    const portrait = fitStageSize(stage, 1.5);
+    expect(clampViewport({ zoom: 2, panX: 120, panY: -400 }, stage, portrait)).toEqual({
+      zoom: 2,
+      panX: 0,
+      panY: -150,
     });
   });
 
-  it('keeps the cursor point fixed while zooming', () => {
+  it('keeps the picture point under the cursor fixed while zooming', () => {
     const pointer = { x: 100, y: 60 };
     const next = zoomAround({ zoom: 1, panX: 0, panY: 0 }, 2, pointer.x, pointer.y, stage);
     expect(next.zoom).toBe(2);
-    // The picture point under the cursor (local 100) must map back to the cursor.
-    expect(next.panX + 100 * next.zoom).toBe(pointer.x);
-    expect(next.panY + 60 * next.zoom).toBe(pointer.y);
-    expect(next.panX).toBe(-100);
-    expect(next.panY).toBe(-60);
+    expect(next.panX).toBe(100);
+    expect(next.panY).toBe(90);
+    // Centred transform: x = center + pan + local * zoom must map back to the pointer.
+    const localX = (pointer.x - stage.width / 2 - next.panX) / next.zoom;
+    const localY = (pointer.y - stage.height / 2 - next.panY) / next.zoom;
+    expect(stage.width / 2 + next.panX + localX * next.zoom).toBe(pointer.x);
+    expect(stage.height / 2 + next.panY + localY * next.zoom).toBe(pointer.y);
   });
 });

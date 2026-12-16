@@ -212,32 +212,66 @@ export function normalizePoint(
   };
 }
 
-/** Zoom is 1..8 and pan stays inside the enlarged picture (no blank edges). */
-export function clampViewport(view: Viewport, stage: StageSize): Viewport {
+/** Largest box with the picture's aspect ratio that fits entirely inside the viewport. */
+export function fitStageSize(viewport: StageSize, aspectRatio: number): StageSize {
+  if (
+    !(viewport.width > 0) ||
+    !(viewport.height > 0) ||
+    !(aspectRatio > 0) ||
+    !Number.isFinite(aspectRatio)
+  ) {
+    return { width: 0, height: 0 };
+  }
+  const widthFromHeight = viewport.height / aspectRatio;
+  if (widthFromHeight <= viewport.width) {
+    return { width: widthFromHeight, height: viewport.height };
+  }
+  return { width: viewport.width, height: viewport.width * aspectRatio };
+}
+
+/**
+ * Zoom is 1..8 (1 = the whole picture fits the viewport) and pan keeps the
+ * scaled picture covering the viewport, centred on axes that still fit.
+ */
+export function clampViewport(
+  view: Viewport,
+  viewport: StageSize,
+  stage: StageSize = viewport,
+): Viewport {
   const zoom = clamp(Number.isFinite(view.zoom) ? view.zoom : MIN_ZOOM, MIN_ZOOM, MAX_ZOOM);
-  const width = stage.width > 0 ? stage.width : 0;
-  const height = stage.height > 0 ? stage.height : 0;
+  const width = viewport.width > 0 ? viewport.width : 0;
+  const height = viewport.height > 0 ? viewport.height : 0;
+  const maxPanX = Math.max(0, (stage.width * zoom - width) / 2);
+  const maxPanY = Math.max(0, (stage.height * zoom - height) / 2);
   return {
     zoom,
-    panX: clamp(view.panX, -width * (zoom - 1), 0),
-    panY: clamp(view.panY, -height * (zoom - 1), 0),
+    panX: clamp(view.panX, -maxPanX, maxPanX),
+    panY: clamp(view.panY, -maxPanY, maxPanY),
   };
 }
 
-/** Wheel zoom that keeps the point under the cursor fixed. */
+/** Wheel zoom that keeps the picture point under the cursor fixed. */
 export function zoomAround(
   view: Viewport,
   factor: number,
   pointerX: number,
   pointerY: number,
-  stage: StageSize,
+  viewport: StageSize,
+  stage: StageSize = viewport,
 ): Viewport {
   const zoom = Number.isFinite(view.zoom) && view.zoom > 0 ? view.zoom : MIN_ZOOM;
   const nextZoom = clamp(zoom * factor, MIN_ZOOM, MAX_ZOOM);
-  const localX = (pointerX - view.panX) / zoom;
-  const localY = (pointerY - view.panY) / zoom;
+  const centerX = viewport.width / 2;
+  const centerY = viewport.height / 2;
+  const localX = (pointerX - centerX - view.panX) / zoom;
+  const localY = (pointerY - centerY - view.panY) / zoom;
   return clampViewport(
-    { zoom: nextZoom, panX: pointerX - localX * nextZoom, panY: pointerY - localY * nextZoom },
+    {
+      zoom: nextZoom,
+      panX: pointerX - centerX - localX * nextZoom,
+      panY: pointerY - centerY - localY * nextZoom,
+    },
+    viewport,
     stage,
   );
 }

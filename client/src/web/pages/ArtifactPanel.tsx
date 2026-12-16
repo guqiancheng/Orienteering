@@ -35,6 +35,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
     const descriptor = event.artifacts?.[name];
     return descriptor ? [descriptor] : [];
   });
+  const downloadable = artifacts.filter((descriptor) => descriptor.status === 'READY');
   const isDraft = event.status === 'DRAFT';
   const isPublished = event.status === 'PUBLISHED';
   const outdated = event.artifact_revision !== event.course_revision;
@@ -127,27 +128,56 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
     }
   };
 
+  const triggerDownload = async (name: ArtifactName) => {
+    const descriptor = event.artifacts?.[name];
+    const { blob, filename } = await downloadEventArtifact(
+      event.id,
+      name,
+      descriptor?.download_url,
+    );
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const download = async (name: ArtifactName) => {
     setBusy(`download:${name}`);
     setError('');
     setNotice('');
     try {
-      const descriptor = event.artifacts?.[name];
-      const { blob, filename } = await downloadEventArtifact(
-        event.id,
-        name,
-        descriptor?.download_url,
-      );
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = filename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
+      await triggerDownload(name);
     } catch (err) {
       setError(reportFailure(err));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const downloadAll = async () => {
+    if (busy !== '' || downloadable.length === 0) return;
+    setBusy('download:all');
+    setError('');
+    setNotice('');
+    let completed = 0;
+    try {
+      for (const descriptor of downloadable) {
+        setNotice(
+          `正在下载全部产物（${completed + 1}/${downloadable.length}）：${ARTIFACT_LABELS[descriptor.name]}…`,
+        );
+        await triggerDownload(descriptor.name);
+        completed += 1;
+      }
+      setNotice(`已按顺序下载全部 ${completed} 个产物。`);
+    } catch (err) {
+      setError(reportFailure(err));
+      if (completed > 0) {
+        setNotice(`已下载 ${completed}/${downloadable.length} 个产物，其余下载失败。`);
+      }
     } finally {
       setBusy('');
     }
@@ -305,7 +335,23 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
       ) : null}
 
       <div className="grid gap-2">
-        <h3 className="text-base font-bold">产物下载</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-bold">产物下载</h3>
+          <Button
+            variant="secondary"
+            data-testid="artifact-download-all"
+            disabled={busy !== '' || downloadable.length === 0}
+            title={
+              downloadable.length === 0
+                ? '暂无可下载的已生成产物'
+                : '按顺序下载全部已生成的可下载产物'
+            }
+            onClick={() => void downloadAll()}
+          >
+            <Download size={18} aria-hidden="true" />
+            {busy === 'download:all' ? '正在下载全部…' : '一键下载全部'}
+          </Button>
+        </div>
         {artifacts.length === 0 ? (
           <p className="rounded-lg border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
             尚未生成产物。草稿赛事保存路线后，点击“生成整套产物”。

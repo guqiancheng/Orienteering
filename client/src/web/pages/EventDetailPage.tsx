@@ -196,17 +196,9 @@ export function EventDetailPage() {
             ) : null}
 
             <Card className="grid gap-4" aria-labelledby="event-course-title">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 id="event-course-title" className="text-xl font-bold">
-                  路线与点位
-                </h2>
-                {isDraft ? (
-                  <Button variant="secondary" onClick={() => navigate(eventCoursePath(event.id))}>
-                    <MapIcon size={18} aria-hidden="true" />
-                    前往路线编辑器
-                  </Button>
-                ) : null}
-              </div>
+              <h2 id="event-course-title" className="text-xl font-bold">
+                路线与点位
+              </h2>
               {checkpoints.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
                   还没有点位。草稿赛事可在路线编辑器中按顺序放置起点、打卡点与终点。

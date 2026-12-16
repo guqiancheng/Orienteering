@@ -278,11 +278,19 @@ export function CourseEditor({
           <Button
             variant="secondary"
             disabled={route.length === 0}
+            title={
+              route.length === 0
+                ? '暂无路线点位，请先在地图上放置点位后再缩放'
+                : '将地图视图适配到全部路线点位'
+            }
             onClick={() => setFitToken((token) => token + 1)}
           >
             <Crosshair size={18} aria-hidden="true" />
             缩放到全部点
           </Button>
+          {route.length === 0 ? (
+            <span className="self-center text-xs text-tactical-muted">暂无点位可缩放</span>
+          ) : null}
           {mode.type !== 'append' ? (
             <Button variant="secondary" onClick={() => commitMode(APPEND_MODE)}>
               取消放置

@@ -46,10 +46,14 @@ export const DEFAULT_AMAP_VERSION = '2.0';
  */
 function readBuildEnv(): AmapEnv {
   const key = import.meta.env.VITE_AMAP_JS_KEY;
-  if (!import.meta.env.DEV) return { VITE_AMAP_JS_KEY: key };
+  // Compile-time DEV guard: production builds fold this away so the security
+  // code literal is never inlined into the web bundle.
+  const securityJsCode = import.meta.env.DEV
+    ? import.meta.env.VITE_AMAP_SECURITY_CODE
+    : undefined;
   return {
     VITE_AMAP_JS_KEY: key,
-    VITE_AMAP_SECURITY_CODE: import.meta.env.VITE_AMAP_SECURITY_CODE,
+    VITE_AMAP_SECURITY_CODE: securityJsCode,
   };
 }
 
