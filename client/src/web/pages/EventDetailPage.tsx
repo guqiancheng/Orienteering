@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Map as MapIcon, Trash2 } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import { SpotlightCard, StatusPulse } from '../ui';
-import { WEB_ROUTES, eventCoursePath, eventMapStudioPath } from '../routes';
+import { WEB_ROUTES, eventCoursePath } from '../routes';
 import {
   clearImageDraftIntent,
   deleteAdminEvent,
@@ -27,28 +27,14 @@ import {
 
 const KIND_LABELS = { START: '起点', CONTROL: '打卡点', FINISH: '终点' } as const;
 
-export function EventDetailActions({
-  event,
-  initialRenderMode,
-}: {
-  event: AdminEventDetail;
-  initialRenderMode: 'BASE_MAP' | 'FINISHED_MAP';
-}) {
+export function EventDetailActions({ event }: { event: AdminEventDetail }) {
   const navigate = useNavigate();
   if (!isDraftEventStatus(event.status)) return null;
   return (
-    <>
-      <Button
-        variant="secondary"
-        onClick={() => navigate(eventMapStudioPath(event.id, initialRenderMode))}
-      >
-        Web 制图工作台
-      </Button>
-      <Button onClick={() => navigate(eventCoursePath(event.id))}>
-        <MapIcon size={18} aria-hidden="true" />
-        编辑路线
-      </Button>
-    </>
+    <Button onClick={() => navigate(eventCoursePath(event.id))}>
+      <MapIcon size={18} aria-hidden="true" />
+      {event.map_mode === 'IMAGE' ? '进入布点与坐标关联' : '编辑路线'}
+    </Button>
   );
 }
 
@@ -200,7 +186,7 @@ export function EventDetailPage() {
               </p>
             )}
 
-            {isDraft || event.map_mode === 'IMAGE' ? (
+            {event.map_mode === 'IMAGE' ? (
               <ImageMaterialsPanel
                 event={event}
                 isDraft={isDraft}
@@ -256,10 +242,14 @@ export function EventDetailPage() {
                             {checkpoint.code ?? '—'}
                           </td>
                           <td className="py-2 pr-4 tabular-nums">
-                            {checkpoint.lng_gcj02.toFixed(6)}
+                            {checkpoint.lng_gcj02 != null
+                              ? checkpoint.lng_gcj02.toFixed(6)
+                              : '待绑定'}
                           </td>
                           <td className="py-2 pr-4 tabular-nums">
-                            {checkpoint.lat_gcj02.toFixed(6)}
+                            {checkpoint.lat_gcj02 != null
+                              ? checkpoint.lat_gcj02.toFixed(6)
+                              : '待绑定'}
                           </td>
                         </tr>
                       ))}
@@ -307,7 +297,7 @@ export function EventDetailPage() {
                 </div>
                 {isDraft ? (
                   <div className="grid gap-2 [&>button]:w-full">
-                    <EventDetailActions event={event} initialRenderMode={initialRenderMode} />
+                    <EventDetailActions event={event} />
                   </div>
                 ) : (
                   <p className="rounded-lg border border-tactical-border bg-tactical-surface-2 px-3 py-2 text-xs leading-5 text-tactical-muted">

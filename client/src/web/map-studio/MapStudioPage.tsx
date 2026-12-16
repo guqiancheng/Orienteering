@@ -7,9 +7,13 @@ import {
   getAdminEvent,
   hasValidAdminToken,
   isDraftEventStatus,
+  listMapLibraryAssets,
   normalizeRenderMode,
+  saveMapLibraryAsset,
   uploadEventBaseImage,
   type AdminEventDetail,
+  type MapLibraryAsset,
+  type RenderMode,
 } from '../pages/adminApi';
 import { useAdminFailure } from '../pages/useAdminFailure';
 import { WEB_ROUTES, eventCoursePath, eventDetailPath } from '../routes';
@@ -288,6 +292,14 @@ function StudioWorkbench() {
   const [pngScale, setPngScale] = useState<'2' | '3'>('2');
   const [savingBaseMap, setSavingBaseMap] = useState(false);
   const [controlInput, setControlInput] = useState('');
+  const [libraryItems, setLibraryItems] = useState<MapLibraryAsset[] | null>(null);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [libraryError, setLibraryError] = useState('');
+  const [librarySaveOpen, setLibrarySaveOpen] = useState(false);
+  const [libraryName, setLibraryName] = useState('');
+  const [libraryType, setLibraryType] = useState<RenderMode>('BASE_MAP');
+  const [librarySaveBusy, setLibrarySaveBusy] = useState(false);
+  const [librarySaveError, setLibrarySaveError] = useState('');
 
   const showToast = useCallback((message: string, kind: ToastKind = '') => {
     setToast({ message, kind });
@@ -332,17 +344,88 @@ function StudioWorkbench() {
   }, [ui.controlNumber, ui.selection]);
 
   useEffect(() => {
-    if (!modal) return undefined;
+    if (!modal && !librarySaveOpen) return undefined;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopImmediatePropagation();
         e.preventDefault();
-        setModal(null);
+        if (librarySaveOpen && !librarySaveBusy) {
+          setLibrarySaveOpen(false);
+        } else if (!librarySaveOpen) {
+          setModal(null);
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [modal]);
+  }, [modal, librarySaveOpen, librarySaveBusy]);
+
+  const refreshLibrary = useCallback(() => {
+    let cancelled = false;
+    setLibraryLoading(true);
+    setLibraryError('');
+    listMapLibraryAssets()
+      .then((items) => {
+        if (!cancelled) setLibraryItems(items);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setLibraryItems(null);
+          const message = reportFailure(err);
+          if (message) setLibraryError(message);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLibraryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reportFailure]);
+
+  useEffect(() => refreshLibrary(), [refreshLibrary]);
+
+  const openLibrarySaveModal = () => {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    setLibraryName(`新制赛场图 ${hh}:${mm}`);
+    setLibraryType('BASE_MAP');
+    setLibrarySaveError('');
+    setLibrarySaveOpen(true);
+  };
+
+  const confirmSaveToLibrary = async () => {
+    const engine = engineRef.current;
+    if (!engine || librarySaveBusy) return;
+    const name = libraryName.trim();
+    if (!name) {
+      setLibrarySaveError('请填写底图名称。');
+      return;
+    }
+    setLibrarySaveBusy(true);
+    setLibrarySaveError('');
+    try {
+      const rendered = await engine.exportPngBlob(3, {
+        stripCourseDraft: libraryType === 'BASE_MAP',
+        maxPixels: 20_000_000,
+      });
+      const safeName = name.replace(/[\\/:*?"<>|]/g, '_');
+      const file = new File([rendered.blob], `${safeName}.png`, { type: 'image/png' });
+      const saved = await saveMapLibraryAsset(file, name, libraryType);
+      setLibrarySaveOpen(false);
+      showToast(
+        `已保存到线上底图库：「${saved.name}」（${saved.render_mode === 'BASE_MAP' ? '纯净底图' : '成品图'}，${saved.width_px}×${saved.height_px}px）`,
+        'ok',
+      );
+      refreshLibrary();
+    } catch (err) {
+      const message = reportFailure(err) || errorText(err);
+      setLibrarySaveError(message);
+    } finally {
+      setLibrarySaveBusy(false);
+    }
+  };
 
   const activeSym = useMemo(
     () => SYMBOLS[ui.activeSymbolId] ?? SYMBOLS['521'],
@@ -714,6 +797,13 @@ function StudioWorkbench() {
             >
               .omap
             </button>
+            <button
+              className="btn purple"
+              title="导出高清白底 PNG 并保存到线上底图库，供图片制图赛事一键导入"
+              onClick={openLibrarySaveModal}
+            >
+              保存到线上底图库
+            </button>
           </div>
 
           {validEventId !== null ? (
@@ -1019,6 +1109,50 @@ function StudioWorkbench() {
             </div>
           </div>
 
+          <section className="ms-library" aria-labelledby="ms-library-title">
+            <div className="ms-library-head">
+              <span id="ms-library-title" className="ms-library-title">
+                线上底图库（{libraryItems?.length ?? 0}）
+              </span>
+              <button
+                type="button"
+                className="mini-btn"
+                disabled={libraryLoading}
+                title="刷新线上底图库列表"
+                onClick={() => refreshLibrary()}
+              >
+                {libraryLoading ? '读取中…' : '刷新'}
+              </button>
+            </div>
+            {libraryError ? (
+              <p role="alert" className="ms-library-empty text-tactical-danger">
+                {libraryError}
+              </p>
+            ) : libraryItems === null ? (
+              <p className="ms-library-empty">{libraryLoading ? '正在读取线上底图库…' : '尚未读取'}</p>
+            ) : libraryItems.length === 0 ? (
+              <p className="ms-library-empty">暂无底图，画好后点击上方「保存到线上底图库」。</p>
+            ) : (
+              <ul className="ms-library-list">
+                {libraryItems.slice(0, 8).map((item) => (
+                  <li key={item.id} className="ms-library-item">
+                    <div className="ms-library-item-top">
+                      <span className="ms-library-name" title={item.name}>
+                        {item.name}
+                      </span>
+                      <span className="ms-library-tag">
+                        {item.render_mode === 'BASE_MAP' ? '纯净底图' : '成品图'}
+                      </span>
+                    </div>
+                    <div className="ms-library-meta tabular-nums">
+                      {item.width_px} × {item.height_px} px
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
           <div className="symbol-list">
             {SYMBOL_GROUPS.map((group) => {
               const collapsed = !!ui.collapsedGroups[group.id];
@@ -1173,6 +1307,96 @@ function StudioWorkbench() {
               </button>
               <button className="btn primary" onClick={() => closeModal(true)}>
                 {modal.okText}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {librarySaveOpen ? (
+        <div
+          id="ms-library-modal"
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !librarySaveBusy) setLibrarySaveOpen(false);
+          }}
+        >
+          <div
+            className="modal ms-library-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ms-library-modal-title"
+          >
+            <div className="modal-head" id="ms-library-modal-title">
+              保存到线上底图库
+            </div>
+            <div className="modal-body ms-form">
+              <label className="ms-field" htmlFor="ms-library-name">
+                <span>底图名称</span>
+                <input
+                  id="ms-library-name"
+                  type="text"
+                  className="ms-input"
+                  maxLength={200}
+                  value={libraryName}
+                  disabled={librarySaveBusy}
+                  onChange={(e) => setLibraryName(e.target.value)}
+                  placeholder="例如：清华园西区纯净底图"
+                />
+              </label>
+              <fieldset className="ms-field">
+                <legend>保存类型</legend>
+                <div className="ms-radio-row">
+                  <label className="ms-radio-card">
+                    <input
+                      type="radio"
+                      name="ms-library-type"
+                      value="BASE_MAP"
+                      checked={libraryType === 'BASE_MAP'}
+                      disabled={librarySaveBusy}
+                      onChange={() => setLibraryType('BASE_MAP')}
+                    />
+                    <span>
+                      <strong>纯净底图</strong>
+                      <small>自动剥离紫色路线</small>
+                    </span>
+                  </label>
+                  <label className="ms-radio-card">
+                    <input
+                      type="radio"
+                      name="ms-library-type"
+                      value="FINISHED_MAP"
+                      checked={libraryType === 'FINISHED_MAP'}
+                      disabled={librarySaveBusy}
+                      onChange={() => setLibraryType('FINISHED_MAP')}
+                    />
+                    <span>
+                      <strong>成品图</strong>
+                      <small>保留紫色点圈连线</small>
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+              {librarySaveError ? (
+                <p role="alert" className="ms-form-error">
+                  {librarySaveError}
+                </p>
+              ) : null}
+            </div>
+            <div className="modal-actions">
+              <button
+                className="btn"
+                disabled={librarySaveBusy}
+                onClick={() => setLibrarySaveOpen(false)}
+              >
+                取消
+              </button>
+              <button
+                className="btn primary"
+                disabled={librarySaveBusy}
+                onClick={() => void confirmSaveToLibrary()}
+              >
+                {librarySaveBusy ? '正在保存…' : '确认入库'}
               </button>
             </div>
           </div>

@@ -4,14 +4,11 @@ import { Info, Save } from 'lucide-react';
 import { Button } from '../../shared/ui';
 import { SpotlightCard, TopoBeamsBackground } from '../ui';
 import type { CourseInput, CourseMetrics } from '../course-editor';
-import { WEB_ROUTES, eventDetailPath, eventMapStudioPath } from '../routes';
+import { WEB_ROUTES, eventDetailPath } from '../routes';
 import {
   clearAdminToken,
-  clearImageDraftIntent,
   getAdminEvent,
   hasValidAdminToken,
-  isDraftEventStatus,
-  readImageDraftIntent,
   updateEventCourse,
   type AdminEventDetail,
 } from './adminApi';
@@ -31,16 +28,9 @@ const ImageCourseEditor = lazy(() =>
 export function EventCourseHeaderActions({ event }: { event: AdminEventDetail }) {
   const navigate = useNavigate();
   return (
-    <>
-      {isDraftEventStatus(event.status) ? (
-        <Button variant="secondary" onClick={() => navigate(eventMapStudioPath(event.id))}>
-          Web 制图工作台
-        </Button>
-      ) : null}
-      <Button variant="secondary" onClick={() => navigate(eventDetailPath(event.id))}>
-        返回赛事详情
-      </Button>
-    </>
+    <Button variant="secondary" onClick={() => navigate(eventDetailPath(event.id))}>
+      返回赛事详情
+    </Button>
   );
 }
 
@@ -56,13 +46,8 @@ export function EventCoursePage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [onlineOverride, setOnlineOverride] = useState(false);
 
   const numericId = Number(eventId);
-
-  useEffect(() => {
-    setOnlineOverride(false);
-  }, [numericId]);
 
   const load = useCallback(async () => {
     if (!Number.isInteger(numericId) || numericId <= 0) {
@@ -120,23 +105,14 @@ export function EventCoursePage() {
     return <Navigate to={WEB_ROUTES.LOGIN} replace state={{ from: location.pathname }} />;
   }
 
-  const isDraft = isDraftEventStatus(event?.status);
+  const isDraft = event?.status === 'DRAFT';
   const isImageMode = event?.map_mode === 'IMAGE';
-  // An IMAGE choice made at creation stays pending until the base picture is
-  // uploaded; do not let the AMap editor silently take over that draft.
-  const pendingImageDraft =
-    isDraft &&
-    !isImageMode &&
-    !onlineOverride &&
-    event !== null &&
-    readImageDraftIntent(event.id) !== null;
-  const editingDraft = Boolean(event && isDraft && !pendingImageDraft);
+  // Image drafts need an imported base picture before the unified editor can open.
+  const editingDraft = Boolean(event && isDraft && (!isImageMode || event.image_meta));
 
   const description = isImageMode
-    ? '在图片底图上标注每个点位的圆心、载入采集集合并配置分段距离样式。'
-    : pendingImageDraft
-      ? '创建时选择了图片制图：上传底图后进入图片编辑器。'
-      : '按经过顺序放置起点、打卡点与终点，保存后路线版本递增。';
+    ? '在图片底图上布点连线，并与手机采集点池联动完成真实坐标绑定。'
+    : '在高德地图上直接选点，选点即得坐标并自动连线，保存后路线版本递增。';
 
   return (
     <div
@@ -171,7 +147,7 @@ export function EventCoursePage() {
         </nav>
       </header>
 
-      {event && isDraft && !pendingImageDraft ? (
+      {event && editingDraft ? (
         <>
           <div className="relative z-10 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-tactical-border bg-[var(--tactical-glass-strong,rgba(17,19,24,0.88))] px-4 py-2 text-xs leading-5 backdrop-blur-xl sm:px-6">
             {isImageMode ? (
@@ -181,11 +157,11 @@ export function EventCoursePage() {
                   <p className="text-tactical-ink">
                     当前路线版本{' '}
                     <strong className="font-mono tabular-nums">{event.course_revision}</strong>
-                    。图片制图的圆心、分段样式与采集载入会在操作时立即保存并递增版本，无需再点“保存路线”。
+                    。画布布点、圆心微调与坐标绑定在下方一体化编辑器中完成，点「保存草稿」后递增版本。
                   </p>
                 </div>
                 <p className="text-tactical-amber">
-                  图片模式不使用「保存路线」按钮：直接保存路线会清空圆心与采集点位 ID。请在本页标注或载入集合。
+                  保存草稿允许保留未绑定真实坐标的点位；出图与发布前须全部绑定。
                 </p>
               </>
             ) : (
@@ -272,38 +248,19 @@ export function EventCoursePage() {
               </>
             ) : null}
 
-            {event && isDraft && pendingImageDraft ? (
+            {event && isDraft && isImageMode && !event.image_meta ? (
               <>
                 <h2 id="image-draft-guard-title" className="text-xl font-bold text-tactical-ink">
-                  该赛事创建时选择了图片制图
+                  该赛事为图片制图，尚未导入底图
                 </h2>
                 <p className="text-sm leading-6">
-                  尚未上传底图，图片编辑器暂不可用，本页也不会加载高德编辑器。请到赛事详情上传
-                  JPG/PNG 底图；上传后赛事切换为图片制图，再回到本页标注圆心。
+                  请先到赛事详情导入 A 纯净底图或 B 成品图（支持本地上传或从线上底图库导入），再回到本页布点并绑定真实坐标。
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button onClick={() => navigate(eventDetailPath(event.id))}>
-                    返回赛事详情上传底图
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    onClick={() => navigate(eventMapStudioPath(event.id))}
-                  >
-                    用 Web 制图工作台制作底图
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      clearImageDraftIntent(event.id);
-                      setOnlineOverride(true);
-                    }}
-                  >
-                    改用在线高德
+                    返回赛事详情导入底图
                   </Button>
                 </div>
-                <p className="text-xs leading-5 text-tactical-muted">
-                  「改用在线高德」会清除创建时的图片制图选择，之后按在线流程选点；仍可随时在详情页上传底图切换为图片制图。
-                </p>
               </>
             ) : null}
             </div>
