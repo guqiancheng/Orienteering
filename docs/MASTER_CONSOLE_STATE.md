@@ -5,7 +5,7 @@
 ## 当前持有人与项目现状
 
 - **当前持有人**：2026-12-16（UTC+8）负责人在本 Trae 会话下达「现在你是主控台」，接替前持有人（2026-12-16 前序主控台会话，登记至 `8093afb`），标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
-- **当前进度**：v1.6 双端视觉与宽屏排版升级共 5 项任务：`V1.6-UI-FOUNDATION` 已闭环合入（merge `36ec1b0`，登记 `cabc287`）；`V1.6-WEB-WORKSPACE-HUD` 已闭环合入（R1，开发 `2d241e1`，基准 `d768365`，采纳报告 `V1.6-WEB-WORKSPACE-HUD-R1-Hydrogen-201145.md` PASS，merge `e86df4e`，登记 `cbbaf24`，worktree/分支/收件箱已清理）；当前待检验：`V1.6-WEB-SHELL-PAGES`（R1，开发 `6d2ab7d`，基准 `e811ad2`，收件箱候选报告 `V1.6-WEB-SHELL-PAGES-R1-Hydrogen-201032.md` PASS 待负责人选定采纳，登记 `8ac71a3`）、`V1.6-APP-SPORT-UI`（R1，开发 `e71bb6b`，基准 `d768365`，收件箱候选报告 `V1.6-APP-SPORT-UI-R1-Hydrogen-201245.md` PASS 待负责人选定采纳，登记 `9fa4fe5`）；`V1.6-UI-DOCS-VERIFY` 待开发（待前三项合入后派发）。v1.5 全部任务与更早里程碑已全部闭环合入；`GATE-V1.4`、`GATE-V1.5` 已通过（GATE-V1.5 证据根 `C:/Users/Administrator/.codex/gate-v15-evidence`）；v1.5.0 已发布 GitHub Release（tag `v1.5.0`，APK 6,758,122 bytes，SHA-256 `B541ECFBAF74A1DE2FF71EDB56B57C2482C9E0782484C0AED492FCCF3876264B`），外部资料导航与阅读快照已同步至 `36ec1b0`（2026-12-16）；当前无待人工验收闸门。
+- **当前进度**：v1.6 双端视觉与宽屏排版升级共 5 项任务：`V1.6-UI-FOUNDATION`（merge `36ec1b0`，登记 `cabc287`）、`V1.6-WEB-WORKSPACE-HUD`（开发 `2d241e1`，采纳 `V1.6-WEB-WORKSPACE-HUD-R1-Hydrogen-201145.md` PASS，merge `e86df4e`，登记 `cbbaf24`）、`V1.6-APP-SPORT-UI`（开发 `e71bb6b`，采纳 `V1.6-APP-SPORT-UI-R1-Hydrogen-201245.md` PASS，merge `55aad96`，登记 `29fd14c`）、`V1.6-WEB-SHELL-PAGES`（开发 `6d2ab7d`，采纳 `V1.6-WEB-SHELL-PAGES-R1-Hydrogen-201032.md` PASS，merge `d274072`，登记 `e40931a`）均已闭环合入 master，对应 worktree/分支/收件箱已清理；`V1.6-UI-DOCS-VERIFY` 待开发（前置三项已合入，可派发）。v1.5 全部任务与更早里程碑已全部闭环合入；`GATE-V1.4`、`GATE-V1.5` 已通过（GATE-V1.5 证据根 `C:/Users/Administrator/.codex/gate-v15-evidence`）；v1.5.0 已发布 GitHub Release（tag `v1.5.0`，APK 6,758,122 bytes，SHA-256 `B541ECFBAF74A1DE2FF71EDB56B57C2482C9E0782484C0AED492FCCF3876264B`），外部资料导航与阅读快照已同步至 `36ec1b0`（2026-12-16）；当前无待人工验收闸门，活跃开发 worktree 0/10。
 
 ## 当前活跃运行现场与常用环境
 
@@ -13,9 +13,7 @@
   - JDK：`C:/Users/Administrator/.jdks/ms-21.0.10`；`ANDROID_HOME`：`C:/Users/Administrator/AppData/Local/Android/Sdk`；ADB：`C:/Users/Administrator/AppData/Local/Android/Sdk/platform-tools/adb.exe`。
   - 常用测试机：小米 17 Ultra（ADB `8ef364e5`，型号 `25128PNA1C`）、小米 12 Ultra（ADB `ca3b0b06`，型号 `2203121C`）。
   - 调试包构建流程：在 `client` 执行 `pnpm run build:mobile`、`pnpm exec cap sync android`，在 `client/android` 执行 `gradlew.bat assembleDebug`；安装前确认手机无在途拍摄/上传，禁止默认清空数据。
-- **在途工作树**（2/10，均已提交 R1 开发，等待负责人选定采纳报告）：
-  - `V1.6-WEB-SHELL-PAGES` R1 待检验（`feat/v1.6-web-shell-pages`，基准 `e811ad2`，开发 `6d2ab7d`，worktree `C:/Users/Administrator/.codex/worktrees/v1.6-web-shell-pages/Orienteering`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.6-web-shell-pages-runtime`，后端 18505 / 前端 15505）；
-  - `V1.6-APP-SPORT-UI` R1 待检验（`feat/v1.6-app-sport-ui`，基准 `d768365`，开发 `e71bb6b`，worktree `C:/Users/Administrator/.codex/worktrees/v1.6-app-sport-ui/Orienteering`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.6-app-sport-ui-runtime`，后端 18507 / 前端 15507）。
+- **在途工作树**（0/10）：当前无在途工作树，v1.6 前三项已合入并清理完毕。
 - **本地工作区注意**：`.codex-attachments/` 为用户上传附件，不属于业务开发遗留，保留且不暂存或清理；主目录 `.agents/skills/ui-ux-pro-max/scripts/__pycache__/*.pyc` 为运行缓存变动，非开发提交，保留且不暂存或清理。
 
 ## 待裁决与延后事项入口
