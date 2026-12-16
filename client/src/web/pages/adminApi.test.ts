@@ -3,12 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, apiClient } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
 import {
+  EVENT_NOT_DRAFT_MESSAGE,
   clearImageDraftIntent,
   describeApiError,
   downloadEventArtifact,
   getAdminEvent,
   isArtifactMockEnabled,
+  isDraftEventStatus,
+  isEventNotDraftError,
   isUnauthorized,
+  normalizeRenderMode,
   publishEvent,
   readImageDraftIntent,
   renderEventArtifacts,
@@ -68,10 +72,27 @@ afterEach(() => {
 });
 
 describe('describeApiError', () => {
-  it('shows the server code and message with a generic conflict hint', () => {
-    const text = describeApiError(new ApiClientError(409, 'EVENT_NOT_DRAFT', '仅草稿赛事可出图。'));
-    expect(text).toContain('仅草稿赛事可出图。');
-    expect(text).toContain('EVENT_NOT_DRAFT');
+  it('explains EVENT_NOT_DRAFT directly without the generic conflict retry hint', () => {
+    const error = new ApiClientError(409, 'EVENT_NOT_DRAFT', 'Only DRAFT events can be modified');
+    expect(isEventNotDraftError(error)).toBe(true);
+    const text = describeApiError(error);
+    expect(text).toBe(EVENT_NOT_DRAFT_MESSAGE);
+    expect(text).toContain('当前赛事已发布或已结束，只有草稿赛事可修改赛场底图');
+    expect(text).toContain('撤回发布');
+    expect(text).not.toContain('刷新');
+    expect(text).not.toContain('EVENT_NOT_DRAFT');
+  });
+
+  it('does not treat other conflicts as EVENT_NOT_DRAFT', () => {
+    const error = new ApiClientError(409, 'ARTIFACTS_OUTDATED', '产物与路线版本不一致。');
+    expect(isEventNotDraftError(error)).toBe(false);
+    expect(isEventNotDraftError(new Error('EVENT_NOT_DRAFT'))).toBe(false);
+  });
+
+  it('shows the server code and message with a generic conflict hint for other conflicts', () => {
+    const text = describeApiError(new ApiClientError(409, 'ARTIFACTS_OUTDATED', '产物与路线版本不一致。'));
+    expect(text).toContain('产物与路线版本不一致。');
+    expect(text).toContain('ARTIFACTS_OUTDATED');
     expect(text).toContain('刷新');
   });
 
@@ -90,6 +111,23 @@ describe('describeApiError', () => {
   it('falls back for non-API failures', () => {
     expect(describeApiError(new Error('网络中断'))).toBe('网络中断');
     expect(describeApiError('boom')).toBe('请求失败，请稍后重试。');
+  });
+});
+
+describe('map studio helpers', () => {
+  it('normalizes the render_mode query with BASE_MAP as the fallback', () => {
+    expect(normalizeRenderMode('FINISHED_MAP')).toBe('FINISHED_MAP');
+    expect(normalizeRenderMode('BASE_MAP')).toBe('BASE_MAP');
+    expect(normalizeRenderMode('SATELLITE')).toBe('BASE_MAP');
+    expect(normalizeRenderMode(null)).toBe('BASE_MAP');
+    expect(normalizeRenderMode(undefined)).toBe('BASE_MAP');
+  });
+
+  it('only allows draft events into draft-only studio flows', () => {
+    expect(isDraftEventStatus('DRAFT')).toBe(true);
+    expect(isDraftEventStatus('PUBLISHED')).toBe(false);
+    expect(isDraftEventStatus('ENDED')).toBe(false);
+    expect(isDraftEventStatus(undefined)).toBe(false);
   });
 });
 

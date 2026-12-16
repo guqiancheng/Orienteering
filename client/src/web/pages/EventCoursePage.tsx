@@ -7,6 +7,7 @@ import { eventDetailPath, eventMapStudioPath } from '../routes';
 import {
   clearImageDraftIntent,
   getAdminEvent,
+  isDraftEventStatus,
   readImageDraftIntent,
   updateEventCourse,
   type AdminEventDetail,
@@ -24,6 +25,22 @@ const AmapCourseEditor = lazy(() =>
 const ImageCourseEditor = lazy(() =>
   import('../image-editor').then((module) => ({ default: module.ImageCourseEditor })),
 );
+
+export function EventCourseHeaderActions({ event }: { event: AdminEventDetail }) {
+  const navigate = useNavigate();
+  return (
+    <>
+      {isDraftEventStatus(event.status) ? (
+        <Button variant="secondary" onClick={() => navigate(eventMapStudioPath(event.id))}>
+          Web 制图工作台
+        </Button>
+      ) : null}
+      <Button variant="secondary" onClick={() => navigate(eventDetailPath(event.id))}>
+        返回赛事详情
+      </Button>
+    </>
+  );
+}
 
 export function EventCoursePage() {
   const { eventId } = useParams();
@@ -96,7 +113,7 @@ export function EventCoursePage() {
     }
   };
 
-  const isDraft = event?.status === 'DRAFT';
+  const isDraft = isDraftEventStatus(event?.status);
   const isImageMode = event?.map_mode === 'IMAGE';
   // An IMAGE choice made at creation stays pending until the base picture is
   // uploaded; do not let the AMap editor silently take over that draft.
@@ -117,18 +134,7 @@ export function EventCoursePage() {
             ? '创建时选择了图片制图：上传底图后进入图片编辑器。'
             : '按经过顺序放置起点、打卡点与终点，保存后路线版本递增。'
       }
-      actions={
-        event ? (
-          <>
-            <Button variant="secondary" onClick={() => navigate(eventMapStudioPath(event.id))}>
-              Web 制图工作台
-            </Button>
-            <Button variant="secondary" onClick={() => navigate(eventDetailPath(event.id))}>
-              返回赛事详情
-            </Button>
-          </>
-        ) : null
-      }
+      actions={event ? <EventCourseHeaderActions event={event} /> : null}
     >
       {loading ? <p className="text-sm leading-6 text-[#465F59]">正在加载赛事…</p> : null}
       {error ? (

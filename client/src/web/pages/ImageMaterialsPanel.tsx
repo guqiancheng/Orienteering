@@ -6,7 +6,6 @@ import { eventCoursePath, eventMapStudioPath } from '../routes';
 import {
   clearImageDraftIntent,
   fetchEventBaseImage,
-  readImageDraftIntent,
   uploadEventBaseImage,
   type AdminEventDetail,
   type RenderMode,
@@ -111,7 +110,6 @@ export function ImageMaterialsPanel({
   const hostname = typeof window === 'undefined' ? '' : window.location.hostname;
   const surveyPayload = buildSurveyQrPayload(event.id, origin);
   const surveyAddressOmitted = isLoopbackHost(hostname);
-  const draftIntent = isDraft && !image ? readImageDraftIntent(event.id) : null;
 
   useEffect(() => {
     setRenderMode(image?.render_mode ?? initialRenderMode);
@@ -213,23 +211,6 @@ export function ImageMaterialsPanel({
           : ''}
       </p>
 
-      {isDraft ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#C9D4CB] bg-white px-4 py-3">
-          <p className="text-sm leading-6 text-[#172E2A]">
-            需要从零绘制或编辑赛场底图？可在 Web 制图工作台绘制并一键保存为该赛事底图，随后回到图片编辑器部署打卡点。
-          </p>
-          <Button variant="secondary" onClick={() => navigate(eventMapStudioPath(event.id))}>
-            打开 Web 制图工作台
-          </Button>
-        </div>
-      ) : null}
-
-      {draftIntent ? (
-        <p className="rounded-lg bg-[#FFF7E8] px-4 py-3 text-sm leading-6 text-[#744400]">
-          创建时选择的图片制图与「{RENDER_MODE_LABELS[draftIntent.render_mode]}」已保留：上传底图后按此出图方式启用。
-        </p>
-      ) : null}
-
       {error ? (
         <p role="alert" className="text-sm font-bold text-[#A22D25]">
           {error}
@@ -298,6 +279,9 @@ export function ImageMaterialsPanel({
       ) : (
         <fieldset className="grid gap-2">
           <legend className="text-sm font-bold text-[#172E2A]">图片出图方式</legend>
+          <p className="text-xs leading-5 text-[#465F59]">
+            先选择出图方式，再上传底图或打开 Web 制图工作台制作底图。
+          </p>
           <div className="grid gap-2 sm:grid-cols-2">
             {(['BASE_MAP', 'FINISHED_MAP'] as const).map((mode) => (
               <label
@@ -331,7 +315,7 @@ export function ImageMaterialsPanel({
         </fieldset>
       )}
 
-      {isDraft ? (
+      {isDraft && image ? (
         <div className="flex flex-wrap items-center gap-3">
           <label
             className={`inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border-2 border-[#71867C] bg-white px-4 font-bold text-[#172E2A] hover:bg-[#E7EEE8] ${
@@ -339,7 +323,7 @@ export function ImageMaterialsPanel({
             }`}
           >
             <ImageUp size={18} aria-hidden="true" />
-            {pendingFile ? pendingFile.name : image ? '选择新底图' : '选择 JPG/PNG 底图'}
+            {pendingFile ? pendingFile.name : '选择新底图'}
             <input
               type="file"
               accept="image/jpeg,image/png"
@@ -353,11 +337,54 @@ export function ImageMaterialsPanel({
             />
           </label>
           <Button disabled={!pendingFile || busy !== ''} onClick={() => void upload()}>
-            {busy === 'upload' ? '正在上传…' : image ? '确认更换底图' : '上传并启用图片制图'}
+            {busy === 'upload' ? '正在上传…' : '确认更换底图'}
           </Button>
           <span className="text-xs leading-5 text-[#465F59]">
             仅接收 JPG / PNG，服务端会校验真实格式、归一化方向并限制解码像素。
           </span>
+        </div>
+      ) : null}
+
+      {isDraft && !image ? (
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-[#C9D4CB] p-3">
+            <label
+              className={`inline-flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border-2 border-[#71867C] bg-white px-4 font-bold text-[#172E2A] hover:bg-[#E7EEE8] ${
+                busy !== '' ? 'pointer-events-none opacity-50' : ''
+              }`}
+            >
+              <ImageUp size={18} aria-hidden="true" />
+              {pendingFile ? pendingFile.name : '选择 JPG/PNG 底图'}
+              <input
+                type="file"
+                accept="image/jpeg,image/png"
+                className="sr-only"
+                disabled={busy !== ''}
+                onChange={(inputEvent) => {
+                  const file = inputEvent.target.files?.[0];
+                  inputEvent.target.value = '';
+                  if (file) setPendingFile(file);
+                }}
+              />
+            </label>
+            <Button disabled={!pendingFile || busy !== ''} onClick={() => void upload()}>
+              {busy === 'upload' ? '正在上传…' : '上传并启用图片制图'}
+            </Button>
+            <span className="text-xs leading-5 text-[#465F59]">
+              仅接收 JPG / PNG，服务端会校验真实格式、归一化方向并限制解码像素。
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#C9D4CB] p-3">
+            <p className="text-sm leading-6 text-[#172E2A]">
+              或从零绘制赛场底图，按当前出图方式一键保存为该赛事底图，随后回到图片编辑器部署打卡点。
+            </p>
+            <Button
+              variant="secondary"
+              onClick={() => navigate(eventMapStudioPath(event.id, renderMode))}
+            >
+              打开 Web 制图工作台
+            </Button>
+          </div>
         </div>
       ) : null}
 

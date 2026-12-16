@@ -59,8 +59,12 @@ export function eventCoursePath(eventId: number): string {
   return WEB_ROUTES.EVENT_COURSE.replace(':eventId', String(eventId));
 }
 
-export function eventMapStudioPath(eventId: number): string {
-  return WEB_ROUTES.EVENT_MAP_STUDIO.replace(':eventId', String(eventId));
+export function eventMapStudioPath(
+  eventId: number,
+  renderMode?: 'BASE_MAP' | 'FINISHED_MAP' | null,
+): string {
+  const path = WEB_ROUTES.EVENT_MAP_STUDIO.replace(':eventId', String(eventId));
+  return renderMode ? `${path}?render_mode=${renderMode}` : path;
 }
 
 function JoinFallbackNotice() {
