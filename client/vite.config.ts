@@ -2,6 +2,9 @@ import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
+// Shared VITE_* variables (e.g. AMap Web JS key) live in the repository root .env.
+const envDir = fileURLToPath(new URL('..', import.meta.url));
+
 export default defineConfig(({ mode }) => {
   const rawTarget = process.env.VITE_TARGET ?? (mode === 'mobile' ? 'mobile' : 'web');
   const target = rawTarget === 'mobile' ? 'mobile' : 'web';
@@ -9,6 +12,7 @@ export default defineConfig(({ mode }) => {
   const apiProxyTarget = process.env.VITE_API_PROXY_TARGET ?? 'http://127.0.0.1:8000';
 
   return {
+    envDir,
     plugins: [react()],
     define: {
       'import.meta.env.VITE_TARGET': JSON.stringify(target),

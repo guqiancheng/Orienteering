@@ -6,10 +6,12 @@ import {
   ImageIcon,
   MapPin,
   Maximize2,
+  Minimize2,
   Minus,
   Plus,
   RefreshCw,
   Save,
+  Scan,
   Trash2,
   Unlink,
   X,
@@ -35,6 +37,7 @@ import {
   clampViewport,
   DEFAULT_DISTANCE_STYLE,
   deleteRoutePoint,
+  fitStageSize,
   formatPaperCm,
   legLabelAnchor,
   moveRouteLabel,
@@ -160,6 +163,10 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
   const renderMode = imageMeta?.render_mode ?? 'BASE_MAP';
   const finishedMode = renderMode === 'FINISHED_MAP';
   const printed = printedSizeMm(imageMeta?.width_px ?? 0, imageMeta?.height_px ?? 0);
+  const imageAspect =
+    imageMeta && imageMeta.width_px > 0 && imageMeta.height_px > 0
+      ? imageMeta.height_px / imageMeta.width_px
+      : 1;
   const canEdit = event.status === 'DRAFT';
 
   const [points, setPoints] = useState<RoutePoint[]>(() =>
@@ -176,7 +183,8 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
   const [dirty, setDirty] = useState(false);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [imageError, setImageError] = useState('');
-  const [stageWidth, setStageWidth] = useState(0);
+  const [viewportSize, setViewportSize] = useState<StageSize>({ width: 0, height: 0 });
+  const [fullscreen, setFullscreen] = useState(false);
   const [view, setView] = useState<Viewport>({ zoom: 1, panX: 0, panY: 0 });
   const [panMode, setPanMode] = useState(false);
   const [busy, setBusy] = useState('');
@@ -192,6 +200,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
   const [surveyReloadToken, setSurveyReloadToken] = useState(0);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const editorRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const localKeyRef = useRef(0);
   const pointsRef = useRef(points);
@@ -206,6 +215,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
     startY: number;
     panX: number;
     panY: number;
+    zoom: number;
     moved: boolean;
   } | null>(null);
   const pointDragRef = useRef<{ key: string; pointerId: number; moved: boolean } | null>(null);
@@ -222,10 +232,13 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
   const signature = checkpointSignature(event);
   const previewActive = finishedMode && previewToggle;
 
-  const stageSize = (): StageSize => ({
-    width: stageRef.current?.offsetWidth ?? 0,
-    height: stageRef.current?.offsetHeight ?? 0,
-  });
+  const measureBoxes = (): { viewport: StageSize; stage: StageSize } => {
+    const viewport = {
+      width: viewportRef.current?.clientWidth ?? 0,
+      height: viewportRef.current?.clientHeight ?? 0,
+    };
+    return { viewport, stage: fitStageSize(viewport, imageAspect) };
+  };
 
   const nextLocalKey = () => {
     localKeyRef.current += 1;
@@ -296,18 +309,33 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
   }, [event.id, imageMeta?.sha256, reportFailure]);
 
   useEffect(() => {
-    const element = stageRef.current;
-    if (!imageUrl || !element) {
-      setStageWidth(0);
-      return undefined;
+    const element = viewportRef.current;
+    if (!element) return undefined;
+    const measure = () => {
+      const width = element.clientWidth;
+      const height = element.clientHeight;
+      setViewportSize((current) =>
+        current.width === width && current.height === height ? current : { width, height },
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
     }
-    const updateWidth = () => setStageWidth(element.offsetWidth);
-    updateWidth();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(updateWidth);
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [imageUrl]);
+  }, [imageUrl, imageMeta?.sha256]);
+
+  useEffect(() => {
+    const onChange = () => {
+      setFullscreen(document.fullscreenElement === editorRef.current);
+    };
+    document.addEventListener('fullscreenchange', onChange);
+    onChange();
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
 
   useEffect(() => {
     const element = viewportRef.current;
@@ -316,23 +344,36 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
       if (previewActive) return;
       nativeEvent.preventDefault();
       const rect = element.getBoundingClientRect();
-      const stage = {
-        width: stageRef.current?.offsetWidth ?? 0,
-        height: stageRef.current?.offsetHeight ?? 0,
+      const viewport = {
+        width: element.clientWidth,
+        height: element.clientHeight,
       };
+      const stage = fitStageSize(viewport, imageAspect);
       setView((current) =>
         zoomAround(
           current,
           nativeEvent.deltaY < 0 ? 1.15 : 1 / 1.15,
           nativeEvent.clientX - rect.left,
           nativeEvent.clientY - rect.top,
+          viewport,
           stage,
         ),
       );
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
-  }, [previewActive, imageUrl]);
+  }, [previewActive, imageUrl, imageAspect]);
+
+  useEffect(() => {
+    if (viewportSize.width <= 0 || viewportSize.height <= 0) return;
+    const stage = fitStageSize(viewportSize, imageAspect);
+    setView((current) => {
+      const next = clampViewport(current, viewportSize, stage);
+      return next.zoom === current.zoom && next.panX === current.panX && next.panY === current.panY
+        ? current
+        : next;
+    });
+  }, [viewportSize, imageAspect]);
 
   /* ── Survey point pool (collections + points) ── */
   useEffect(() => {
@@ -401,9 +442,8 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
   const unboundLabels = useMemo(() => unboundRoutePointLabels(points), [points]);
   const boundCount = views.length - unboundLabels.length;
   const selectedView = views.find((item) => item.key === selectedKey) ?? null;
-  const previewLabel = previewLabelStyle(style, printed, stageWidth);
-  const imageAspect =
-    imageMeta && imageMeta.width_px > 0 ? imageMeta.height_px / imageMeta.width_px : 1;
+  const stageBox = fitStageSize(viewportSize, imageAspect);
+  const previewLabel = previewLabelStyle(style, printed, stageBox.width);
 
   const bindingCoord = (view: RoutePointView): string | null => {
     if (view.surveyPointId !== null) {
@@ -490,11 +530,11 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
 
   /* ── Canvas placement, dragging & pan/zoom ── */
   const handleStageClick = (clickEvent: React.MouseEvent<HTMLDivElement>) => {
-    if (busy !== '' || panMode) return;
     if (panRef.current?.moved) {
       panRef.current = null;
       return;
     }
+    if (busy !== '' || panMode) return;
     if (previewActive) {
       setNotice('当前为出图实效预览模式，关闭「出图实效预览」后可继续布点与拖拽。');
       return;
@@ -550,6 +590,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
       startY: pointerEvent.clientY,
       panX: view.panX,
       panY: view.panY,
+      zoom: view.zoom,
       moved: false,
     };
   };
@@ -560,8 +601,13 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
     const dx = pointerEvent.clientX - drag.startX;
     const dy = pointerEvent.clientY - drag.startY;
     if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    const { viewport, stage } = measureBoxes();
     setView(
-      clampViewport({ zoom: view.zoom, panX: drag.panX + dx, panY: drag.panY + dy }, stageSize()),
+      clampViewport(
+        { zoom: drag.zoom, panX: drag.panX + dx, panY: drag.panY + dy },
+        viewport,
+        stage,
+      ),
     );
   };
 
@@ -571,17 +617,51 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
     if (pointerEvent.currentTarget.hasPointerCapture(pointerEvent.pointerId)) {
       pointerEvent.currentTarget.releasePointerCapture(pointerEvent.pointerId);
     }
-    if (!drag.moved) panRef.current = null;
+    if (drag.moved) {
+      // Keep `moved` until the upcoming click is suppressed, then clear even if no click fired.
+      window.setTimeout(() => {
+        if (panRef.current === drag) panRef.current = null;
+      }, 0);
+    } else {
+      panRef.current = null;
+    }
   };
 
   const zoomBy = (factor: number) => {
-    const stage = stageSize();
+    const { viewport, stage } = measureBoxes();
     setView((current) =>
-      zoomAround(current, factor, stage.width / 2, stage.height / 2, stage),
+      zoomAround(current, factor, viewport.width / 2, viewport.height / 2, viewport, stage),
     );
   };
 
-  const resetView = () => setView({ zoom: 1, panX: 0, panY: 0 });
+  const fitToWindow = () => {
+    const element = viewportRef.current;
+    if (element) {
+      const width = element.clientWidth;
+      const height = element.clientHeight;
+      setViewportSize((current) =>
+        current.width === width && current.height === height ? current : { width, height },
+      );
+    }
+    setView({ zoom: 1, panX: 0, panY: 0 });
+  };
+
+  const toggleFullscreen = async () => {
+    // The whole editor goes fullscreen so the toolbar (and this exit button) stays reachable.
+    const element = editorRef.current;
+    if (!element) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (typeof element.requestFullscreen === 'function') {
+        await element.requestFullscreen();
+      } else {
+        setNotice('当前浏览器不支持全屏显示。');
+      }
+    } catch (err) {
+      setNotice(`全屏切换失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
 
   const startPointDrag = (
     pointerEvent: React.PointerEvent<HTMLButtonElement>,
@@ -751,8 +831,9 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
 
   return (
     <section
+      ref={editorRef}
       aria-labelledby="image-editor-title"
-      className="flex h-full min-h-0 flex-1 flex-col bg-tactical-surface text-tactical-ink"
+      className="flex h-full min-h-0 flex-1 flex-col bg-tactical-surface text-tactical-ink [&:fullscreen]:h-screen [&:fullscreen]:w-screen"
     >
       <header className="flex shrink-0 flex-col gap-2 border-b border-tactical-border bg-tactical-glass px-4 py-3 backdrop-blur-xl sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -846,11 +927,28 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
             <button
               type="button"
               aria-label="适应窗口"
+              title="适应窗口：重新计算并显示完整底图"
+              data-testid="image-editor-fit-window"
               className="grid h-8 w-8 place-items-center rounded-lg border border-tactical-border bg-tactical-surface-2 text-tactical-ink hover:border-tactical-border-strong disabled:opacity-50"
               disabled={previewActive}
-              onClick={resetView}
+              onClick={fitToWindow}
             >
-              <Maximize2 size={15} aria-hidden="true" />
+              <Scan size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label={fullscreen ? '退出全屏' : '进入全屏'}
+              aria-pressed={fullscreen}
+              title={fullscreen ? '退出全屏' : '进入全屏查看底图'}
+              data-testid="image-editor-fullscreen"
+              className="grid h-8 w-8 place-items-center rounded-lg border border-tactical-border bg-tactical-surface-2 text-tactical-ink hover:border-tactical-border-strong disabled:opacity-50"
+              onClick={() => void toggleFullscreen()}
+            >
+              {fullscreen ? (
+                <Minimize2 size={15} aria-hidden="true" />
+              ) : (
+                <Maximize2 size={15} aria-hidden="true" />
+              )}
             </button>
             <button
               type="button"
@@ -962,10 +1060,12 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
             {imageUrl ? (
               <div
                 ref={stageRef}
-                className="relative w-full origin-top-left select-none"
+                className="absolute left-1/2 top-1/2 select-none"
                 style={{
-                  transform: `translate(${view.panX}px, ${view.panY}px) scale(${view.zoom})`,
-                  transformOrigin: '0 0',
+                  width: stageBox.width > 0 ? `${stageBox.width}px` : '100%',
+                  height: stageBox.height > 0 ? `${stageBox.height}px` : undefined,
+                  transform: `translate(-50%, -50%) translate(${view.panX}px, ${view.panY}px) scale(${view.zoom})`,
+                  transformOrigin: 'center center',
                 }}
                 onClick={handleStageClick}
                 onPointerDown={startPan}
@@ -976,7 +1076,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                 <img
                   src={imageUrl}
                   alt={`赛事 ${event.name} 的图片底图`}
-                  className="block w-full select-none"
+                  className={`block w-full select-none ${stageBox.height > 0 ? 'h-full' : ''}`}
                   draggable={false}
                 />
 
@@ -1419,7 +1519,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
             </details>
 
             <p className="text-xs leading-5 text-tactical-muted">
-              提示：滚轮缩放，开启「平移模式」后拖动画布；画布上的圆心与分段距离标签拖动后需点「保存草稿」统一持久化并递增路线版本。
+              提示：滚轮缩放或点「适应窗口」恢复整图可见，放大后开启「平移模式」可拖动画布；画布上的圆心与分段距离标签拖动后需点「保存草稿」统一持久化并递增路线版本。
             </p>
           </div>
         </aside>

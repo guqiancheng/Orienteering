@@ -138,6 +138,17 @@ export function resolveStudioGateStatus(status: AdminEventDetail['status']): 're
   return isDraftEventStatus(status) ? 'ready' : 'blocked';
 }
 
+export type StudioBackTarget = 'event' | 'history' | 'events';
+
+/** Event-bound entry returns to the event; standalone entry goes back or to the event list. */
+export function resolveStudioBackTarget(
+  eventId: number | null,
+  historyIndex: number,
+): StudioBackTarget {
+  if (eventId !== null) return 'event';
+  return historyIndex > 0 ? 'history' : 'events';
+}
+
 export function MapStudioBlockedCard({
   eventName,
   status,
@@ -563,12 +574,52 @@ function StudioWorkbench() {
   const coordMX = coords ? (coordMmX * ui.mapScale) / 1000 : 0;
   const coordMY = coords ? (coordMmY * ui.mapScale) / 1000 : 0;
 
+  const handleBack = () => {
+    const rawIndex =
+      typeof window === 'undefined'
+        ? 0
+        : Number((window.history.state as { idx?: number } | null)?.idx ?? 0);
+    const target = resolveStudioBackTarget(
+      validEventId,
+      Number.isFinite(rawIndex) ? rawIndex : 0,
+    );
+    if (target === 'event' && validEventId !== null) {
+      navigate(eventDetailPath(validEventId));
+    } else if (target === 'history') {
+      navigate(-1);
+    } else {
+      navigate(WEB_ROUTES.EVENTS);
+    }
+  };
+
   const engine = engineRef.current;
 
   return (
     <div className="ms-root web-tactical" data-testid="map-studio-root">
       <header className="topbar">
         <div className="topbar-row topbar-main">
+          <button
+            className="btn"
+            data-testid="map-studio-back"
+            title={
+              validEventId !== null
+                ? '返回赛事详情'
+                : '返回上一页（没有上一页时返回赛事列表）'
+            }
+            onClick={handleBack}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M14.5 5 7.5 12l7 7" />
+            </svg>
+            {validEventId !== null ? '返回赛事' : '返回'}
+          </button>
           <div className="brand">
             <div className="brand-mark" aria-hidden="true">
               <svg
@@ -819,13 +870,6 @@ function StudioWorkbench() {
                 onClick={() => void handleSaveBaseMap()}
               >
                 {savingBaseMap ? '正在保存底图…' : '保存为赛场底图并去布点'}
-              </button>
-              <button
-                className="btn"
-                title="返回赛事详情"
-                onClick={() => navigate(eventDetailPath(validEventId))}
-              >
-                返回赛事
               </button>
             </div>
           ) : null}

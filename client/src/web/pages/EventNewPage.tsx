@@ -92,10 +92,11 @@ export function EventNewPage() {
       description="选择地图模式并创建草稿赛事；在线高德创建后直达高德选点页，图片制图进入详情页导入 A 纯净底图或 B 成品图。"
     >
       <SpotlightCard interactive={false} className="max-w-3xl p-6 sm:p-8">
-        <form className="grid gap-4 md:grid-cols-2" onSubmit={onSubmit}>
+        <form className="grid items-start gap-4 md:grid-cols-2" onSubmit={onSubmit}>
           <Field
             id="event-name"
             label="赛事名称"
+            containerClassName="content-start self-start"
             value={name}
             onChange={(event) => setName(event.target.value)}
             error={errors.name}
@@ -104,6 +105,7 @@ export function EventNewPage() {
           <Field
             id="event-gps-radius"
             label="GPS 容许误差半径（米）"
+            containerClassName="content-start self-start"
             type="number"
             inputMode="numeric"
             min={5}
@@ -116,6 +118,7 @@ export function EventNewPage() {
           <Field
             id="event-admin-pin"
             label="App 管理员 PIN"
+            containerClassName="content-start self-start"
             type="password"
             autoComplete="new-password"
             value={adminPin}
@@ -126,6 +129,7 @@ export function EventNewPage() {
           <Field
             id="event-max-runners"
             label="参赛容量"
+            containerClassName="content-start self-start"
             type="number"
             inputMode="numeric"
             min={1}
