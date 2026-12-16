@@ -118,14 +118,16 @@ function checkpointSignature(event: AdminEventDetail): string {
 }
 
 /** Marker glyph: purple solid when bound, orange dashed while unbound. */
-function MarkerGlyph({
+export function MarkerGlyph({
   kind,
   bound,
   finished,
+  selected = false,
 }: {
   kind: ImagePointKind;
   bound: boolean;
   finished: boolean;
+  selected?: boolean;
 }) {
   const stroke = !bound ? '#f59e0b' : finished ? '#38bdf8' : '#a626aa';
   const dash = !bound || finished ? '4 3' : undefined;
@@ -137,8 +139,11 @@ function MarkerGlyph({
     strokeLinejoin: 'round' as const,
     strokeLinecap: 'round' as const,
   };
+  const filter = selected
+    ? 'drop-shadow(0 1px 4px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 5px rgba(173, 91, 0, 0.95))'
+    : 'drop-shadow(0 1px 4px rgba(0, 0, 0, 0.55))';
   return (
-    <svg viewBox="0 0 40 40" className="h-10 w-10 drop-shadow-[0_1px_4px_rgba(0,0,0,0.55)]" aria-hidden="true">
+    <svg viewBox="0 0 40 40" className="h-10 w-10" style={{ filter }} aria-hidden="true">
       {kind === 'START' ? <polygon points="20,4 36,34 4,34" {...common} /> : null}
       {kind === 'CONTROL' ? <circle cx="20" cy="20" r="13" {...common} /> : null}
       {kind === 'FINISH' ? (
@@ -1117,8 +1122,8 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                           }），拖动可微调`}
                           aria-pressed={active}
                           className={`absolute grid h-10 w-10 place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus ${
-                            active ? 'ring-2 ring-tactical-focus ring-offset-2 ring-offset-[#0b0d10]' : ''
-                          } ${canEdit ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'}`}
+                            canEdit ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
+                          }`}
                           style={{
                             left: `${point.x * 100}%`,
                             top: `${point.y * 100}%`,
@@ -1134,7 +1139,12 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                             setSelectedKey(point.key);
                           }}
                         >
-                          <MarkerGlyph kind={point.kind} bound={bound} finished={finishedMode} />
+                          <MarkerGlyph
+                            kind={point.kind}
+                            bound={bound}
+                            finished={finishedMode}
+                            selected={active}
+                          />
                           <span
                             className="pointer-events-none absolute top-full mt-0.5 whitespace-nowrap rounded bg-black/70 px-1 font-mono text-[10px] font-bold leading-4 text-white"
                             style={{ transform: `scale(${1 / 1})` }}
@@ -1276,19 +1286,19 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                           <button
                             type="button"
                             aria-pressed={active}
-                            className="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                            className="flex min-w-0 flex-1 items-start gap-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
                             onClick={() => setSelectedKey(view.key)}
                           >
                             <span className="grid h-8 w-8 flex-none place-items-center rounded-full border-2 border-tactical-accent font-mono text-xs font-bold text-tactical-ink">
                               {view.shortLabel}
                             </span>
                             <span className="min-w-0 flex-1">
-                              <span className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-tactical-ink">
-                                {view.label}
-                                {view.code ? (
-                                  <span className="font-normal text-tactical-muted">· {view.code}</span>
-                                ) : null}
-                                <Badge tone={bound ? 'success' : 'warning'}>
+                              <span className="flex min-w-0 items-center gap-1.5 text-sm font-bold text-tactical-ink">
+                                <span className="truncate">{view.label}</span>
+                                <Badge
+                                  tone={bound ? 'success' : 'warning'}
+                                  className="shrink-0 whitespace-nowrap"
+                                >
                                   {bound ? '已绑坐标' : '待绑定'}
                                 </Badge>
                               </span>
@@ -1297,6 +1307,17 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                               </span>
                             </span>
                           </button>
+                          <span
+                            data-testid="image-point-code"
+                            aria-hidden={view.code ? undefined : true}
+                            className="flex w-12 shrink-0 justify-end pt-1"
+                          >
+                            {view.code ? (
+                              <Badge tone="neutral" className="max-w-full truncate font-mono">
+                                {view.code}
+                              </Badge>
+                            ) : null}
+                          </span>
                           <button
                             type="button"
                             aria-label={`删除${view.label}`}

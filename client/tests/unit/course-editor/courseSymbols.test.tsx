@@ -20,9 +20,10 @@ function ruleBody(selector: string): string {
 function renderSymbol(
   kind: 'START' | 'CONTROL' | 'FINISH',
   controlNumber?: number,
+  selected?: boolean,
 ): string {
   return renderToStaticMarkup(
-    <CoursePointSymbol kind={kind} controlNumber={controlNumber} />,
+    <CoursePointSymbol kind={kind} controlNumber={controlNumber} selected={selected} />,
   );
 }
 
@@ -97,11 +98,21 @@ describe('course symbol styling and colors', () => {
     const marker = ruleBody('.oe-marker');
     expect(marker).toContain('width: 32px');
     expect(marker).toContain('height: 32px');
-    expect(
-      ruleBody('.oe-marker--selected.oe-marker--control .oe-marker__shape'),
-    ).toContain('#ad5b00');
-    expect(CSS).toContain('.oe-marker--selected.oe-marker--start .oe-marker__shape');
-    expect(CSS).toContain('.oe-marker--selected.oe-marker--finish .oe-marker__shape');
+    const selected = ruleBody('.oe-marker--selected .oe-marker__shape');
+    expect(selected).toContain('#ad5b00');
+    expect(selected).toContain('drop-shadow');
+    expect(selected).not.toContain('outline');
+    expect(CSS).not.toContain('outline-offset: -4px');
+  });
+
+  it('keeps a selected control as one ring and only the finish as two rings', () => {
+    const selectedControl = renderSymbol('CONTROL', 7, true);
+    expect(selectedControl).toContain('oe-marker--selected');
+    expect(circleRadii(selectedControl)).toEqual(['9']);
+    expect(renderToStaticMarkup(<CoursePointSymbol kind="CONTROL" controlNumber={7} />)).not.toContain(
+      'oe-marker--selected',
+    );
+    expect(circleRadii(renderSymbol('FINISH', undefined, true))).toEqual(['9', '5.6']);
   });
 
   it('reuses CoursePointSymbol in the editor legend and point list', () => {
