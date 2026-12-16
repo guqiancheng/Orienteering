@@ -54,3 +54,66 @@ M1-3 风格提案，供 Gate 1 人工确认；静态预览见 [ui_demo.html](ui_
   - **离线提示**：无网络时在两档弹窗中以黄色提示条显示“当前无网络，退出后仅清空本机记录，不阻塞退出。”
   - **隐私说明**：页脚提示“本机当前无其他选手的个人参赛记录与照片。”设置页领用清理复用同一弹窗规范并展示本机当前记录。
 - **已知限制**：3 秒长按为唯一确认方式，没有单击旁路，TalkBack/开关控制等辅助技术用户无法独立完成，需要现场工作人员或他人协助。
+
+## 双端视觉基础与动效原语（v1.6）
+
+v1.6 建立 Web 与 App 各自独立的主题容器与 Token，定义在 `client/src/index.css`，并通过 `client/tailwind.config.ts` 的 `tactical` / `mobile` 色板暴露给 Tailwind。三套主题类彼此隔离，互不继承颜色：Web 暗黑主题不得污染 App 户外强光模式。
+
+### Web 暗黑战术主题 `.web-tactical`
+
+由 Web 页面根容器挂载，方向为“Aceternity 暗黑微光 × 定向越野战术指挥台”。
+
+| Token | 值 | 用途与约束 |
+| --- | --- | --- |
+| `--tactical-bg` | `#09090B` | 深炭页面底 |
+| `--tactical-surface` / `--tactical-surface-2` | `#111318` / `#161A21` | 卡片与抬升层 |
+| `--tactical-glass` / `--tactical-glass-strong` | `rgba(17,19,24,.72)` / `.88` | 悬浮毛玻璃 HUD 面板 |
+| `--tactical-border` / `--tactical-border-strong` | `rgba(255,255,255,.10)` / `rgba(217,70,239,.36)` | 1px 微光边框；悬停/聚焦强调 |
+| `--tactical-ink` / `--tactical-ink-muted` | `#F4F4F5` / `#A1A1AA` | 正文约 16.9:1；次要文字约 7.3:1（对 `#111318`） |
+| `--tactical-accent` / `--tactical-accent-hover` | `#D946EF` / `#E879F9` | 品红霓虹；用于文本与主强调，约 5.4:1；悬停提亮 |
+| `--tactical-accent-iof` | `#A626A4` | IOF 套印紫；仅用于线条、圆环与图形（约 3.0:1，不承载正文） |
+| `--tactical-green` | `#10B981` | 赛场绿（成功/在线/已同步），约 7.3:1 |
+| `--tactical-amber` | `#F59E0B` | 竞技琥珀（警告/计时），约 8.7:1 |
+| `--tactical-danger` | `#F87171` | 异常/危险，约 6.7:1 |
+| `--tactical-focus` | `#F0ABFC` | 键盘焦点环，约 10.6:1 |
+| `--tactical-on-accent` | `#09090B` | 绿色/琥珀/品红实底上的文字色 |
+| `--tactical-grid-dot` / `--tactical-topo-line` / `--tactical-beam` | 低透明度点阵、等高线、品红/绿光束 | 纯装饰纹理，不承载业务状态 |
+
+- 数字、计时与统计值统一使用 `tabular-nums`（等宽数字）；`MetricTile` 的值使用 `--tactical-font-mono`。
+- Tailwind 可直接使用 `bg-tactical-bg`、`bg-tactical-surface`、`text-tactical-ink`、`text-tactical-muted`、`border-tactical-border`、`text-tactical-accent`、`bg-tactical-green` 等语义类，不新增散落十六进制色值。
+- 对比度底线：正文与次要文字 ≥ 4.5:1；非文本控件边界与装饰线 ≥ 3:1；状态不能仅靠颜色区分。
+
+### App 双光学模式 `.mobile-outdoor` / `.mobile-night`
+
+App 根容器默认挂载 `.mobile-outdoor`（户外强光高对比码表风），设置页切换暗黑夜跑 OLED 时替换为 `.mobile-night`。两套模式共享圆角与字体 Token，光学颜色分别定义。
+
+| Token | `.mobile-outdoor`（默认） | `.mobile-night`（夜跑 OLED） |
+| --- | --- | --- |
+| `--mobile-bg` | `#F8FAF7` | `#000000` |
+| `--mobile-surface` / `--mobile-surface-2` | `#FFFFFF` / `#EEF3EE` | `#0B0D10` / `#14181E` |
+| `--mobile-ink` / `--mobile-ink-muted` | `#0B1F1A` / `#3F554F` | `#F8FAFC` / `#CBD5E1` |
+| `--mobile-primary` / `--mobile-on-primary` | `#065F46` / `#FFFFFF` | `#10B981` / `#04130D` |
+| `--mobile-accent` | `#B45309` | `#FBBF24` |
+| `--mobile-border` / `--mobile-divider` | `#6B7F78` / `#D4DDD7` | `#64748B` / `#1E293B` |
+| `--mobile-danger` / `--mobile-warning` / `--mobile-focus` | `#A22D25` / `#744400` / `#AD5B00` | `#F87171` / `#FBBF24` / `#FDE68A` |
+| 遥测条 `--mobile-telemetry-*` | 底 `#0B0F14`、字 `#FFFFFF`、辅助 `#CBD5E1`、强调 `#34D399` / `#FBBF24` | 底 `#000000`、其余同左 |
+
+- 户外模式保持亮色高对比操作区；顶部遥测仪表条在两种模式下都为深黑底高亮字。夜跑模式以纯黑 OLED 底降低眩光，避免大面积高亮。
+- App 端不使用 `.web-tactical` 类，避免暗黑战术变量覆盖户外强光对比度。
+
+### Web 动效原语 `client/src/web/ui/`
+
+引入 `framer-motion`、`clsx`、`tailwind-merge`（仅 v1.6 基础任务维护 `client/package.json` 与 `client/pnpm-lock.yaml`，后续任务不再改锁文件），不引入 Ant Design、MUI 等重型 UI 框架。原语从 `client/src/web/ui`（或 `@/web/ui`）导入：
+
+- `cn(...inputs)`：合并条件类名并消解 Tailwind 冲突。
+- `SpotlightCard`：Aceternity Spotlight Card 轻量定制。用 `motion` value 驱动光标径向聚光（不触发 React 重渲染），配合 1px 微光边框与悬停/聚焦提亮；`interactive={false}` 关闭聚光层。装饰层 `aria-hidden`，内容层保持独立语义。
+- `TopoBeamsBackground`：装饰性背景层，叠加点阵、等高线与品红/赛场绿低亮度光束；`aria-hidden` 且 `pointer-events: none`，不遮挡交互与读屏。
+- `MetricTile`：遥测 KPI 格，支持 `label`、`value`、`unit`、`hint`、`tone`（`default`/`magenta`/`green`/`amber`/`danger`）；数字等宽，顶部 2px 微光强调线，文案与提示解释状态。
+- `StatusPulse`：状态脉冲指示，圆点仅作装饰，`label` 文案始终可见；`tone` 支持 `live`/`success`/`warning`/`danger`/`idle`，`pulse` 默认仅 `live` 启用。
+
+动效与无障碍约定：
+
+- 所有装饰动画遵守 `prefers-reduced-motion: reduce`：`.web-tactical` / `.mobile-*` 容器内统一收敛动画与过渡；`TopoBeamsBackground` 停止光束漂移；`StatusPulse` 停止扩散脉冲；`SpotlightCard` 通过 `useReducedMotion` 关闭光标跟踪并保留静态卡片。
+- 动效只作氛围与状态强调，不延迟信息呈现；关键状态、数值与操作结果必须有文字/图形表达，不得仅依赖动画或颜色。
+- 原语仅提供视觉与交互容器，不实现赛事逻辑、数据请求或路由；页面在各自任务中接入并保留既有路由、表单 id/label 与无障碍语义。
+- 共享控件 `client/src/shared/ui/ui.css` 已接入三套主题容器：挂载 `.web-tactical`、`.mobile-outdoor` 或 `.mobile-night` 后，`Button`、`Card`、`Input`、`Field`、`Badge`、`Dialog`、`HoldButton` 自动读取对应 Token（主按钮采用主题主色与匹配的文字色，危险按钮保持独立深红底白字）；未挂载主题容器时仍使用原 M1-3 浅色默认值，页面改造按各自任务推进。
