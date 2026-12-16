@@ -31,11 +31,14 @@
     "@tanstack/react-query": "^5.60.0",
     "@zxing/browser": "^0.1.5",
     "@zxing/library": "^0.21.3",
+    "clsx": "^2.1.1",
+    "framer-motion": "^15.0.2",
     "lucide-react": "^0.460.0",
     "paper": "^0.17.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.28.0",
+    "tailwind-merge": "^2.6.2",
     "zustand": "^5.0.2"
   },
   "devDependencies": {

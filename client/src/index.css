@@ -9,3 +9,145 @@
     min-height: 100%;
   }
 }
+
+/*
+ * v1.6 跨端 Design Token
+ * Web `.web-tactical` 为暗黑战术指挥台；App `.mobile-outdoor` / `.mobile-night` 为两套独立光学模式。
+ * 三套主题变量彼此隔离：Web 暗黑类不会改变 App 户外强光对比度。
+ */
+.web-tactical {
+  color-scheme: dark;
+
+  --tactical-bg: #09090b;
+  --tactical-surface: #111318;
+  --tactical-surface-2: #161a21;
+  --tactical-glass: rgba(17, 19, 24, 0.72);
+  --tactical-glass-strong: rgba(17, 19, 24, 0.88);
+
+  /* 1px 微光边框与分隔 */
+  --tactical-border: rgba(255, 255, 255, 0.1);
+  --tactical-border-strong: rgba(217, 70, 239, 0.36);
+  --tactical-divider: rgba(255, 255, 255, 0.08);
+
+  /* 文本：#F4F4F5 对 #111318 约 16.9:1，#A1A1AA 约 7.3:1 */
+  --tactical-ink: #f4f4f5;
+  --tactical-ink-muted: #a1a1aa;
+
+  /* 品牌与状态色：文本/图形对比度均 ≥ 4.5:1（IOF 原色仅用于线条与图形，约 3.0:1） */
+  --tactical-accent: #d946ef;
+  --tactical-accent-hover: #e879f9;
+  --tactical-accent-iof: #a626a4;
+  --tactical-accent-soft: rgba(217, 70, 239, 0.14);
+  --tactical-green: #10b981;
+  --tactical-amber: #f59e0b;
+  --tactical-danger: #f87171;
+  --tactical-focus: #f0abfc;
+  --tactical-on-accent: #09090b;
+
+  /* 纹理与光效 */
+  --tactical-grid-dot: rgba(255, 255, 255, 0.07);
+  --tactical-topo-line: rgba(217, 70, 239, 0.16);
+  --tactical-topo-line-soft: rgba(255, 255, 255, 0.06);
+  --tactical-beam: rgba(217, 70, 239, 0.22);
+  --tactical-beam-green: rgba(16, 185, 129, 0.16);
+  --tactical-glow: rgba(217, 70, 239, 0.18);
+
+  --tactical-radius-card: 14px;
+  --tactical-radius-control: 8px;
+  --tactical-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --tactical-font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Roboto Mono", Consolas,
+    monospace;
+
+  background-color: var(--tactical-bg);
+  color: var(--tactical-ink);
+  font-family: var(--tactical-font-sans);
+}
+
+/* App 端共用几何与字体 Token；光学颜色由两套模式分别覆盖。 */
+.mobile-outdoor,
+.mobile-night {
+  --mobile-radius-card: 14px;
+  --mobile-radius-control: 10px;
+  --mobile-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --mobile-font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Roboto Mono", Consolas,
+    monospace;
+  font-family: var(--mobile-font-sans);
+}
+
+/* 默认户外强光模式：高对比暗字亮底，顶部遥测条保持深黑。 */
+.mobile-outdoor {
+  color-scheme: light;
+
+  --mobile-bg: #f8faf7;
+  --mobile-surface: #ffffff;
+  --mobile-surface-2: #eef3ee;
+  --mobile-ink: #0b1f1a;
+  --mobile-ink-muted: #3f554f;
+  --mobile-primary: #065f46;
+  --mobile-primary-hover: #044c38;
+  --mobile-on-primary: #ffffff;
+  --mobile-accent: #b45309;
+  --mobile-border: #6b7f78;
+  --mobile-divider: #d4ddd7;
+  --mobile-danger: #a22d25;
+  --mobile-warning: #744400;
+  --mobile-focus: #ad5b00;
+
+  --mobile-telemetry-bg: #0b0f14;
+  --mobile-telemetry-ink: #ffffff;
+  --mobile-telemetry-muted: #cbd5e1;
+  --mobile-telemetry-accent: #34d399;
+  --mobile-telemetry-amber: #fbbf24;
+
+  background-color: var(--mobile-bg);
+  color: var(--mobile-ink);
+}
+
+/* 暗黑夜跑 OLED 模式：纯黑底与低眩光高对比。 */
+.mobile-night {
+  color-scheme: dark;
+
+  --mobile-bg: #000000;
+  --mobile-surface: #0b0d10;
+  --mobile-surface-2: #14181e;
+  --mobile-ink: #f8fafc;
+  --mobile-ink-muted: #cbd5e1;
+  --mobile-primary: #10b981;
+  --mobile-primary-hover: #34d399;
+  --mobile-on-primary: #04130d;
+  --mobile-accent: #fbbf24;
+  --mobile-border: #64748b;
+  --mobile-divider: #1e293b;
+  --mobile-danger: #f87171;
+  --mobile-warning: #fbbf24;
+  --mobile-focus: #fde68a;
+
+  --mobile-telemetry-bg: #000000;
+  --mobile-telemetry-ink: #f8fafc;
+  --mobile-telemetry-muted: #cbd5e1;
+  --mobile-telemetry-accent: #34d399;
+  --mobile-telemetry-amber: #fbbf24;
+
+  background-color: var(--mobile-bg);
+  color: var(--mobile-ink);
+}
+
+/* 新主题容器内统一收敛动效，避免装饰动画影响前庭敏感用户。 */
+@media (prefers-reduced-motion: reduce) {
+  .web-tactical *,
+  .web-tactical *::before,
+  .web-tactical *::after,
+  .mobile-outdoor *,
+  .mobile-outdoor *::before,
+  .mobile-outdoor *::after,
+  .mobile-night *,
+  .mobile-night *::before,
+  .mobile-night *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
