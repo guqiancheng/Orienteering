@@ -1,13 +1,14 @@
-/* IOF course symbols: transparent start triangle, single control ring with an
-   outside number, and double finish ring. GPS radii use a dashed neutral style. */
+/* ISSprOM course symbols shared with MapStudio: transparent start triangle,
+   single control ring with an outside number, and double finish ring.
+   GPS radii use a dashed neutral style. */
 
 .oe-marker {
   position: relative;
   display: block;
   flex: none;
-  width: 28px;
-  height: 28px;
-  color: #a626a4;
+  width: 32px;
+  height: 32px;
+  color: #a626aa;
 }
 
 .oe-marker__shape {
@@ -29,17 +30,14 @@
   border-radius: 999px;
 }
 
+/* Mirrors MapStudio: text anchor at [ax + 6.8, ay - 7.2], 11px Arial 700. */
 .oe-marker__label {
   position: absolute;
-  left: 32px;
-  top: -3px;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: #ffffff;
-  color: #70216f;
-  font: 700 12px/18px system-ui, -apple-system, "Segoe UI", sans-serif;
+  left: 22.8px;
+  top: 0;
+  color: #a626aa;
+  font: 700 11px/1 Arial, "Segoe UI", sans-serif;
   white-space: nowrap;
-  box-shadow: 0 1px 3px rgba(23, 46, 42, 0.35);
 }
 
 .oe-list-symbol {
@@ -52,13 +50,6 @@
 
 .oe-list-symbol .oe-marker__shape svg {
   filter: none;
-}
-
-.oe-list-symbol .oe-marker__label {
-  top: 1px;
-  padding: 0;
-  background: transparent;
-  box-shadow: none;
 }
 
 .oe-gps-legend {
@@ -74,7 +65,7 @@
 
 .oe-marker--selected.oe-marker--control .oe-marker__shape {
   outline: 2px solid #ad5b00;
-  outline-offset: 3px;
+  outline-offset: -4px;
 }
 
 .oe-marker--selected.oe-marker--start .oe-marker__shape,
