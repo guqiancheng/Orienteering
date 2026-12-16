@@ -17,6 +17,6 @@
 
 ## 待裁决与延后事项入口
 
-- **Web 路线编辑器点位图形调整（待立项）**：现有双环圆形不符合预期；打卡点改为细线单圆环并保留序号，起点用无序号细线单圆环，终点用大小与线宽近似的空心三角形；地图标记、右侧点位列表及相关图例同步，印刷产物是否同步待立项时明确。排查入口：`CourseMap.tsx`、`course-map.css`、`CourseEditor.tsx`。
+- **Web 路线编辑器点位图形调整（待立项，已按 V1.5-WEB-OCAD-STUDIO 图形校准）**：与 `MapStudio`（`client/src/web/map-studio/paperEngine.ts` `createPointObject` 与 `symbols.ts` 701/702/706/704）保持一致，采用 ISSprOM 紫色 `#a626aa`：起点为空心三角形（无序号，外接半径 6.8、线宽 2.1、圆角连接）；打卡点为细线单圆环（半径 9、线宽 2.1）加圈外右上角紫色序号（无底色/无阴影，Arial 700）；终点为双同心圆环（外半径 9、内半径 5.6、线宽 2.1）；赛段连线同步为 `#a626aa`。现有 `CourseMap.tsx` 32×32 SVG 比例（起点三角偏大、终点外环大于控制圈且内环接近外环）与 `course-map.css` 白底序号标签同步调整；地图标记、点位列表、图例统一沿用 `CoursePointSymbol`，按新外径同步修正路线裁剪 `MARKER_RADIUS_PX` 与圆环间距，保留选中态高亮。不在本次范围：`ImageCourseEditor.tsx` 圆心定位按钮（交互控件，非符号图形）；服务端印刷渲染 `render_primitives._draw_controls`（已为起点三角/单圆+圈外序号/双圆环的物理毫米规范，规格不变）。排查入口：`CourseMap.tsx`、`course-map.css`、`CourseEditor.tsx`；参考实现：`map-studio/paperEngine.ts`、`map-studio/symbols.ts`。
 - **v1.0 发布时延后至按需处理的事项**：选手印刷物料打样、`M1-2` 境外坐标边界（按中国大陆范围使用，不派发）。
 - **无未登记的已批合入决定**；无法访问外部证据目录时须明确标注，不得将旧记录文字当作验证成功。
