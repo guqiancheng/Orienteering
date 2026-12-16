@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ImageUp, MapPin, QrCode, RefreshCw, ScanLine } from 'lucide-react';
 import { Badge, Button, Card } from '../../shared/ui';
-import { eventCoursePath } from '../routes';
+import { eventCoursePath, eventMapStudioPath } from '../routes';
 import {
   clearImageDraftIntent,
   fetchEventBaseImage,
@@ -212,6 +212,17 @@ export function ImageMaterialsPanel({
           ? ' 上传底图会把该草稿切换为图片制图模式，现有路线点位会保留坐标但需要重新标圆心。'
           : ''}
       </p>
+
+      {isDraft ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#C9D4CB] bg-white px-4 py-3">
+          <p className="text-sm leading-6 text-[#172E2A]">
+            需要从零绘制或编辑赛场底图？可在 Web 制图工作台绘制并一键保存为该赛事底图，随后回到图片编辑器部署打卡点。
+          </p>
+          <Button variant="secondary" onClick={() => navigate(eventMapStudioPath(event.id))}>
+            打开 Web 制图工作台
+          </Button>
+        </div>
+      ) : null}
 
       {draftIntent ? (
         <p className="rounded-lg bg-[#FFF7E8] px-4 py-3 text-sm leading-6 text-[#744400]">

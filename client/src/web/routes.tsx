@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
 import { EventCoursePage } from './pages/EventCoursePage';
 import { EventDetailPage } from './pages/EventDetailPage';
@@ -6,6 +6,19 @@ import { EventListPage } from './pages/EventListPage';
 import { EventNewPage } from './pages/EventNewPage';
 import { HistoryDetailPage, HistoryPage } from './pages/HistoryPage';
 import { LoginPage } from './pages/LoginPage';
+
+// Web-OCAD 制图工作台（Paper.js 矢量引擎）单独成块，按需加载，不影响既有页面首屏。
+const MapStudioPage = lazy(() =>
+  import('./map-studio/MapStudioPage').then((module) => ({ default: module.MapStudioPage })),
+);
+
+function MapStudioFallback() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[#F4F6EF] text-sm text-[#465F59]">
+      正在加载 Web-OCAD 制图工作台…
+    </div>
+  );
+}
 
 /**
  * Frozen Web Admin route table established in M1-1.
@@ -18,6 +31,8 @@ export const WEB_ROUTES = {
   EVENT_NEW: '/events/new',
   EVENT_DETAIL: '/events/:eventId',
   EVENT_COURSE: '/events/:eventId/course',
+  MAP_STUDIO: '/map-studio',
+  EVENT_MAP_STUDIO: '/events/:eventId/map-studio',
   HISTORY: '/history',
   HISTORY_DETAIL: '/history/:eventId',
   JOIN_FALLBACK: '/join',
@@ -29,6 +44,8 @@ export interface WebRouteElements {
   eventNew?: ReactNode;
   eventDetail?: ReactNode;
   eventCourse?: ReactNode;
+  mapStudio?: ReactNode;
+  eventMapStudio?: ReactNode;
   history?: ReactNode;
   historyDetail?: ReactNode;
   joinFallback?: ReactNode;
@@ -40,6 +57,10 @@ export function eventDetailPath(eventId: number): string {
 
 export function eventCoursePath(eventId: number): string {
   return WEB_ROUTES.EVENT_COURSE.replace(':eventId', String(eventId));
+}
+
+export function eventMapStudioPath(eventId: number): string {
+  return WEB_ROUTES.EVENT_MAP_STUDIO.replace(':eventId', String(eventId));
 }
 
 function JoinFallbackNotice() {
@@ -77,6 +98,26 @@ function WebRoutes({ elements = {} }: { elements?: WebRouteElements }) {
       <Route
         path={WEB_ROUTES.EVENT_COURSE}
         element={elements.eventCourse ?? <EventCoursePage />}
+      />
+      <Route
+        path={WEB_ROUTES.MAP_STUDIO}
+        element={
+          elements.mapStudio ?? (
+            <Suspense fallback={<MapStudioFallback />}>
+              <MapStudioPage />
+            </Suspense>
+          )
+        }
+      />
+      <Route
+        path={WEB_ROUTES.EVENT_MAP_STUDIO}
+        element={
+          elements.eventMapStudio ?? (
+            <Suspense fallback={<MapStudioFallback />}>
+              <MapStudioPage />
+            </Suspense>
+          )
+        }
       />
       <Route
         path={WEB_ROUTES.HISTORY}
