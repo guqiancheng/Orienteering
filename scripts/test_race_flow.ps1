@@ -14,10 +14,10 @@ $envOverrides = @{
     DATA_DIR = Join-Path $runtime 'startup'
     DATABASE_URL = 'sqlite:///' + (Join-Path $runtime 'startup/app.db').Replace('\', '/')
     APP_SECRET_KEY = [guid]::NewGuid().ToString('N')
-    AMAP_WEB_SERVICE_KEY = ''
-    VITE_AMAP_JS_KEY = ''
-    VITE_AMAP_SECURITY_CODE = ''
-    VITE_API_BASE_URL = ''
+    AMAP_WEB_SERVICE_KEY = ' '
+    VITE_AMAP_JS_KEY = ' '
+    VITE_AMAP_SECURITY_CODE = ' '
+    VITE_API_BASE_URL = ' '
     RACE_BROWSER_CHANNEL = $Browser
     PYTHONUTF8 = '1'
     PYTHONDONTWRITEBYTECODE = '1'
@@ -31,11 +31,22 @@ try {
         [Environment]::SetEnvironmentVariable($name, $envOverrides[$name], 'Process')
     }
 
-    $scenario = if ($MixedOnly) { @('-k', 'not normal') }
+    $targets = if ($MixedOnly) {
+        @('tests/heavy/test_race_flow.py', '-k', 'not normal')
+    } else {
+        @('tests/heavy/test_e2e_flow.py', 'tests/heavy/test_race_flow.py')
+    }
     for ($round = 1; $round -le $Repeat; $round++) {
         Write-Host "Race flow $round/$Repeat"
-        uv run --locked python -m pytest -q -s -p no:cacheprovider --basetemp (Join-Path $runtime "round-$round") tests/heavy/test_race_flow.py @scenario
-        if ($LASTEXITCODE -ne 0) { throw "Race flow failed in round $round (exit $LASTEXITCODE)." }
+        $prevErrorAction = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            uv run --locked python -m pytest -q -s -p no:cacheprovider --basetemp (Join-Path $runtime "round-$round") @targets
+            $exitCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevErrorAction
+        }
+        if ($exitCode -ne 0) { throw "Race flow failed in round $round (exit $exitCode)." }
     }
 } finally {
     Pop-Location

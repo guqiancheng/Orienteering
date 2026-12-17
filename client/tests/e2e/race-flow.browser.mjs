@@ -33,6 +33,8 @@ async function startFrontend(target) {
     cacheDir: join(tempDir, '.vite-' + target),
     server: { host: '127.0.0.1', port, strictPort: true, hmr: false },
   });
+  expect((server.config.env.VITE_AMAP_JS_KEY ?? '').trim()).toBe('');
+  expect((server.config.env.VITE_AMAP_SECURITY_CODE ?? '').trim()).toBe('');
   servers.push(server);
   await server.listen();
   return 'http://127.0.0.1:' + server.httpServer.address().port;
@@ -49,7 +51,7 @@ async function request(path, body, token) {
   return result;
 }
 
-async function administerMixedRace(mobile, { appeal, dnf }) {
+async function administerMixedRace(mobile, { appeal, dnf, clock_review: clockReview, approved_duration_ms: approvedDurationMs }) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const marshal = await context.newPage();
   await marshal.goto(mobile + '/admin/login');
@@ -63,6 +65,8 @@ async function administerMixedRace(mobile, { appeal, dnf }) {
   await openEnd();
   await check(marshal.getByRole('heading', { name: '关赛预览' })).toBeVisible();
   await check(marshal.getByRole('heading', { name: /^待处理申诉 · 强制关赛维持原判（1）$/ })).toBeVisible();
+  await check(marshal.getByRole('heading', { name: /^待核时 · 强制关赛需统一驳回（1）$/ })).toBeVisible();
+  await check(marshal.getByRole('heading', { name: /^仍在查看与申诉期内（1）$/ })).toBeVisible();
   await check(marshal.getByRole('button', { name: '正常关赛', exact: true })).toBeDisabled();
 
   await nav.getByRole('button', { name: '申诉', exact: true }).click();
@@ -78,34 +82,58 @@ async function administerMixedRace(mobile, { appeal, dnf }) {
   await nav.getByRole('button', { name: '申诉', exact: true }).click();
   await check(marshal.getByRole('heading', { name: '暂无待处理申诉' })).toBeVisible();
 
+  await nav.getByRole('button', { name: '待核时', exact: true }).click();
+  await check(marshal.getByText(`${clockReview.player_name} · ${clockReview.bib}`, { exact: true })).toBeVisible();
+  await marshal.getByRole('button', { name: '批准核时', exact: true }).click();
+  const clockDialog = marshal.getByRole('dialog');
+  await clockDialog.locator('#clock-approve-duration').fill(String(approvedDurationMs / 1000));
+  await clockDialog.getByRole('button', { name: '确认核准', exact: true }).click();
+  await check(marshal.getByText('已处理', { exact: true })).toBeVisible();
+
   await openEnd();
   const dnfHeading = marshal.getByRole('heading', { name: /^未收到停表回执 · 强制关赛记为未完赛（1）$/ });
   await check(dnfHeading).toBeVisible();
   const dnfList = dnfHeading.locator('..').getByRole('listitem');
   await check(dnfList).toHaveCount(1);
   await check(dnfList.getByText(`${dnf.player_name} · 参赛号 ${dnf.bib}`, { exact: true })).toBeVisible();
+  const reviewHeading = marshal.getByRole('heading', { name: /^仍在查看与申诉期内（1）$/ });
+  await check(reviewHeading).toBeVisible();
+  await check(reviewHeading.locator('..').getByRole('listitem').getByText(`${clockReview.player_name} · 参赛号 ${clockReview.bib}`, { exact: true })).toBeVisible();
   await check(marshal.getByRole('heading', { name: /^待处理申诉 · 强制关赛维持原判/ })).toHaveCount(0);
+  await check(marshal.getByRole('heading', { name: /^待核时 · 强制关赛需统一驳回/ })).toHaveCount(0);
   await check(marshal.getByRole('button', { name: '正常关赛', exact: true })).toBeDisabled();
   await marshal.getByRole('button', { name: '强制关赛', exact: true }).click();
 
   const dialog = marshal.getByRole('dialog', { name: '强制关赛确认' });
   const confirmEnd = dialog.getByRole('button', { name: '确认强制关赛', exact: true });
   const confirmDnf = dialog.getByRole('checkbox', { name: '未收到停表回执的 1 名选手记为未完赛。' });
+  const confirmReview = dialog.getByRole('checkbox', { name: '提前锁定 1 条记录，选手不能再确认成绩或申诉。' });
   const isEndRequest = (request) => request.method() === 'POST' && new URL(request.url()).pathname === eventApi + '/end';
   const endRequests = [];
   marshal.on('request', (request) => { if (isEndRequest(request)) endRequests.push(request); });
   await check(confirmDnf).not.toBeChecked();
+  await check(confirmReview).not.toBeChecked();
   await confirmEnd.click();
   await check(dialog.getByText('请核对受影响的选手，逐项勾选确认后再强制关赛。', { exact: true })).toBeVisible();
   expect(endRequests).toHaveLength(0);
 
   await confirmDnf.check();
+  await confirmEnd.click();
+  await check(dialog.getByText('请核对受影响的选手，逐项勾选确认后再强制关赛。', { exact: true })).toBeVisible();
+  expect(endRequests).toHaveLength(0);
+
+  await confirmReview.check();
   const submitted = marshal.waitForResponse((response) => isEndRequest(response.request()));
   await confirmEnd.click();
   const end = await submitted;
   expect(end.status()).toBe(200);
-  expect(end.request().postDataJSON()).toMatchObject({ mode: 'FORCE', confirm_dnf_run_ids: [dnf.run_id] });
-  expect(await end.json()).toMatchObject({ status: 'ENDED', dnf_count: 1 });
+  expect(end.request().postDataJSON()).toMatchObject({
+    mode: 'FORCE',
+    confirm_dnf_run_ids: [dnf.run_id],
+    confirm_in_review_window_run_ids: [clockReview.run_id],
+  });
+  // 1 名未确认有效选手 + 1 名弃权 + 1 名 DNF 共 3 条记录在关赛时由 NONE 自动锁定为 AUTO_LOCKED。
+  expect(await end.json()).toMatchObject({ status: 'ENDED', dnf_count: 1, auto_locked_count: 3 });
   await check(marshal.getByText('赛事已结束，排行榜已锁定。', { exact: true })).toBeVisible();
   await marshal.getByRole('button', { name: '查看锁定排行榜', exact: true }).click();
   await check(marshal.getByText('已锁定', { exact: true })).toBeVisible();
@@ -114,7 +142,7 @@ async function administerMixedRace(mobile, { appeal, dnf }) {
   await check(entries.filter({ hasText: appeal.player_name })).toHaveCount(0);
   await check(entries.filter({ hasText: dnf.player_name })).toHaveCount(0);
   await context.close();
-  console.log('[混合赛管理员] 界面驳回申诉、核对未完赛名单，勾选后强制关赛，榜单锁定 8 人');
+  console.log('[混合赛管理员] 界面驳回申诉、批准核时并勾选未完赛与申诉期名单后强制关赛，榜单锁定 8 人');
 }
 
 async function verifyBrowserRace(mobile, web) {
@@ -122,8 +150,10 @@ async function verifyBrowserRace(mobile, web) {
   await playerContext.grantPermissions(['camera'], { origin: mobile });
   const player = await playerContext.newPage();
   await player.goto(mobile + '/join');
+  const playerScanStart = Date.now();
   await player.getByRole('button', { name: '扫描二维码' }).click();
   await check(player.locator('#join-code')).toHaveValue(code);
+  console.log(`[扫码耗时] 浏览器场景·选手报名: ${Date.now() - playerScanStart}ms`);
   await player.locator('#player-name').fill('扫码测试选手');
   await player.getByRole('button', { name: '报名并进入候赛' }).click();
   await check(player.getByText('候赛中', { exact: true })).toBeVisible();
@@ -134,8 +164,10 @@ async function verifyBrowserRace(mobile, web) {
   await marshalContext.grantPermissions(['camera'], { origin: mobile });
   const marshal = await marshalContext.newPage();
   await marshal.goto(mobile + '/admin/login');
+  const marshalScanStart = Date.now();
   await marshal.getByRole('button', { name: '扫描参赛码或草稿采点码', exact: true }).click();
   await check(marshal.locator('#admin-event-ref')).toHaveValue(code);
+  console.log(`[扫码耗时] 浏览器场景·管理员登录: ${Date.now() - marshalScanStart}ms`);
   await marshal.locator('#admin-pin').fill(pin);
   await marshal.getByRole('button', { name: '登录赛事管理' }).click();
   await check(marshal).toHaveURL(/\/monitor$/);
@@ -218,24 +250,44 @@ async function verifyBrowserRace(mobile, web) {
   expect(endRequests).toHaveLength(0);
 
   await confirmIncomplete.check();
-  const submitted = marshal.waitForResponse((res) => isEndRequest(res.request()));
+  const lateRunner = await request(eventApi + '/runs', {
+    player_name: '陈旧预览新增选手',
+    device_id: 'stale-preview-runner',
+    join_request_id: 'stale-preview-runner',
+  });
+  const staleSubmitted = marshal.waitForResponse((res) => isEndRequest(res.request()));
   await confirmEnd.click();
+  const staleEnd = await staleSubmitted;
+  expect(staleEnd.status()).toBe(409);
+  await check(marshal.getByText('关赛未完成。请核对刷新后的名单，再重新确认。', { exact: true })).toBeVisible();
+  const refreshedDnfHeading = marshal.getByRole('heading', { name: /^未收到停表回执 · 强制关赛记为未完赛（2）$/ });
+  await check(refreshedDnfHeading).toBeVisible();
+  await check(refreshedDnfHeading.locator('..').getByRole('listitem').getByText(/陈旧预览新增选手/)).toBeVisible();
+
+  await marshal.getByRole('button', { name: '强制关赛', exact: true }).click();
+  const refreshedDialog = marshal.getByRole('dialog', { name: '强制关赛确认' });
+  await refreshedDialog.getByRole('checkbox', { name: '未收到停表回执的 2 名选手记为未完赛。' }).check();
+  await refreshedDialog.getByRole('checkbox', {
+    name: '已停表的 1 名选手记为照片未传齐， 保留停表回执和原因，不计入排名。',
+  }).check();
+  const submitted = marshal.waitForResponse((res) => isEndRequest(res.request()));
+  await refreshedDialog.getByRole('button', { name: '确认强制关赛', exact: true }).click();
   const end = await submitted;
   expect(end.status()).toBe(200);
+  const expectedDnfIds = [...preview.not_finished.map((row) => row.run_id), lateRunner.run_id].sort((a, b) => a - b);
+  expect([...end.request().postDataJSON().confirm_dnf_run_ids].sort((a, b) => a - b)).toEqual(expectedDnfIds);
   expect(end.request().postDataJSON()).toMatchObject({
     mode: 'FORCE',
-    expected_state_version: preview.state_version,
-    confirm_dnf_run_ids: preview.not_finished.map((row) => row.run_id),
     confirm_incomplete_upload_run_ids: [runner.run_id],
   });
   expect(await end.json()).toMatchObject({
     status: 'ENDED',
-    dnf_count: 1,
+    dnf_count: 2,
     incomplete_upload_count: 1,
   });
   await check(marshal.getByText('赛事已结束，排行榜已锁定。', { exact: true })).toBeVisible();
   await marshalContext.close();
-  console.log('[移动端] 管理员界面核对未完赛与缺照片名单后强制关赛');
+  console.log('[移动端] 陈旧预览 409 收敛并刷新，核对 2 名未完赛与缺照片名单后强制关赛');
 
   await check(page.getByRole('region', { name: '赛事信息' }).getByText('已结束', { exact: true })).toBeVisible();
   await check(page.getByRole('complementary', { name: '赛事操作舱' }).getByText('已结束', { exact: true })).toBeVisible();
@@ -370,8 +422,10 @@ async function runNormalEndToEnd(mobile, web, config) {
   await playerContext.grantPermissions(['camera'], { origin: mobile });
   const player = await playerContext.newPage();
   await player.goto(mobile + '/join');
+  const normalPlayerScanStart = Date.now();
   await player.getByRole('button', { name: '扫描二维码' }).click();
   await check(player.locator('#join-code')).toHaveValue(joinCode);
+  console.log(`[扫码耗时] 正常赛·选手报名: ${Date.now() - normalPlayerScanStart}ms`);
   await player.locator('#player-name').fill('浏览器全流程选手');
   await player.getByRole('button', { name: '报名并进入候赛' }).click();
   await check(player.getByText('候赛中', { exact: true })).toBeVisible();
@@ -384,8 +438,10 @@ async function runNormalEndToEnd(mobile, web, config) {
   await marshalContext.grantPermissions(['camera'], { origin: mobile });
   const marshal = await marshalContext.newPage();
   await marshal.goto(mobile + '/admin/login');
+  const normalMarshalScanStart = Date.now();
   await marshal.getByRole('button', { name: '扫描参赛码或草稿采点码', exact: true }).click();
   await check(marshal.locator('#admin-event-ref')).toHaveValue(joinCode);
+  console.log(`[扫码耗时] 正常赛·管理员登录: ${Date.now() - normalMarshalScanStart}ms`);
   await marshal.locator('#admin-pin').fill(pin);
   await marshal.getByRole('button', { name: '登录赛事管理' }).click();
   await check(marshal).toHaveURL(/\/monitor$/);
@@ -421,6 +477,16 @@ async function runNormalEndToEnd(mobile, web, config) {
 
   await punchControl({ lng: surveyPoints[1].lng_wgs84, lat: surveyPoints[1].lat_wgs84 }, false);
   await punchControl({ lng: surveyPoints[2].lng_wgs84, lat: surveyPoints[2].lat_wgs84 }, true);
+  // 浏览器 web 降级时钟在同页 reload 后会重置 performance.now() 与 webBootId（刻意触发待核时），
+  // 因此用同上下文新开空白页加载 /race 验证本地持久化恢复，保持正常赛原页单调时钟完整。
+  const restoredRace = await playerContext.newPage();
+  await restoredRace.goto(mobile + '/race');
+  await check(restoredRace).toHaveURL(/\/race$/);
+  await check(restoredRace.getByText('已拍 2 / 3 个点位', { exact: false })).toBeVisible();
+  const statusItems = restoredRace.getByRole('list', { name: '点位状态' }).getByRole('listitem');
+  await check(statusItems.nth(0)).toContainText('已拍');
+  await check(statusItems.nth(1)).toContainText('已拍');
+  await restoredRace.close();
   await punchControl({ lng: surveyPoints[3].lng_wgs84, lat: surveyPoints[3].lat_wgs84 }, false);
 
   let putAttemptCount = 0;
@@ -428,7 +494,7 @@ async function runNormalEndToEnd(mobile, web, config) {
   await player.route(attemptRoute, async (route) => {
     if (route.request().method() === 'PUT') {
       putAttemptCount += 1;
-      if (putAttemptCount === 3) {
+      if (putAttemptCount >= 3) {
         await route.fulfill({
           status: 503,
           contentType: 'application/json',
@@ -442,7 +508,24 @@ async function runNormalEndToEnd(mobile, web, config) {
 
   const stopButton = player.getByRole('button', { name: '完成打卡并停表（长按 3 秒）' });
   await check(stopButton).toBeEnabled();
+  const finishIntentRequests = [];
+  const trackFinishIntent = (req) => {
+    if (req.method() === 'POST' && /\/api\/v1\/runs\/\d+\/finish-intent$/.test(new URL(req.url()).pathname)) {
+      finishIntentRequests.push(req);
+    }
+  };
+  player.on('request', trackFinishIntent);
+  await holdButton(player, stopButton, 1000);
+  await check(player).toHaveURL(/\/race$/);
+  expect(finishIntentRequests).toHaveLength(0);
+  await check(player.getByText('已收到停表回执', { exact: true })).toHaveCount(0);
+  player.off('request', trackFinishIntent);
+
   await holdButton(player, stopButton);
+  await check(player).toHaveURL(/\/upload$/);
+  await check(player.getByText('已收到停表回执', { exact: true }).first()).toBeVisible();
+  await check(player.getByRole('button', { name: '重试上传' })).toBeVisible();
+  await player.reload();
   await check(player).toHaveURL(/\/upload$/);
   await check(player.getByText('已收到停表回执', { exact: true }).first()).toBeVisible();
   await check(player.getByRole('button', { name: '重试上传' })).toBeVisible();
@@ -461,6 +544,18 @@ async function runNormalEndToEnd(mobile, web, config) {
   await check(player.getByRole('button', { name: '确认成绩' })).toBeVisible({ timeout: 25_000 });
   await player.getByRole('button', { name: '确认成绩' }).click();
   const confirmScoreBtn = player.getByRole('dialog', { name: /确认成绩/ }).getByRole('button', { name: '确认成绩（长按 3 秒）' });
+  const confirmRequests = [];
+  const trackConfirm = (req) => {
+    if (req.method() === 'POST' && /\/api\/v1\/runs\/\d+\/confirm$/.test(new URL(req.url()).pathname)) {
+      confirmRequests.push(req);
+    }
+  };
+  player.on('request', trackConfirm);
+  await holdButton(player, confirmScoreBtn, 1000);
+  expect(confirmRequests).toHaveLength(0);
+  await check(player.getByText('已确认成绩，不可撤销。', { exact: true })).toHaveCount(0);
+  player.off('request', trackConfirm);
+
   await holdButton(player, confirmScoreBtn);
   await check(player.getByText('已确认成绩，不可撤销。', { exact: true })).toBeVisible();
   console.log(`[选手端] 扫码候赛（bib=${bib}）→ 三点打卡含重拍 → 长按停表 → 弱网补传 → 长按确认成绩通过`);

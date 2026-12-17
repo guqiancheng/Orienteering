@@ -85,6 +85,8 @@ def build_qr_y4m(qr_png: bytes, dest: Path) -> Path:
 
 
 def test_runner_cli_distinguishes_execution_from_valid_scores(http, live_server, monkeypatch):
+    if os.getenv("RACE_BROWSER_CHANNEL"):
+        assert live_server.settings.amap_web_service_key == ""
     admin = admin_login(http)
     event = create_event(http, admin, name="选手脚本统计测试")
     code = render_and_publish(http, admin, event, monkeypatch)
@@ -339,11 +341,13 @@ def test_race_closes_with_expected_results(http, live_server, monkeypatch, tmp_p
             return run, "DNF"
 
         attempts = [f"attempt-{index}-{seq}" for seq in range(1, 4)]
+        clock_review_runner = mixed and index == 7
         finished = finish_intent(
             http, run, token, attempts,
             finish={
                 "finished_elapsed_ms": 1_000 + duration * 1_000,
                 "finished_at_device": 1_700_000_000_000 + duration * 1_000,
+                **({"finished_boot_id": "boot-2"} if clock_review_runner else {}),
             },
         )
         assert finished.status_code == 200, finished.text
@@ -363,6 +367,9 @@ def test_race_closes_with_expected_results(http, live_server, monkeypatch, tmp_p
         result = poll_result(http, run, token, lambda body: body["result_ready_at"] is not None)
         expected = "VALID" if valid else "INVALID"
         assert result["outcome"] == expected, result
+        if clock_review_runner:
+            assert result["clock_review_state"] == "PENDING", result
+            return run, expected
         if mixed and index == 8:
             action = http.post(
                 f"{API}/runs/{run}/appeal", headers=bearer(token), json={"reason": "请复核点标"},
@@ -391,6 +398,11 @@ def test_race_closes_with_expected_results(http, live_server, monkeypatch, tmp_p
     if mixed:
         assert not preview["can_normal_end"]
         assert len(preview["pending_appeals"]) == 1
+        assert len(preview["pending_clock_reviews"]) == 1
+        assert len(preview["in_review_window"]) == 1
+        clock_review = preview["pending_clock_reviews"][0]
+        assert preview["in_review_window"][0]["run_id"] == clock_review["run_id"]
+        approved_duration_ms = 12_300
         dnf = [run for run, outcome in results.items() if outcome == "DNF"]
         assert [row["run_id"] for row in preview["not_finished"]] == dnf
         run_race_browser(
@@ -398,6 +410,8 @@ def test_race_closes_with_expected_results(http, live_server, monkeypatch, tmp_p
             RACE_MIXED=json.dumps({
                 "appeal": preview["pending_appeals"][0],
                 "dnf": preview["not_finished"][0],
+                "clock_review": clock_review,
+                "approved_duration_ms": approved_duration_ms,
             }),
         )
         monitor = http.get(f"{event_path}/monitor", headers=marshal).json()
@@ -405,6 +419,12 @@ def test_race_closes_with_expected_results(http, live_server, monkeypatch, tmp_p
         rows = {row["run_id"]: row for row in monitor["runners"]}
         appeal = rows[preview["pending_appeals"][0]["run_id"]]
         assert (appeal["appeal_state"], appeal["outcome"]) == ("REJECTED", "INVALID")
+        clock_row = rows[clock_review["run_id"]]
+        assert (
+            clock_row["clock_review_state"],
+            clock_row["appeal_state"],
+            clock_row["outcome"],
+        ) == ("APPROVED", "AUTO_LOCKED", "VALID")
         abandoned = [run for run, outcome in results.items() if outcome == "ABANDONED"]
         assert [row["run_id"] for row in rows.values() if row["outcome"] == "ABANDONED"] == abandoned
         assert [row["run_id"] for row in rows.values() if row["outcome"] == "DNF"] == dnf
@@ -424,6 +444,9 @@ def test_race_closes_with_expected_results(http, live_server, monkeypatch, tmp_p
     }
     times = [row["effective_duration_ms"] for row in board["entries"]]
     assert times == sorted(times)
+    if mixed:
+        clock_entry = next(row for row in board["entries"] if row["run_id"] == clock_review["run_id"])
+        assert clock_entry["effective_duration_ms"] == approved_duration_ms
     history = http.get(f"{admin_path}/history", headers=admin).json()
     counts = (history["registered_count"], history["finished_count"], history["valid_count"])
     assert counts == ((12, 10, 8) if mixed else (12, 12, 12))
@@ -470,3 +493,18 @@ def test_browser_race_and_qr(http, live_server, monkeypatch, tmp_path):
     # Quarter turns and integer module sizes keep the QR edges and quiet zone.
     camera_video = build_qr_y4m(qr.content, tmp_path / "race-qr.y4m")
     run_race_browser(live_server, event, code, tmp_path, RACE_QR_VIDEO=str(camera_video))
+    marshal = event_admin_headers(http, event)
+    monitor = http.get(f"{API}/events/{event}/monitor", headers=marshal).json()
+    assert monitor["status"] == "ENDED"
+    incomplete = [row for row in monitor["runners"] if row["outcome"] == "INCOMPLETE_UPLOAD"]
+    assert len(incomplete) == 1
+    assert incomplete[0]["player_name"] == "网页观测选手"
+    dnf = [row for row in monitor["runners"] if row["outcome"] == "DNF"]
+    assert len(dnf) == 2
+    assert {row["player_name"] for row in dnf} == {"扫码测试选手", "陈旧预览新增选手"}
+    history = http.get(f"{API}/admin/events/{event}/history", headers=admin).json()
+    assert (history["registered_count"], history["finished_count"], history["valid_count"]) == (5, 3, 1)
+    assert len(history["leaderboard"]) == 1
+    board = http.get(f"{API}/events/{event}/leaderboard", headers=marshal).json()
+    assert board["locked"]
+    assert len(board["entries"]) == 1
