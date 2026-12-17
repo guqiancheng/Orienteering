@@ -13,7 +13,7 @@
   - JDK：`C:/Users/Administrator/.jdks/ms-21.0.10`；`ANDROID_HOME`：`C:/Users/Administrator/AppData/Local/Android/Sdk`；ADB：`C:/Users/Administrator/AppData/Local/Android/Sdk/platform-tools/adb.exe`。
   - 常用测试机：小米 17 Ultra（ADB `8ef364e5`，型号 `25128PNA1C`）、小米 12 Ultra（ADB `ca3b0b06`，型号 `2203121C`）。
   - 调试包构建流程：在 `client` 执行 `pnpm run build:mobile`、`pnpm exec cap sync android`，在 `client/android` 执行 `gradlew.bat assembleDebug`；安装前确认手机无在途拍摄/上传，禁止默认清空数据。
-- **在途工作树**（0/10）：无。
+- **在途工作树**（1/10）：`V1.8-COPY-FIX` R1（worktree `C:/Users/Administrator/.codex/worktrees/v1.8-copy-fix/Orienteering`，分支 `fix/v1.8-copy-fix`，基准 `689f5a4`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.8-copy-fix-runtime`，预留后端 18521、前端 15521，2026-12-17 已派发开发窗口）。
 - **待清理残留**（共 3 项）：
   - `V1.8-DOCS-SYNC` R1（worktree `C:/Users/Administrator/.codex/worktrees/v1.8-docs-sync/Orienteering`，分支 `feat/v1.8-docs-sync`，merge `55b8cbf`，收件箱报告 `docs/reviews/inbox/V1.8-DOCS-SYNC-R1-TraeGLM-210520.md`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.8-docs-sync-runtime`）。
   - `ENG-RACE-FLOW-T5` R1（worktree `C:/Users/Administrator/.codex/worktrees/eng-race-flow-t5/Orienteering`，分支 `codex/eng-race-flow-t5`，merge `a9afea7`，收件箱报告 `docs/reviews/inbox/ENG-RACE-FLOW-T5-R1-Trae-GLM-205831.md`）。
@@ -23,8 +23,8 @@
 
 ## 待裁决与延后事项入口
 
-- **管理员指南接口与截图同步**：`V1.7-DOCS-SYNC` R1 已合入并收口（merge `fd31e31`、登记 `c551eaf`），外部资料导航与阅读快照已同步至本次合入结果（2026-12-17）。`V1.8-A1-WEB-VISUAL`、`V1.8-A2-WEB-BENTO`、`V1.8-B1-TELEMETRY`、`V1.8-B1-APP-ADMIN` 与 `master` R2（`0d5643d`）改动了 Web 顶部导航、赛事列表/详情与遥测 Bento，以及 App 管理员监控页顶部实时态势指标卡（2×2 → 3×2，新增「核验完成」「成绩有效」并将「完赛」统一为「冲线」）；已派发 `V1.8-DOCS-SYNC` R1（基准 `deb87c8`）按当前 master 实际界面重拍 `docs/user-guides/admin.md` 受影响截图并核查描述与锚点，已于 2026-12-17 合入 master（merge `55b8cbf`）；**待办：主控台同步外部资料导航与阅读快照**（受影响路径：`docs/user-guides/admin.md` 与 `docs/user-guides/images/admin/` 下 22 张重拍截图）。
+- **管理员指南接口与截图同步**：`V1.7-DOCS-SYNC` R1 已合入并收口（merge `fd31e31`、登记 `c551eaf`），外部资料导航与阅读快照已同步至本次合入结果（2026-12-17）。`V1.8-A1-WEB-VISUAL`、`V1.8-A2-WEB-BENTO`、`V1.8-B1-TELEMETRY`、`V1.8-B1-APP-ADMIN` 与 `master` R2（`0d5643d`）改动了 Web 顶部导航、赛事列表/详情与遥测 Bento，以及 App 管理员监控页顶部实时态势指标卡（2×2 → 3×2，新增「核验完成」「成绩有效」并将「完赛」统一为「冲线」）；已派发 `V1.8-DOCS-SYNC` R1（基准 `deb87c8`）按当前 master 实际界面重拍 `docs/user-guides/admin.md` 受影响截图并核查描述与锚点，已于 2026-12-17 合入 master（merge `55b8cbf`）；**主控台已完成外部资料导航与阅读快照同步（2026-12-17）**：`指南草稿快照/admin.md` 与 `images/admin/` 32 张截图已同步至 master `689f5a4`，导航说明已更新为 v1.8，链接目标核查 25/25 存在。
 - **测试脚本微调（T5）**：`ENG-RACE-FLOW-T5` R1 已合入 master（开发 `173f519`，merge `a9afea7`，采纳报告 `ENG-RACE-FLOW-T5-R1-Trae-GLM-205831.md` PASS），完成 `client/tests/e2e/race-flow.browser.mjs` 移动端指标精确匹配及长按 `3200ms`→`3300ms`；已过检的 `0d5643d` 业务代码快照未变。
-- **管理员指南后续文案小项（T1，待负责人裁决）**：`client/src/web/image-materials/ImageMaterialsPanel.tsx:579` 空状态提示仍写「请先到左侧一级导航『制图台』」，与 v1.8 顶部悬浮导航不一致（非 `V1.8-DOCS-SYNC` 授权范围，报告列为 T 级建议）；待负责人决定是否另派小任务修正。
+- **管理员指南后续文案小项（T1，已派发）**：`client/src/web/pages/ImageMaterialsPanel.tsx:579` 空状态提示「请先到左侧一级导航『制图台』」与 v1.8 顶部悬浮导航不一致，已按负责人 2026-12-17 指令派发为 `V1.8-COPY-FIX` R1（基准 `689f5a4`，仅授权该文件空状态提示文案）。
 - **v1.7.0／v1.7.1 发布收尾**：GitHub Release 已发布（APK 与更新说明已上传），详情见 `docs/releases/`。
 - 无法访问外部证据目录时须明确标注，不得将旧记录文字当作验证成功。
