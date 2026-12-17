@@ -312,11 +312,7 @@ export function EventDetailPage() {
                     tone={statusPulseTone(event.status)}
                   />
                 </div>
-                {isDraft ? (
-                  <div className="grid gap-2 [&>button]:w-full">
-                    <EventDetailActions event={event} />
-                  </div>
-                ) : (
+                {!isDraft && (
                   <p className="rounded-lg border border-tactical-border bg-tactical-surface-2 px-3 py-2 text-xs leading-5 text-tactical-muted">
                     当前赛事已锁定，可查看信息与产物下载；需要修改路线请先撤回发布。
                   </p>
