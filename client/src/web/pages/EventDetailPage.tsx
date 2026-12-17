@@ -126,9 +126,17 @@ export function EventDetailPage() {
           <SpotlightCard interactive={false} className="p-5 lg:col-span-4">
             <h2 className="text-xl font-bold">关键进度与待处理事项</h2>
             <dl className="mt-4 grid gap-3 text-sm">
-              <div><dt className="text-tactical-muted">待核申诉</dt><dd className="font-bold tabular-nums">请在 App 赛事管理中查看</dd></div>
-              <div><dt className="text-tactical-muted">离线包就绪状态</dt><dd>Web 暂无状态数据</dd></div>
-              <div><dt className="text-tactical-muted">出图版本</dt><dd className="tabular-nums">{event.artifact_revision == null ? '尚未出图' : event.artifact_revision === event.course_revision ? '与路线版本一致' : '需重新出图'}</dd></div>
+              <div><dt className="text-tactical-muted">待核申诉</dt><dd className="font-bold tabular-nums">请在 App 赛事管理查看待核数</dd></div>
+              <div>
+                <dt className="text-tactical-muted">产物就绪状态</dt>
+                <dd className="tabular-nums">
+                  {event.artifact_revision == null
+                    ? '尚未出图'
+                    : event.artifact_revision === event.course_revision
+                      ? '已出图且与路线版本一致'
+                      : '需重新出图'}
+                </dd>
+              </div>
             </dl>
             <div className="mt-4 grid gap-2">{isDraft && <EventDetailActions event={event} />}{isDraft && <Button variant="secondary" onClick={() => navigate(eventMapStudioPath(event.id))}>进入制图台</Button>}</div>
           </SpotlightCard>
