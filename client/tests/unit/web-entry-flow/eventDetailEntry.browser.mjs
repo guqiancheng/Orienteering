@@ -39,12 +39,27 @@ try {
   });
 
   for (const { mapMode, status, revision, label } of artifactCases) {
+    let feedRequests = 0;
+    let telemetryUnavailable = false;
     const mockApi = async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path === `/api/v1/admin/events/${eventId}`) {
         await route.fulfill({
           json: { ...event, map_mode: mapMode, status, artifact_revision: revision },
         });
+      } else if (path.endsWith('/telemetry/feed')) {
+        feedRequests++;
+        if (telemetryUnavailable) {
+          await route.fulfill({ status: 503, json: { code: 'UNAVAILABLE', message: 'Retry' } });
+        } else {
+          await route.fulfill({ json: { entries: [], next_cursor: null } });
+        }
+      } else if (path.endsWith('/telemetry/summary')) {
+        await route.fulfill({ json: {
+          active_runners: 0, total_runners: 0, finished_runners: 0, finish_rate: 0,
+          fastest_pace_sec_per_km: null, leader_bib: null,
+          recent_10m_delta: { punches: 0, finishes: 0 }, pending_appeals_count: 0,
+        } });
       } else {
         await route.abort();
       }
@@ -58,7 +73,30 @@ try {
       await expect(progress.getByText(label, { exact: true })).toBeVisible();
       await expect(progress.getByText('离线包就绪状态', { exact: true })).toHaveCount(0);
       await expect(page.getByTestId('telemetry-bento')).toHaveCount(1);
-      await expect(page.getByTestId('telemetry-bento')).toBeHidden();
+      await expect(page.getByTestId('telemetry-bento')).toBeVisible();
+
+      if (mapMode === 'ONLINE' && status === 'DRAFT') {
+        const telemetry = page.getByTestId('telemetry-bento');
+        await expect(telemetry.getByText('暂无遥测记录')).toBeVisible();
+        await page.clock.install();
+        await page.evaluate(() => {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await page.clock.fastForward(8000);
+        expect(feedRequests).toBe(1);
+        telemetryUnavailable = true;
+        await page.evaluate(() => {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await expect(telemetry.getByText('遥测更新失败，正显示上次数据。')).toBeVisible();
+        await expect(telemetry.getByText('暂无遥测记录')).toBeVisible();
+        telemetryUnavailable = false;
+        await page.clock.fastForward(7500);
+        await expect(telemetry.getByRole('status')).toHaveCount(0);
+        expect(feedRequests).toBe(3);
+      }
 
       const online = page.getByRole('button', { name: '编辑路线', exact: true });
       const image = page.getByRole('button', { name: '进入布点与坐标关联', exact: true });
