@@ -389,7 +389,7 @@ def _outside_direction(
     if reference is None:
         return (0.0, -1.0)
     length = math.hypot(*reference)
-    if length == 0.0:
+    if math.isclose(length, 0.0, abs_tol=1e-12):
         return (0.0, -1.0)
     return (-reference[1] / length, reference[0] / length)
 

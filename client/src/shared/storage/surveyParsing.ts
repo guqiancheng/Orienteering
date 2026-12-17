@@ -12,19 +12,23 @@ import {
 
 const SURVEY_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{7,127}$/;
 
+function randomBytes(length: number): Uint8Array {
+  const bytes = new Uint8Array(length);
+  globalThis.crypto.getRandomValues(bytes);
+  return bytes;
+}
+
+function randomHex(length: number): string {
+  const bytes = randomBytes(Math.ceil(length / 2));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('').slice(0, length);
+}
+
 function defaultUuid(): string {
   const cryptoApi = globalThis.crypto;
   if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
     return cryptoApi.randomUUID().toLowerCase();
   }
-  const bytes = new Uint8Array(16);
-  if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
-    cryptoApi.getRandomValues(bytes);
-  } else {
-    for (let index = 0; index < bytes.length; index += 1) {
-      bytes[index] = Math.floor(Math.random() * 256);
-    }
-  }
+  const bytes = randomBytes(16);
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -35,17 +39,14 @@ function defaultUuid(): string {
 export function createSurveyBatchId(uuid: () => string = defaultUuid): string {
   const candidate = uuid().toLowerCase().replace(/[^a-z0-9._-]/g, '');
   if (SURVEY_ID_PATTERN.test(candidate)) return candidate;
-  const hex = Array.from({ length: 32 }, () =>
-    Math.floor(Math.random() * 16).toString(16),
-  ).join('');
-  return `batch-${hex}`;
+  return `batch-${randomHex(32)}`;
 }
 
 /** Stable point id; re-capturing a point keeps it so a reloaded marker can be paired. */
 export function createSurveyPointId(uuid: () => string = defaultUuid): string {
   const candidate = `pt-${uuid().toLowerCase().replace(/[^a-z0-9._-]/g, '')}`;
   if (SURVEY_ID_PATTERN.test(candidate)) return candidate;
-  return `pt-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
+  return `pt-${Date.now().toString(36)}-${randomHex(6)}`;
 }
 
 export function isFiniteNumber(value: unknown): value is number {
@@ -162,7 +163,11 @@ export function serializeSurveyStore(collections: readonly SurveyCollectionRecor
  * every persisted collection carries this key and the page filters by it.
  */
 export function normalizeSurveyServerKey(raw: string | null | undefined): string {
-  return (raw ?? '').trim().replace(/\/+$/, '').toLowerCase();
+  let normalized = (raw ?? '').trim().toLowerCase();
+  while (normalized.endsWith('/')) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized;
 }
 
 export function isSurveyCollectionOnServer(

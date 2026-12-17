@@ -16,7 +16,10 @@ export function defaultIdFactory(): string {
   if (uuid) {
     return uuid;
   }
-  return `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const bytes = new Uint8Array(8);
+  globalThis.crypto.getRandomValues(bytes);
+  const suffix = Array.from(bytes, (byte) => byte.toString(36).padStart(2, '0')).join('').slice(0, 8);
+  return `att-${Date.now().toString(36)}-${suffix}`;
 }
 
 export function normalizeGps(gps: AttemptGps | null | undefined): AttemptGps | null {

@@ -50,6 +50,7 @@ RESULT_TIMEOUT_SECONDS = 120.0
 APPEAL_PROBABILITY = 0.5
 EVENT_NAME_KEYWORD = "测试"
 APPEAL_REASON = "仿真测试：测试图片 OCR 未识别，申请人工复核"
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 #: 16x16 纯白基线 JPEG（631 字节），仅作占位测试图，不依赖外部文件或第三方库。
 PLACEHOLDER_JPEG_BASE64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD2aiiigD//2Q=="
@@ -242,7 +243,9 @@ def placeholder_jpeg_bytes() -> bytes:
 def load_image_bytes(image_path: str | None) -> bytes:
     if not image_path:
         return placeholder_jpeg_bytes()
-    path = Path(image_path)
+    path = Path(image_path).resolve()
+    if not path.is_relative_to(REPO_ROOT):
+        raise GuardrailError(f"--image 路径必须位于仓库目录内：{image_path}")
     if not path.is_file():
         raise GuardrailError(f"--image 文件不存在：{image_path}")
     data = path.read_bytes()

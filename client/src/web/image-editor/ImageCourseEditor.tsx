@@ -1145,10 +1145,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                             finished={finishedMode}
                             selected={active}
                           />
-                          <span
-                            className="pointer-events-none absolute top-full mt-0.5 whitespace-nowrap rounded bg-black/70 px-1 font-mono text-[10px] font-bold leading-4 text-white"
-                            style={{ transform: `scale(${1 / 1})` }}
-                          >
+                          <span className="pointer-events-none absolute top-full mt-0.5 whitespace-nowrap rounded bg-black/70 px-1 font-mono text-[10px] font-bold leading-4 text-white">
                             {point.shortLabel}
                             {bound ? '' : ' 待绑'}
                           </span>

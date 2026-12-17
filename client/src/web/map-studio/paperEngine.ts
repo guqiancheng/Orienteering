@@ -669,7 +669,7 @@ export class MapStudioEngine {
       num = String(this.nextControlNumber);
       this.nextControlNumber += 1;
     }
-    const n = parseInt(num, 10);
+    const n = Number.parseInt(num, 10);
     if (!Number.isNaN(n) && n >= this.nextControlNumber) this.nextControlNumber = n + 1;
     return num;
   }
@@ -962,7 +962,7 @@ export class MapStudioEngine {
       (c) => c.data && c.data.role === 'controlLabel',
     ) as paper.PointText | undefined;
     if (label) label.content = val;
-    const num = parseInt(val, 10);
+    const num = Number.parseInt(val, 10);
     if (!Number.isNaN(num) && num >= this.nextControlNumber) {
       this.nextControlNumber = num + 1;
     }
@@ -3028,14 +3028,14 @@ export class MapStudioEngine {
       throw new Error('未找到 trkpt / rtept / wpt 点');
     }
     const first = trkpts[0] || rtepts[0] || wpts[0];
-    const lat0 = parseFloat(first.getAttribute('lat') || '');
-    const lon0 = parseFloat(first.getAttribute('lon') || '');
+    const lat0 = Number.parseFloat(first.getAttribute('lat') || '');
+    const lon0 = Number.parseFloat(first.getAttribute('lon') || '');
     if (Number.isNaN(lat0) || Number.isNaN(lon0)) throw new Error('GPX 坐标无效');
     const cosLat = Math.cos((lat0 * Math.PI) / 180);
     const k = 4000 / this.mapScale;
     const toWorld = (el: Element): paper.Point | null => {
-      const lat = parseFloat(el.getAttribute('lat') || '');
-      const lon = parseFloat(el.getAttribute('lon') || '');
+      const lat = Number.parseFloat(el.getAttribute('lat') || '');
+      const lon = Number.parseFloat(el.getAttribute('lon') || '');
       if (Number.isNaN(lat) || Number.isNaN(lon)) return null;
       const xm = (lon - lon0) * 111320 * cosLat;
       const ym = -(lat - lat0) * 111320;
