@@ -576,7 +576,7 @@ export function ImageMaterialsPanel({
           ) : filteredAssets.length === 0 ? (
             <p className="rounded-lg border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
               {libraryFilter === 'ALL'
-                ? '线上底图库还没有底图。请先到左侧一级导航「制图台」绘制并保存到线上底图库。'
+                ? '线上底图库还没有底图。请先到顶部导航「制图台」绘制并保存到线上底图库。'
                 : '该类型下暂无底图，请切换筛选条件或先到「制图台」保存。'}
             </p>
           ) : (
