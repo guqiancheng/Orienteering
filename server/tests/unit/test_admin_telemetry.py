@@ -190,3 +190,39 @@ def test_reconnect_start_receipt_does_not_shift_punch_into_recent_window(
     assert entries[1]["elapsed_ms"] == 900_000
     summary = client.get(f"{base}/summary", headers=headers).json()
     assert summary["recent_10m_delta"] == {"punches": None, "finishes": 1}
+
+
+def test_punch_only_feed_is_visible_after_eight_finishes(client, db_session, test_settings):
+    event = Event(name="Busy finish line", admin_pin_hash="unused")
+    db_session.add(event)
+    db_session.flush()
+    for index in range(9):
+        bib = str(index + 1)
+        run = Run(event_id=event.id, bib=bib, player_name=bib, token_hash="unused",
+                  join_request_id=bib, device_id=bib, phase="CLOSED",
+                  finish_type="FINISHED", finish_received_at=NOW + index)
+        db_session.add(run)
+    db_session.flush()
+    for seq in (1, 2):
+        db_session.add(PunchAttempt(
+            run_id=run.id, seq=seq, attempt_seq=seq, client_attempt_id=str(seq),
+            captured_at_device=NOW, captured_boot_id="boot", captured_elapsed_ms=2000,
+            photo_path="unused", content_sha256="unused",
+        ))
+    db_session.commit()
+    path = f"/api/v1/admin/events/{event.id}/telemetry/feed"
+    headers = {"Authorization": f"Bearer {issue_admin_token(test_settings)[0]}"}
+    first = client.get(path, params={"limit": 8}, headers=headers).json()
+    assert [entry["kind"] for entry in first["entries"]] == ["finish"] * 8
+    params = {"kind": "punch", "limit": 1}
+    punch_page = client.get(path, params=params, headers=headers).json()
+    assert [entry["checkpoint_seq"] for entry in punch_page["entries"]] == [2]
+    assert punch_page["entries"][0]["occurred_at"] is None
+    next_page = client.get(
+        path, params={**params, "cursor": punch_page["next_cursor"]}, headers=headers,
+    ).json()
+    assert [entry["checkpoint_seq"] for entry in next_page["entries"]] == [1]
+    assert next_page["next_cursor"] is None
+    assert client.get(
+        path, params={**params, "cursor": first["next_cursor"]}, headers=headers,
+    ).status_code == 400

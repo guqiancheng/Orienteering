@@ -1,6 +1,6 @@
 """Read-only race telemetry derived from existing admin-visible records."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy import and_, case, func, literal, or_, select, union_all
@@ -45,29 +45,35 @@ def telemetry_feed(
     db: Db,
     cursor: Annotated[str | None, Query(max_length=64)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    kind: Literal["punch"] | None = None,
 ) -> TelemetryFeed:
     get_event(db, event_id)
     runners = Run.event_id == event_id
     identity = (Run.bib, Run.player_name)
-    stream = union_all(
-        select(
-            literal(0).label("sort_at"), literal(1).label("source"),
-            PunchAttempt.id.label("row_id"), *identity,
-            PunchAttempt.seq.label("checkpoint_seq"), punch_elapsed.label("elapsed_ms"),
-        ).join(Run, Run.id == PunchAttempt.run_id).where(runners),
-        select(Run.finish_received_at, literal(2), Run.id, *identity, literal(None), duration)
-        .where(runners, finished),
-        # Existing submissions carry a state but no appeal creation timestamp.
-        select(func.coalesce(Run.result_ready_at, Run.finish_received_at, 0), literal(3),
-               Run.id, *identity, literal(None), literal(None)).where(runners, appealed),
-    ).subquery()
+    punches = select(
+        literal(0).label("sort_at"), literal(1).label("source"),
+        PunchAttempt.id.label("row_id"), *identity,
+        PunchAttempt.seq.label("checkpoint_seq"), punch_elapsed.label("elapsed_ms"),
+    ).join(Run, Run.id == PunchAttempt.run_id).where(runners)
+    if kind == "punch":
+        stream = punches.subquery()
+    else:
+        stream = union_all(
+            punches,
+            select(Run.finish_received_at, literal(2), Run.id, *identity, literal(None), duration)
+            .where(runners, finished),
+            # Existing submissions carry a state but no appeal creation timestamp.
+            select(func.coalesce(Run.result_ready_at, Run.finish_received_at, 0), literal(3),
+                   Run.id, *identity, literal(None), literal(None)).where(runners, appealed),
+        ).subquery()
     key = stream.c
     query = select(stream)
     if cursor is not None:
         try:
             event, stamp, source, row_id = map(int, cursor.split("."))
             if not (event == event_id and 0 <= stamp < 2**63 and source in (1, 2, 3)
-                    and 0 < row_id <= 2**31 - 1):
+                    and 0 < row_id <= 2**31 - 1
+                    and (kind is None or (stamp == 0 and source == 1))):
                 raise ValueError
         except ValueError as exc:
             raise ApiError(400, "INVALID_TELEMETRY_CURSOR", "Invalid telemetry cursor") from exc

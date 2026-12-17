@@ -6494,6 +6494,7 @@ export interface operations {
             query?: {
                 cursor?: string | null;
                 limit?: number;
+                kind?: "punch" | null;
             };
             header?: never;
             path: {

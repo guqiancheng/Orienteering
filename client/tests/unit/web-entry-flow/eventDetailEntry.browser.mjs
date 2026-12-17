@@ -46,20 +46,30 @@ try {
       { id: '3.1', kind: 'appeal', occurred_at: null, bib: '02', player_name: '选手乙',
         group: null, checkpoint_seq: null, elapsed_ms: null, status: 'pending_review' },
     ] : [];
+    const finishes = Array.from({ length: 8 }, (_, index) => ({
+      id: `2.${index}`, kind: 'finish', occurred_at: 1700000000000 - index,
+      bib: String(index + 10), player_name: '完赛选手',
+      group: null, checkpoint_seq: null, elapsed_ms: 180000, status: null,
+    }));
     let feedRequests = 0;
     let telemetryUnavailable = false;
     const mockApi = async (route) => {
-      const path = new URL(route.request().url()).pathname;
+      const { pathname: path, searchParams } = new URL(route.request().url());
       if (path === `/api/v1/admin/events/${eventId}`) {
         await route.fulfill({
           json: { ...event, map_mode: mapMode, status, artifact_revision: revision },
         });
       } else if (path.endsWith('/telemetry/feed')) {
-        feedRequests++;
+        const punchOnly = searchParams.get('kind') === 'punch';
+        if (!punchOnly) feedRequests++;
         if (telemetryUnavailable) {
           await route.fulfill({ status: 503, json: { code: 'UNAVAILABLE', message: 'Retry' } });
         } else {
-          await route.fulfill({ json: { entries, next_cursor: null } });
+          // The unfiltered first page is already full when the new punch arrives.
+          const pageEntries = punchOnly
+            ? entries.filter((entry) => entry.kind === 'punch')
+            : hasUnknownTimes ? [...finishes.slice(0, 7), entries[1]] : [];
+          await route.fulfill({ json: { entries: pageEntries, next_cursor: null } });
         }
       } else if (path.endsWith('/telemetry/summary')) {
         await route.fulfill({ json: {
@@ -84,13 +94,15 @@ try {
 
       if (hasUnknownTimes) {
         const telemetry = page.getByTestId('telemetry-bento');
-        const punch = telemetry.getByRole('listitem').filter({ hasText: '打卡 · 点位 3' });
+        const punch = telemetry.getByRole('list', { name: '已上传打卡' })
+          .getByRole('listitem').filter({ hasText: '打卡 · 点位 3' });
         await expect(punch.getByText('打卡时间未确认')).toBeVisible();
         await expect(punch.getByText('用时 2:00')).toBeVisible();
         const appeal = telemetry.getByRole('listitem').filter({ hasText: '申诉 · 待裁决' });
         await expect(appeal.getByText('提交时间未记录')).toBeVisible();
         await expect(telemetry.getByText('打卡数暂不可确认')).toBeVisible();
         await expect(telemetry.getByText('— / 2', { exact: true })).toBeVisible();
+        if (screenshotPath) await page.screenshot({ path: screenshotPath });
       }
 
       if (mapMode === 'ONLINE' && status === 'DRAFT') {
@@ -126,9 +138,6 @@ try {
         Number(isDraft && mapMode === 'IMAGE'),
       );
       if (isDraft) {
-        if (screenshotPath && mapMode === 'ONLINE') {
-          await page.screenshot({ path: screenshotPath });
-        }
         await (mapMode === 'ONLINE' ? online : image).click();
         await expect(page).toHaveURL(new URL(`${routePath}/course`, baseUrl).href);
       }
