@@ -23,4 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| V1.8-A1-WEB-VISUAL | feat/v1.8-a1-web-visual | C:/Users/Administrator/.codex/worktrees/v1.8-a1-web-visual/Orienteering | d3a4644 | R1 | 已派发开发窗口 | — | — | 等待开发窗口提交 R1 并回模板 2 | 2026-12-17 |
+| V1.8-A1-WEB-VISUAL | feat/v1.8-a1-web-visual | C:/Users/Administrator/.codex/worktrees/v1.8-a1-web-visual/Orienteering | b6568ba | R1 | 已派发开发窗口 | — | — | 等待开发窗口提交 R1 并回模板 2 | 2026-12-17 |
