@@ -29,7 +29,14 @@ punch_elapsed = case(
         PunchAttempt.captured_elapsed_ms - Run.started_elapsed_ms,
     ),
 )
-punch_time = func.coalesce(Run.server_started_at + punch_elapsed, PunchAttempt.captured_at_device)
+estimated_punch_time = Run.server_started_at + punch_elapsed
+# An offline start is backfilled with the finish receipt's timestamp.
+punch_time = case((
+    (Run.server_started_at > 0)
+    & (Run.server_started_at < Run.finish_received_at)
+    & (estimated_punch_time <= Run.finish_received_at),
+    estimated_punch_time,
+))
 duration = func.coalesce(Run.approved_duration_ms, Run.duration_ms)
 finished = (Run.finish_type == "FINISHED") & Run.finish_received_at.is_not(None)
 appealed = Run.appeal_state == "APPEALED"
@@ -45,9 +52,10 @@ def telemetry_feed(
     get_event(db, event_id)
     runners = Run.event_id == event_id
     identity = (Run.bib, Run.player_name)
+    visible_punch_time = case((punch_time <= utc_now_ms(), punch_time))
     stream = union_all(
         select(
-            punch_time.label("sort_at"), literal(1).label("source"),
+            func.coalesce(visible_punch_time, 0).label("sort_at"), literal(1).label("source"),
             PunchAttempt.id.label("row_id"), *identity,
             PunchAttempt.seq.label("checkpoint_seq"), punch_elapsed.label("elapsed_ms"),
         ).join(Run, Run.id == PunchAttempt.run_id).where(runners),
@@ -78,7 +86,7 @@ def telemetry_feed(
         TelemetryEntry(
             id=f"{row.source}.{row.row_id}",
             kind={1: "punch", 2: "finish", 3: "appeal"}[row.source],
-            occurred_at=None if row.source == 3 else row.sort_at,
+            occurred_at=None if row.source == 3 else (row.sort_at or None),
             bib=row.bib, player_name=row.player_name, group=None,
             checkpoint_seq=row.checkpoint_seq, elapsed_ms=row.elapsed_ms,
             status="pending_review" if row.source == 3 else None,

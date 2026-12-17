@@ -106,7 +106,8 @@ export function TelemetryBento({ eventId }: { eventId: number }) {
                 </span>
                 {entry.elapsed_ms !== null && <span>用时 {formatTelemetryPace(entry.elapsed_ms / 1000)}</span>}
                 <span className="text-tactical-muted">
-                  {entry.occurred_at === null ? '提交时间未记录' : formatTimestamp(entry.occurred_at)}
+                  {entry.occurred_at !== null ? formatTimestamp(entry.occurred_at)
+                    : entry.kind === 'punch' ? '打卡时间未确认' : '提交时间未记录'}
                 </span>
               </motion.li>
             ))}

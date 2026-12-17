@@ -39,6 +39,13 @@ try {
   });
 
   for (const { mapMode, status, revision, label } of artifactCases) {
+    const hasUnknownTimes = mapMode === 'IMAGE' && status === 'PUBLISHED';
+    const entries = hasUnknownTimes ? [
+      { id: '1.1', kind: 'punch', occurred_at: null, bib: '01', player_name: '选手甲',
+        group: null, checkpoint_seq: 3, elapsed_ms: 120000, status: null },
+      { id: '3.1', kind: 'appeal', occurred_at: null, bib: '02', player_name: '选手乙',
+        group: null, checkpoint_seq: null, elapsed_ms: null, status: 'pending_review' },
+    ] : [];
     let feedRequests = 0;
     let telemetryUnavailable = false;
     const mockApi = async (route) => {
@@ -52,7 +59,7 @@ try {
         if (telemetryUnavailable) {
           await route.fulfill({ status: 503, json: { code: 'UNAVAILABLE', message: 'Retry' } });
         } else {
-          await route.fulfill({ json: { entries: [], next_cursor: null } });
+          await route.fulfill({ json: { entries, next_cursor: null } });
         }
       } else if (path.endsWith('/telemetry/summary')) {
         await route.fulfill({ json: {
@@ -74,6 +81,15 @@ try {
       await expect(progress.getByText('离线包就绪状态', { exact: true })).toHaveCount(0);
       await expect(page.getByTestId('telemetry-bento')).toHaveCount(1);
       await expect(page.getByTestId('telemetry-bento')).toBeVisible();
+
+      if (hasUnknownTimes) {
+        const telemetry = page.getByTestId('telemetry-bento');
+        const punch = telemetry.getByRole('listitem').filter({ hasText: '打卡 · 点位 3' });
+        await expect(punch.getByText('打卡时间未确认')).toBeVisible();
+        await expect(punch.getByText('用时 2:00')).toBeVisible();
+        const appeal = telemetry.getByRole('listitem').filter({ hasText: '申诉 · 待裁决' });
+        await expect(appeal.getByText('提交时间未记录')).toBeVisible();
+      }
 
       if (mapMode === 'ONLINE' && status === 'DRAFT') {
         const telemetry = page.getByTestId('telemetry-bento');
