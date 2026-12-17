@@ -510,7 +510,7 @@ export default function SettingsPage({
             type="url"
             inputMode="url"
             autoComplete="url"
-            placeholder="http://192.168.1.23:8000"
+            placeholder="192.168.1.23:8000"
           />
           <div className="grid gap-2 sm:grid-cols-2">
             <Button onClick={() => void handleSaveUrl()} disabled={urlPending !== null}>

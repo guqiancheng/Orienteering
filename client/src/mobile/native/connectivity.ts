@@ -40,7 +40,10 @@ export function normalizeServerBaseUrl(rawUrl: string): string {
     throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
   }
 
-  const pathname = parsed.pathname.replace(/\/+$/, '');
+  let pathname = parsed.pathname;
+  while (pathname.endsWith('/')) {
+    pathname = pathname.slice(0, -1);
+  }
   return `${parsed.origin}${pathname}`;
 }
 

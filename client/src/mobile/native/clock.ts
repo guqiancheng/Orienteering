@@ -67,7 +67,12 @@ function randomId(): string {
   if (uuid) {
     return uuid;
   }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const bytes = new Uint8Array(8);
+  globalThis.crypto.getRandomValues(bytes);
+  const suffix = Array.from(bytes, (byte) => byte.toString(36).padStart(2, '0'))
+    .join('')
+    .slice(0, 8);
+  return `${Date.now().toString(36)}-${suffix}`;
 }
 
 let webBootId: string | null = null;

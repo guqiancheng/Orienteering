@@ -32,7 +32,10 @@ function normalizeServerUrl(raw: string | null | undefined): string | null {
   try {
     const parsed = new URL(raw.trim());
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    const basePath = parsed.pathname.replace(/\/+$/, '');
+    let basePath = parsed.pathname;
+    while (basePath.endsWith('/')) {
+      basePath = basePath.slice(0, -1);
+    }
     return `${parsed.origin}${basePath === '/' ? '' : basePath}`;
   } catch {
     return null;
@@ -40,10 +43,12 @@ function normalizeServerUrl(raw: string | null | undefined): string | null {
 }
 
 function serverUrlFromPageUrl(parsed: URL): string {
-  const basePath = parsed.pathname
+  let basePath = parsed.pathname
     .replace(/\/admin\/survey(\/\d+)?\/?$/i, '')
-    .replace(/\/join\/?$/i, '')
-    .replace(/\/+$/, '');
+    .replace(/\/join\/?$/i, '');
+  while (basePath.endsWith('/')) {
+    basePath = basePath.slice(0, -1);
+  }
   return `${parsed.origin}${basePath === '/' ? '' : basePath}`;
 }
 

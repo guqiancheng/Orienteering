@@ -38,7 +38,10 @@ export function parseJoinQrPayload(rawText: string): JoinQrPayload | null {
       return null;
     }
 
-    const basePath = parsed.pathname.replace(/\/join\/?$/i, '').replace(/\/+$/, '');
+    let basePath = parsed.pathname.replace(/\/join\/?$/i, '');
+    while (basePath.endsWith('/')) {
+      basePath = basePath.slice(0, -1);
+    }
     const serverUrl = `${parsed.origin}${basePath}`;
     return { serverUrl, joinCode: rawCode };
   } catch {

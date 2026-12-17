@@ -155,6 +155,7 @@ export function EventNewPage() {
                     type="radio"
                     name="map-mode"
                     value={option.value}
+                    aria-label={option.label}
                     checked={mapMode === option.value}
                     onChange={() => setMapMode(option.value)}
                     className="mt-1 h-4 w-4 accent-[var(--tactical-accent)]"

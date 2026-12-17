@@ -121,8 +121,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def handle_http_exception(_request: Request, exc: HTTPException) -> JSONResponse:
         if isinstance(exc.detail, dict) and "code" in exc.detail and "message" in exc.detail:
             body = ErrorResponse(
-                code=str(exc.detail["code"]),
-                message=str(exc.detail["message"]),
+                code=str(exc.detail.get("code")),
+                message=str(exc.detail.get("message")),
                 details=exc.detail.get("details") if isinstance(exc.detail.get("details"), dict) else {},
             )
         else:
