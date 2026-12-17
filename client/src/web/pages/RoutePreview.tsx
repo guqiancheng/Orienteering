@@ -1,0 +1,41 @@
+import type { AdminEventDetail } from './adminApi';
+import { formatMeters } from './view';
+
+type Point = { x: number; y: number; kind: 'START' | 'CONTROL' | 'FINISH'; seq: number };
+
+/** Only join adjacent points with known positions; never invent missing route legs. */
+export function projectRoute(event: AdminEventDetail): Array<Point | null> {
+  const checkpoints = [...(event.checkpoints ?? [])].sort((a, b) => a.seq - b.seq);
+  const imageAspect = event.image_meta && event.image_meta.height_px > 0
+    ? event.image_meta.width_px / event.image_meta.height_px : 1;
+  const latitude = checkpoints.find((point) => point.lat_gcj02 != null)?.lat_gcj02 ?? 0;
+  const xScale = event.map_mode === 'IMAGE' ? imageAspect : Math.cos(latitude * Math.PI / 180);
+  const raw = checkpoints.map((point) => {
+    const x = event.map_mode === 'IMAGE' ? point.image_marker?.x : point.lng_gcj02;
+    const y = event.map_mode === 'IMAGE' ? point.image_marker?.y : point.lat_gcj02;
+    return x != null && y != null && Number.isFinite(x) && Number.isFinite(y)
+      ? { x: x * xScale, y: event.map_mode === 'IMAGE' ? y : -y, kind: point.kind, seq: point.seq }
+      : null;
+  });
+  const valid = raw.filter((point): point is Point => point !== null);
+  if (!valid.length) return raw;
+  const minX = Math.min(...valid.map((p) => p.x));
+  const maxX = Math.max(...valid.map((p) => p.x));
+  const minY = Math.min(...valid.map((p) => p.y));
+  const maxY = Math.max(...valid.map((p) => p.y));
+  const unitsPerPixel = Math.max((maxX - minX) / 260, (maxY - minY) / 160, 0.000001);
+  return raw.map((point) => point && ({ ...point, x: 160 + (point.x - (minX + maxX) / 2) / unitsPerPixel, y: 100 + (point.y - (minY + maxY) / 2) / unitsPerPixel }));
+}
+
+export function RoutePreview({ event }: { event: AdminEventDetail }) {
+  const points = projectRoute(event);
+  const known = points.filter((point): point is Point => point !== null);
+  return <section aria-labelledby="route-preview-title" className="grid gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 id="route-preview-title" className="text-xl font-bold">路线态势预览</h2><span className="text-sm text-tactical-muted tabular-nums">总长 {formatMeters(event.total_distance_m)} · {event.basemap_meta?.scale_denominator ? `原图比例 1:${event.basemap_meta.scale_denominator}` : '比例尺未提供'}</span></div>
+    {known.length ? <svg viewBox="0 0 320 200" role="img" aria-label={`路线点位示意，已定位 ${known.length} / ${points.length} 个点`} className="w-full rounded-xl border border-tactical-border bg-tactical-surface-2" style={{maxHeight: 360}}>
+      {points.map((point, index) => { const prev = points[index - 1]; return point && prev ? <line key={`leg-${index}`} x1={prev.x} y1={prev.y} x2={point.x} y2={point.y} stroke="var(--tactical-accent-iof)" strokeWidth="1.6" /> : null; })}
+      {known.map((point, index) => <g key={`${point.seq}-${index}`} fill="none" stroke="var(--tactical-accent-iof)" strokeWidth="2">{point.kind === 'START' ? <polygon points={`${point.x},${point.y - 6} ${point.x - 6},${point.y + 5} ${point.x + 6},${point.y + 5}`} /> : <><circle cx={point.x} cy={point.y} r="5" />{point.kind === 'FINISH' && <circle cx={point.x} cy={point.y} r="2.5" />}</>}<text x={point.x + 7} y={point.y - 5} fill="var(--tactical-ink)" stroke="none" fontSize="8">{point.seq}</text></g>)}
+    </svg> : <p className="rounded-xl border border-dashed border-tactical-border p-6 text-sm text-tactical-muted">暂无可预览的路线点位。</p>}
+    <p className="text-xs leading-5 text-tactical-muted">点位相对位置示意，非打印地图；缺失坐标的路段不会连接。</p>
+  </section>;
+}

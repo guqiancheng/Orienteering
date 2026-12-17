@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Compass } from 'lucide-react';
-import { Button, Card, Field } from '../../shared/ui';
-import { StatusPulse, TopoBeamsBackground } from '../ui';
+import { Button, Field } from '../../shared/ui';
+import { MotionGrid, MotionGridItem, SpotlightCard, StatusPulse, TopoBeamsBackground } from '../ui';
 import { WEB_ROUTES } from '../routes';
 import { describeApiError, loginAdmin } from './adminApi';
 
@@ -43,7 +43,7 @@ export function LoginPage() {
             'radial-gradient(ellipse at center, transparent 10%, var(--tactical-bg) 78%)',
         }}
       />
-      <Card className="relative z-10 grid w-full max-w-md gap-0 border-tactical-border bg-[color:var(--tactical-glass)] p-6 shadow-[0_24px_80px_-32px_rgba(0,0,0,0.9)] backdrop-blur-xl sm:p-8">
+      <MotionGrid className="relative z-10 w-full max-w-md"><MotionGridItem><SpotlightCard interactive={false} className="p-6 sm:p-8">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-tactical-border-strong bg-tactical-surface-2 text-tactical-accent">
@@ -77,7 +77,7 @@ export function LoginPage() {
             {submitting ? '正在登录…' : '登录'}
           </Button>
         </form>
-      </Card>
+      </SpotlightCard></MotionGridItem></MotionGrid>
     </main>
   );
 }

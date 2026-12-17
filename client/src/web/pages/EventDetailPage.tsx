@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Map as MapIcon, Trash2 } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
-import { SpotlightCard, StatusPulse } from '../ui';
-import { WEB_ROUTES, eventCoursePath } from '../routes';
+import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, StatusPulse } from '../ui';
+import { RoutePreview } from './RoutePreview';
+import { WEB_ROUTES, eventCoursePath, eventMapStudioPath } from '../routes';
 import {
   clearImageDraftIntent,
   deleteAdminEvent,
@@ -48,7 +49,6 @@ export function EventDetailPage() {
   const [error, setError] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-
   const numericId = Number(eventId);
 
   const load = useCallback(
@@ -122,6 +122,31 @@ export function EventDetailPage() {
 
       {event ? (
         <div className="grid items-start gap-6 lg:grid-cols-12">
+          <SpotlightCard interactive={false} className="p-5 lg:col-span-8"><RoutePreview event={event} /></SpotlightCard>
+          <SpotlightCard interactive={false} className="p-5 lg:col-span-4">
+            <h2 className="text-xl font-bold">关键进度与待处理事项</h2>
+            <dl className="mt-4 grid gap-3 text-sm">
+              <div><dt className="text-tactical-muted">待核申诉</dt><dd className="font-bold tabular-nums">请在 App 赛事管理中查看</dd></div>
+              <div><dt className="text-tactical-muted">离线包就绪状态</dt><dd>Web 暂无状态数据</dd></div>
+              <div><dt className="text-tactical-muted">出图版本</dt><dd className="tabular-nums">{event.artifact_revision == null ? '尚未出图' : event.artifact_revision === event.course_revision ? '与路线版本一致' : '需重新出图'}</dd></div>
+            </dl>
+            <div className="mt-4 grid gap-2">{isDraft && <EventDetailActions event={event} />}{isDraft && <Button variant="secondary" onClick={() => navigate(eventMapStudioPath(event.id))}>进入制图台</Button>}</div>
+          </SpotlightCard>
+          <MotionGrid aria-label="赛事指标" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 lg:col-span-12">
+            <MotionGridItem><MetricTile label="累计报名" value={event.registered_count} unit="人" /></MotionGridItem>
+            <MotionGridItem><MetricTile label="当前占位" value={event.occupied_count} unit="人" /></MotionGridItem>
+            <MotionGridItem><MetricTile label="打卡点" value={controlCount} unit="个" /></MotionGridItem>
+            <MotionGridItem><MetricTile label="路线总长" value={formatMeters(event.total_distance_m)} /></MotionGridItem>
+            <MotionGridItem><MetricTile label="赛事状态" value={STATUS_LABELS[event.status]} /></MotionGridItem>
+            <MotionGridItem><MetricTile label="参赛容量" value={event.max_runners} unit="人" /></MotionGridItem>
+            <MotionGridItem><MetricTile label="候赛取消" value={event.registration_cancelled_count} unit="人" /></MotionGridItem>
+            <MotionGridItem><MetricTile label="路线版本" value={event.course_revision} /></MotionGridItem>
+            <MotionGridItem><MetricTile label="赛事编号" value={event.id} /></MotionGridItem>
+            <MotionGridItem><MetricTile label="地图模式" value={event.map_mode === 'IMAGE' ? '图片' : '在线'} /></MotionGridItem>
+            <MotionGridItem><MetricTile label="GPS 容许半径" value={event.gps_radius_m} unit="m" /></MotionGridItem>
+            <MotionGridItem><MetricTile label="产物版本" value={event.artifact_revision ?? '未出图'} /></MotionGridItem>
+          </MotionGrid>
+          <section hidden aria-label="实时遥测" data-testid="telemetry-bento" />
           <div className="grid gap-6 lg:col-span-8">
             <Card className="grid gap-4" aria-labelledby="event-summary-title">
               <div className="flex flex-wrap items-center gap-3">
