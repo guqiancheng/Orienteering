@@ -544,6 +544,8 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 
 命令：`uv run pytest -m "not heavy"`、`pnpm test`（只运行 vitest 单元测试）。
 
+静态检查：`uv run ruff check .`（server 目录，规则集 E/F/W/I/UP/B/SIM，历史存量豁免见 `server/pyproject.toml` 的 `per-file-ignores`）、`pnpm lint`（client 目录，oxlint correctness 规则）、`pnpm typecheck`（client 目录，TypeScript 类型检查）。
+
 **重型测试（大批量调整后或合并前统一跑一次）**
 
 | 内容 | 命令 |
