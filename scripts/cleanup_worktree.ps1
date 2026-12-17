@@ -224,7 +224,7 @@ namespace Orienteering.Cleanup
 
         private static void DeleteFile(string path, uint attributes)
         {
-            using (FileStream stream = OpenExclusive(path)) { }
+            // 删除本身即可发现占用（DeleteFileW 返回 Win32=32/5），不再预先独占打开以减少大目录 I/O。
             if ((attributes & (uint)FileAttributes.ReadOnly) != 0)
             {
                 if (!SetFileAttributesW(Extend(path), attributes & ~(uint)FileAttributes.ReadOnly)) throw Error("清除只读属性", path);
@@ -463,14 +463,30 @@ function Assert-WorktreeClean {
 }
 
 function Assert-TreeAccessible {
-    param([Parameter(Mandatory = $true)][string]$Root)
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [AllowEmptyCollection()][string[]]$SkippedRelativePaths = @()
+    )
+    # 已逐项批准的忽略目录（如 node_modules、.venv）不逐文件独占打开；删除阶段仍逐项处理并拒绝链接目标。
+    $rootPath = Normalize-PathText $Root
+    $skipped = @($SkippedRelativePaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     $pending = New-Object Collections.Generic.Stack[string]
-    $pending.Push((Normalize-PathText $Root))
+    $pending.Push($rootPath)
     while ($pending.Count -gt 0) {
         $directory = $pending.Pop()
         foreach ($entry in [Orienteering.Cleanup.Native]::Enumerate($directory)) {
             $attributes = [IO.FileAttributes]$entry.Attributes
             if ($attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            $relative = $entry.FullPath.Substring($rootPath.Length).TrimStart([char]'\').Replace('\', '/')
+            $isSkipped = $false
+            foreach ($skip in $skipped) {
+                if ($relative.Equals($skip, [StringComparison]::OrdinalIgnoreCase) -or
+                    $relative.StartsWith($skip + '/', [StringComparison]::OrdinalIgnoreCase)) {
+                    $isSkipped = $true
+                    break
+                }
+            }
+            if ($isSkipped) { continue }
             if ($attributes -band [IO.FileAttributes]::Directory) {
                 $pending.Push($entry.FullPath)
             }
@@ -697,8 +713,9 @@ function New-Plan {
                     throw 'worktree 管理目录缺失、不是真实目录或包含根链接，无法可靠注销。'
                 }
                 $plan.RegistrationGitDir = $gitDir
+                $approvedForScan = @($ApprovedIgnoredPath | ForEach-Object { Normalize-RelativePath $_ })
                 Assert-WorktreeClean -Path $target -ApprovedIgnored $ApprovedIgnoredPath
-                Assert-TreeAccessible -Root $target
+                Assert-TreeAccessible -Root $target -SkippedRelativePaths $approvedForScan
                 Assert-TreeAccessible -Root $gitDir
             }
             else {

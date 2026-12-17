@@ -9,7 +9,7 @@ description: Run Orienteering master-console checks and approved merges. Use for
 
 ## 通用约束
 
-1. 每次先从主目录 master 读取最新已提交的 `AGENTS.md`、`docs/TASKS.csv`、`docs/PLAYBOOK.md`、`docs/MASTER_CONSOLE_STATE.md`、`docs/RELAY_PIPELINE.md`、`docs/relay/STATE.md` 和与任务依赖相关的 `docs/TECH_PLAN.md` 章节。以当前仓库与当前用户指令为准，不凭旧交接参数操作。
+1. 每次先从主目录 master 读取最新已提交的 `AGENTS.md`、`docs/PLAYBOOK.md`、`docs/MASTER_CONSOLE_STATE.md`、`docs/RELAY_PIPELINE.md`、`docs/relay/STATE.md` 和与任务依赖相关的 `docs/TECH_PLAN.md` 章节；任务表可用 `scripts/merge_precheck.ps1` 只读提取目标任务行与机械核查项，无需全量读取 `docs/TASKS.csv`。以当前仓库与当前用户指令为准，不凭旧交接参数操作。
 2. 确认主目录位于 `master`；每次调度前确认自己仍是唯一持有人；临时执行窗口只可在持有人委派的范围内执行操作。窗口标题不授予调度权。日常单独调用 `status`、`scan`、`dispatch` 时保持只读；在**主控台接管**或**已核实节点需要登记**时，按 `AGENTS.md` 执行持有人更新（`MASTER_CONSOLE_STATE.md`）或状态补登（`TASKS.csv` + `sync_tasks_xlsx.py` 并独立提交）。`merge` 仅在当前用户消息明确批准合入且预检通过后执行合入与收口。
 3. 活跃开发 worktree 上限读取 master `AGENTS.md` 当前执行口径，与用户最新明确指令冲突时以用户最新指令为准。历史残留须结合任务表、分支和实际提交识别，不仅凭目录名计数。
 4. 不把未提交修改视为开发完成，不把分支说明或提交 Trailer 单独视为检验通过证据。发现状态不一致、越权路径、commit 不对应或工作区异常时停止相关操作并报告。
@@ -87,7 +87,7 @@ git -C <worktree路径> status --short --branch
 
 ## 状态维护（TASKS.csv 状态机登记）
 
-`docs/TASKS.csv` 的状态维护是主控台职责（铁律 5：任务表仅在 master 单写），开发与检验模型不得改动。正常转移、轮次与提交记录统一按 master 的 `AGENTS.md` 铁律 5。逐项核对交付与报告，状态更新须运行 `python scripts/sync_tasks_xlsx.py` 并独立提交（仅暂存 CSV）。每轮只登记一份采纳报告：在「最新检验结论/问题摘要」写明采纳报告文件名与核验者；同轮其余候选核验不登记为正式结论，也不单独触发状态流转。
+`docs/TASKS.csv` 的状态维护是主控台职责（铁律 5：任务表仅在 master 单写），开发与检验模型不得改动。正常转移、轮次与提交记录统一按 master 的 `AGENTS.md` 铁律 5。逐项核对交付与报告，状态更新须运行 `python scripts/sync_tasks_xlsx.py`；合入收口时任务表登记可与 `docs/relay/STATE.md`、`docs/MASTER_CONSOLE_STATE.md` 合并为一次 docs 提交（仅暂存这些文档），其他状态更新仍独立提交（仅暂存 CSV）。每轮只登记一份采纳报告：在「最新检验结论/问题摘要」写明采纳报告文件名与核验者；同轮其余候选核验不登记为正式结论，也不单独触发状态流转。
 
 异常转移须由负责人书面裁决并登记：
 - 无当轮 commit 且 clean 作废 → `开发中`/`待修复` 回 `待开发`（释放名额）；
@@ -95,17 +95,24 @@ git -C <worktree路径> status --short --branch
 - 撤销派发 → 置 `已取消`（终态）；
 - 非 clean、归属不明 → 保持原状态并占用，交负责人裁决。
 
-状态变更提交遵循中文结构化三段式：`type` 用 `docs`，`Task` 填对应任务 ID，`Role` 填 `Docs`，`Round` 填当前轮次；不得夹带业务代码或其他文件。
+状态变更提交遵循中文结构化三段式：`type` 用 `docs`，`Task` 填对应任务 ID，`Role` 填 `Docs`，`Round` 填当前轮次；不得夹带业务代码、派生 xlsx 或其他非收口文档。
 
 ## merge
 
 先执行完整预检。只有当前用户消息明确指定任务并批准合入 master，且预检全部通过，才进入写入阶段；否则仅输出预检结果。
 
-获批合入时按任务记录实际经过时间，单位为秒：完整预检、Git 合并、任务表登记与 Excel 同步（含独立提交）、收件箱及 worktree/分支清理（含 §C 三步）、最终核对与看板整理。预检从读取本轮规则和状态开始计时；Git 合并单独记录执行命令到返回的时间。审批等待和暂停另列，未执行的阶段标为「未执行」。
+获批合入时按任务记录实际经过时间，单位为秒：完整预检、Git 合并、任务表登记与 Excel 同步（含收口 docs 提交）、收件箱及 worktree/分支清理（标准收口时含 §C 三步；快速合入标为「延后」）、最终核对与看板整理。预检从读取本轮规则和状态开始计时；Git 合并单独记录执行命令到返回的时间。审批等待和暂停另列，未执行的阶段标为「未执行」。
 
 ### A. 只读预检
 
-1. 确认主目录为 `master` 且无实际未提交差异。以待合入的**最新开发 commit**核对基准与提交链，并读取模板 4 指定的收件箱采纳 PASS 报告文件（`<worktree>/docs/reviews/inbox/...`）：
+1. 确认主目录为 `master` 且无实际未提交差异。优先运行只读预检脚本，一次取得任务行、提交链、差异、报告与禁止路径等机械核查项（仍需人工对照授权与报告内容）：
+
+```powershell
+$pre = & scripts/merge_precheck.ps1 -TaskId '<任务ID>' -WorktreePath '<worktree>' -Branch '<分支>' -BaseCommit '<基准>' -DevCommit '<开发commit>' -ReportPath '<采纳报告>'
+$pre | Format-List
+```
+
+脚本不可用时改用：
 
 ```powershell
 git merge-base master <任务分支>
@@ -115,7 +122,7 @@ git diff --name-status <基准>..<开发commit>
 ```
 
 2. 验证基准是待合入提交祖先，采纳报告中的目标开发 commit 等于最新开发 commit，结论为 PASS 且无严重或一般阻断。
-3. 对照当前任务授权和负责人补充授权逐路径审查完整差异。发现 `docs/TASKS.csv`、`docs/TASKS.xlsx`、`docs/reviews/inbox/`、未授权共享契约或其他越权文件被纳入提交时拒绝合入。
+3. 对照脚本输出的 `AllowedScope`、`DiffFiles` 与负责人补充授权逐路径审查完整差异。发现 `docs/TASKS.csv`、`docs/TASKS.xlsx`、`docs/reviews/inbox/`、未授权共享契约或其他越权文件被纳入提交时拒绝合入。
 4. 核对报告实际覆盖的接口、逻辑和测试；未重新执行的测试不得写成主控台已执行。
 5. 输出基准、开发 commit、采纳报告文件、授权文件清单、阻断结论及是否具备合入条件。用户只要求检查时到此停止。
 
@@ -125,14 +132,17 @@ git diff --name-status <基准>..<开发commit>
 
 1. 再次确认 HEAD、工作区和待合入 commit 未变化，然后以 `--no-ff` 合入指定的最新开发 commit，提交信息遵循中文结构化三段式和 Trailer，并记录采纳报告文件名及检验结论摘要。发生冲突立即暂停并报告，不自动解决、不继续更新任务表。
    Git merge 成功并确认合并 commit 后，立即发送一条中间进度消息：「<任务ID>/<轮次> 已合入 master（<合并 commit>，Git 合并耗时 <N> 秒），登记与清理待完成。」发出消息后直接继续收口。
-2. 在 master 将任务状态由 `待合入` 更新为 `检验通过`，并登记最终轮次、最新开发 commit、采纳报告文件名/核验摘要和合入标记。
-3. 修改 `docs/TASKS.csv` 后运行 `python scripts/sync_tasks_xlsx.py`，独立提交（仅暂存 CSV，不夹带 Excel 或其他本地文件）。
-4. 确认提交已合入且对应 worktree 无未提交改动后，盘点并一次性清除任务 worktree 内 `<worktree>/docs/reviews/inbox/` 全部中间检验报告（或逐项核实归属后列入 `ApprovedIgnoredPath`），再按 §C 清理 worktree 和已合并分支。遇到锁、非 clean、长路径或清理失败时停止相关清理并报告，不强删未核实内容。
-5. 清理复核后，重新核对任务表、`git worktree list`、`git branch --no-merged master` 和主目录状态。最终回复输出《全局进度看板》，在「本轮变动」列出各阶段耗时。若清理受阻，按实况报告已合入的 commit、清理残留和已记录的耗时。不自动附带下一任务模板 1。
+2. 一次 docs 收口提交：在 master 将任务状态由 `待合入` 更新为 `检验通过`，并登记最终轮次、最新开发 commit、采纳报告文件名/核验摘要和合入标记；同步更新 `docs/relay/STATE.md` 收口记录与 `docs/MASTER_CONSOLE_STATE.md` 的闭环摘要/待清理清单。修改 `docs/TASKS.csv` 后运行 `python scripts/sync_tasks_xlsx.py`，仅暂存 `docs/TASKS.csv`、`docs/relay/STATE.md`、`docs/MASTER_CONSOLE_STATE.md` 提交（不夹带派生 xlsx 或其他文件）。
+3. 按负责人指定的收口方式收口：
+   - **快速合入（默认）**：跳过收件箱、worktree 与分支清理；在 `docs/MASTER_CONSOLE_STATE.md` 待清理清单登记该任务 worktree、分支与收件箱。清理沿用本次合入批准，主控台可在后续任意时机批量执行（§C），清理后更新待清理清单与看板。
+   - **标准收口**：负责人明确要求「标准收口」时，确认提交已合入且对应 worktree 无未提交改动后，盘点并一次性清除任务 worktree 内 `<worktree>/docs/reviews/inbox/` 全部中间检验报告（或逐项核实归属后列入 `ApprovedIgnoredPath`），再按 §C 清理 worktree 和已合并分支。遇到锁、非 clean、长路径或清理失败时停止相关清理并报告，不强删未核实内容。
+4. 清理复核（或快速合入的延后登记）后，重新核对任务表、`git worktree list`、`git branch --no-merged master` 和主目录状态。最终回复输出《全局进度看板》，在「本轮变动」列出各阶段耗时，并在状态摘要列明待清理数量。若清理受阻，按实况报告已合入的 commit、清理残留和已记录的耗时。不自动附带下一任务模板 1。
 
 ### C. worktree 清理：预检 / 执行 / 复核
 
-清理是获批 `merge` 的收口步骤，不替代用户批准合入、采纳 PASS 报告、完整差异核查或任务表登记。`status`、`scan`、`dispatch` 不得调用执行模式。单独清理历史残留或临时副本时，必须有负责人对该目标和清理动作的明确批准；脚本不得自动修改任务状态、Excel、业务文件或共享契约。
+清理是获批 `merge` 的收口步骤，不替代用户批准合入、采纳 PASS 报告、完整差异核查或任务表登记。`status`、`scan`、`dispatch` 不得调用执行模式。快速合入延后的已合入任务清理沿用该次合入批准，无需再次逐项批准；单独清理历史残留或临时副本时，必须有负责人对该目标和清理动作的明确批准。脚本不得自动修改任务状态、Excel、业务文件或共享契约。
+
+已逐项批准忽略的生成目录（如 `client/node_modules`、`server/.venv`）在预检阶段不逐文件独占打开，删除阶段仍逐项处理并拒绝跟随链接目标；占用、权限或非 clean 失败按原规则停止并报告。
 
 1. **预检（默认只读，不删除目标）**。在主目录固定仓库、目标、分支和允许根目录，不得以整个磁盘或任务根目录本身作为清理目标：
 

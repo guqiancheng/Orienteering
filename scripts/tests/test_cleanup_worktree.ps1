@@ -203,6 +203,27 @@ Invoke-Case '未合并分支拒绝清理' {
     Assert-True ($LASTEXITCODE -eq 0) '未合并分支被删除。'
 }
 
+Invoke-Case '未批准的忽略目录仍阻断，批准后快速路径可清理' {
+    $repo = New-Repo 'ignored-approval'
+    $fixture = New-WorktreeFixture $repo 'ignored-approval' -Merged
+    $modules = Join-Path $fixture.Path 'node_modules'
+    $ignoredDir = Join-Path $fixture.Path 'ignored'
+    [void](New-Item -ItemType Directory -Path (Join-Path $modules 'nested') -Force)
+    [void](New-Item -ItemType Directory -Path $ignoredDir -Force)
+    [IO.File]::WriteAllText((Join-Path $modules 'nested\generated.txt'), 'generated', [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText((Join-Path $ignoredDir 'unknown.txt'), 'unknown', [Text.Encoding]::ASCII)
+    $blocked = Invoke-Cleanup @{ RepositoryPath = $repo.Root; WorktreePath = $fixture.Path; Branch = $fixture.Branch; AllowedRoot = $repo.Targets; ApprovedIgnoredPath = @('node_modules'); Execute = $true }
+    Assert-True (-not $blocked.Success) '未批准的忽略目录被错误接受。'
+    Assert-True (Test-Path -LiteralPath $fixture.Path) '未批准忽略目录时目录被删除。'
+    $cleanupArgs = @{ RepositoryPath = $repo.Root; WorktreePath = $fixture.Path; Branch = $fixture.Branch; AllowedRoot = $repo.Targets; ApprovedIgnoredPath = @('node_modules', 'ignored') }
+    $pre = Invoke-Cleanup $cleanupArgs
+    Assert-True $pre.Success "批准忽略目录后预检失败：$($pre.Errors -join '; ')"
+    $cleanupArgs.Execute = $true
+    $result = Invoke-Cleanup $cleanupArgs
+    Assert-True $result.Success "批准忽略目录后清理失败：$($result.Errors -join '; ')"
+    Assert-True (-not (Test-Path -LiteralPath $fixture.Path)) '批准忽略目录的目录仍存在。'
+}
+
 foreach ($dirtyKind in @('unstaged', 'staged', 'untracked')) {
     Invoke-Case "工作树改动拒绝清理：$dirtyKind" {
         $repo = New-Repo ("dirty-" + $dirtyKind)

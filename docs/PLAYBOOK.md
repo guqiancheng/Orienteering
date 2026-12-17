@@ -26,8 +26,11 @@ git branch --no-merged master
 git rev-parse master
 # 以下仅主控台按实际参数执行，准备和收口分属不同阶段
 # git worktree add '<独立目录>' -b '<任务分支>' '<基准commit>'
+# 合入预检（只读）：一次输出目标任务行、提交链、差异、报告与禁止路径
+# & scripts/merge_precheck.ps1 -TaskId '<任务ID>' -WorktreePath '<worktree>' -Branch '<分支>' -BaseCommit '<基准>' -DevCommit '<开发commit>' -ReportPath '<采纳报告>'
 # 每次更新 CSV 后、独立提交前运行 python scripts/sync_tasks_xlsx.py
-# 已批准合入并核实 clean 后按 SKILL.md §C 执行清理脚本
+# 合入收口可将 TASKS.csv 与 docs/relay/STATE.md、docs/MASTER_CONSOLE_STATE.md 合并为一次 docs 提交
+# 标准收口时，已批准合入并核实 clean 后按 SKILL.md §C 执行清理脚本
 ```
 
 ## 三、五套交接模板
@@ -105,9 +108,10 @@ git rev-parse master
 
 ```text
 我批准 <任务ID>/<轮次> 合入 master。<worktree>｜<分支>｜基准 <commit>｜开发 <commit>｜采纳 PASS 报告文件 <报告路径>。
-按主控台 skill 完整预检，核实提交对应关系、路径授权及阻断项（涉契约同步时按 master TECH_PLAN §6.2.1 核查整批）；越权或冲突即停。
+按主控台 skill 完整预检（优先用 scripts/merge_precheck.ps1），核实提交对应关系、路径授权及阻断项（涉契约同步时按 master TECH_PLAN §6.2.1 核查整批）；越权或冲突即停。
+收口方式：<快速合入（默认）｜标准收口>。
 按主控台 skill 分阶段计时。Git merge 成功后立即发送一条进度消息，注明合并 commit 和登记、清理仍待完成。
-按原流程登记任务表并同步 Excel、独立提交，一次性清理收件箱，再按脚本清理已合并分支与干净工作树。清理复核后在最终回复输出全局进度看板，在「本轮变动」列出各阶段实测耗时。
+登记任务表并同步 Excel，与 docs/relay/STATE.md、docs/MASTER_CONSOLE_STATE.md 合并为一次 docs 提交；快速合入在待清理清单登记并直接输出看板，标准收口完成收件箱及 worktree/分支清理复核后输出看板，并在「本轮变动」列出各阶段实测耗时。
 ```
 
 ### 主控台窗口转移
