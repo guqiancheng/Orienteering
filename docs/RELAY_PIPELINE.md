@@ -67,7 +67,7 @@
 
 ## 六、状态文件维护（`docs/relay/STATE.md`）
 
-`docs/relay/STATE.md` 记录模板接力流水线在途状态，仅由当前主控台 Dot（身份以 `docs/MASTER_CONSOLE_STATE.md` 为准）在 master 独立提交（仅该文件，不夹带代码或任务表）。采用精简活跃态原则，历史由 Git 保留。以下时机必须更新：
+`docs/relay/STATE.md` 记录模板接力流水线在途状态，仅由当前主控台 Dot（身份以 `docs/MASTER_CONSOLE_STATE.md` 为准）在 master 维护并提交，不夹带业务代码；常规更新独立提交（仅该文件），合入收口可与 `docs/TASKS.csv`、`docs/MASTER_CONSOLE_STATE.md` 合并为一次 docs 提交。采用精简活跃态原则，历史由 Git 保留。以下时机必须更新：
 
 | 时机 | 更新内容 |
 | --- | --- |
