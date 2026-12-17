@@ -263,12 +263,12 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
             "$ref": f"#/components/schemas/{response_type}",
         }
         assert {"401", "404", "422"} <= operation["responses"].keys()
-    delta_schema = spec["components"]["schemas"]["TelemetryRecentDelta"]
-    assert "punches" in delta_schema["required"]
-    assert {variant["type"] for variant in delta_schema["properties"]["punches"]["anyOf"]} == {
-        "integer", "null",
-    }
-    assert delta_schema["properties"]["finishes"]["type"] == "integer"
+    summary_schema = spec["components"]["schemas"]["TelemetrySummary"]
+    assert {"pending_appeals", "recent_10m_finishes", "pending_clock_reviews_count"} <= set(summary_schema["required"])
+    assert "recent_10m_delta" not in summary_schema["properties"]
+    entry_schema = spec["components"]["schemas"]["TelemetryEntry"]
+    assert "group" not in entry_schema["properties"]
+    assert entry_schema["properties"]["occurred_at"]["type"] == "integer"
     feed_operation = spec["paths"]["/api/v1/admin/events/{event_id}/telemetry/feed"]["get"]
     assert "400" in feed_operation["responses"]
 

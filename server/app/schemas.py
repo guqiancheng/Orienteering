@@ -1056,14 +1056,11 @@ class ImageCourseResponse(BaseModel):
 
 class TelemetryEntry(BaseModel):
     id: str
-    kind: Literal["punch", "finish", "appeal"]
-    occurred_at: int | None
+    kind: Literal["finish"]
+    occurred_at: int
     bib: str
     player_name: str
-    group: str | None
-    checkpoint_seq: int | None
     elapsed_ms: int | None
-    status: Literal["pending_review"] | None
 
 
 class TelemetryFeed(BaseModel):
@@ -1071,9 +1068,10 @@ class TelemetryFeed(BaseModel):
     next_cursor: str | None
 
 
-class TelemetryRecentDelta(BaseModel):
-    punches: int | None
-    finishes: int
+class TelemetryPendingAppeal(BaseModel):
+    run_id: int
+    bib: str
+    player_name: str
 
 
 class TelemetrySummary(BaseModel):
@@ -1083,5 +1081,7 @@ class TelemetrySummary(BaseModel):
     finish_rate: float
     fastest_pace_sec_per_km: float | None
     leader_bib: str | None
-    recent_10m_delta: TelemetryRecentDelta
+    recent_10m_finishes: int
     pending_appeals_count: int
+    pending_appeals: list[TelemetryPendingAppeal]
+    pending_clock_reviews_count: int

@@ -2418,23 +2418,17 @@ export interface components {
             id: string;
             /**
              * Kind
-             * @enum {string}
+             * @constant
              */
-            kind: "punch" | "finish" | "appeal";
+            kind: "finish";
             /** Occurred At */
-            occurred_at: number | null;
+            occurred_at: number;
             /** Bib */
             bib: string;
             /** Player Name */
             player_name: string;
-            /** Group */
-            group: string | null;
-            /** Checkpoint Seq */
-            checkpoint_seq: number | null;
             /** Elapsed Ms */
             elapsed_ms: number | null;
-            /** Status */
-            status: "pending_review" | null;
         };
         /** TelemetryFeed */
         TelemetryFeed: {
@@ -2443,12 +2437,14 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
-        /** TelemetryRecentDelta */
-        TelemetryRecentDelta: {
-            /** Punches */
-            punches: number | null;
-            /** Finishes */
-            finishes: number;
+        /** TelemetryPendingAppeal */
+        TelemetryPendingAppeal: {
+            /** Run Id */
+            run_id: number;
+            /** Bib */
+            bib: string;
+            /** Player Name */
+            player_name: string;
         };
         /** TelemetrySummary */
         TelemetrySummary: {
@@ -2464,9 +2460,14 @@ export interface components {
             fastest_pace_sec_per_km: number | null;
             /** Leader Bib */
             leader_bib: string | null;
-            recent_10m_delta: components["schemas"]["TelemetryRecentDelta"];
+            /** Recent 10M Finishes */
+            recent_10m_finishes: number;
             /** Pending Appeals Count */
             pending_appeals_count: number;
+            /** Pending Appeals */
+            pending_appeals: components["schemas"]["TelemetryPendingAppeal"][];
+            /** Pending Clock Reviews Count */
+            pending_clock_reviews_count: number;
         };
         /** UnpublishEventResponse */
         UnpublishEventResponse: {
@@ -6494,7 +6495,6 @@ export interface operations {
             query?: {
                 cursor?: string | null;
                 limit?: number;
-                kind?: "punch" | null;
             };
             header?: never;
             path: {

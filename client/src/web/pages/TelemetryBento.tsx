@@ -8,7 +8,6 @@ import { formatTimestamp } from './view';
 
 type Snapshot = {
   feed: components['schemas']['TelemetryFeed'];
-  punches: components['schemas']['TelemetryFeed'];
   summary: components['schemas']['TelemetrySummary'];
   updatedAt: number;
 };
@@ -39,17 +38,14 @@ export function TelemetryBento({ eventId }: { eventId: number }) {
       pending = controller;
       const options = { pathParams: { event_id: eventId }, signal: controller.signal };
       try {
-        const [feed, punches, summary] = await Promise.all([
+        const [feed, summary] = await Promise.all([
           apiClient.request('get', '/api/v1/admin/events/{event_id}/telemetry/feed', {
             ...options, query: { limit: 8 },
-          }),
-          apiClient.request('get', '/api/v1/admin/events/{event_id}/telemetry/feed', {
-            ...options, query: { kind: 'punch', limit: 8 },
           }),
           apiClient.request('get', '/api/v1/admin/events/{event_id}/telemetry/summary', options),
         ]);
         if (!controller.signal.aborted) {
-          setSnapshot({ feed, punches, summary, updatedAt: Date.now() });
+          setSnapshot({ feed, summary, updatedAt: Date.now() });
           setFailed(false);
         }
       } catch {
@@ -76,15 +72,11 @@ export function TelemetryBento({ eventId }: { eventId: number }) {
   }, [eventId]);
 
   const summary = snapshot?.summary;
-  const streams = [
-    { label: '已上传打卡', entries: snapshot?.punches.entries },
-    { label: '近期赛事动态', entries: snapshot?.feed.entries.filter((entry) => entry.kind !== 'punch') },
-  ];
   return (
     <section aria-label="实时遥测" data-testid="telemetry-bento" className="min-w-0 space-y-3 lg:col-span-12">
       <SpotlightCard interactive={false} className="p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-base font-semibold">实时打卡遥测</h2>
+          <h2 className="text-base font-semibold">实时赛事态势</h2>
           {snapshot && <span className="text-sm text-tactical-muted">最后更新 {formatTimestamp(snapshot.updatedAt)}</span>}
         </div>
         {failed && (
@@ -93,51 +85,48 @@ export function TelemetryBento({ eventId }: { eventId: number }) {
           </p>
         )}
         {!snapshot && !failed && <p className="text-sm text-tactical-muted">正在加载遥测…</p>}
-        {snapshot && streams.every(({ entries }) => !entries?.length) && (
-          <p className="text-sm text-tactical-muted">暂无遥测记录</p>
-        )}
-        {streams.map(({ label, entries }) => (
-          <div key={label} hidden={!entries?.length} className="mt-3">
-            <h3 className="text-sm font-semibold">{label}</h3>
-            <ol aria-label={label} className="mt-2 divide-y divide-white/10">
+        {snapshot && (
+          <div className="mt-3">
+            <h3 className="text-sm font-semibold">待裁决申诉</h3>
+            {summary?.pending_appeals.length === 0 && <p className="text-sm text-tactical-muted">暂无待裁决申诉</p>}
+            <ul aria-label="待裁决申诉" className="mt-2 divide-y divide-white/10">
+              {summary?.pending_appeals.map((appeal) => (
+                <li key={appeal.run_id} className="py-2 text-sm">
+                  <span className="font-semibold">#{appeal.bib} {appeal.player_name}</span>
+                  <span className="ml-4 text-amber-300">申诉 · 待裁决</span>
+                </li>
+              ))}
+            </ul>
+            <h3 className="mt-3 text-sm font-semibold">近期完赛冲线</h3>
+            {snapshot.feed.entries.length === 0 && <p className="text-sm text-tactical-muted">暂无完赛记录</p>}
+            <ol aria-label="近期完赛冲线" className="mt-2 divide-y divide-white/10">
               <AnimatePresence initial={false}>
-                {entries?.map((entry) => (
-                  <motion.li
-                    key={entry.id}
-                    layout={!reducedMotion}
+                {snapshot.feed.entries.map((entry) => (
+                  <motion.li key={entry.id} layout={!reducedMotion}
                     initial={reducedMotion ? false : { opacity: 0, y: -10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={reducedMotion ? undefined : { opacity: 0 }}
                     transition={{ duration: reducedMotion ? 0 : 0.2 }}
-                    className="flex flex-wrap items-baseline gap-x-4 gap-y-1 py-2 text-sm"
-                  >
+                    className="flex flex-wrap items-baseline gap-x-4 gap-y-1 py-2 text-sm">
                     <span className="font-semibold">#{entry.bib} {entry.player_name}</span>
-                    {entry.group && <span>{entry.group}</span>}
-                    <span>
-                      {entry.kind === 'punch' ? `打卡 · 点位 ${entry.checkpoint_seq}`
-                        : entry.kind === 'finish' ? '完赛冲线' : '申诉 · 待裁决'}
-                    </span>
+                    <span>完赛冲线</span>
                     {entry.elapsed_ms !== null && <span>用时 {formatTelemetryPace(entry.elapsed_ms / 1000)}</span>}
-                    <span className="text-tactical-muted">
-                      {entry.occurred_at !== null ? formatTimestamp(entry.occurred_at)
-                        : entry.kind === 'punch' ? '打卡时间未确认' : '提交时间未记录'}
-                    </span>
+                    <span className="text-tactical-muted">{formatTimestamp(entry.occurred_at)}</span>
                   </motion.li>
                 ))}
               </AnimatePresence>
             </ol>
           </div>
-        ))}
+        )}
       </SpotlightCard>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricTile label="在途 / 总人数" value={summary ? `${summary.active_runners} / ${summary.total_runners}` : '—'}
+        <MetricTile label="已起跑（在途）/ 总人数" value={summary ? `${summary.active_runners} / ${summary.total_runners}` : '—'}
           hint={summary ? `完赛率 ${(summary.finish_rate * 100).toFixed(1)}%` : undefined} />
         <MetricTile label="最快配速" value={formatTelemetryPace(summary?.fastest_pace_sec_per_km ?? null)}
           unit="min/km" hint={summary?.leader_bib ? `领先号牌 #${summary.leader_bib}` : undefined} />
-        <MetricTile label="近 10 分钟打卡 / 完赛" value={summary
-          ? `${summary.recent_10m_delta.punches ?? '—'} / ${summary.recent_10m_delta.finishes}` : '—'}
-          hint={summary?.recent_10m_delta.punches === null ? '打卡数暂不可确认' : undefined} tone="green" />
-        <MetricTile label="待人工裁决申诉" value={summary?.pending_appeals_count ?? '—'} tone="amber" />
+        <MetricTile label="近 10 分钟完赛" value={summary?.recent_10m_finishes ?? '—'} tone="green" />
+        <MetricTile label="待人工裁决申诉" value={summary?.pending_appeals_count ?? '—'}
+          hint={summary ? `待核时 ${summary.pending_clock_reviews_count} 人` : undefined} tone="amber" />
       </div>
     </section>
   );
