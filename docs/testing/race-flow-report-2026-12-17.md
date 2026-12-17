@@ -154,4 +154,8 @@ uv run --locked python -m pytest -q -s 'tests/heavy/test_race_flow.py::test_race
 
 三轮共 15 项测试全部通过，12 次虚拟扫码耗时均在 0.24–1.81 秒之间（相对 15 秒超时余量充足），每轮约 90–93 秒且未发生外部高德请求。全程未使用真机。
 
+### `-Full` 全量含退赛界面回归复核（`master@0d5643d`）
+
+在 `0d5643d` 补齐移动看板 3×2 口径对齐（新增「核验完成」「成绩有效」、统一「冲线」口径及双端 `3 / 2 / 1` 同屏对账）与 `-Full` 退赛界面回归后，由独立检验以 Windows PowerShell 5.1 带外层 `*>` 重定向执行 `./scripts/sim_race.ps1 -Full`，退出码 `0`、总耗时 `103.8s`（`pytest` 汇总 `6 passed in 101.63s`），其中退赛界面回归覆盖长按「放弃比赛」→ `/upload` 与 `/result` 显示「已弃权」→「重跑或退出比赛」清理本机状态 → 重新报名进入候赛，全部通过（采纳报告 `master-R2-DeepSeek-200913.md`）。
+
 [返回赛事仿真测试方案](race-flow-plan.md)
