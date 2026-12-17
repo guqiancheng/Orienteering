@@ -66,7 +66,12 @@ def telemetry_feed(
 
 @router.get("/summary", response_model=TelemetrySummary)
 def telemetry_summary(event_id: EventId, db: Db) -> TelemetrySummary:
-    event = get_event(db, event_id)
+    return build_telemetry_summary(db, get_event(db, event_id))
+
+
+def build_telemetry_summary(db: Session, event) -> TelemetrySummary:
+    """Aggregate the read-only race snapshot reused by telemetry and App monitor."""
+    event_id = event.id
     now = utc_now_ms()
     since = now - 600_000
     enrolled = (Run.event_id == event_id) & Run.registration_cancelled_at.is_(None)

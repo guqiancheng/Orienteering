@@ -669,6 +669,8 @@ class EventMonitorResponse(BaseModel):
     state_version: int
     counts: EventMonitorCounts
     runners: list[MonitorRunnerItem] = Field(default_factory=list)
+    # 实时态势摘要复用遥测聚合口径，旧客户端忽略新增字段保持兼容。
+    telemetry: TelemetrySummary
 
 
 class AppealSummaryItem(BaseModel):
@@ -1085,3 +1087,7 @@ class TelemetrySummary(BaseModel):
     pending_appeals_count: int
     pending_appeals: list[TelemetryPendingAppeal]
     pending_clock_reviews_count: int
+
+
+# EventMonitorResponse references TelemetrySummary declared above; resolve the forward ref once.
+EventMonitorResponse.model_rebuild()

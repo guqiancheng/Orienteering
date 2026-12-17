@@ -107,6 +107,80 @@ def test_pin_role_scope_and_lockout(app_client, db_session, test_settings, monke
     assert app_client.get(f"{API}/admin/events/{event.id}/history", headers=web).status_code == 409
 
 
+def test_monitor_embeds_realtime_telemetry_with_legacy_fields(
+    app_client, db_session, test_settings, monkeypatch,
+):
+    now = 1_800_000_000_000
+    monkeypatch.setattr("app.api.admin_telemetry.utc_now_ms", lambda: now)
+    event = new_event(db_session)
+    event.total_distance_m = 2000
+    db_session.commit()
+    other = new_event(db_session)
+    base = f"{API}/events/{event.id}"
+
+    assert app_client.get(f"{base}/monitor").status_code == 401
+    session = app_client.post(f"{base}/admin-session", json={"pin": "0246"})
+    assert session.status_code == 200
+    headers = bearer(session.json()["admin_token"])
+
+    empty = app_client.get(f"{base}/monitor", headers=headers).json()
+    assert empty["event_id"] == event.id
+    assert empty["status"] == "PUBLISHED"
+    assert {"event_id", "status", "state_version", "counts", "runners", "telemetry"} <= set(empty)
+    assert empty["counts"]["registered"] == 0
+    assert empty["runners"] == []
+    assert empty["telemetry"] == {
+        "active_runners": 0, "total_runners": 0, "finished_runners": 0,
+        "finish_rate": 0, "fastest_pace_sec_per_km": None, "leader_bib": None,
+        "recent_10m_finishes": 0, "pending_appeals_count": 0,
+        "pending_appeals": [], "pending_clock_reviews_count": 0,
+    }
+
+    running, _ = new_run(db_session, test_settings, event, "A", phase="RUNNING")
+    appealed, _ = new_run(
+        db_session, test_settings, event, "B", phase="SUBMITTED", finish_type="FINISHED",
+        finish_received_at=now - 600_000, outcome="VALID", result_ready_at=now - 600_000,
+        appeal_state="APPEALED", clock_review_state="APPROVED",
+        approved_duration_ms=600_000, duration_ms=900_000,
+    )
+    pending_clock, _ = new_run(
+        db_session, test_settings, event, "C", phase="CLOSED", finish_type="FINISHED",
+        finish_received_at=now - 600_001, outcome="VALID", duration_ms=100,
+        clock_review_state="PENDING",
+    )
+    cancelled, _ = new_run(
+        db_session, test_settings, event, "D", phase="CLOSED", registration_cancelled_at=now,
+    )
+    new_run(db_session, test_settings, other, "F", phase="RUNNING")
+
+    monitor = app_client.get(f"{base}/monitor", headers=headers).json()
+    summary = app_client.get(
+        f"{API}/admin/events/{event.id}/telemetry/summary",
+        headers=bearer(issue_admin_token(test_settings)[0]),
+    ).json()
+    assert monitor["telemetry"] == summary
+    assert monitor["telemetry"] == {
+        "active_runners": 1, "total_runners": 3, "finished_runners": 2,
+        "finish_rate": 2 / 3, "fastest_pace_sec_per_km": 300, "leader_bib": "B",
+        "recent_10m_finishes": 1, "pending_appeals_count": 1,
+        "pending_appeals": [{"run_id": appealed.id, "bib": "B", "player_name": "Runner B"}],
+        "pending_clock_reviews_count": 1,
+    }
+    # Existing monitor fields and count semantics stay unchanged.
+    assert monitor["counts"]["registered"] == 4
+    assert monitor["counts"]["registration_cancelled"] == 1
+    assert monitor["counts"]["pending_appeals"] == 1
+    assert monitor["counts"]["pending_clock_reviews"] == 1
+    assert [runner["run_id"] for runner in monitor["runners"]] == [
+        running.id, appealed.id, pending_clock.id, cancelled.id,
+    ]
+    assert [runner["phase"] for runner in monitor["runners"]] == [
+        "RUNNING", "SUBMITTED", "CLOSED", "CLOSED",
+    ]
+    assert monitor["runners"][0]["player_name"] == "Runner A"
+    assert monitor["runners"][0]["bib"] == "A"
+
+
 def test_appeal_and_clock_decisions_preserve_state_and_rank(
     app_client, db_session, test_settings,
 ):

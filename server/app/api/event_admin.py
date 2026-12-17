@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.admin_auth import require_admin
+from app.api.admin_telemetry import build_telemetry_summary
 from app.api.errors import ApiError, COMMON_ERROR_RESPONSES
 from app.api.media import (
     EVENT_ADMIN_TOKEN_TTL_SECONDS,
@@ -621,7 +622,7 @@ def get_event_monitor(id: int, request: Request, db: Db) -> EventMonitorResponse
             )
         return EventMonitorResponse(
             event_id=id, status=event.status, state_version=event.state_version,
-            counts=counts, runners=items,
+            counts=counts, runners=items, telemetry=build_telemetry_summary(db, event),
         )
 
 

@@ -271,6 +271,19 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
     assert entry_schema["properties"]["occurred_at"]["type"] == "integer"
     feed_operation = spec["paths"]["/api/v1/admin/events/{event_id}/telemetry/feed"]["get"]
     assert "400" in feed_operation["responses"]
+    monitor_schema = spec["components"]["schemas"]["EventMonitorResponse"]
+    assert monitor_schema["properties"]["telemetry"] == {
+        "$ref": "#/components/schemas/TelemetrySummary",
+    }
+    assert {"event_id", "status", "state_version", "counts", "telemetry"} <= set(
+        monitor_schema["required"]
+    )
+    assert "runners" in monitor_schema["properties"]
+    monitor_operation = spec["paths"]["/api/v1/events/{id}/monitor"]["get"]
+    assert monitor_operation["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/EventMonitorResponse",
+    }
+    assert {"401", "403"} <= monitor_operation["responses"].keys()
 
     operation_ids: list[str] = []
 

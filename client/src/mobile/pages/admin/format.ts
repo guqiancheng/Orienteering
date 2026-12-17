@@ -18,6 +18,15 @@ export function formatDurationMs(ms: number | null | undefined): string {
   return hours > 0 ? `${hours}:${body}` : body;
 }
 
+/** 配速按秒/公里展示为 m:ss；缺失或非法值显示占位。 */
+export function formatPaceSecPerKm(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+    return '—';
+  }
+  const rounded = Math.round(seconds);
+  return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, '0')}`;
+}
+
 export function formatDateTime(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
   return new Intl.DateTimeFormat('zh-CN', {

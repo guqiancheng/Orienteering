@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
+  Activity,
   ArrowRightLeft,
   CheckCircle2,
   Gauge,
@@ -25,6 +26,7 @@ import {
   PHASE_LABELS,
   UPLOAD_STATE_LABELS,
   formatDateTime,
+  formatPaceSecPerKm,
   formatTime,
   outcomeText,
   outcomeTone,
@@ -36,6 +38,7 @@ import { QrCodeView } from './QrCodeView';
 
 type MonitorResponse = components['schemas']['EventMonitorResponse'];
 type MonitorRunner = components['schemas']['MonitorRunnerItem'];
+type TelemetrySummary = components['schemas']['TelemetrySummary'];
 type TakeoverCodeResponse = components['schemas']['IssueTakeoverCodeResponse'];
 
 const AUTO_REFRESH_MS = 5000;
@@ -118,6 +121,78 @@ function CountTile({ label, value, tone }: { label: string; value: number; tone?
       <p className="text-xs text-mobile-muted">{label}</p>
       <p className={`mt-1 text-xl font-bold tabular-nums ${color}`}>{value}</p>
     </div>
+  );
+}
+
+function SummaryMetric({
+  label,
+  value,
+  hint,
+  tone,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  tone?: 'warning' | 'danger';
+}) {
+  const color =
+    tone === 'danger' ? 'text-mobile-danger-ink' : tone === 'warning' ? 'text-mobile-warning' : 'text-mobile-ink';
+  return (
+    <div className="rounded-lg bg-mobile-surface-2 p-3">
+      <p className="text-xs font-semibold text-mobile-muted">{label}</p>
+      <p className={`mt-1 text-xl font-bold tabular-nums ${color}`}>{value}</p>
+      {hint ? <p className="mt-0.5 text-xs leading-4 text-mobile-muted">{hint}</p> : null}
+    </div>
+  );
+}
+
+/** 顶部 2×2 实时态势摘要，数据直接取自现有 monitor 轮询响应。 */
+export function RealtimeSummaryCard({ telemetry }: { telemetry: TelemetrySummary }) {
+  const pendingAppeals = telemetry.pending_appeals_count;
+  const pendingClock = telemetry.pending_clock_reviews_count;
+  const pendingTone = pendingAppeals > 0 ? 'danger' : pendingClock > 0 ? 'warning' : undefined;
+  const pendingHint =
+    pendingAppeals > 0
+      ? '存在待处理申诉'
+      : pendingClock > 0
+        ? '存在待核时记录'
+        : '暂无待办';
+  return (
+    <Card className="p-4" aria-labelledby="realtime-summary-heading">
+      <div className="flex items-center gap-2">
+        <Activity size={20} className="text-mobile-primary" aria-hidden="true" />
+        <h2 id="realtime-summary-heading" className="text-lg font-bold">
+          实时态势
+        </h2>
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <SummaryMetric
+          label="在途 / 总人数"
+          value={`${telemetry.active_runners} / ${telemetry.total_runners}`}
+          hint={`完赛率 ${(telemetry.finish_rate * 100).toFixed(1)}% · 完赛 ${telemetry.finished_runners}`}
+        />
+        <SummaryMetric
+          label="最快配速"
+          value={formatPaceSecPerKm(telemetry.fastest_pace_sec_per_km)}
+          hint={
+            telemetry.leader_bib
+              ? `min/km · 领先 #${telemetry.leader_bib}`
+              : '暂无有效成绩'
+          }
+        />
+        <SummaryMetric
+          label="近 10 分钟完赛"
+          value={String(telemetry.recent_10m_finishes)}
+          hint={`累计完赛 ${telemetry.finished_runners}`}
+        />
+        <SummaryMetric
+          label="待办申诉 / 核时"
+          value={`${pendingAppeals} / ${pendingClock}`}
+          hint={pendingHint}
+          tone={pendingTone}
+        />
+      </div>
+    </Card>
   );
 }
 
@@ -329,6 +404,7 @@ export default function AdminMonitorPage() {
         </Card>
       ) : monitor ? (
         <>
+          {monitor.telemetry ? <RealtimeSummaryCard telemetry={monitor.telemetry} /> : null}
           <Card className="p-4">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
