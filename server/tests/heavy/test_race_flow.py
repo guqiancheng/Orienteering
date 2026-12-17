@@ -238,15 +238,19 @@ def test_browser_race_and_qr(http, live_server, monkeypatch, tmp_path):
     with Image.open(io.BytesIO(qr.content)) as image:
         qr_image = image.convert("L")
 
-    # Feed successive sharp frames at a few plausible camera distances.
-    # Integer module sizes preserve all QR edges and the quiet zone.
+    # Some valid QR matrices defeat ZXing's finder at one orientation, even
+    # at every distance. Turn the paper between clips as a runner would.
+    # Quarter turns and integer module sizes keep the QR edges and quiet zone.
     camera_video = tmp_path / "race-qr.y4m"
     chroma = bytes([128]) * (width * height // 2)
     with camera_video.open("wb") as stream:
         stream.write(b"YUV4MPEG2 W640 H480 F15:1 Ip A1:1 C420jpeg\n")
-        for pixels_per_module in (7, 10, 5, 9):
+        for pixels_per_module, degrees in (
+            (7, 0), (7, 90), (7, 180), (7, 270),
+            (10, 0), (10, 90), (10, 180), (10, 270),
+        ):
             size = qr_image.width // QR_BOX_SIZE * pixels_per_module
-            symbol = qr_image.resize((size, size), Image.Resampling.NEAREST)
+            symbol = qr_image.rotate(degrees).resize((size, size), Image.Resampling.NEAREST)
             frame = Image.new("L", (width, height), 255)
             frame.paste(symbol, ((width - size) // 2, (height - size) // 2))
             stream.write((b"FRAME\n" + frame.tobytes() + chroma) * 15)
