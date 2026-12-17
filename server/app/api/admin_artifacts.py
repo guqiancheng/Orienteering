@@ -38,7 +38,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.admin_auth import ADMIN_ERROR_RESPONSES, require_admin
-from app.api.admin_events import image_map_meta
 from app.api.errors import ApiError
 from app.config import Settings, resolve_public_base_url
 from app.db import get_db, utc_now_ms
@@ -56,6 +55,7 @@ from app.schemas import (
     UnpublishEventResponse,
 )
 from app.services.amap_client import AmapError
+from app.services.event_helpers import image_map_meta
 from app.services.qr import generate_join_code, join_url, render_join_qr_png
 from app.services.render_map import (
     ArtifactPackage,
@@ -68,6 +68,7 @@ from app.services.render_map import (
     render_artifact_package,
     render_image_artifact_package,
 )
+from app.services.run_helpers import get_event as _get_event
 from app.services.storage import (
     ARTIFACT_FILENAMES,
     InvalidObjectKeyError,
@@ -109,13 +110,6 @@ class ImageRenderArtifactsResponse(BaseModel):
     artifact_revision: int
     artifacts: dict[ArtifactName, ArtifactDescriptor]
     image_meta: ImageMapMeta
-
-
-def _get_event(db: Session, event_id: int) -> Event:
-    event = db.get(Event, event_id)
-    if event is None:
-        raise ApiError(404, "EVENT_NOT_FOUND", f"Event {event_id} not found")
-    return event
 
 
 def _require_status(event: Event, expected: EventStatus, conflict_code: str) -> None:

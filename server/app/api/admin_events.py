@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.api.admin_auth import ADMIN_ERROR_RESPONSES, require_admin
 from app.api.errors import ApiError
+from app.api.event_views import checkpoint_response
 from app.config import Settings
 from app.db import get_db, utc_now_ms
 from app.domain.codes import (
@@ -40,7 +41,6 @@ from app.schemas import (
     EventDetailResponse,
     EventStatus,
     ImageMapMeta,
-    ImageMarker,
     RenderMode,
     UpdateCourseRequest,
     UpdateCourseResponse,
@@ -48,6 +48,12 @@ from app.schemas import (
 )
 from app.services.admin_pin import hash_admin_pin as _hash_admin_pin
 from app.services.db_locking import lock_event_row as _lock_event_row
+from app.services.event_helpers import (
+    base_image as _base_image,
+    image_map_meta,
+    ordered_checkpoints as _ordered_checkpoints,
+    require_draft as _require_draft,
+)
 from app.services.render_map import MAX_IMAGE_CONTROLS, MAX_IMAGE_SURVEY_POINTS
 from app.services.run_helpers import (
     get_event as _get_event,
@@ -100,25 +106,6 @@ class LoadSurveyCollectionRequest(BaseModel):
     collection_id: int = Field(..., ge=1)
 
 
-def image_map_meta(event_id: int, image: BaseImage) -> ImageMapMeta:
-    """Public metadata of an event's normalised base picture."""
-
-    return ImageMapMeta(
-        width_px=image.width_px,
-        height_px=image.height_px,
-        mime_type=image.mime_type,
-        render_mode=image.render_mode,
-        image_url=f"/api/v1/events/{event_id}/base-image",
-        size_bytes=image.size_bytes,
-        sha256=image.content_sha256,
-        uploaded_at=image.created_at,
-    )
-
-
-def _base_image(db: Session, event_id: int) -> BaseImage | None:
-    return db.scalar(select(BaseImage).where(BaseImage.event_id == event_id))
-
-
 def _distance_style(event: Event) -> DistanceStyle | None:
     if not isinstance(event.distance_style, dict):
         return None
@@ -126,11 +113,6 @@ def _distance_style(event: Event) -> DistanceStyle | None:
         return DistanceStyle.model_validate(event.distance_style)
     except ValueError:
         return None
-
-
-def _require_draft(event: Event) -> None:
-    if event.status != EventStatus.DRAFT:
-        raise ApiError(409, "EVENT_NOT_DRAFT", "Only DRAFT events can be modified")
 
 
 def _run_counts(db: Session, event_ids: list[int]) -> dict[int, tuple[int, int, int, int, int]]:
@@ -172,38 +154,6 @@ def _control_counts(db: Session, event_ids: list[int]) -> dict[int, int]:
         .group_by(Checkpoint.event_id)
     ).all()
     return {int(row[0]): int(row[1]) for row in rows}
-
-
-def _checkpoint_response(checkpoint: Checkpoint) -> CheckpointResponse:
-    marker = None
-    if checkpoint.image_x is not None and checkpoint.image_y is not None:
-        marker = ImageMarker(
-            x=checkpoint.image_x,
-            y=checkpoint.image_y,
-            label_dx_mm=checkpoint.label_dx_mm,
-            label_dy_mm=checkpoint.label_dy_mm,
-        )
-    return CheckpointResponse(
-        id=checkpoint.id,
-        event_id=checkpoint.event_id,
-        kind=checkpoint.kind,
-        seq=checkpoint.seq,
-        lng_gcj02=checkpoint.lng_gcj02,
-        lat_gcj02=checkpoint.lat_gcj02,
-        code=checkpoint.code,
-        image_marker=marker,
-        bound_survey_point_id=checkpoint.bound_survey_point_id,
-    )
-
-
-def _ordered_checkpoints(db: Session, event_id: int) -> list[Checkpoint]:
-    return list(
-        db.execute(
-            select(Checkpoint).where(Checkpoint.event_id == event_id).order_by(Checkpoint.seq)
-        )
-        .scalars()
-        .all()
-    )
 
 
 def _event_summary(
@@ -292,7 +242,7 @@ def _event_detail(db: Session, event: Event) -> EventDetailResponse:
         created_at=event.created_at,
         published_at=event.published_at,
         ended_at=event.ended_at,
-        checkpoints=[_checkpoint_response(cp) for cp in _ordered_checkpoints(db, event.id)],
+        checkpoints=[checkpoint_response(cp) for cp in _ordered_checkpoints(db, event.id)],
     )
 
 
@@ -537,7 +487,7 @@ def update_event_course(
         total_distance_m=total_distance_m,
         course_revision=course_revision,
         control_count=len(payload.controls),
-        checkpoints=[_checkpoint_response(cp) for cp in checkpoints],
+        checkpoints=[checkpoint_response(cp) for cp in checkpoints],
     )
 
 
@@ -726,7 +676,7 @@ def update_event_image_markers(
     return UpdateImageMarkersResponse(
         event_id=id,
         course_revision=course_revision or 0,
-        checkpoints=[_checkpoint_response(cp) for cp in _ordered_checkpoints(db, id)],
+        checkpoints=[checkpoint_response(cp) for cp in _ordered_checkpoints(db, id)],
     )
 
 
@@ -902,5 +852,5 @@ def load_survey_collection(
         total_distance_m=total_distance_m,
         course_revision=course_revision or 0,
         control_count=len(points) - 2,
-        checkpoints=[_checkpoint_response(cp) for cp in checkpoints],
+        checkpoints=[checkpoint_response(cp) for cp in checkpoints],
     )

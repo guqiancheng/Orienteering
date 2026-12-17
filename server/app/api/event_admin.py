@@ -12,12 +12,12 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import fields
 from threading import Lock
-from typing import Annotated, Iterator, NoReturn, TypeVar
+from typing import Annotated, Iterator, NoReturn
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import FileResponse
 from itsdangerous import BadSignature, SignatureExpired
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -30,6 +30,7 @@ from app.api.media import (
     _event_admin_serializer,
     issue_event_admin_token,
 )
+from app.api.run_views import run_view
 from app.config import Settings
 from app.db import get_db, utc_now_ms
 from app.domain import state
@@ -99,7 +100,6 @@ Db = Annotated[Session, Depends(get_db)]
 _TAKEOVER_TTL_MS = 5 * 60 * 1000
 _RATE_LIMIT_RESPONSE = {429: {"model": ErrorResponse, "description": "Too many attempts"}}
 _LIMITS_INIT_LOCK = Lock()
-_View = TypeVar("_View", bound=BaseModel)
 _STATE_FIELDS = tuple(
     field.name for field in fields(state.RunState)
     if field.name not in {"expected_count", "uploaded_count"}
@@ -353,15 +353,6 @@ def _event_runs(db: Session, event_id: int, *, with_attempts: bool = False) -> l
     return list(db.scalars(statement))
 
 
-def _run_view(model: type[_View], run: Run, **values: object) -> _View:
-    """Project the model's explicitly declared run fields, with response-specific overrides."""
-    data = {
-        name: getattr(run, name) for name in model.model_fields
-        if name not in values and name != "run_id"
-    }
-    return model(run_id=run.id, **data, **values)
-
-
 def _progress(run: Run) -> tuple[int, int]:
     uploaded = {attempt.client_attempt_id for attempt in run.attempts}
     expected = len(run.expected_attempt_ids or [])
@@ -409,7 +400,7 @@ def _leaderboard(runs: list[Run]) -> list[LeaderboardEntry]:
         for run in runs
     )
     return [
-        _run_view(
+        run_view(
             LeaderboardEntry, by_id[row.run_id], rank=row.rank,
             effective_duration_ms=row.effective_duration_ms, tied=row.tied,
         )
@@ -443,7 +434,7 @@ def _end_preview(
             # Closed before start: a terminal record that needs no disposition.
             continue
         uploaded, expected = _progress(run)
-        item = _run_view(EndPreviewRunner, run, uploaded_count=uploaded, expected_count=expected)
+        item = run_view(EndPreviewRunner, run, uploaded_count=uploaded, expected_count=expected)
         if run.phase in ("REGISTERED", "RUNNING"):
             preview.not_finished.append(item)
         if _missing_upload(run, uploaded, expected):
@@ -618,7 +609,7 @@ def get_event_monitor(id: int, request: Request, db: Db) -> EventMonitorResponse
             counts.pending_clock_reviews += int(_clock_pending(run))
             counts.pending_appeals += int(run.appeal_state == "APPEALED")
             items.append(
-                _run_view(MonitorRunnerItem, run, uploaded_count=uploaded, expected_count=expected)
+                run_view(MonitorRunnerItem, run, uploaded_count=uploaded, expected_count=expected)
             )
         return EventMonitorResponse(
             event_id=id, status=event.status, state_version=event.state_version,
@@ -637,7 +628,7 @@ def list_event_appeals(id: int, request: Request, db: Db) -> AppealsListResponse
     with _read_snapshot(db):
         _get_event(db, id)
         return AppealsListResponse(event_id=id, items=[
-            _run_view(AppealSummaryItem, run) for run in _event_runs(db, id)
+            run_view(AppealSummaryItem, run) for run in _event_runs(db, id)
             if run.appeal_state == "APPEALED"
         ])
 
@@ -676,7 +667,7 @@ def get_run_review(id: int, request: Request, db: Db) -> RunReviewResponse:
                 if recorded is not None:
                     setattr(control, name, summaries.get(recorded.attempt_id))
             controls.append(control)
-        return _run_view(RunReviewResponse, run, controls=controls, attempts=attempts,
+        return run_view(RunReviewResponse, run, controls=controls, attempts=attempts,
                          rule_version=_get_event(db, run.event_id).rule_version)
 
 
@@ -702,13 +693,13 @@ def resolve_run_appeal(
             elif run.appeal_state == "REJECTED":
                 decision = "REJECT"
             if decision == payload.decision and run.resolve_note == payload.note:
-                return _run_view(ResolveAppealResponse, run)
+                return run_view(ResolveAppealResponse, run)
             raise ApiError(409, "APPEAL_CONFLICT", "There is no matching pending appeal")
 
         updated = state.resolve_appeal(_run_state(run), payload.decision, payload.note)
         _apply_state(run, updated)
         event.state_version += 1
-        response = _run_view(ResolveAppealResponse, run)
+        response = run_view(ResolveAppealResponse, run)
         db.commit()
         return response
 
@@ -753,7 +744,7 @@ def list_clock_reviews(id: int, request: Request, db: Db) -> ClockReviewsListRes
     with _read_snapshot(db):
         _get_event(db, id)
         return ClockReviewsListResponse(event_id=id, items=[
-            _run_view(ClockReviewItem, run) for run in _event_runs(db, id) if _clock_pending(run)
+            run_view(ClockReviewItem, run) for run in _event_runs(db, id) if _clock_pending(run)
         ])
 
 
@@ -787,7 +778,7 @@ def submit_clock_review_decision(
                 run.clock_review_state == payload.decision and run.approved_duration_ms == duration
                 and run.clock_review_note == note and run.clock_reviewed_by == actor
             ):
-                return _run_view(ClockReviewDecisionResponse, run)
+                return run_view(ClockReviewDecisionResponse, run)
             raise ApiError(409, "CLOCK_REVIEW_CONFLICT", "There is no matching pending clock review")
 
         updated = state.apply_clock_review(
@@ -795,7 +786,7 @@ def submit_clock_review_decision(
         )
         _apply_state(run, updated)
         event.state_version += 1
-        response = _run_view(ClockReviewDecisionResponse, run)
+        response = run_view(ClockReviewDecisionResponse, run)
         db.commit()
         return response
 

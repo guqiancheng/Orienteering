@@ -627,15 +627,31 @@ def _draw_leg_table(
     return boxes
 
 
-def compose_map_image(
-    snapshot: CourseSnapshot,
+@dataclass(frozen=True)
+class _PageFrame:
+    """One A4 page with the upscaled basemap pasted and the grid drawn."""
+
+    canvas: Image.Image
+    draw: ImageDraw.ImageDraw
+    layout: BasemapLayout
+    grid: ReferenceGrid
+    dpi: int
+    canvas_width: int
+    canvas_height: int
+    map_left: float
+    map_top: float
+    map_size: float
+    map_bottom: float
+    project: Callable[[float, float], tuple[float, float]]
+
+
+def _compose_page_basemap(
     layout: BasemapLayout,
     basemap: StaticMapImage,
     *,
-    dpi: int = MAP_DPI,
-    staff: bool = False,
-) -> Image.Image:
-    """Compose one A4 page: basemap, grid, route, controls, labels and captions."""
+    dpi: int,
+) -> _PageFrame:
+    """Paste the upscaled basemap on a white A4 page and draw the reference grid."""
 
     if basemap.image.width != basemap.image.height:
         raise ValueError(
@@ -679,40 +695,92 @@ def compose_map_image(
             map_top + map_size / 2.0 + (py - center_px[1]) * ratio,
         )
 
-    vertices = _route_vertices(snapshot, project, dpi)
+    return _PageFrame(
+        canvas=canvas,
+        draw=draw,
+        layout=layout,
+        grid=grid,
+        dpi=dpi,
+        canvas_width=canvas_width,
+        canvas_height=canvas_height,
+        map_left=map_left,
+        map_top=map_top,
+        map_size=map_size,
+        map_bottom=map_bottom,
+        project=project,
+    )
+
+
+def _overlay_route(
+    frame: _PageFrame,
+    snapshot: CourseSnapshot,
+    *,
+    staff: bool,
+) -> None:
+    """Draw the route, controls, north arrow and leg labels over the basemap."""
+
+    draw = frame.draw
+    dpi = frame.dpi
+    vertices = _route_vertices(snapshot, frame.project, dpi)
     _draw_route(draw, vertices, dpi=dpi)
     occupied = _draw_controls(draw, vertices, dpi=dpi, staff=staff)
 
     band = _mm_to_px(ATTRIBUTION_BAND_MM, dpi)
-    map_box = Box(map_left, map_top, map_left + map_size, map_bottom)
-    attribution_box = Box(map_left, map_bottom - band, map_left + map_size, map_bottom)
+    map_box = Box(
+        frame.map_left, frame.map_top, frame.map_left + frame.map_size, frame.map_bottom
+    )
+    attribution_box = Box(
+        frame.map_left,
+        frame.map_bottom - band,
+        frame.map_left + frame.map_size,
+        frame.map_bottom,
+    )
 
     corner = _choose_north_arrow_corner(
         occupied,
         dpi=dpi,
-        map_left=map_left,
-        map_top=map_top,
-        map_size=map_size,
+        map_left=frame.map_left,
+        map_top=frame.map_top,
+        map_size=frame.map_size,
         bounds=map_box,
         reserved=[attribution_box],
     )
     arrow_box = _north_arrow_pad_box(
-        dpi=dpi, map_left=map_left, map_top=map_top, map_size=map_size, corner=corner
+        dpi=dpi,
+        map_left=frame.map_left,
+        map_top=frame.map_top,
+        map_size=frame.map_size,
+        corner=corner,
     )
-    _draw_north_arrow(canvas, draw, dpi=dpi, box=arrow_box)
+    _draw_north_arrow(frame.canvas, draw, dpi=dpi, box=arrow_box)
 
     legs = route_legs(snapshot)
     blockers = [*occupied, arrow_box, attribution_box]
     placed = _place_leg_labels(
         legs,
         vertices,
-        layout=layout,
+        layout=frame.layout,
         staff=staff,
         dpi=dpi,
         occupied=blockers,
         bounds=map_box,
     )
     _draw_leg_labels(draw, placed, dpi=dpi)
+
+
+def _draw_page_margins(
+    frame: _PageFrame,
+    snapshot: CourseSnapshot,
+    *,
+    staff: bool,
+) -> None:
+    """Draw the title, staff banner, scale bar, route summary and leg table."""
+
+    draw = frame.draw
+    layout = frame.layout
+    dpi = frame.dpi
+    canvas_width = frame.canvas_width
+    map_bottom = frame.map_bottom
 
     title_font = _font(str(_text_font_path()), _mm_to_px(TITLE_HEIGHT_MM, dpi))
     title = _ellipsize(
@@ -750,7 +818,7 @@ def compose_map_image(
     )
     stats = (
         f"{distance}    点数 {len(snapshot.controls)}    "
-        f"比例尺 1:{layout.scale_denominator}    正北参考网格 {grid.spacing_m:.0f} m"
+        f"比例尺 1:{layout.scale_denominator}    正北参考网格 {frame.grid.spacing_m:.0f} m"
     )
     _draw_text(
         draw,
@@ -771,13 +839,28 @@ def compose_map_image(
     else:
         _draw_leg_table(
             draw,
-            legs,
+            route_legs(snapshot),
             layout=layout,
             top_px=table_top,
             page_width_px=canvas_width,
             dpi=dpi,
         )
-    return canvas
+
+
+def compose_map_image(
+    snapshot: CourseSnapshot,
+    layout: BasemapLayout,
+    basemap: StaticMapImage,
+    *,
+    dpi: int = MAP_DPI,
+    staff: bool = False,
+) -> Image.Image:
+    """Compose one A4 page: basemap, grid, route, controls, labels and captions."""
+
+    frame = _compose_page_basemap(layout, basemap, dpi=dpi)
+    _overlay_route(frame, snapshot, staff=staff)
+    _draw_page_margins(frame, snapshot, staff=staff)
+    return frame.canvas
 
 
 def render_artifact_package(
