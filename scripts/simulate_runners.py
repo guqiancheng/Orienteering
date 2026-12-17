@@ -141,8 +141,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--waves",
         type=int,
-        default=DEFAULT_WAVES,
-        help=f"出发波次数，默认 {DEFAULT_WAVES}（均分时间窗口与选手）",
+        default=None,
+        help=(
+            f"出发波次数，默认 {DEFAULT_WAVES}（均分时间窗口与选手；"
+            f"未显式指定且人数少于 {DEFAULT_WAVES} 时自动收缩为 --runners）"
+        ),
     )
     parser.add_argument(
         "--race-min",
@@ -219,6 +222,8 @@ def validate_options(args: argparse.Namespace) -> None:
         raise GuardrailError("--runners 必须 >= 1")
     if args.duration <= 0:
         raise GuardrailError("--duration 必须 > 0")
+    if args.waves is None:
+        args.waves = min(DEFAULT_WAVES, args.runners)
     if args.waves < 1:
         raise GuardrailError("--waves 必须 >= 1")
     if args.waves > args.runners:

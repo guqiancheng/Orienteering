@@ -86,6 +86,22 @@ class GuardrailTests(unittest.TestCase):
                 with self.assertRaises(sim.GuardrailError):
                     sim.validate_options(args)
 
+    def test_default_waves_shrink_to_runners_when_unspecified(self) -> None:
+        for runners, expected_waves in [(1, 1), (2, 2), (3, 3), (30, 3)]:
+            with self.subTest(runners=runners):
+                args = sim.parse_args(BASE_ARGS + ["--runners", str(runners)])
+                self.assertIsNone(args.waves)
+                sim.validate_options(args)
+                self.assertEqual(args.waves, expected_waves)
+                planned = sim.plan_waves(args.runners, args.waves, args.duration)
+                self.assertEqual(len(planned), expected_waves)
+                self.assertEqual(sum(w.count for w in planned), runners)
+
+        with self.subTest("explicit waves above runners"):
+            args = sim.parse_args(BASE_ARGS + ["--runners", "2", "--waves", "3"])
+            with self.assertRaises(sim.GuardrailError):
+                sim.validate_options(args)
+
     def test_main_rejects_remote_base_url_with_nonzero_exit(self) -> None:
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
@@ -106,6 +122,8 @@ class GuardrailTests(unittest.TestCase):
         defaults = sim.parse_args(BASE_ARGS)
         self.assertEqual(defaults.runners, 30)
         self.assertEqual(defaults.duration, 180.0)
+        self.assertIsNone(defaults.waves)
+        sim.validate_options(defaults)
         self.assertEqual(defaults.waves, 3)
         self.assertEqual(defaults.race_min, 40.0)
         self.assertEqual(defaults.race_max, 80.0)
