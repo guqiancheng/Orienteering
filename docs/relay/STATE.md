@@ -19,8 +19,8 @@
 
 ## 当前记录
 
-收口记录：`V1.7-WEB-UX-FIX2` R1 已合入 master（开发 `6e35ceb`、merge `60ea892`、采纳报告 `V1.7-WEB-UX-FIX2-R1-DeepSeek-013644.md` PASS）；`V1.7-DOCS-SYNC` R1 已合入 master（开发 `2a52ab4`、merge `fd31e31`、采纳报告 `V1.7-DOCS-SYNC-R1-DeepSeek-100927.md` PASS）；`V1.8-A1-WEB-VISUAL` R1 已合入 master（开发 `4cb2b03`、merge `ad8bb3c`、采纳报告 `V1.8-A1-WEB-VISUAL-R1-Codex-122236.md` PASS）。v1.8 阶段 B1（`V1.8-B1-TELEMETRY`）已在任务表登记为待开发，依赖于 A2 合入与共享契约专项授权。
+收口记录：`V1.7-WEB-UX-FIX2` R1 已合入 master（开发 `6e35ceb`、merge `60ea892`、采纳报告 `V1.7-WEB-UX-FIX2-R1-DeepSeek-013644.md` PASS）；`V1.7-DOCS-SYNC` R1 已合入 master（开发 `2a52ab4`、merge `fd31e31`、采纳报告 `V1.7-DOCS-SYNC-R1-DeepSeek-100927.md` PASS）；`V1.8-A1-WEB-VISUAL` R1 已合入 master（开发 `4cb2b03`、merge `ad8bb3c`、采纳报告 `V1.8-A1-WEB-VISUAL-R1-Codex-122236.md` PASS）；`V1.8-A2-WEB-BENTO` R4 已合入 master（四轮提交 `08f4034`→`a11f3a9`→`72bda9a`→`e5c395f`，merge `0bd0399`、采纳报告 `V1.8-A2-WEB-BENTO-R4-Codex-131240.md` PASS）。v1.8 阶段 B1（`V1.8-B1-TELEMETRY`）已在任务表登记为待开发，依赖 A2 已满足，待共享契约专项授权后派发。当前无在途流水线任务。
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| V1.8-A2-WEB-BENTO | feat/v1.8-a2-web-bento | C:/Users/Administrator/.codex/worktrees/v1.8-a2-web-bento/Orienteering | bdef7d0 | R1 | 已派发开发窗口 | — | — | 等待开发窗口提交 R1 并回模板 2 | 2026-12-17 |
+| — | — | — | — | — | — | — | — | — | 2026-12-17 |
