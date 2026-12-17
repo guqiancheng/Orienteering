@@ -18,7 +18,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.admin_auth import ADMIN_ERROR_RESPONSES, require_admin
-from app.api.admin_events import _base_image, _require_draft, image_map_meta
 from app.api.errors import ApiError
 from app.config import Settings
 from app.db import get_db, utc_now_ms
@@ -33,6 +32,7 @@ from app.schemas import (
     RenderMode,
 )
 from app.services.db_locking import lock_event_row
+from app.services.event_helpers import base_image, image_map_meta, require_draft
 from app.services.run_helpers import get_event
 from app.services.storage import (
     BaseImageDecodeError,
@@ -273,7 +273,7 @@ def import_event_base_image(
 
     lock_event_row(db, id)
     event = get_event(db, id)
-    _require_draft(event)
+    require_draft(event)
     asset = db.get(MapLibraryAsset, payload.asset_id)
     if asset is None:
         raise ApiError(
@@ -298,7 +298,7 @@ def import_event_base_image(
     except FileExistsError:
         committed = key
 
-    image = _base_image(db, id)
+    image = base_image(db, id)
     mode = asset.render_mode
     changed = (
         image is None
@@ -318,7 +318,7 @@ def import_event_base_image(
     )
     if result.rowcount == 0:
         db.rollback()
-        _require_draft(get_event(db, id))
+        require_draft(get_event(db, id))
         raise ApiError(409, "EVENT_UPDATE_CONFLICT", "Event changed concurrently, retry the import")
 
     previous_key = image.storage_key if image is not None else None
