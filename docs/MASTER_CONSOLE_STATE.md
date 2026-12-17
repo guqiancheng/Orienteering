@@ -5,7 +5,7 @@
 ## 当前持有人与项目现状
 
 - **当前持有人**：2026-12-17（UTC+8）负责人指定 Trae Dot 会话接手主控台，接替前持有人（2026-12-17 Trae Dot 主控台会话，登记至 `46f0278`），标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
-- **当前进度**：v1.8 已合入 `V1.8-A1-WEB-VISUAL` R1（merge `ad8bb3c`）、`V1.8-A2-WEB-BENTO` R1→R4（最终开发 `e5c395f`，merge `0bd0399`）、`V1.8-B1-TELEMETRY` R1→R5（最终开发 `aa97cf9`，merge `226d503`，含只读遥测接口与 `schema.d.ts` 同步）；`V1.8-SIM-RUNNERS` R1→R2 已闭环合入（两轮提交 `130752f`→`e5b1dcd`，最终开发 `e5b1dcd`，采纳报告 `V1.8-SIM-RUNNERS-R2-Codex-151710.md` PASS，merge `3b99f59`，快速合入，收件箱与 worktree/分支已清理）；`V1.8-B1-APP-ADMIN` R1 已闭环合入（方案②专项授权 client/src/mobile/pages/admin/、client/tests/、server/app/api/、server/app/schemas.py、server/tests/、client/src/shared/api/schema.d.ts，未改 models.py/迁移；开发 `62bc434`，采纳报告 `V1.8-B1-APP-ADMIN-R1-Codex-153212.md` PASS，merge `6436daf`，快速合入，收件箱与 worktree/分支已清理）。`master`《真机回归前测试完善》R1→R2 已闭环收口（基准 `6a672b2`，顺序提交 `5406984`→`0d5643d`，采纳报告 `master-R2-DeepSeek-200913.md` PASS，提交直接落 master，无需 Git merge）。v1.7.1 已发布 GitHub Release（详情见 `docs/releases/v1.7.1.md` 与 Git 历史）。工程维护 `MERGE-FLOW-OPT` R1 已合入 master（开发 `c38d5d1`，merge `501bc30`，采纳报告 `MERGE-FLOW-OPT-R1-Hydrogen-150116.md` PASS；合入流程优化已生效，模板 4 默认快速合入；收件箱与 worktree/分支已清理）。更早里程碑、发布记录与合入明细见 Git 历史及 `docs/TASKS.csv`。当前无待人工验收闸门，活跃开发 worktree 2/10（`V1.8-DOCS-SYNC` R1、`ENG-RACE-FLOW-T5` R1 已派发开发中）。本地预览服务：前端 Vite `127.0.0.1:5173`（2026-12-16 已用根 `.env` 的 `VITE_AMAP_JS_KEY`/`VITE_AMAP_SECURITY_CODE` 重启，供负责人测试高德在线制图），后端 uvicorn `127.0.0.1:18000`（`DATA_DIR=server/data`，已应用 0007 迁移，管理员口令见根 `.env`）。
+- **当前进度**：v1.8 已合入 `V1.8-A1-WEB-VISUAL` R1（merge `ad8bb3c`）、`V1.8-A2-WEB-BENTO` R1→R4（最终开发 `e5c395f`，merge `0bd0399`）、`V1.8-B1-TELEMETRY` R1→R5（最终开发 `aa97cf9`，merge `226d503`，含只读遥测接口与 `schema.d.ts` 同步）；`V1.8-SIM-RUNNERS` R1→R2 已闭环合入（两轮提交 `130752f`→`e5b1dcd`，最终开发 `e5b1dcd`，采纳报告 `V1.8-SIM-RUNNERS-R2-Codex-151710.md` PASS，merge `3b99f59`，快速合入，收件箱与 worktree/分支已清理）；`V1.8-B1-APP-ADMIN` R1 已闭环合入（方案②专项授权 client/src/mobile/pages/admin/、client/tests/、server/app/api/、server/app/schemas.py、server/tests/、client/src/shared/api/schema.d.ts，未改 models.py/迁移；开发 `62bc434`，采纳报告 `V1.8-B1-APP-ADMIN-R1-Codex-153212.md` PASS，merge `6436daf`，快速合入，收件箱与 worktree/分支已清理）。`master`《真机回归前测试完善》R1→R2 已闭环收口（基准 `6a672b2`，顺序提交 `5406984`→`0d5643d`，采纳报告 `master-R2-DeepSeek-200913.md` PASS，提交直接落 master，无需 Git merge）。v1.7.1 已发布 GitHub Release（详情见 `docs/releases/v1.7.1.md` 与 Git 历史）。工程维护 `MERGE-FLOW-OPT` R1 已合入 master（开发 `c38d5d1`，merge `501bc30`，采纳报告 `MERGE-FLOW-OPT-R1-Hydrogen-150116.md` PASS；合入流程优化已生效，模板 4 默认快速合入；收件箱与 worktree/分支已清理）。`ENG-RACE-FLOW-T5` R1 已合入 master（开发 `173f519`，采纳报告 `ENG-RACE-FLOW-T5-R1-Trae-GLM-205831.md` PASS，merge `a9afea7`，快速合入，收件箱与 worktree/分支登记待清理清单）。更早里程碑、发布记录与合入明细见 Git 历史及 `docs/TASKS.csv`。当前无待人工验收闸门，活跃开发 worktree 1/10（`V1.8-DOCS-SYNC` R1 开发中）。本地预览服务：前端 Vite `127.0.0.1:5173`（2026-12-16 已用根 `.env` 的 `VITE_AMAP_JS_KEY`/`VITE_AMAP_SECURITY_CODE` 重启，供负责人测试高德在线制图），后端 uvicorn `127.0.0.1:18000`（`DATA_DIR=server/data`，已应用 0007 迁移，管理员口令见根 `.env`）。
 
 ## 当前活跃运行现场与常用环境
 
@@ -13,10 +13,10 @@
   - JDK：`C:/Users/Administrator/.jdks/ms-21.0.10`；`ANDROID_HOME`：`C:/Users/Administrator/AppData/Local/Android/Sdk`；ADB：`C:/Users/Administrator/AppData/Local/Android/Sdk/platform-tools/adb.exe`。
   - 常用测试机：小米 17 Ultra（ADB `8ef364e5`，型号 `25128PNA1C`）、小米 12 Ultra（ADB `ca3b0b06`，型号 `2203121C`）。
   - 调试包构建流程：在 `client` 执行 `pnpm run build:mobile`、`pnpm exec cap sync android`，在 `client/android` 执行 `gradlew.bat assembleDebug`；安装前确认手机无在途拍摄/上传，禁止默认清空数据。
-- **在途工作树**（2/10）：
+- **在途工作树**（1/10）：
   - `V1.8-DOCS-SYNC` R1（worktree `C:/Users/Administrator/.codex/worktrees/v1.8-docs-sync/Orienteering`，分支 `feat/v1.8-docs-sync`，基准 `deb87c8`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.8-docs-sync-runtime`，预留后端 18519、前端 15519）。
-  - `ENG-RACE-FLOW-T5` R1（worktree `C:/Users/Administrator/.codex/worktrees/eng-race-flow-t5/Orienteering`，分支 `codex/eng-race-flow-t5`，基准 `deb87c8`，隔离根 `C:/Users/Administrator/.codex/tmp/eng-race-flow-t5-runtime`，预留后端 18520、前端 15520）。
-- **待清理残留**（共 1 项）：
+- **待清理残留**（共 2 项）：
+  - `ENG-RACE-FLOW-T5` R1（worktree `C:/Users/Administrator/.codex/worktrees/eng-race-flow-t5/Orienteering`，分支 `codex/eng-race-flow-t5`，merge `a9afea7`，收件箱报告 `docs/reviews/inbox/ENG-RACE-FLOW-T5-R1-Trae-GLM-205831.md`）。
   - `normal-race`（worktree `C:/Users/Administrator/.codex/worktrees/normal-race/Orienteering`，分支 `codex/normal-race`，HEAD `194dea1` 已包含于 master）：2026-12-17 清理执行失败（删除目录报 Win32=32 被占用），当前物理目录仍存在（已清空，Git 标记 `prunable`）、worktree 注册与分支仍在；待占用解除后按相同参数重新预检并执行，不得强删或强杀进程。
 - **已完成清理**（2026-12-17，负责人批准）：`MERGE-FLOW-OPT`、`V1.8-SIM-RUNNERS` R2、`V1.8-B1-APP-ADMIN` R1 的 worktree/分支/收件箱与 5 个空目录（`v1.7-docs-sync`、`v1.7-web-ux-fix2`、`v1.8-a1-web-visual`、`v1.8-a2-web-bento`、`v1.8-b1-telemetry`）已按清理脚本复核 Absent；6 个 `orienteering-review-*` 临时检验副本已按证据清单复核 Absent。此前经负责人确认的 53 个历史残留目录已于 2026-12-17 清理；`C:/Users/Administrator/.codex/tmp` 下其他内容未动。
 - **本地工作区注意**：`.codex-attachments/` 为用户上传附件，不属于业务开发遗留，保留且不暂存或清理；主目录 `.agents/skills/ui-ux-pro-max/scripts/__pycache__/*.pyc` 为运行缓存变动，非开发提交，保留且不暂存或清理。
@@ -24,6 +24,6 @@
 ## 待裁决与延后事项入口
 
 - **管理员指南接口与截图同步**：`V1.7-DOCS-SYNC` R1 已合入并收口（merge `fd31e31`、登记 `c551eaf`），外部资料导航与阅读快照已同步至本次合入结果（2026-12-17）。`V1.8-A1-WEB-VISUAL`、`V1.8-A2-WEB-BENTO`、`V1.8-B1-TELEMETRY`、`V1.8-B1-APP-ADMIN` 与 `master` R2（`0d5643d`）改动了 Web 顶部导航、赛事列表/详情与遥测 Bento，以及 App 管理员监控页顶部实时态势指标卡（2×2 → 3×2，新增「核验完成」「成绩有效」并将「完赛」统一为「冲线」）；已派发 `V1.8-DOCS-SYNC` R1（基准 `deb87c8`）按当前 master 实际界面重拍 `docs/user-guides/admin.md` 受影响截图并核查描述与锚点，合入后由主控台同步外部资料导航与阅读快照。
-- **测试脚本微调（T5）**：已派发 `ENG-RACE-FLOW-T5` R1（基准 `deb87c8`），仅调整 `client/tests/e2e/race-flow.browser.mjs` 移动端指标精确匹配及长按 `3200ms` 放宽至 `3300ms`，不改动已过检的 `0d5643d` 代码快照。
+- **测试脚本微调（T5）**：`ENG-RACE-FLOW-T5` R1 已合入 master（开发 `173f519`，merge `a9afea7`，采纳报告 `ENG-RACE-FLOW-T5-R1-Trae-GLM-205831.md` PASS），完成 `client/tests/e2e/race-flow.browser.mjs` 移动端指标精确匹配及长按 `3200ms`→`3300ms`；已过检的 `0d5643d` 业务代码快照未变。
 - **v1.7.0／v1.7.1 发布收尾**：GitHub Release 已发布（APK 与更新说明已上传），详情见 `docs/releases/`。
 - 无法访问外部证据目录时须明确标注，不得将旧记录文字当作验证成功。
