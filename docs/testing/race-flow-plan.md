@@ -1,4 +1,4 @@
-# 整场赛事仿真测试方案
+# 真机回归前测试（整场赛事仿真方案）
 
 ## 目标
 
@@ -41,8 +41,9 @@
 在仓库根目录用 PowerShell 运行。需要 `uv`、Node.js、已安装的前端依赖（`cd client; pnpm install --frozen-lockfile`）和 Chromium 浏览器。首次使用 Playwright 自带 Chromium 时，从 `client/` 执行 `pnpm exec playwright install chromium`。也可直接选已安装的 Edge 或 Chrome。
 
 ```powershell
-./scripts/test_race_flow.ps1
-./scripts/test_race_flow.ps1 -MixedOnly -Repeat 3
+./scripts/sim_race.ps1
+./scripts/sim_race.ps1 -MixedOnly -Repeat 3
+# 等价于直接调用底层入口：./scripts/test_race_flow.ps1
 ```
 
 默认每轮包含 4 项独立隔离测试（`-MixedOnly` 跳过正常赛）：
