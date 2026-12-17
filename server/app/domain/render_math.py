@@ -413,7 +413,7 @@ def clip_segment_between_circles(
     dx = b[0] - a[0]
     dy = b[1] - a[1]
     distance = math.hypot(dx, dy)
-    if distance == 0.0 or distance <= radius_a + radius_b:
+    if math.isclose(distance, 0.0, abs_tol=1e-12) or distance <= radius_a + radius_b:
         return None
 
     start = (a[0] + dx / distance * radius_a, a[1] + dy / distance * radius_a)
@@ -572,7 +572,7 @@ def segment_label_candidates(
     dx = b[0] - a[0]
     dy = b[1] - a[1]
     length = math.hypot(dx, dy)
-    if length == 0.0:
+    if math.isclose(length, 0.0, abs_tol=1e-12):
         return []
     normal = (-dy / length, dx / length)
 

@@ -193,7 +193,7 @@
       </div>
       <div class="toggle-row">
         <span>室内模拟 GPS 开关（仅开发验证）</span>
-        <input id="chkMockGps" type="checkbox" />
+        <input id="chkMockGps" type="checkbox" aria-label="室内模拟 GPS 开关（仅开发验证）" />
       </div>
       <div class="field-grid">
         <div>
@@ -519,7 +519,7 @@
             netLog.textContent = '请输入目标 URL';
             return;
           }
-          const url = /^https?:\/\//i.test(raw) ? raw : 'http://' + raw;
+          const url = /^https?:\/\//i.test(raw) ? raw : 'http://' + raw; // NOSONAR: 本地 LAN 调试探针需默认使用明文 HTTP 访问局域网 PC 服务
           if (Preferences) {
             Preferences.set({ key: 'spike.last_url', value: url }).catch(function () {});
           }

@@ -1,17 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import type { components } from '../../shared/api/schema';
 import {
-  changedMarkerPayload,
   clampViewport,
   DEFAULT_DISTANCE_STYLE,
   fitStageSize,
-  imageCourseStatus,
-  imageLegs,
-  imagePointsFromCheckpoints,
   legLabelAnchor,
-  markerPayload,
-  missingMarkerLabels,
   normalizePoint,
   offsetFromDrag,
   paperCmBetween,
@@ -20,126 +13,6 @@ import {
   zoomAround,
   type ImageMarker,
 } from './imageModel';
-
-type Checkpoint = components['schemas']['CheckpointResponse'];
-
-function checkpoint(
-  id: number,
-  kind: Checkpoint['kind'],
-  seq: number,
-  marker?: ImageMarker | null,
-  code: string | null = null,
-): Checkpoint {
-  return {
-    id,
-    event_id: 1,
-    kind,
-    seq,
-    lng_gcj02: 116.4,
-    lat_gcj02: 39.9,
-    code,
-    image_marker: marker ?? null,
-  };
-}
-
-const MARK: ImageMarker = { x: 0.25, y: 0.5, label_dx_mm: 0, label_dy_mm: 0 };
-
-describe('imagePointsFromCheckpoints', () => {
-  it('orders points and prints running control numbers', () => {
-    const points = imagePointsFromCheckpoints([
-      checkpoint(4, 'FINISH', 3, MARK),
-      checkpoint(1, 'START', 0, MARK),
-      checkpoint(3, 'CONTROL', 2, MARK, 'B2'),
-      checkpoint(2, 'CONTROL', 1, MARK, 'A3'),
-    ]);
-
-    expect(points.map((point) => point.id)).toEqual([1, 2, 3, 4]);
-    expect(points.map((point) => point.label)).toEqual(['起点', '第 1 点', '第 2 点', '终点']);
-    expect(points.map((point) => point.shortLabel)).toEqual(['起', '01', '02', '终']);
-    expect(points[1].code).toBe('A3');
-  });
-
-  it('exposes consecutive legs only', () => {
-    const points = imagePointsFromCheckpoints([
-      checkpoint(1, 'START', 0, MARK),
-      checkpoint(2, 'CONTROL', 1, MARK),
-      checkpoint(3, 'FINISH', 2, MARK),
-    ]);
-    expect(imageLegs(points).map((leg) => [leg.from.id, leg.to.id])).toEqual([
-      [1, 2],
-      [2, 3],
-    ]);
-    expect(imageLegs(points.slice(0, 1))).toEqual([]);
-  });
-});
-
-describe('marker payload and missing centres', () => {
-  const points = imagePointsFromCheckpoints([
-    checkpoint(1, 'START', 0, null),
-    checkpoint(2, 'CONTROL', 1, MARK, 'A3'),
-    checkpoint(3, 'CONTROL', 2, null, 'C4'),
-    checkpoint(4, 'FINISH', 3, null),
-  ]);
-
-  it('lists printed labels of unmarked points in backend order', () => {
-    expect(missingMarkerLabels(points)).toEqual(['起', '02', '终']);
-  });
-
-  it('sends only marked points and defaults the drag offsets', () => {
-    expect(markerPayload(points)).toEqual([
-      { checkpoint_id: 2, x: 0.25, y: 0.5, label_dx_mm: 0, label_dy_mm: 0 },
-    ]);
-  });
-
-  it('reports empty, incomplete and ready states from the real markers', () => {
-    expect(imageCourseStatus([])).toBe('EMPTY');
-    expect(imageCourseStatus(points)).toBe('MISSING');
-    expect(imageCourseStatus(points.filter((point) => point.id === 2))).toBe('READY');
-  });
-});
-
-describe('changed-point marker payload', () => {
-  const stale: ImageMarker = { x: 0.1, y: 0.1, label_dx_mm: 0, label_dy_mm: 0 };
-  const points = imagePointsFromCheckpoints([
-    checkpoint(1, 'START', 0, stale),
-    checkpoint(2, 'CONTROL', 1, { x: 0.6, y: 0.7, label_dx_mm: 4, label_dy_mm: -3 }, 'A3'),
-    checkpoint(3, 'CONTROL', 2, null, 'C4'),
-    checkpoint(4, 'FINISH', 3, stale),
-  ]);
-
-  it('submits only the edited point and never the stale neighbours', () => {
-    expect(changedMarkerPayload(points, 2)).toEqual([
-      { checkpoint_id: 2, x: 0.6, y: 0.7, label_dx_mm: 4, label_dy_mm: -3 },
-    ]);
-  });
-
-  it('keeps the label offset when the centre moves', () => {
-    const moved = points.map((point) =>
-      point.id === 2 && point.marker
-        ? { ...point, marker: { ...point.marker, x: 0.8, y: 0.2 } }
-        : point,
-    );
-    expect(changedMarkerPayload(moved, 2)).toEqual([
-      { checkpoint_id: 2, x: 0.8, y: 0.2, label_dx_mm: 4, label_dy_mm: -3 },
-    ]);
-  });
-
-  it('keeps the centre when only the label offset is dragged', () => {
-    const dragged = points.map((point) =>
-      point.id === 2 && point.marker
-        ? { ...point, marker: { ...point.marker, label_dx_mm: -6, label_dy_mm: 2 } }
-        : point,
-    );
-    expect(changedMarkerPayload(dragged, 2)).toEqual([
-      { checkpoint_id: 2, x: 0.6, y: 0.7, label_dx_mm: -6, label_dy_mm: 2 },
-    ]);
-  });
-
-  it('sends nothing when the edited point has no centre yet', () => {
-    expect(changedMarkerPayload(points, 3)).toEqual([]);
-    expect(changedMarkerPayload(points, 99)).toEqual([]);
-  });
-});
 
 describe('printed geometry', () => {
   it('fits landscape, portrait and square pictures into the 180 mm square', () => {

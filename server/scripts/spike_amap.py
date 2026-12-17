@@ -95,12 +95,12 @@ def verify_projection_unit() -> None:
             assert abs(rlng - lng) < 1e-9, f"{name} z={wm_z} lng roundtrip failed: {rlng} vs {lng}"
             assert abs(rlat - lat) < 1e-9, f"{name} z={wm_z} lat roundtrip failed: {rlat} vs {lat}"
 
-    assert amap_effective_wm_zoom(14, 1) == 15.0
-    assert amap_effective_wm_zoom(16, 1) == 17.0
-    assert amap_effective_wm_zoom(17, 1) == 18.0
-    assert amap_effective_wm_zoom(14, 2) == 16.0
-    assert amap_effective_wm_zoom(16, 2) == 18.0
-    assert amap_effective_wm_zoom(17, 2) == 18.0
+    assert math.isclose(amap_effective_wm_zoom(14, 1), 15.0)
+    assert math.isclose(amap_effective_wm_zoom(16, 1), 17.0)
+    assert math.isclose(amap_effective_wm_zoom(17, 1), 18.0)
+    assert math.isclose(amap_effective_wm_zoom(14, 2), 16.0)
+    assert math.isclose(amap_effective_wm_zoom(16, 2), 18.0)
+    assert math.isclose(amap_effective_wm_zoom(17, 2), 18.0)
 
 
 def find_magenta_bbox_global(img: Image.Image) -> tuple[float, float, float, float] | None:

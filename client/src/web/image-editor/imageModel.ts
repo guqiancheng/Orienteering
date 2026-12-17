@@ -15,7 +15,6 @@ import type { components } from '../../shared/api/schema';
 type Checkpoint = components['schemas']['CheckpointResponse'];
 
 export type ImageMarker = components['schemas']['ImageMarker'];
-export type ImageMarkerInput = components['schemas']['ImageMarkerInput'];
 export type ImageCoursePointInput = components['schemas']['ImageCoursePointInput'];
 export type DistanceStyle = components['schemas']['DistanceStyle'];
 
@@ -29,24 +28,6 @@ const MIN_LABEL_OFFSET_MM = -100;
 const MAX_LABEL_OFFSET_MM = 100;
 
 export type ImagePointKind = 'START' | 'CONTROL' | 'FINISH';
-
-export interface ImagePoint {
-  /** Stable checkpoint id owned by the backend. */
-  id: number;
-  kind: ImagePointKind;
-  seq: number;
-  code: string | null;
-  /** List label, e.g. `起点` / `第 3 点` / `终点`. */
-  label: string;
-  /** Printed short label used by the missing-centre warning (`起`/`03`/`终`). */
-  shortLabel: string;
-  marker: ImageMarker | null;
-}
-
-export interface ImageLeg {
-  from: ImagePoint;
-  to: ImagePoint;
-}
 
 export interface PrintedSize {
   widthMm: number;
@@ -91,88 +72,6 @@ function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-/** Ordered editor points; the printed control number follows the running order. */
-export function imagePointsFromCheckpoints(checkpoints: readonly Checkpoint[]): ImagePoint[] {
-  const ordered = [...checkpoints].sort((a, b) => a.seq - b.seq);
-  let controlIndex = 0;
-  return ordered.map((checkpoint) => {
-    const kind: ImagePointKind = checkpoint.kind;
-    let label = '打卡点';
-    let shortLabel = String(checkpoint.seq).padStart(2, '0');
-    if (kind === 'START') {
-      label = '起点';
-      shortLabel = '起';
-    } else if (kind === 'FINISH') {
-      label = '终点';
-      shortLabel = '终';
-    } else {
-      controlIndex += 1;
-      label = `第 ${controlIndex} 点`;
-    }
-    return {
-      id: checkpoint.id,
-      kind,
-      seq: checkpoint.seq,
-      code: checkpoint.code ?? null,
-      label,
-      shortLabel,
-      marker: checkpoint.image_marker ?? null,
-    };
-  });
-}
-
-export function imageLegs(points: readonly ImagePoint[]): ImageLeg[] {
-  const legs: ImageLeg[] = [];
-  for (let index = 0; index + 1 < points.length; index += 1) {
-    legs.push({ from: points[index], to: points[index + 1] });
-  }
-  return legs;
-}
-
-/** Printed labels of the points whose centre is still unmarked (backend order). */
-export function missingMarkerLabels(points: readonly ImagePoint[]): string[] {
-  return points.filter((point) => point.marker === null).map((point) => point.shortLabel);
-}
-
-export type ImageCourseStatus = 'EMPTY' | 'MISSING' | 'READY';
-
-/**
- * Real readiness of the image course: an empty route is not "all marked", and
- * only a non-empty route whose every point owns a centre is ready to render.
- */
-export function imageCourseStatus(points: readonly ImagePoint[]): ImageCourseStatus {
-  if (points.length === 0) return 'EMPTY';
-  return points.some((point) => point.marker === null) ? 'MISSING' : 'READY';
-}
-
-/** Payload for `PUT /course/image-markers`; unmarked points are omitted. */
-export function markerPayload(points: readonly ImagePoint[]): ImageMarkerInput[] {
-  return points.flatMap((point) => {
-    if (!point.marker) return [];
-    return [
-      {
-        checkpoint_id: point.id,
-        x: point.marker.x,
-        y: point.marker.y,
-        label_dx_mm: point.marker.label_dx_mm ?? 0,
-        label_dy_mm: point.marker.label_dy_mm ?? 0,
-      },
-    ];
-  });
-}
-
-/**
- * Payload for the point edited in this gesture only. The backend writes every
- * submitted item, so sending the whole page state would silently restore
- * stale values that another open page has already saved.
- */
-export function changedMarkerPayload(
-  points: readonly ImagePoint[],
-  changedId: number,
-): ImageMarkerInput[] {
-  return markerPayload(points.filter((point) => point.id === changedId));
-}
-
 /** Printed size of the picture fitted into the 180 mm map square. */
 export function printedSizeMm(
   widthPx: number,
@@ -184,19 +83,6 @@ export function printedSizeMm(
   }
   const scale = Math.min(mapSizeMm / widthPx, mapSizeMm / heightPx);
   return { widthMm: widthPx * scale, heightMm: heightPx * scale };
-}
-
-export function markerAt(
-  x: number,
-  y: number,
-  previous?: ImageMarker | null,
-): ImageMarker {
-  return {
-    x: clamp(x, 0, 1),
-    y: clamp(y, 0, 1),
-    label_dx_mm: previous?.label_dx_mm ?? 0,
-    label_dy_mm: previous?.label_dy_mm ?? 0,
-  };
 }
 
 /** Pointer position → normalised picture coordinates, clamped to the picture. */

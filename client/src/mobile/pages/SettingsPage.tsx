@@ -35,6 +35,8 @@ import { useMobileTheme } from './mobileTheme';
 import { buildRedeemedSession, hasLocalPlayerRecord } from './settingsFlow';
 import { useExitFlow } from './useExitFlow';
 
+const SERVER_URL_EXAMPLE = 'http://192.168.1.23:8000'; // NOSONAR: 局域网调试地址示例，用户可配置 HTTPS。
+
 function parseTakeoverCode(rawText: string): string | null {
   const trimmed = rawText.trim();
   if (/^\d{6}$/.test(trimmed)) return trimmed;
@@ -510,7 +512,7 @@ export default function SettingsPage({
             type="url"
             inputMode="url"
             autoComplete="url"
-            placeholder="http://192.168.1.23:8000"
+            placeholder={SERVER_URL_EXAMPLE}
           />
           <div className="grid gap-2 sm:grid-cols-2">
             <Button onClick={() => void handleSaveUrl()} disabled={urlPending !== null}>

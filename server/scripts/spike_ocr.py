@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import sys
 import time
@@ -154,9 +155,9 @@ def verify_charset_and_matching_unit() -> None:
 
     # 置信度门槛断言
     ok_hi, _, sc_hi, low_hi = match_expected_code_with_score([("NO.43D", 0.92)], "3D", min_confidence=0.50)
-    assert ok_hi and sc_hi == 0.92 and not low_hi
+    assert ok_hi and math.isclose(sc_hi, 0.92) and not low_hi
     ok_lo, _, sc_lo, low_lo = match_expected_code_with_score([("NO.43D", 0.35)], "3D", min_confidence=0.50)
-    assert (not ok_lo) and sc_lo == 0.35 and low_lo
+    assert (not ok_lo) and math.isclose(sc_lo, 0.35) and low_lo
 
 
 def load_bold_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -259,7 +260,7 @@ def place_on_scene(
             arr = arr + hotspot[:, :, None]
         scene = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
 
-    if brightness != 1.0:
+    if not math.isclose(brightness, 1.0):
         scene = ImageEnhance.Brightness(scene).enhance(brightness)
     if blur > 0:
         scene = scene.filter(ImageFilter.GaussianBlur(radius=blur))

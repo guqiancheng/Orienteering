@@ -410,6 +410,11 @@ export function ImageMaterialsPanel({
                   type="radio"
                   name="detail-render-mode"
                   value={mode}
+                  aria-label={
+                    mode === 'BASE_MAP'
+                      ? 'A · 纯净底图（系统绘制点圈与连线）'
+                      : 'B · 成品图（保留原图，点线透明）'
+                  }
                   checked={renderMode === mode}
                   disabled={!isDraft}
                   onChange={() => setRenderMode(mode)}

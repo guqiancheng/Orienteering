@@ -23,7 +23,11 @@ export function resolveRequestBase(raw: string): string | null {
       (url.protocol !== 'http:' && url.protocol !== 'https:') ||
       url.username || url.password || raw.includes('?') || raw.includes('#')
     ) return null;
-    return url.href.replace(/\/+$/, '');
+    let href = url.href;
+    while (href.endsWith('/')) {
+      href = href.slice(0, -1);
+    }
+    return href;
   } catch {
     return null;
   }

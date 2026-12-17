@@ -1065,6 +1065,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
             {imageUrl ? (
               <div
                 ref={stageRef}
+                role="presentation"
                 className="absolute left-1/2 top-1/2 select-none"
                 style={{
                   width: stageBox.width > 0 ? `${stageBox.width}px` : '100%',
