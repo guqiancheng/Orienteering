@@ -818,6 +818,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/events/{event_id}/telemetry/feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Telemetry Feed */
+        get: operations["telemetry_feed_api_v1_admin_events__event_id__telemetry_feed_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/events/{event_id}/telemetry/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Telemetry Summary */
+        get: operations["telemetry_summary_api_v1_admin_events__event_id__telemetry_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -2377,6 +2411,63 @@ export interface components {
             captured_at_device?: number | null;
             /** Note */
             note?: string | null;
+        };
+        /** TelemetryEntry */
+        TelemetryEntry: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "finish";
+            /** Occurred At */
+            occurred_at: number;
+            /** Bib */
+            bib: string;
+            /** Player Name */
+            player_name: string;
+            /** Elapsed Ms */
+            elapsed_ms: number | null;
+        };
+        /** TelemetryFeed */
+        TelemetryFeed: {
+            /** Entries */
+            entries: components["schemas"]["TelemetryEntry"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** TelemetryPendingAppeal */
+        TelemetryPendingAppeal: {
+            /** Run Id */
+            run_id: number;
+            /** Bib */
+            bib: string;
+            /** Player Name */
+            player_name: string;
+        };
+        /** TelemetrySummary */
+        TelemetrySummary: {
+            /** Active Runners */
+            active_runners: number;
+            /** Total Runners */
+            total_runners: number;
+            /** Finished Runners */
+            finished_runners: number;
+            /** Finish Rate */
+            finish_rate: number;
+            /** Fastest Pace Sec Per Km */
+            fastest_pace_sec_per_km: number | null;
+            /** Leader Bib */
+            leader_bib: string | null;
+            /** Recent 10M Finishes */
+            recent_10m_finishes: number;
+            /** Pending Appeals Count */
+            pending_appeals_count: number;
+            /** Pending Appeals */
+            pending_appeals: components["schemas"]["TelemetryPendingAppeal"][];
+            /** Pending Clock Reviews Count */
+            pending_clock_reviews_count: number;
         };
         /** UnpublishEventResponse */
         UnpublishEventResponse: {
@@ -6341,6 +6432,170 @@ export interface operations {
                     "application/json": unknown;
                     "image/jpeg": string;
                     "image/png": string;
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    telemetry_feed_api_v1_admin_events__event_id__telemetry_feed_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                event_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryFeed"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    telemetry_summary_api_v1_admin_events__event_id__telemetry_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetrySummary"];
                 };
             };
             /** @description Authentication required or invalid token */

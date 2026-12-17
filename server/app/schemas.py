@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
@@ -1053,3 +1053,35 @@ class ImageCourseResponse(BaseModel):
     bound_count: int
     unbound_count: int
     checkpoints: list[CheckpointResponse] = Field(default_factory=list)
+
+class TelemetryEntry(BaseModel):
+    id: str
+    kind: Literal["finish"]
+    occurred_at: int
+    bib: str
+    player_name: str
+    elapsed_ms: int | None
+
+
+class TelemetryFeed(BaseModel):
+    entries: list[TelemetryEntry]
+    next_cursor: str | None
+
+
+class TelemetryPendingAppeal(BaseModel):
+    run_id: int
+    bib: str
+    player_name: str
+
+
+class TelemetrySummary(BaseModel):
+    active_runners: int
+    total_runners: int
+    finished_runners: int
+    finish_rate: float
+    fastest_pace_sec_per_km: float | None
+    leader_bib: str | None
+    recent_10m_finishes: int
+    pending_appeals_count: int
+    pending_appeals: list[TelemetryPendingAppeal]
+    pending_clock_reviews_count: int

@@ -59,7 +59,12 @@ from app.services.storage import (
 )
 from tests.conftest import run_alembic_downgrade, run_alembic_upgrade
 
-EXPECTED_V1_OPERATIONS: set[tuple[str, str]] = {
+TELEMETRY_OPERATIONS = {
+    ("GET", "/api/v1/admin/events/{event_id}/telemetry/feed"),
+    ("GET", "/api/v1/admin/events/{event_id}/telemetry/summary"),
+}
+
+EXPECTED_V1_OPERATIONS: set[tuple[str, str]] = TELEMETRY_OPERATIONS | {
     # 5.1 Web Admin
     ("POST", "/api/v1/admin/login"),
     ("GET", "/api/v1/admin/events"),
@@ -202,6 +207,7 @@ IMPLEMENTED_OPERATIONS = (
     | IMG_2_IMPLEMENTED_OPERATIONS
     | V1_4_EXIT_OPERATIONS
     | V1_7_MAP_LIB_OPERATIONS
+    | TELEMETRY_OPERATIONS
 )
 
 
@@ -251,6 +257,21 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
     join_op = spec["paths"]["/api/v1/events/{id}/runs"]["post"]
     assert "201" in join_op["responses"]
     assert "200" not in join_op["responses"]
+    for endpoint, response_type in (("feed", "TelemetryFeed"), ("summary", "TelemetrySummary")):
+        operation = spec["paths"][f"/api/v1/admin/events/{{event_id}}/telemetry/{endpoint}"]["get"]
+        assert operation["responses"]["200"]["content"]["application/json"]["schema"] == {
+            "$ref": f"#/components/schemas/{response_type}",
+        }
+        assert {"401", "404", "422"} <= operation["responses"].keys()
+    summary_schema = spec["components"]["schemas"]["TelemetrySummary"]
+    assert {"pending_appeals", "recent_10m_finishes", "pending_clock_reviews_count"} <= set(summary_schema["required"])
+    assert "recent_10m_delta" not in summary_schema["properties"]
+    entry_schema = spec["components"]["schemas"]["TelemetryEntry"]
+    assert "group" not in entry_schema["properties"]
+    assert entry_schema["properties"]["occurred_at"]["type"] == "integer"
+    feed_operation = spec["paths"]["/api/v1/admin/events/{event_id}/telemetry/feed"]["get"]
+    assert "400" in feed_operation["responses"]
+
     operation_ids: list[str] = []
 
     for method, path in EXPECTED_V1_OPERATIONS:

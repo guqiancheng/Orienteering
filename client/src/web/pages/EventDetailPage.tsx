@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Map as MapIcon, Trash2 } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, StatusPulse } from '../ui';
+import { TelemetryBento } from './TelemetryBento';
 import { RoutePreview } from './RoutePreview';
 import { WEB_ROUTES, eventCoursePath, eventMapStudioPath } from '../routes';
 import {
@@ -140,6 +141,7 @@ export function EventDetailPage() {
             </dl>
             <div className="mt-4 grid gap-2">{isDraft && <EventDetailActions event={event} />}{isDraft && <Button variant="secondary" onClick={() => navigate(eventMapStudioPath(event.id))}>进入制图台</Button>}</div>
           </SpotlightCard>
+          <TelemetryBento key={event.id} eventId={event.id} />
           <MotionGrid aria-label="赛事指标" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 lg:col-span-12">
             <MotionGridItem><MetricTile label="累计报名" value={event.registered_count} unit="人" /></MotionGridItem>
             <MotionGridItem><MetricTile label="当前占位" value={event.occupied_count} unit="人" /></MotionGridItem>
@@ -154,7 +156,6 @@ export function EventDetailPage() {
             <MotionGridItem><MetricTile label="GPS 容许半径" value={event.gps_radius_m} unit="m" /></MotionGridItem>
             <MotionGridItem><MetricTile label="产物版本" value={event.artifact_revision ?? '未出图'} /></MotionGridItem>
           </MotionGrid>
-          <section hidden aria-label="实时遥测" data-testid="telemetry-bento" />
           <div className="grid gap-6 lg:col-span-8">
             <Card className="grid gap-4" aria-labelledby="event-summary-title">
               <div className="flex flex-wrap items-center gap-3">
