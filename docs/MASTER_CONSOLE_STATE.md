@@ -24,5 +24,5 @@
 - **测试脚本微调（T5）**：`ENG-RACE-FLOW-T5` R1 已合入 master（开发 `173f519`，merge `a9afea7`，采纳报告 `ENG-RACE-FLOW-T5-R1-Trae-GLM-205831.md` PASS），完成 `client/tests/e2e/race-flow.browser.mjs` 移动端指标精确匹配及长按 `3200ms`→`3300ms`；已过检的 `0d5643d` 业务代码快照未变。
 - **管理员指南后续文案小项（T1，已闭环）**：`client/src/web/pages/ImageMaterialsPanel.tsx:579` 空状态提示已由「左侧一级导航」改为「顶部导航」，`V1.8-COPY-FIX` R1 已合入 master（开发 `ce6dd6b`，merge `cb8591c`，采纳报告 `V1.8-COPY-FIX-R1-Codex-212400.md` PASS）。
 - **管理员指南截图来源段落排版（T2，已闭环）**：`docs/user-guides/admin.md` 末尾「本次管理员指南截图来源」超长单行已由 `V1.8-DOCS-WRAP` R1 整理为引导句与 4 条列表项（开发 `6961771`，采纳报告 `V1.8-DOCS-WRAP-R1-Gemini-214230.md` PASS，merge `8dde921`），去除列表前缀后与原句 805 字符逐字一致；**主控台已完成外部资料导航与阅读快照同步（2026-12-17）**：`指南草稿快照/admin.md` 已同步至 master `8dde921` 并与主干逐字节一致，导航说明已更新。
-- **v1.7.0／v1.7.1 发布收尾**：GitHub Release 已发布（APK 与更新说明已上传），详情见 `docs/releases/`。
+- **v1.7.0／v1.7.1／v1.8.0 发布收尾**：GitHub Release 已发布（APK 与更新说明已上传），详情见 `docs/releases/`；v1.8.0 发布提交 `41c8505`，APK `Orienteering-v1.8.0-debug.apk`（6,761,790 bytes，SHA-256 `B7957F57A193B33FCB6E8AA1459D65248B05D94F452FA03D32DD5EE7F9AB3166`）由 master `382d6bb` 重新构建，已随 `v1.8.0` Release 上传。
 - 无法访问外部证据目录时须明确标注，不得将旧记录文字当作验证成功。
