@@ -4,6 +4,7 @@ import type { components } from '../../../shared/api/schema';
 type EventAdminSessionResponse = components['schemas']['EventAdminSessionResponse'];
 type EventByCodeResponse = components['schemas']['EventByCodeResponse'];
 type EventMonitorResponse = components['schemas']['EventMonitorResponse'];
+type TelemetrySummary = components['schemas']['TelemetrySummary'];
 type MonitorRunnerItem = components['schemas']['MonitorRunnerItem'];
 type ClockReviewsListResponse = components['schemas']['ClockReviewsListResponse'];
 type ClockReviewItem = components['schemas']['ClockReviewItem'];
@@ -99,6 +100,8 @@ interface MockEventState {
   pendingReruns: number;
   reviewWindowSeconds: number;
   endedAt: number | null;
+  baseTime: number;
+  totalDistanceM: number;
   runs: MockRun[];
   attempts: Map<number, MockAttempt[]>;
   takeoverRequests: Map<string, { code: string; expiresAt: number }>;
@@ -324,6 +327,8 @@ function createState(eventId: number): MockEventState {
     pendingReruns: 0,
     reviewWindowSeconds: 120,
     endedAt: null,
+    baseTime: base,
+    totalDistanceM: 2400,
     runs,
     attempts: new Map(),
     takeoverRequests: new Map(),
@@ -464,6 +469,52 @@ function monitorCounts(state: MockEventState): EventMonitorResponse['counts'] {
     ready: state.runs.filter((run) => run.uploadState === 'READY').length,
     pending_clock_reviews: state.runs.filter((run) => run.clockReviewState === 'PENDING').length,
     pending_appeals: state.runs.filter((run) => run.appealState === 'APPEALED').length,
+  };
+}
+
+function monitorTelemetry(state: MockEventState): TelemetrySummary {
+  const enrolled = state.runs.filter((run) => !run.registrationCancelled);
+  const finished = enrolled.filter(
+    (run) => run.finishType === 'FINISHED' && run.finishReceivedAt !== null,
+  );
+  const pendingAppeals = state.runs
+    .filter((run) => run.appealState === 'APPEALED')
+    .sort((left, right) => left.runId - right.runId)
+    .map((run) => ({ run_id: run.runId, bib: run.bib, player_name: run.playerName }));
+  const leader = enrolled
+    .filter(
+      (run) =>
+        run.finishType === 'FINISHED' &&
+        run.finishReceivedAt !== null &&
+        run.outcome === 'VALID' &&
+        (run.clockReviewState === 'NONE' || run.clockReviewState === 'APPROVED'),
+    )
+    .map((run) => ({ run, elapsed: run.approvedDurationMs ?? run.durationMs }))
+    .filter((entry): entry is { run: MockRun; elapsed: number } =>
+      entry.elapsed !== null && entry.elapsed > 0,
+    )
+    .sort((left, right) => left.elapsed - right.elapsed || left.run.runId - right.run.runId)[0];
+  const since = state.baseTime - 600_000;
+  return {
+    active_runners: enrolled.filter(
+      (run) => run.phase === 'RUNNING' && run.finishReceivedAt === null,
+    ).length,
+    total_runners: enrolled.length,
+    finished_runners: finished.length,
+    finish_rate: enrolled.length ? finished.length / enrolled.length : 0,
+    fastest_pace_sec_per_km: leader ? leader.elapsed / state.totalDistanceM : null,
+    leader_bib: leader ? leader.run.bib : null,
+    recent_10m_finishes: finished.filter(
+      (run) =>
+        run.finishReceivedAt !== null &&
+        run.finishReceivedAt >= since &&
+        run.finishReceivedAt <= state.baseTime,
+    ).length,
+    pending_appeals_count: pendingAppeals.length,
+    pending_appeals: pendingAppeals,
+    pending_clock_reviews_count: enrolled.filter(
+      (run) => run.clockReviewState === 'PENDING',
+    ).length,
   };
 }
 
@@ -679,6 +730,7 @@ export function getMockAdminApi(): MockAdminApi {
         state_version: state.stateVersion,
         counts: monitorCounts(state),
         runners: state.runs.map(toMonitorRunner),
+        telemetry: monitorTelemetry(state),
       };
     },
 

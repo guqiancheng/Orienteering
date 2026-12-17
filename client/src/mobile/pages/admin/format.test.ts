@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatDurationMs,
   formatMsForInput,
+  formatPaceSecPerKm,
   parseDurationSecondsToMs,
   shortenBootId,
 } from './format';
@@ -13,6 +14,16 @@ describe('管理员界面格式化', () => {
     expect(formatDurationMs(3_600_000)).toBe('1:00:00.0');
     expect(formatDurationMs(null)).toBe('—');
     expect(formatDurationMs(-1)).toBe('—');
+  });
+
+  it('配速按秒/公里展示为 m:ss，缺失或非法值显示占位', () => {
+    expect(formatPaceSecPerKm(null)).toBe('—');
+    expect(formatPaceSecPerKm(undefined)).toBe('—');
+    expect(formatPaceSecPerKm(Number.NaN)).toBe('—');
+    expect(formatPaceSecPerKm(-1)).toBe('—');
+    expect(formatPaceSecPerKm(60)).toBe('1:00');
+    expect(formatPaceSecPerKm(359.8)).toBe('6:00');
+    expect(formatPaceSecPerKm(292.5)).toBe('4:53');
   });
 
   it('核时批准输入支持秒与 mm:ss.d，拒绝非正数与超精度', () => {

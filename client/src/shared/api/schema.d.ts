@@ -1629,6 +1629,7 @@ export interface components {
             counts: components["schemas"]["EventMonitorCounts"];
             /** Runners */
             runners?: components["schemas"]["MonitorRunnerItem"][];
+            telemetry: components["schemas"]["TelemetrySummary"];
         };
         /**
          * EventStatus

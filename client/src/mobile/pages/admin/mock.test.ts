@@ -35,6 +35,25 @@ describe('App 管理员演示数据层', () => {
     expect(monitor.runners?.length).toBe(11);
   });
 
+  it('看板内嵌实时态势摘要，与遥测聚合口径一致且不新增请求字段', () => {
+    const monitor = api.getMonitor(1);
+    expect(monitor.telemetry).toEqual({
+      active_runners: 1,
+      total_runners: 10,
+      finished_runners: 8,
+      finish_rate: 0.8,
+      fastest_pace_sec_per_km: 292.5,
+      leader_bib: 'A07',
+      recent_10m_finishes: 4,
+      pending_appeals_count: 2,
+      pending_appeals: [
+        { run_id: 1005, bib: 'A05', player_name: '刘洋' },
+        { run_id: 1010, bib: 'A10', player_name: '郑一' },
+      ],
+      pending_clock_reviews_count: 2,
+    });
+  });
+
   it('关赛预览分类受影响的名单，正常关赛条件未满足', () => {
     const preview = api.getEndPreview(1);
     expect(preview.can_normal_end).toBe(false);
