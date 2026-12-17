@@ -1,6 +1,7 @@
 param(
     [ValidateRange(1, 20)][int]$Repeat = 1,
-    [ValidateSet('chromium', 'msedge', 'chrome')][string]$Browser = 'chromium'
+    [ValidateSet('chromium', 'msedge', 'chrome')][string]$Browser = 'chromium',
+    [switch]$MixedOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,9 +28,10 @@ try {
         [Environment]::SetEnvironmentVariable($name, $envOverrides[$name], 'Process')
     }
 
+    $scenario = if ($MixedOnly) { @('-k', 'not normal') }
     for ($round = 1; $round -le $Repeat; $round++) {
         Write-Host "Race flow $round/$Repeat"
-        uv run --locked python -m pytest -q -s -p no:cacheprovider --basetemp (Join-Path $runtime "round-$round") tests/heavy/test_race_flow.py
+        uv run --locked python -m pytest -q -s -p no:cacheprovider --basetemp (Join-Path $runtime "round-$round") tests/heavy/test_race_flow.py @scenario
         if ($LASTEXITCODE -ne 0) { throw "Race flow failed in round $round (exit $LASTEXITCODE)." }
     }
 } finally {

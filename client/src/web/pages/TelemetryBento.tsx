@@ -120,11 +120,14 @@ export function TelemetryBento({ eventId }: { eventId: number }) {
         )}
       </SpotlightCard>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricTile label="已起跑（在途）/ 总人数" value={summary ? `${summary.active_runners} / ${summary.total_runners}` : '—'}
-          hint={summary ? `完赛率 ${(summary.finish_rate * 100).toFixed(1)}%` : undefined} />
+        <MetricTile label="已起跑（在途）/ 总人数" value={summary ? `${summary.active_runners} / ${summary.total_runners}` : '—'} />
+        <MetricTile label="冲线人数" value={summary?.finished_runners ?? '—'}
+          hint={summary ? `冲线率 ${(summary.finish_rate * 100).toFixed(1)}%` : undefined} />
+        <MetricTile label="核验完成人数" value={summary?.verified_runners ?? '—'} />
+        <MetricTile label="成绩有效人数" value={summary?.valid_runners ?? '—'} />
         <MetricTile label="最快配速" value={formatTelemetryPace(summary?.fastest_pace_sec_per_km ?? null)}
           unit="min/km" hint={summary?.leader_bib ? `领先号牌 #${summary.leader_bib}` : undefined} />
-        <MetricTile label="近 10 分钟完赛" value={summary?.recent_10m_finishes ?? '—'} tone="green" />
+        <MetricTile label="近 10 分钟冲线" value={summary?.recent_10m_finishes ?? '—'} tone="green" />
         <MetricTile label="待人工裁决申诉" value={summary?.pending_appeals_count ?? '—'}
           hint={summary ? `待核时 ${summary.pending_clock_reviews_count} 人` : undefined} tone="amber" />
       </div>

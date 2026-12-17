@@ -1080,6 +1080,8 @@ class TelemetrySummary(BaseModel):
     active_runners: int
     total_runners: int
     finished_runners: int
+    verified_runners: int | None = None
+    valid_runners: int | None = None
     finish_rate: float
     fastest_pace_sec_per_km: float | None
     leader_bib: str | None

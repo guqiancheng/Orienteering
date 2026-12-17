@@ -131,6 +131,7 @@ def test_monitor_embeds_realtime_telemetry_with_legacy_fields(
     assert empty["runners"] == []
     assert empty["telemetry"] == {
         "active_runners": 0, "total_runners": 0, "finished_runners": 0,
+        "verified_runners": 0, "valid_runners": 0,
         "finish_rate": 0, "fastest_pace_sec_per_km": None, "leader_bib": None,
         "recent_10m_finishes": 0, "pending_appeals_count": 0,
         "pending_appeals": [], "pending_clock_reviews_count": 0,
@@ -140,6 +141,7 @@ def test_monitor_embeds_realtime_telemetry_with_legacy_fields(
     appealed, _ = new_run(
         db_session, test_settings, event, "B", phase="SUBMITTED", finish_type="FINISHED",
         finish_received_at=now - 600_000, outcome="VALID", result_ready_at=now - 600_000,
+        upload_state="READY",
         appeal_state="APPEALED", clock_review_state="APPROVED",
         approved_duration_ms=600_000, duration_ms=900_000,
     )
@@ -161,6 +163,7 @@ def test_monitor_embeds_realtime_telemetry_with_legacy_fields(
     assert monitor["telemetry"] == summary
     assert monitor["telemetry"] == {
         "active_runners": 1, "total_runners": 3, "finished_runners": 2,
+        "verified_runners": 1, "valid_runners": 1,
         "finish_rate": 2 / 3, "fastest_pace_sec_per_km": 300, "leader_bib": "B",
         "recent_10m_finishes": 1, "pending_appeals_count": 1,
         "pending_appeals": [{"run_id": appealed.id, "bib": "B", "player_name": "Runner B"}],

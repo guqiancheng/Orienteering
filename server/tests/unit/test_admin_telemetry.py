@@ -16,6 +16,7 @@ def test_telemetry_empty_and_request_boundaries(client, db_session, test_setting
     assert client.get(f"{base}/feed", headers=headers).json() == {"entries": [], "next_cursor": None}
     assert client.get(f"{base}/summary", headers=headers).json() == {
         "active_runners": 0, "total_runners": 0, "finished_runners": 0, "finish_rate": 0,
+        "verified_runners": 0, "valid_runners": 0,
         "fastest_pace_sec_per_km": None, "leader_bib": None,
         "recent_10m_finishes": 0, "pending_appeals_count": 0,
         "pending_appeals": [], "pending_clock_reviews_count": 0,
@@ -46,7 +47,7 @@ def test_telemetry_merges_ties_and_aggregates_correctly(client, db_session, test
 
     runner("A", phase="RUNNING")
     appeal = runner("B", phase="SUBMITTED", finish_type="FINISHED", finish_received_at=NOW - 600_000,
-           outcome="VALID", result_ready_at=NOW - 600_000, appeal_state="APPEALED",
+           outcome="VALID", upload_state="READY", result_ready_at=NOW - 600_000, appeal_state="APPEALED",
            clock_review_state="APPROVED", approved_duration_ms=600_000, duration_ms=900_000)
     runner("C", phase="CLOSED", finish_type="FINISHED", finish_received_at=NOW - 600_001,
            outcome="VALID", duration_ms=100, clock_review_state="REJECTED")
@@ -68,6 +69,7 @@ def test_telemetry_merges_ties_and_aggregates_correctly(client, db_session, test
     summary = client.get(f"{base}/summary", headers=headers).json()
     assert summary == {
         "active_runners": 1, "total_runners": 4, "finished_runners": 2, "finish_rate": 0.5,
+        "verified_runners": 1, "valid_runners": 1,
         "fastest_pace_sec_per_km": 300, "leader_bib": "B",
         "recent_10m_finishes": 1, "pending_appeals_count": 1,
         "pending_appeals": [{"run_id": appeal.id, "bib": "B", "player_name": "Runner B"}],

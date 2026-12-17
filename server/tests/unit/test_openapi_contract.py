@@ -265,6 +265,9 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
         assert {"401", "404", "422"} <= operation["responses"].keys()
     summary_schema = spec["components"]["schemas"]["TelemetrySummary"]
     assert {"pending_appeals", "recent_10m_finishes", "pending_clock_reviews_count"} <= set(summary_schema["required"])
+    for count in ("verified_runners", "valid_runners"):
+        assert count not in summary_schema["required"]
+        assert {"type": "integer"} in summary_schema["properties"][count]["anyOf"]
     assert "recent_10m_delta" not in summary_schema["properties"]
     entry_schema = spec["components"]["schemas"]["TelemetryEntry"]
     assert "group" not in entry_schema["properties"]

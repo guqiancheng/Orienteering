@@ -80,6 +80,12 @@ try {
 
   await page.goto(web + '/events/' + event);
   await check(page.getByText('最快配速', { exact: true })).toBeVisible();
+  const telemetry = page.getByRole('region', { name: '实时遥测' });
+  const metric = (label) => telemetry.locator('.tac-metric')
+    .filter({ has: page.getByText(label, { exact: true }) }).locator('.tac-metric__value');
+  await check(metric('冲线人数')).toHaveText('2');
+  await check(metric('核验完成人数')).toHaveText('2');
+  await check(metric('成绩有效人数')).toHaveText('1');
   const runner = await request(eventApi + '/runs', {
     player_name: '网页观测选手',
     device_id: 'browser-flow-test',
@@ -88,7 +94,7 @@ try {
   const runApi = '/api/v1/runs/' + runner.run_id;
   const start = { started_at_device: Date.now(), started_boot_id: 'browser-boot', started_elapsed_ms: 1000 };
   await request(runApi + '/start', start, runner.run_token);
-  await check(page.getByText('1 / 2', { exact: true })).toBeVisible();
+  await check(metric('已起跑（在途）/ 总人数')).toHaveText('1 / 4');
   await request(runApi + '/finish-intent', {
     type: 'FINISHED',
     ...start,
@@ -97,7 +103,11 @@ try {
     finished_elapsed_ms: 66000,
     expected_attempt_ids: ['pending-one', 'pending-two', 'pending-three'],
   }, runner.run_token);
-  await check(page.getByText('完赛冲线', { exact: true })).toBeVisible();
+  await check(telemetry.getByRole('list', { name: '近期完赛冲线' }).getByText(/网页观测选手/)).toBeVisible();
+  await check(metric('冲线人数')).toHaveText('3');
+  await check(metric('核验完成人数')).toHaveText('2');
+  await check(metric('成绩有效人数')).toHaveText('1');
+  console.log('[网页端] 冲线/核验完成/成绩有效=3/2/1，缺照片选手只计冲线');
   console.log('[网页端] 登录和创建草稿通过，赛事页自动更新在途人数和冲线动态');
 
   const session = await request(eventApi + '/admin-session', { pin });

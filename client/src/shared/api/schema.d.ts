@@ -2455,6 +2455,10 @@ export interface components {
             total_runners: number;
             /** Finished Runners */
             finished_runners: number;
+            /** Verified Runners */
+            verified_runners?: number | null;
+            /** Valid Runners */
+            valid_runners?: number | null;
             /** Finish Rate */
             finish_rate: number;
             /** Fastest Pace Sec Per Km */

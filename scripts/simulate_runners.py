@@ -107,6 +107,7 @@ class RunnerOutcome:
     outcome: str | None = None
     action: str | None = None
     error: str | None = None
+    finished: bool = False
 
 
 def utc_now_ms() -> int:
@@ -469,6 +470,7 @@ def run_runner(
             },
             headers=headers,
         )
+        outcome.finished = True
         log(f"{label} run={run_id} 已提交停表回执")
 
         for attempt in attempts:
@@ -620,11 +622,14 @@ def main(argv: list[str] | None = None) -> int:
         return 130
 
     failed = [item for item in outcomes if item.error]
+    finished = sum(item.finished for item in outcomes)
+    valid = sum(item.outcome == "VALID" for item in outcomes)
     confirmed = sum(1 for item in outcomes if item.action == "confirm")
     appealed = sum(1 for item in outcomes if item.action == "appeal")
     print(
-        f"仿真结束：共 {len(outcomes)} 人，成功 {len(outcomes) - len(failed)} 人，"
-        f"失败 {len(failed)} 人；confirm {confirmed} 人，appeal {appealed} 人",
+        f"仿真结束：共 {len(outcomes)} 人，执行成功 {len(outcomes) - len(failed)} 人，"
+        f"执行失败 {len(failed)} 人；冲线 {finished} 人，成绩有效 {valid} 人；"
+        f"confirm {confirmed} 人，appeal {appealed} 人",
         flush=True,
     )
     for item in failed:

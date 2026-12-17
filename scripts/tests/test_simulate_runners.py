@@ -10,6 +10,7 @@ import random
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "simulate_runners.py"
 _SPEC = importlib.util.spec_from_file_location("simulate_runners", SCRIPT_PATH)
@@ -243,6 +244,21 @@ class ActionAndMultipartTests(unittest.TestCase):
         self.assertIn(b"Content-Type: image/jpeg", body)
         self.assertIn(b"\xff\xd8test\xff\xd9", body)
         self.assertTrue(body.endswith(b"--" + boundary + b"--\r\n"))
+
+
+class SummaryTests(unittest.TestCase):
+    def test_summary_keeps_execution_finish_and_valid_counts_independent(self) -> None:
+        outcomes = [
+            sim.RunnerOutcome(index=1, finished=True, outcome="VALID", action="confirm"),
+            sim.RunnerOutcome(index=2, finished=True, outcome="INVALID", action="appeal"),
+            sim.RunnerOutcome(index=3, finished=True, error="upload failed"),
+            sim.RunnerOutcome(index=4, error="join failed"),
+        ]
+        output = io.StringIO()
+        with patch.object(sim, "run_simulation", return_value=outcomes):
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(sim.main(BASE_ARGS), 1)
+        self.assertIn("执行成功 2 人，执行失败 2 人；冲线 3 人，成绩有效 1 人", output.getvalue())
 
 
 if __name__ == "__main__":

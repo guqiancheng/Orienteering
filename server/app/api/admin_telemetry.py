@@ -24,6 +24,7 @@ Db = Annotated[Session, Depends(get_db)]
 
 duration = func.coalesce(Run.approved_duration_ms, Run.duration_ms)
 finished = (Run.finish_type == "FINISHED") & Run.finish_received_at.is_not(None)
+verified = finished & (Run.upload_state == "READY") & Run.result_ready_at.is_not(None)
 appealed = Run.appeal_state == "APPEALED"
 
 
@@ -75,11 +76,13 @@ def build_telemetry_summary(db: Session, event) -> TelemetrySummary:
     now = utc_now_ms()
     since = now - 600_000
     enrolled = (Run.event_id == event_id) & Run.registration_cancelled_at.is_(None)
-    total, active, finish_count, recent_finishes, pending_clock = db.execute(
+    total, active, finish_count, verified_count, valid_count, recent_finishes, pending_clock = db.execute(
         select(
             func.count(),
             func.count().filter((Run.phase == "RUNNING") & Run.finish_received_at.is_(None)),
             func.count().filter(finished),
+            func.count().filter(verified),
+            func.count().filter(verified & (Run.outcome == "VALID")),
             func.count().filter(finished & Run.finish_received_at.between(since, now)),
             func.count().filter(Run.clock_review_state == "PENDING"),
         ).select_from(Run).where(enrolled)
@@ -98,6 +101,7 @@ def build_telemetry_summary(db: Session, event) -> TelemetrySummary:
         ).first()
     return TelemetrySummary(
         active_runners=active, total_runners=total, finished_runners=finish_count,
+        verified_runners=verified_count, valid_runners=valid_count,
         finish_rate=finish_count / total if total else 0,
         fastest_pace_sec_per_km=leader.elapsed / event.total_distance_m if leader else None,
         leader_bib=leader.bib if leader else None,

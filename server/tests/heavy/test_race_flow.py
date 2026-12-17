@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import os
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -33,6 +34,29 @@ from tests.heavy.helpers import (
 )
 
 pytestmark = pytest.mark.heavy
+
+
+def test_runner_cli_distinguishes_execution_from_valid_scores(http, live_server, monkeypatch):
+    admin = admin_login(http)
+    event = create_event(http, admin, name="选手脚本统计测试")
+    code = render_and_publish(http, admin, event, monkeypatch)
+    cli = subprocess.run(
+        [
+            sys.executable, str(REPO_ROOT / "scripts" / "simulate_runners.py"),
+            "--base-url", live_server.base_url, "--event-id", str(event), "--join-code", code,
+            "--runners", "2", "--waves", "1", "--race-min", "1", "--race-max", "1",
+            "--seed", "42",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=60,
+        env={**os.environ, "PYTHONUTF8": "1"},
+    )
+    assert cli.returncode == 0, cli.stdout + cli.stderr
+    assert "执行成功 2 人，执行失败 0 人；冲线 2 人，成绩有效 0 人" in cli.stdout
+    print(next(line for line in cli.stdout.splitlines() if line.startswith("仿真结束")))
 
 
 @pytest.mark.parametrize("mixed", [False, True], ids=["normal", "mixed"])
@@ -151,6 +175,10 @@ def test_race_closes_with_expected_results(http, monkeypatch, mixed):
     history = http.get(f"{admin_path}/history", headers=admin).json()
     counts = (history["registered_count"], history["finished_count"], history["valid_count"])
     assert counts == ((12, 10, 8) if mixed else (12, 12, 12))
+    summary = http.get(f"{admin_path}/telemetry/summary", headers=admin).json()
+    assert (summary["finished_runners"], summary["verified_runners"], summary["valid_runners"]) == (
+        counts[1], counts[1], counts[2]
+    )
     elapsed = time.monotonic() - start
     assert elapsed < 300
     print(f"\n[赛事] {'混合' if mixed else '正常'}赛 {elapsed:.1f}s，报名/冲线/有效={counts}，已锁榜")
@@ -166,6 +194,23 @@ def test_browser_race_and_qr(http, live_server, monkeypatch, tmp_path):
     admin = admin_login(http)
     event = create_event(http, admin, name="浏览器整场测试赛")
     code = render_and_publish(http, admin, event, monkeypatch)
+    for bib, valid in (("101", True), ("102", False)):
+        run, token = join_run(http, event, bib=bib)
+        assert start_run(http, run, token).status_code == 200
+        attempts = [f"{bib}-{seq}" for seq in range(1, 4)]
+        assert finish_intent(http, run, token, attempts).status_code == 200
+        for seq, attempt in enumerate(attempts, 1):
+            lng, lat = passing_fix(seq)
+            wrong_control = not valid and seq == 2
+            uploaded = upload_attempt(
+                http, run, token, attempt, seq=seq, lng=lng + (0.001 if wrong_control else 0),
+                lat=lat, captured_elapsed_ms=1_000 + seq * 10_000,
+                content=code_card_png("A7") if wrong_control else None,
+            )
+            assert uploaded.status_code == 200, uploaded.text
+        result = poll_result(http, run, token, lambda body: body["result_ready_at"] is not None)
+        assert result["outcome"] == ("VALID" if valid else "INVALID")
+        assert http.post(f"{API}/runs/{run}/confirm", headers=bearer(token)).status_code == 200
     qr = http.get(f"{API}/admin/events/{event}/artifacts/join_qr.png", headers=admin)
     assert qr.status_code == 200, qr.text
     width, height = 640, 480
