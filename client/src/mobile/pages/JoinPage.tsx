@@ -17,7 +17,7 @@ import {
   startQrVideoScan,
   type QrScanHandle,
 } from '../native/scanner';
-import { MOBILE_ROUTES } from '../routes';
+import { MOBILE_ROUTES } from '../paths';
 import {
   applyStoredServerUrl,
   clearJoinRequest,

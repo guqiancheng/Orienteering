@@ -8,6 +8,9 @@ import { EventListPage } from './pages/EventListPage';
 import { EventNewPage } from './pages/EventNewPage';
 import { HistoryDetailPage, HistoryPage } from './pages/HistoryPage';
 import { LoginPage } from './pages/LoginPage';
+import { WEB_ROUTES } from './paths';
+
+export { WEB_ROUTES, eventCoursePath, eventDetailPath, eventMapStudioPath } from './paths';
 
 // Web-OCAD 制图工作台（Paper.js 矢量引擎）单独成块，按需加载，不影响既有页面首屏。
 const MapStudioPage = lazy(() =>
@@ -25,24 +28,6 @@ function MapStudioFallback() {
   );
 }
 
-/**
- * Frozen Web Admin route table established in M1-1.
- * M2-5 wires the login, event list, create, detail and course pages into these
- * paths; M4-2 wires the history pages through the same `elements` seam.
- */
-export const WEB_ROUTES = {
-  LOGIN: '/login',
-  EVENTS: '/events',
-  EVENT_NEW: '/events/new',
-  EVENT_DETAIL: '/events/:eventId',
-  EVENT_COURSE: '/events/:eventId/course',
-  MAP_STUDIO: '/map-studio',
-  EVENT_MAP_STUDIO: '/events/:eventId/map-studio',
-  HISTORY: '/history',
-  HISTORY_DETAIL: '/history/:eventId',
-  JOIN_FALLBACK: '/join',
-} as const;
-
 export interface WebRouteElements {
   login?: ReactNode;
   events?: ReactNode;
@@ -54,22 +39,6 @@ export interface WebRouteElements {
   history?: ReactNode;
   historyDetail?: ReactNode;
   joinFallback?: ReactNode;
-}
-
-export function eventDetailPath(eventId: number): string {
-  return WEB_ROUTES.EVENT_DETAIL.replace(':eventId', String(eventId));
-}
-
-export function eventCoursePath(eventId: number): string {
-  return WEB_ROUTES.EVENT_COURSE.replace(':eventId', String(eventId));
-}
-
-export function eventMapStudioPath(
-  eventId: number,
-  renderMode?: 'BASE_MAP' | 'FINISHED_MAP' | null,
-): string {
-  const path = WEB_ROUTES.EVENT_MAP_STUDIO.replace(':eventId', String(eventId));
-  return renderMode ? `${path}?render_mode=${renderMode}` : path;
 }
 
 function JoinFallbackNotice() {

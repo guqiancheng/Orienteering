@@ -15,7 +15,7 @@ import { useNavigate } from 'react-router-dom';
 import { apiClient, isApiClientError } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
 import { Badge, Button, Card, Dialog, HoldButton } from '../../shared/ui';
-import { MOBILE_ROUTES } from '../routes';
+import { MOBILE_ROUTES } from '../paths';
 import { fetchPhotoBlob } from '../session/media';
 import { loadPlayerSession, type PlayerSession } from '../session/playerSession';
 import { ExitRunDialog } from './ExitRunDialog';

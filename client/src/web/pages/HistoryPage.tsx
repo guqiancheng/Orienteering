@@ -6,7 +6,7 @@ import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, cn } from '../ui
 import { apiClient } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
 import { formatLeaderboardName } from '../../shared/time';
-import { WEB_ROUTES } from '../routes';
+import { WEB_ROUTES } from '../paths';
 import { AdminLayout } from './AdminLayout';
 import { useAdminFailure } from './useAdminFailure';
 import { STATUS_LABELS, formatMeters, formatTimestamp, statusTone } from './view';

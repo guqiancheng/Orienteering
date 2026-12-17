@@ -11,7 +11,7 @@ import {
   MapStudioBlockedCard,
   resolveStudioGateStatus,
 } from '../../../src/web/map-studio/MapStudioPage';
-import { eventMapStudioPath } from '../../../src/web/routes';
+import { eventMapStudioPath } from '../../../src/web/paths';
 
 const TOKEN_KEY = 'orienteering.admin.token.v1';
 

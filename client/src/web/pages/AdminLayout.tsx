@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Compass, History as HistoryIcon, ListChecks, LogOut, Map as MapIcon, Plus, Waves } from 'lucide-react';
 import { AnimatedTabs, cn, StatusPulse, TopoBeamsBackground } from '../ui';
 import { useTacticalReducedMotion } from '../ui/useTacticalReducedMotion';
-import { WEB_ROUTES } from '../routes';
+import { WEB_ROUTES } from '../paths';
 import { clearAdminToken, hasValidAdminToken } from './adminApi';
 
 interface AdminLayoutProps {

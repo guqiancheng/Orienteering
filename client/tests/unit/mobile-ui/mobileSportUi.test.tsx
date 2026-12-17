@@ -35,7 +35,7 @@ import {
   parseMobileOpticalMode,
   saveMobileOpticalMode,
 } from '../../../src/mobile/pages/mobileTheme';
-import { MOBILE_ROUTES } from '../../../src/mobile/routes';
+import { MOBILE_ROUTES } from '../../../src/mobile/paths';
 
 beforeEach(() => {
   // react-router warns about useLayoutEffect on every server render; the pages are client-only.

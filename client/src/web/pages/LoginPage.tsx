@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Compass } from 'lucide-react';
 import { Button, Field } from '../../shared/ui';
 import { MotionGrid, MotionGridItem, SpotlightCard, StatusPulse, TopoBeamsBackground } from '../ui';
-import { WEB_ROUTES } from '../routes';
+import { WEB_ROUTES } from '../paths';
 import { describeApiError, loginAdmin } from './adminApi';
 
 export function LoginPage() {

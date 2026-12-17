@@ -16,7 +16,7 @@ import {
   type RenderMode,
 } from '../pages/adminApi';
 import { useAdminFailure } from '../pages/useAdminFailure';
-import { WEB_ROUTES, eventCoursePath, eventDetailPath } from '../routes';
+import { WEB_ROUTES, eventCoursePath, eventDetailPath } from '../paths';
 import { downloadBlob, exportFileName } from './exporters';
 import {
   MapStudioEngine,

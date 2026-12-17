@@ -32,7 +32,7 @@ import {
   type FinishType,
   type RaceStoreHandle,
 } from '../race';
-import { MOBILE_ROUTES } from '../routes';
+import { MOBILE_ROUTES } from '../paths';
 
 export interface RacePageProps {
   store?: RaceStoreHandle;

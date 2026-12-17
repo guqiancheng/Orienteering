@@ -5,7 +5,7 @@ import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, StatusPulse } from '../ui';
 import { TelemetryBento } from './TelemetryBento';
 import { RoutePreview } from './RoutePreview';
-import { WEB_ROUTES, eventCoursePath, eventMapStudioPath } from '../routes';
+import { WEB_ROUTES, eventCoursePath, eventMapStudioPath } from '../paths';
 import {
   clearImageDraftIntent,
   deleteAdminEvent,

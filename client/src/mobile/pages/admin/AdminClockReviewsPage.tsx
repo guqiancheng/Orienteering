@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { Badge, Button, Card, Dialog, Field } from '../../../shared/ui';
 import type { components } from '../../../shared/api/schema';
-import { MOBILE_ROUTES } from '../../routes';
+import { MOBILE_ROUTES } from '../../paths';
 import { AdminShell } from './AdminShell';
 import { describeAdminError, fetchClockReviews, submitClockReview } from './api';
 import {

@@ -12,7 +12,7 @@ import {
 import { Badge, Button, Card, Dialog } from '../../../shared/ui';
 import { isApiClientError } from '../../../shared/api/client';
 import type { components } from '../../../shared/api/schema';
-import { MOBILE_ROUTES } from '../../routes';
+import { MOBILE_ROUTES } from '../../paths';
 import { AdminShell } from './AdminShell';
 import { describeAdminError, endEvent, fetchEndEventPreview } from './api';
 import {

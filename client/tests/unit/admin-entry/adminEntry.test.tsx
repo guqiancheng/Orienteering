@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import JoinPage, { type PlayerSession } from '../../../src/mobile/pages/JoinPage';
 import SettingsPage from '../../../src/mobile/pages/SettingsPage';
-import { MOBILE_ROUTES } from '../../../src/mobile/routes';
+import { MOBILE_ROUTES } from '../../../src/mobile/paths';
 
 // react-router warns about useLayoutEffect on every server render; the pages are client-only.
 beforeEach(() => {

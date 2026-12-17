@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../../shared/ui';
 import type { components } from '../../../shared/api/schema';
-import { MOBILE_ROUTES } from '../../routes';
+import { MOBILE_ROUTES } from '../../paths';
 import { fetchPhotoBlob } from '../../session/media';
 import { AdminShell } from './AdminShell';
 import {

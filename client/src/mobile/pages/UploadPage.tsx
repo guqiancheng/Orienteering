@@ -23,7 +23,7 @@ import {
   type UploadQueue,
   type UploadStatus,
 } from '../race';
-import { MOBILE_ROUTES } from '../routes';
+import { MOBILE_ROUTES } from '../paths';
 import { ExitRunDialog } from './ExitRunDialog';
 import { useExitFlow } from './useExitFlow';
 
