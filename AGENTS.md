@@ -1,7 +1,7 @@
 ## 当前执行口径（负责人裁决）
 
 - 主目录 `D:\Learning _projects\Orienteering` 常驻 master。模板 4 交当前主控台，当前持有人见 `docs/MASTER_CONSOLE_STATE.md`。活跃开发 worktree 上限 **10 个**，交接或变更以负责人最新明确指令为准。
-- 模板接力流水线规则见 `docs/RELAY_PIPELINE.md`（在途状态见 `docs/relay/STATE.md`）：流水线只能由助手 Trae Dot 发起、转交、终止；开发窗口与检验窗口仅执行收到的模板并按模板回报，禁止自行派发、转交、合入或改动任务表。
+- 模板接力流水线规则见 `docs/RELAY_PIPELINE.md`（在途状态见 `docs/relay/STATE.md`）：流水线由当前持有主控台的助手会话（调度者，Trae Dot 或其在 Codex 等客户端的对应会话，身份以 `docs/MASTER_CONSOLE_STATE.md` 当前持有人为准）发起、转交、终止；开发窗口与检验窗口仅执行收到的模板并按模板回报，禁止自行派发、转交、合入或改动任务表。
 - 所有窗口先从主目录读取最新已提交的 `AGENTS.md`、`docs/TASKS.csv` 和 `docs/PLAYBOOK.md`（也可用 `git show master:路径`），覆盖旧 worktree 的相反协作说明，无需为此合并 master。跨任务同步流程另见 master 的 `TECH_PLAN.md` §6.2.1；跨版本契约差异须明确处理。
 - 负责人将某任务某轮的检验指令直接发给某 AI，即指定该接收会话为本轮核验者，覆盖任务表和临时规则中的推荐对象，接收者无需因模型名称不同再次询问。同一轮可并行发给多名核验者，具体落盘与输出纪律见铁律 2。
 - 负责人提出“生成任务供派发”时，主控台直接准备独立 worktree、在 `TASKS.csv` 登记为开发中并输出正式模板 1，无需再等逐项预览确认；仅当负责人询问“有哪些可做/可派发”时，按 `dispatch` 输出只读预览。
