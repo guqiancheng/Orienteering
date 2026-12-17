@@ -1,0 +1,44 @@
+param(
+    [ValidateRange(1, 20)][int]$Repeat = 1,
+    [ValidateSet('chromium', 'msedge', 'chrome')][string]$Browser = 'chromium'
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$runtime = Join-Path ([IO.Path]::GetTempPath()) ("orienteering-race-" + [guid]::NewGuid().ToString('N'))
+$envOverrides = @{
+    DATA_DIR = Join-Path $runtime 'startup'
+    DATABASE_URL = 'sqlite:///' + (Join-Path $runtime 'startup/app.db').Replace('\', '/')
+    APP_SECRET_KEY = [guid]::NewGuid().ToString('N')
+    AMAP_WEB_SERVICE_KEY = ''
+    VITE_AMAP_JS_KEY = ''
+    VITE_AMAP_SECURITY_CODE = ''
+    VITE_API_BASE_URL = ''
+    RACE_BROWSER_CHANNEL = $Browser
+    PYTHONUTF8 = '1'
+    PYTHONDONTWRITEBYTECODE = '1'
+}
+$previous = @{}
+New-Item -Path $runtime -ItemType Directory | Out-Null
+Push-Location (Join-Path $root 'server')
+try {
+    foreach ($name in $envOverrides.Keys) {
+        $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        [Environment]::SetEnvironmentVariable($name, $envOverrides[$name], 'Process')
+    }
+
+    for ($round = 1; $round -le $Repeat; $round++) {
+        Write-Host "Race flow $round/$Repeat"
+        uv run --locked python -m pytest -q -s -p no:cacheprovider --basetemp (Join-Path $runtime "round-$round") tests/heavy/test_race_flow.py
+        if ($LASTEXITCODE -ne 0) { throw "Race flow failed in round $round (exit $LASTEXITCODE)." }
+    }
+} finally {
+    Pop-Location
+    foreach ($name in $previous.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
+    }
+    $resolved = (Resolve-Path -LiteralPath $runtime).Path
+    if ($resolved -eq $runtime) {
+        [IO.Directory]::Delete($resolved, $true)
+    }
+}

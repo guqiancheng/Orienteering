@@ -34,7 +34,18 @@
 | 从 `client/` 运行 `pnpm test:e2e` | 已有 Web 建赛与出图测试，真实高德用例按用例要求配置凭据。 |
 | `client/tests/unit/qr-scanner/scanMount.browser.mjs` | 已有浏览器取景、关闭释放、故障恢复和手输入口检查。需要启动本机移动端开发服务器。 |
 
-整套跨端编排待作为独立测试入口固化。固化时优先复用现有测试夹具和真实页面，赛中根据可观察状态同步，完成后关闭浏览器和服务并清除该场数据。
+### 一键演练
+
+在仓库根目录用 PowerShell 运行。需要 `uv`、Node.js、已安装的前端依赖（`cd client; pnpm install --frozen-lockfile`）和 Chromium 浏览器。首次使用 Playwright 自带 Chromium 时，从 `client/` 执行 `pnpm exec playwright install chromium`。也可直接选已安装的 Edge 或 Chrome。
+
+```powershell
+./scripts/test_race_flow.ps1
+./scripts/test_race_flow.ps1 -Browser msedge -Repeat 3
+```
+
+每轮包含一场 12 人正常赛、一场 12 人混合赛和一个独立的浏览器场景。浏览器场景验证正式赛事码在两个入口的解码、选手报名、管理员登录、网页建草稿、实时遥测、关赛后状态和历史详情。自动演练用合成底图发布这场赛事，现场裁决和关赛通过隔离赛事的 API 完成。
+
+假摄像头读取由实际二维码 PNG 生成的 Y4M 文件。画面固定尺寸、二维码保留原像素和留白，由浏览器的真实视频读取链路交给页面解码器。每轮使用新发出的赛事码、新建的测试数据库和浏览器上下文。某轮失败时命令以错误退出并报告失败断言，结束时关闭浏览器和服务并清除临时数据。
 
 ## 报告内容
 
