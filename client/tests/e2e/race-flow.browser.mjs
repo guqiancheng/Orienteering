@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import { createServer as createNetServer } from 'node:net';
 import { join } from 'node:path';
 import { chromium, expect } from '@playwright/test';
@@ -5,11 +6,12 @@ import { createServer } from 'vite';
 
 const { RACE_BACKEND: backend, RACE_EVENT: event, RACE_CODE: code, RACE_PIN: pin,
   RACE_QR_VIDEO: video, RACE_WEB_PASSWORD: password, RACE_BROWSER_CHANNEL: channel,
-  RACE_BROWSER_TEMP: tempDir, RACE_MIXED: mixed } = process.env;
+  RACE_BROWSER_TEMP: tempDir, RACE_MIXED: mixed, RACE_NORMAL: normal } = process.env;
 const eventApi = '/api/v1/events/' + event;
 const check = expect.configure({ timeout: 15_000 });
 const servers = [];
 let browser;
+let extraBrowser;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -242,18 +244,269 @@ async function verifyBrowserRace(mobile, web) {
   console.log('[网页端] 同一页面自动显示已结束，历史详情可打开');
 }
 
+async function coordPost(coordUrl, path, body) {
+  const response = await fetch(coordUrl + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  expect(response.ok, `coord ${path} failed: ${response.status}`).toBe(true);
+  return response.json();
+}
+
+async function holdButton(page, button, durationMs = 3250) {
+  await button.scrollIntoViewIfNeeded();
+  const box = await button.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(durationMs);
+  await page.mouse.up();
+}
+
+async function runNormalEndToEnd(mobile, web, config) {
+  const { basemap_path: basemapPath, photo_path: photoPath, coord_url: coordUrl, survey_points: surveyPoints } = config;
+  const webContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
+  const webPage = await webContext.newPage();
+
+  await webPage.goto(web + '/login');
+  await webPage.locator('#admin-password').fill(password);
+  await webPage.getByRole('button', { name: '登录', exact: true }).click();
+  await check(webPage).toHaveURL(/\/events$/);
+
+  await webPage.getByRole('button', { name: '新建赛事' }).click();
+  await webPage.locator('#event-name').fill('正常贯通测试赛');
+  await webPage.getByLabel('App 管理员 PIN').fill(pin);
+  await webPage.locator('input[name="map-mode"][value="IMAGE"]').check();
+  await webPage.getByRole('button', { name: '创建草稿' }).click();
+  await check(webPage).toHaveURL(/\/events\/\d+$/);
+  const eventId = Number(webPage.url().match(/\/events\/(\d+)$/)?.[1]);
+  expect(eventId).toBeGreaterThan(0);
+
+  const loginRes = await request('/api/v1/admin/login', { password });
+  await request(`/api/v1/events/${eventId}/survey-collections`, {
+    batch_id: 'normal-e2e-survey',
+    name: '贯通测试采集点',
+    points: surveyPoints,
+  }, loginRes.token);
+
+  const fileInput = webPage.locator('input[type="file"]').first();
+  await fileInput.setInputFiles(basemapPath);
+  await webPage.getByRole('button', { name: '上传并启用图片制图' }).click();
+  await check(webPage.getByText('底图已上传', { exact: false })).toBeVisible();
+
+  await webPage.getByRole('button', { name: '进入布点与坐标关联' }).click();
+  await check(webPage).toHaveURL(new RegExp(`/events/${eventId}/course$`));
+  const canvasImg = webPage.getByTestId('image-editor-viewport').locator('img');
+  await check(canvasImg).toBeVisible();
+  const imgBox = await canvasImg.boundingBox();
+  expect(imgBox).not.toBeNull();
+
+  const placeAt = async (kindLabel, fx, fy) => {
+    await webPage.getByRole('group', { name: '放置点位类型' }).getByRole('button', { name: kindLabel, exact: true }).click();
+    await webPage.mouse.click(imgBox.x + imgBox.width * fx, imgBox.y + imgBox.height * fy);
+  };
+  await placeAt('起点', 0.18, 0.22);
+  await placeAt('打卡点', 0.35, 0.35);
+  await placeAt('打卡点', 0.55, 0.45);
+  await placeAt('打卡点', 0.72, 0.62);
+  await placeAt('终点', 0.85, 0.80);
+
+  const bindings = [
+    ['起点真实坐标绑定', '点位 1'],
+    ['第 1 点真实坐标绑定', '点位 2'],
+    ['第 2 点真实坐标绑定', '点位 3'],
+    ['第 3 点真实坐标绑定', '点位 4'],
+    ['终点真实坐标绑定', '点位 5'],
+  ];
+  for (const [label, keyword] of bindings) {
+    const select = webPage.getByLabel(label);
+    const optionValue = await select.locator('option').evaluateAll((opts, kw) => {
+      const hit = opts.find((opt) => (opt.textContent || '').includes(kw));
+      return hit ? hit.value : '';
+    }, keyword);
+    expect(optionValue, `missing survey option for ${label}`).not.toBe('');
+    await select.selectOption(optionValue);
+  }
+
+  await webPage.getByRole('button', { name: '保存草稿' }).click();
+  await check(webPage.getByRole('status').filter({ hasText: '已保存草稿' })).toBeVisible();
+
+  await webPage.goto(`${web}/events/${eventId}`);
+  const artifactPanel = webPage.getByRole('region', { name: '产物与发布' });
+  await artifactPanel.getByRole('button', { name: '生成整套产物' }).click();
+  await check(artifactPanel.getByRole('button', { name: '发布赛事' })).toBeEnabled({ timeout: 30_000 });
+
+  for (const artifactName of ['map_player.png', 'map_staff.png', 'cards.pdf']) {
+    const row = artifactPanel.getByRole('listitem').filter({ hasText: artifactName });
+    const [download] = await Promise.all([
+      webPage.waitForEvent('download'),
+      row.getByRole('button', { name: '下载' }).click(),
+    ]);
+    const savedPath = await download.path();
+    expect(savedPath).toBeTruthy();
+    expect((await stat(savedPath)).size).toBeGreaterThan(0);
+  }
+
+  await artifactPanel.getByRole('button', { name: '发布赛事' }).click();
+  await webPage.getByRole('dialog', { name: '确认发布赛事？' }).getByRole('button', { name: '确认发布' }).click();
+  const joinCodeLocator = artifactPanel.getByTestId('join-code');
+  await check(joinCodeLocator).toBeVisible();
+  const joinCode = (await joinCodeLocator.innerText()).trim();
+  expect(joinCode).toHaveLength(6);
+  console.log(`[网页办赛] 创建图片赛、布点绑坐标、出图下载并发布，赛事码=${joinCode}`);
+
+  const { qr_video_path: qrVideoPath } = await coordPost(coordUrl, '/published', {
+    event_id: eventId,
+    join_code: joinCode,
+  });
+
+  extraBrowser = await chromium.launch({
+    channel,
+    args: ['--use-fake-device-for-media-stream', '--use-file-for-fake-video-capture=' + qrVideoPath],
+  });
+
+  const playerContext = await extraBrowser.newContext({ viewport: { width: 390, height: 844 } });
+  await playerContext.grantPermissions(['camera'], { origin: mobile });
+  const player = await playerContext.newPage();
+  await player.goto(mobile + '/join');
+  await player.getByRole('button', { name: '扫描二维码' }).click();
+  await check(player.locator('#join-code')).toHaveValue(joinCode);
+  await player.locator('#player-name').fill('浏览器全流程选手');
+  await player.getByRole('button', { name: '报名并进入候赛' }).click();
+  await check(player.getByText('候赛中', { exact: true })).toBeVisible();
+  const lobbyHeader = await player.getByText(/浏览器全流程选手 · 参赛号 \d+/).innerText();
+  const bib = lobbyHeader.match(/参赛号 (\d+)/)?.[1];
+  expect(bib).toBeTruthy();
+  await coordPost(coordUrl, '/player-joined', { player_name: '浏览器全流程选手', bib });
+
+  const marshalContext = await extraBrowser.newContext({ viewport: { width: 390, height: 844 } });
+  await marshalContext.grantPermissions(['camera'], { origin: mobile });
+  const marshal = await marshalContext.newPage();
+  await marshal.goto(mobile + '/admin/login');
+  await marshal.getByRole('button', { name: '扫描参赛码或草稿采点码', exact: true }).click();
+  await check(marshal.locator('#admin-event-ref')).toHaveValue(joinCode);
+  await marshal.locator('#admin-pin').fill(pin);
+  await marshal.getByRole('button', { name: '登录赛事管理' }).click();
+  await check(marshal).toHaveURL(/\/monitor$/);
+
+  await coordPost(coordUrl, '/start-waves', {});
+  await player.getByRole('button', { name: '开始比赛' }).click();
+  await player.getByRole('dialog', { name: /确认起表/ }).getByRole('button', { name: '确认起表' }).click();
+  await check(player).toHaveURL(/\/race$/);
+
+  const punchControl = async (point, retake) => {
+    await player.evaluate(({ lng, lat }) => {
+      localStorage.setItem(
+        'CapacitorStorage.orienteering.mock_gps',
+        JSON.stringify({ enabled: true, lat, lng, accuracy: 5 }),
+      );
+    }, point);
+    await check(player.getByRole('button', { name: '拍照打卡' })).toBeVisible();
+    const [chooser] = await Promise.all([
+      player.waitForEvent('filechooser'),
+      player.getByRole('button', { name: '拍照打卡' }).click(),
+    ]);
+    await chooser.setFiles(photoPath);
+    if (retake) {
+      await check(player.getByRole('button', { name: '重拍' })).toBeVisible();
+      const [retakeChooser] = await Promise.all([
+        player.waitForEvent('filechooser'),
+        player.getByRole('button', { name: '重拍' }).click(),
+      ]);
+      await retakeChooser.setFiles(photoPath);
+    }
+    await player.getByRole('button', { name: '确认打卡' }).click();
+  };
+
+  await punchControl({ lng: surveyPoints[1].lng_wgs84, lat: surveyPoints[1].lat_wgs84 }, false);
+  await punchControl({ lng: surveyPoints[2].lng_wgs84, lat: surveyPoints[2].lat_wgs84 }, true);
+  await punchControl({ lng: surveyPoints[3].lng_wgs84, lat: surveyPoints[3].lat_wgs84 }, false);
+
+  let putAttemptCount = 0;
+  const attemptRoute = '**/api/v1/runs/*/attempts/*';
+  await player.route(attemptRoute, async (route) => {
+    if (route.request().method() === 'PUT') {
+      putAttemptCount += 1;
+      if (putAttemptCount === 3) {
+        await route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({ code: 'SIMULATED_OFFLINE', message: '模拟弱网：第 3 点上传失败' }),
+        });
+        return;
+      }
+    }
+    await route.continue();
+  });
+
+  const stopButton = player.getByRole('button', { name: '完成打卡并停表（长按 3 秒）' });
+  await check(stopButton).toBeEnabled();
+  await holdButton(player, stopButton);
+  await check(player).toHaveURL(/\/upload$/);
+  await check(player.getByText('已收到停表回执', { exact: true }).first()).toBeVisible();
+  await check(player.getByRole('button', { name: '重试上传' })).toBeVisible();
+
+  await marshal.getByRole('navigation', { name: '管理员页面切换' }).getByRole('button', { name: '关赛', exact: true }).click();
+  await check(marshal.getByRole('heading', { name: /^已停表但照片未传齐（1）$/ })).toBeVisible();
+  await check(marshal.getByText(/浏览器全流程选手 · 参赛号/)).toBeVisible();
+
+  await player.unroute(attemptRoute);
+  await player.getByRole('button', { name: '重试上传' }).click();
+  const viewResultBtn = player.getByRole('button', { name: '查看成绩' });
+  await check(viewResultBtn).toBeVisible({ timeout: 25_000 });
+  await viewResultBtn.click();
+  await check(player).toHaveURL(/\/result$/);
+  await check(player.getByText('成绩有效', { exact: true }).first()).toBeVisible({ timeout: 25_000 });
+  await check(player.getByRole('button', { name: '确认成绩' })).toBeVisible({ timeout: 25_000 });
+  await player.getByRole('button', { name: '确认成绩' }).click();
+  const confirmScoreBtn = player.getByRole('dialog', { name: /确认成绩/ }).getByRole('button', { name: '确认成绩（长按 3 秒）' });
+  await holdButton(player, confirmScoreBtn);
+  await check(player.getByText('已确认成绩，不可撤销。', { exact: true })).toBeVisible();
+  console.log(`[选手端] 扫码候赛（bib=${bib}）→ 三点打卡含重拍 → 长按停表 → 弱网补传 → 长按确认成绩通过`);
+
+  await coordPost(coordUrl, '/player-done', {});
+  await marshal.getByRole('button', { name: '刷新关赛预览' }).click();
+  await check(marshal.getByRole('heading', { name: /^已停表但照片未传齐/ })).toHaveCount(0);
+  const normalEndBtn = marshal.getByRole('button', { name: '正常关赛', exact: true });
+  await check(normalEndBtn).toBeEnabled({ timeout: 20_000 });
+  await normalEndBtn.click();
+  await marshal.getByRole('dialog', { name: '正常关赛确认' }).getByRole('button', { name: '确认正常关赛', exact: true }).click();
+  await check(marshal.getByText('赛事已结束，排行榜已锁定。', { exact: true })).toBeVisible();
+  await marshal.getByRole('button', { name: '查看锁定排行榜', exact: true }).click();
+  await check(marshal.getByText('已锁定', { exact: true })).toBeVisible();
+  await check(marshal.getByRole('listitem').filter({ hasText: /· 参赛号/ })).toHaveCount(12);
+
+  await webPage.goto(web + '/history');
+  const historyLink = webPage.getByRole('link', { name: '正常贯通测试赛', exact: true });
+  await check(historyLink).toBeVisible();
+  await historyLink.click();
+  await check(webPage).toHaveURL(new RegExp(`/history/${eventId}$`));
+  await check(webPage.getByText('12 / 12', { exact: true })).toBeVisible();
+  const boardRow = webPage.locator('tbody tr').filter({ hasText: '浏览器全流程选手' }).filter({ hasText: bib });
+  await check(boardRow).toHaveCount(1);
+  console.log(`[历史对账] 正常关赛锁榜 12 人，网页历史列表进入详情并核对 bib=${bib} 入榜`);
+
+  await playerContext.close();
+  await marshalContext.close();
+  await webContext.close();
+}
+
 try {
   const mobile = await startFrontend('mobile');
   browser = await chromium.launch({
     channel,
     args: video ? ['--use-fake-device-for-media-stream', '--use-file-for-fake-video-capture=' + video] : [],
   });
-  if (mixed) {
+  if (normal) {
+    await runNormalEndToEnd(mobile, await startFrontend('web'), JSON.parse(normal));
+  } else if (mixed) {
     await administerMixedRace(mobile, JSON.parse(mixed));
   } else {
     await verifyBrowserRace(mobile, await startFrontend('web'));
   }
 } finally {
+  await extraBrowser?.close();
   await browser?.close();
   for (const server of servers.reverse()) await server.close();
 }
