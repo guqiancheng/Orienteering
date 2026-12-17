@@ -219,10 +219,12 @@ async function verifyBrowserRace(mobile, web) {
   await marshal.getByRole('button', { name: '立即刷新现场看板' }).click();
   const marshalMetric = (label) => marshal.locator('div.rounded-lg')
     .filter({ has: marshal.getByText(label, { exact: true }) });
-  await check(marshalMetric('在途 / 总人数')).toContainText('0 / 4');
-  await check(marshalMetric('在途 / 总人数')).toContainText('冲线率 75.0% · 冲线 3');
-  await check(marshalMetric('核验完成')).toContainText('2');
-  await check(marshalMetric('成绩有效')).toContainText('1');
+  const marshalMetricValue = (label) => marshalMetric(label).locator('p').nth(1);
+  const marshalMetricHint = (label) => marshalMetric(label).locator('p').nth(2);
+  await check(marshalMetricValue('在途 / 总人数')).toHaveText('0 / 4');
+  await check(marshalMetricHint('在途 / 总人数')).toHaveText('冲线率 75.0% · 冲线 3');
+  await check(marshalMetricValue('核验完成')).toHaveText('2');
+  await check(marshalMetricValue('成绩有效')).toHaveText('1');
   console.log('[网页/移动对账] 冲线/核验完成/成绩有效=3/2/1，双端指标一致');
   console.log('[网页端] 登录和创建草稿通过，赛事页自动更新在途人数和冲线动态');
 
@@ -609,7 +611,7 @@ async function runAbandonFlow(mobile) {
   await check(player).toHaveURL(/\/race$/);
 
   const abandonBtn = player.getByRole('button', { name: '放弃比赛（长按 3 秒）' });
-  await holdButton(player, abandonBtn, 3200);
+  await holdButton(player, abandonBtn, 3300);
   await check(player).toHaveURL(/\/upload$/);
   await check(player.getByRole('heading', { name: '已弃权', exact: true })).toBeVisible();
   await player.getByRole('button', { name: '查看成绩' }).click();
@@ -620,7 +622,7 @@ async function runAbandonFlow(mobile) {
   expect(storedBeforeExit).not.toBeNull();
   await player.getByRole('button', { name: '重跑或退出比赛' }).click();
   const exitDialog = player.getByRole('dialog', { name: '确认重跑或退出比赛？' });
-  await holdButton(player, exitDialog.getByRole('button', { name: '确认退出（长按 3 秒）' }), 3200);
+  await holdButton(player, exitDialog.getByRole('button', { name: '确认退出（长按 3 秒）' }), 3300);
   await check(player).toHaveURL(/\/join$/);
 
   const storedAfterExit = await player.evaluate(() => localStorage.getItem('CapacitorStorage.orienteering.race.state'));
