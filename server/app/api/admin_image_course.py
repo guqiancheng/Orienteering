@@ -34,11 +34,9 @@ from app.schemas import (
     SaveImageCoursePointsRequest,
 )
 from app.services.db_locking import lock_event_row
-from app.services.event_helpers import (
-    base_image as _base_image,
-    ordered_checkpoints as _ordered_checkpoints,
-    require_draft as _require_draft,
-)
+from app.services.event_helpers import base_image as _base_image
+from app.services.event_helpers import ordered_checkpoints as _ordered_checkpoints
+from app.services.event_helpers import require_draft as _require_draft
 from app.services.run_helpers import get_event
 
 router = APIRouter(tags=["admin-image-course"], responses=ADMIN_ERROR_RESPONSES)
