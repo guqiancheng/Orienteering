@@ -241,7 +241,7 @@
   .symbol-group { margin-bottom: 5px; }
   .group-header {
     width: 100%; display: flex; align-items: center; gap: 7px; padding: 7px 4px 6px;
-    border: 0; background: transparent; text-align: left;
+    border: 0; text-align: left;
     position: sticky; top: -7px; z-index: 3; background: #fff;
     border-bottom: 1px solid #edf1f6;
   }
@@ -351,7 +351,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           新建空白
         </button>
-        <select class="compact" id="mapScale" title="地图比例尺">
+        <select class="compact" id="mapScale" title="地图比例尺" aria-label="地图比例尺">
           <option value="4000">1:4000</option>
           <option value="5000">1:5000</option>
         </select>
@@ -392,7 +392,7 @@
       </div>
 
       <div class="topgroup divider-left">
-        <select class="compact" id="pngScale" title="PNG 导出倍率">
+        <select class="compact" id="pngScale" title="PNG 导出倍率" aria-label="PNG 导出倍率">
           <option value="2">2×</option>
           <option value="3">3×</option>
         </select>
@@ -541,10 +541,10 @@
   </div>
 </div>
 
-<input type="file" id="fileImage" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
-<input type="file" id="fileGpx" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden>
+<input type="file" id="fileImage" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="导入参考底图" hidden>
+<input type="file" id="fileGpx" accept=".gpx,application/gpx+xml,application/xml,text/xml" aria-label="导入 GPX 轨迹" hidden>
 
-<script src="https://unpkg.com/paper@0.12.18/dist/paper-full.min.js"></script>
+<script src="https://unpkg.com/paper@0.12.18/dist/paper-full.min.js" integrity="sha384-ewKuwaDQrLibhhwj/0Nti36nJMO/95G8u9Yh4puFDMjo8QGGeIGhjCLKBlRnSQIZ" crossorigin="anonymous"></script>
 <script>
 'use strict';
 
@@ -950,7 +950,7 @@ function nextControlLabel(snapNumber) {
   } else {
     num = String(state.nextControlNumber++);
   }
-  const n = parseInt(num, 10);
+  const n = Number.parseInt(num, 10);
   if (!Number.isNaN(n) && n >= state.nextControlNumber) state.nextControlNumber = n + 1;
   return num;
 }
@@ -1400,7 +1400,7 @@ function updateControlNumber(input) {
   obj.data.number = val;
   const label = obj.children.find(c => c.data && c.data.role === 'controlLabel');
   if (label) label.content = val;
-  const num = parseInt(val, 10);
+  const num = Number.parseInt(val, 10);
   if (!Number.isNaN(num) && num >= state.nextControlNumber) state.nextControlNumber = num + 1;
   pushHistory();
   renderOverlay();
@@ -1447,7 +1447,7 @@ function convertObjectSymbol(obj, newSymbolId) {
   snap.id = oldId;
   const sym = SYMBOLS[newSymbolId];
   if (sym.kind === 'point') {
-    snap.number = sym.code === '702' ? null : null;
+    snap.number = null;
     if (sym.code !== '702') delete snap.number;
   }
   try { obj.remove(); } catch (e) { /* noop */ }
@@ -3066,7 +3066,7 @@ function syncRefControls() {
 }
 
 function updateRefOpacityFromSlider() {
-  state.refOpacity = clamp(parseInt($('refOpacity').value, 10) || 0, 0, 100) / 100;
+  state.refOpacity = clamp(Number.parseInt($('refOpacity').value, 10) || 0, 0, 100) / 100;
   $('refOpacityVal').textContent = Math.round(state.refOpacity * 100) + '%';
   const raster = getRefRaster();
   if (raster) raster.opacity = state.refOpacity;
@@ -3128,14 +3128,14 @@ function parseGpxText(text) {
   const wpts = Array.from(doc.getElementsByTagName('wpt'));
   if (!trkpts.length && !rtepts.length && !wpts.length) throw new Error('未找到 trkpt / rtept / wpt 点');
   const first = trkpts[0] || rtepts[0] || wpts[0];
-  const lat0 = parseFloat(first.getAttribute('lat'));
-  const lon0 = parseFloat(first.getAttribute('lon'));
+  const lat0 = Number.parseFloat(first.getAttribute('lat'));
+  const lon0 = Number.parseFloat(first.getAttribute('lon'));
   if (Number.isNaN(lat0) || Number.isNaN(lon0)) throw new Error('GPX 坐标无效');
   const cosLat = Math.cos(lat0 * Math.PI / 180);
   const k = 4000 / state.mapScale;
   const toWorld = (el) => {
-    const lat = parseFloat(el.getAttribute('lat'));
-    const lon = parseFloat(el.getAttribute('lon'));
+    const lat = Number.parseFloat(el.getAttribute('lat'));
+    const lon = Number.parseFloat(el.getAttribute('lon'));
     if (Number.isNaN(lat) || Number.isNaN(lon)) return null;
     const xm = (lon - lon0) * 111320 * cosLat;
     const ym = -(lat - lat0) * 111320;
@@ -3526,7 +3526,7 @@ async function handleExportPng() {
   try {
     const svg = exportSvgString();
     if (!svg) { showToast('画布为空，无可导出的图像内容', 'warn'); return; }
-    const factor = parseInt($('pngScale').value, 10) || 2;
+    const factor = Number.parseInt($('pngScale').value, 10) || 2;
     const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
     if (doc.getElementsByTagName('parsererror').length) throw new Error('SVG 序列化异常');
     const root = doc.documentElement;
@@ -3539,8 +3539,8 @@ async function handleExportPng() {
       }
     }
     if (!(vbW > 0 && vbH > 0)) {
-      vbW = parseFloat(root.getAttribute('width')) || 0;
-      vbH = parseFloat(root.getAttribute('height')) || 0;
+      vbW = Number.parseFloat(root.getAttribute('width')) || 0;
+      vbH = Number.parseFloat(root.getAttribute('height')) || 0;
       root.setAttribute('viewBox', `0 0 ${vbW} ${vbH}`);
     }
     if (!(vbW > 0 && vbH > 0)) throw new Error('无法计算导出边界');
@@ -3627,7 +3627,7 @@ function omapSymbolId(sym) {
 function hexToRgb01(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex);
   if (!m) return [0, 0, 0];
-  const n = parseInt(m[1], 16);
+  const n = Number.parseInt(m[1], 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 function xmlEsc(v) {
@@ -3923,7 +3923,7 @@ function clearCanvasCore() {
 }
 
 function newBlankCanvas() {
-  state.mapScale = parseInt($('mapScale').value, 10) || 4000;
+  state.mapScale = Number.parseInt($('mapScale').value, 10) || 4000;
   clearCanvasCore();
   state.docLabel = '空白画布';
   state.activeSymbolId = '521';
@@ -3939,7 +3939,7 @@ function newBlankCanvas() {
 }
 
 function loadDemoCampus() {
-  state.mapScale = parseInt($('mapScale').value, 10) || 4000;
+  state.mapScale = Number.parseInt($('mapScale').value, 10) || 4000;
   clearCanvasCore();
   state.docLabel = '示范校园';
   const specs = buildDemoSpecs();
@@ -4023,7 +4023,7 @@ function bindUI() {
     );
   });
   $('mapScale').addEventListener('change', () => {
-    state.mapScale = parseInt($('mapScale').value, 10) || 4000;
+    state.mapScale = Number.parseInt($('mapScale').value, 10) || 4000;
     drawHud();
     updateStatus();
   });
@@ -4086,7 +4086,7 @@ function bindUI() {
 
 function initApp() {
   resizeStage();
-  state.mapScale = parseInt($('mapScale').value, 10) || 4000;
+  state.mapScale = Number.parseInt($('mapScale').value, 10) || 4000;
   state.activeSymbolId = '521';
   state.tool = 'ortho';
   state.pointPlace = false;

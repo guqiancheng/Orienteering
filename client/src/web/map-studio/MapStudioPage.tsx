@@ -730,7 +730,7 @@ function StudioWorkbench() {
                 max="100"
                 value={Math.round(ui.refOpacity * 100)}
                 disabled={!ui.hasRefImage}
-                onChange={(e) => engine?.setRefOpacity(parseInt(e.target.value, 10) || 0)}
+                onChange={(e) => engine?.setRefOpacity(Number.parseInt(e.target.value, 10) || 0)}
               />
               <span className="ref-opacity-val">{Math.round(ui.refOpacity * 100)}%</span>
               <button
@@ -1336,6 +1336,7 @@ function StudioWorkbench() {
         <div
           id="ms-modal"
           className="modal-backdrop"
+          role="presentation"
           onClick={(e) => {
             if (e.target === e.currentTarget) closeModal(false);
           }}
@@ -1361,6 +1362,7 @@ function StudioWorkbench() {
         <div
           id="ms-library-modal"
           className="modal-backdrop"
+          role="presentation"
           onClick={(e) => {
             if (e.target === e.currentTarget && !librarySaveBusy) setLibrarySaveOpen(false);
           }}
@@ -1396,6 +1398,7 @@ function StudioWorkbench() {
                       type="radio"
                       name="ms-library-type"
                       value="BASE_MAP"
+                      aria-label="纯净底图 自动剥离紫色路线"
                       checked={libraryType === 'BASE_MAP'}
                       disabled={librarySaveBusy}
                       onChange={() => setLibraryType('BASE_MAP')}
@@ -1410,6 +1413,7 @@ function StudioWorkbench() {
                       type="radio"
                       name="ms-library-type"
                       value="FINISHED_MAP"
+                      aria-label="成品图 保留紫色点圈连线"
                       checked={libraryType === 'FINISHED_MAP'}
                       disabled={librarySaveBusy}
                       onChange={() => setLibraryType('FINISHED_MAP')}

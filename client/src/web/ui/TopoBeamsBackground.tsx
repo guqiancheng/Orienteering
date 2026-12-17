@@ -118,5 +118,12 @@ export function TopoBeamsBackground({ className, paused = false }: TopoBeamsBack
     };
   }, [paused, reducedMotion]);
 
-  return <canvas ref={canvasRef} className={cn('tac-topo', className)} aria-hidden="true" />;
+  return (
+    <canvas
+      ref={canvasRef}
+      className={cn('tac-topo', className)}
+      aria-hidden="true"
+      tabIndex={-1}
+    />
+  );
 }

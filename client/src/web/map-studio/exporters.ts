@@ -134,7 +134,7 @@ export function omapSymbolId(sym: SymbolDef): string {
 export function hexToRgb01(hex: string): [number, number, number] {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex);
   if (!m) return [0, 0, 0];
-  const n = parseInt(m[1], 16);
+  const n = Number.parseInt(m[1], 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
@@ -350,8 +350,8 @@ export async function svgTextToPngBlob(
     }
   }
   if (!(vbW > 0 && vbH > 0)) {
-    vbW = parseFloat(root.getAttribute('width') || '') || 0;
-    vbH = parseFloat(root.getAttribute('height') || '') || 0;
+    vbW = Number.parseFloat(root.getAttribute('width') || '') || 0;
+    vbH = Number.parseFloat(root.getAttribute('height') || '') || 0;
     root.setAttribute('viewBox', `0 0 ${vbW} ${vbH}`);
   }
   if (!(vbW > 0 && vbH > 0)) throw new Error('无法计算导出边界');
