@@ -97,6 +97,7 @@ async function administerMixedRace(mobile, { appeal, dnf }) {
   await check(entries).toHaveCount(8);
   await check(entries.filter({ hasText: appeal.player_name })).toHaveCount(0);
   await check(entries.filter({ hasText: dnf.player_name })).toHaveCount(0);
+  await context.close();
   console.log('[混合赛管理员] 界面驳回申诉、核对未完赛名单，勾选后强制关赛，榜单锁定 8 人');
 }
 
@@ -123,7 +124,6 @@ async function verifyBrowserRace(mobile, web) {
   await marshal.getByRole('button', { name: '登录赛事管理' }).click();
   await check(marshal).toHaveURL(/\/monitor$/);
   await check(marshal.getByText('实时态势', { exact: true })).toBeVisible();
-  await marshalContext.close();
   console.log('[移动端] 同一赛事码解码通过，管理员以 PIN 进入监控');
 
   const page = await browser.newPage();
@@ -171,15 +171,39 @@ async function verifyBrowserRace(mobile, web) {
   console.log('[网页端] 冲线/核验完成/成绩有效=3/2/1，缺照片选手只计冲线');
   console.log('[网页端] 登录和创建草稿通过，赛事页自动更新在途人数和冲线动态');
 
-  const session = await request(eventApi + '/admin-session', { pin });
-  const preview = await request(eventApi + '/end-preview', undefined, session.admin_token);
-  const end = await request(eventApi + '/end', {
+  await marshal.getByRole('navigation', { name: '管理员页面切换' }).getByRole('button', { name: '关赛', exact: true }).click();
+  await check(marshal.getByRole('heading', { name: '关赛预览' })).toBeVisible();
+  await check(marshal.getByRole('heading', { name: /^未收到停表回执 · 强制关赛记为未完赛（1）$/ })).toBeVisible();
+  await check(marshal.getByRole('heading', { name: /^已停表但照片未传齐（1）$/ })).toBeVisible();
+  await marshal.getByRole('button', { name: '强制关赛', exact: true }).click();
+  const dialog = marshal.getByRole('dialog', { name: '强制关赛确认' });
+  const confirmEnd = dialog.getByRole('button', { name: '确认强制关赛', exact: true });
+  const confirmDnf = dialog.getByRole('checkbox', { name: '未收到停表回执的 1 名选手记为未完赛。' });
+  const confirmIncomplete = dialog.getByRole('checkbox', {
+    name: '已停表的 1 名选手记为照片未传齐， 保留停表回执和原因，不计入排名。',
+  });
+  const isEndRequest = (req) => req.method() === 'POST' && new URL(req.url()).pathname === eventApi + '/end';
+  const endRequests = [];
+  marshal.on('request', (req) => { if (isEndRequest(req)) endRequests.push(req); });
+  await confirmEnd.click();
+  await check(dialog.getByText('请核对受影响的选手，逐项勾选确认后再强制关赛。', { exact: true })).toBeVisible();
+  expect(endRequests).toHaveLength(0);
+
+  await confirmDnf.check();
+  await confirmIncomplete.check();
+  const submitted = marshal.waitForResponse((res) => isEndRequest(res.request()));
+  await confirmEnd.click();
+  const end = await submitted;
+  expect(end.status()).toBe(200);
+  expect(end.request().postDataJSON()).toMatchObject({
     mode: 'FORCE',
-    expected_state_version: preview.state_version,
-    confirm_dnf_run_ids: preview.not_finished.map((row) => row.run_id),
-    confirm_incomplete_upload_run_ids: preview.incomplete_upload.map((row) => row.run_id),
-  }, session.admin_token);
-  expect(end.status).toBe('ENDED');
+    confirm_incomplete_upload_run_ids: [runner.run_id],
+  });
+  expect(await end.json()).toMatchObject({ status: 'ENDED', dnf_count: 1 });
+  await check(marshal.getByText('赛事已结束，排行榜已锁定。', { exact: true })).toBeVisible();
+  await marshalContext.close();
+  console.log('[移动端] 管理员界面核对未完赛与缺照片名单后强制关赛');
+
   await check(page.getByRole('region', { name: '赛事信息' }).getByText('已结束', { exact: true })).toBeVisible();
   await check(page.getByRole('complementary', { name: '赛事操作舱' }).getByText('已结束', { exact: true })).toBeVisible();
   await page.goto(web + '/history/' + event);
@@ -188,7 +212,7 @@ async function verifyBrowserRace(mobile, web) {
 }
 
 try {
-  const mobile = await startFrontend('mobile', 18691);
+  const mobile = await startFrontend('mobile', 0);
   browser = await chromium.launch({
     channel,
     args: video ? ['--use-fake-device-for-media-stream', '--use-file-for-fake-video-capture=' + video] : [],
@@ -196,7 +220,7 @@ try {
   if (mixed) {
     await administerMixedRace(mobile, JSON.parse(mixed));
   } else {
-    await verifyBrowserRace(mobile, await startFrontend('web', 18692));
+    await verifyBrowserRace(mobile, await startFrontend('web', 0));
   }
 } finally {
   await browser?.close();

@@ -176,6 +176,8 @@ def test_race_closes_with_expected_results(http, live_server, monkeypatch, tmp_p
         rows = {row["run_id"]: row for row in monitor["runners"]}
         appeal = rows[preview["pending_appeals"][0]["run_id"]]
         assert (appeal["appeal_state"], appeal["outcome"]) == ("REJECTED", "INVALID")
+        abandoned = [run for run, outcome in results.items() if outcome == "ABANDONED"]
+        assert [row["run_id"] for row in rows.values() if row["outcome"] == "ABANDONED"] == abandoned
         assert [row["run_id"] for row in rows.values() if row["outcome"] == "DNF"] == dnf
     else:
         assert preview["can_normal_end"], preview

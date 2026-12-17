@@ -39,8 +39,12 @@ try {
     foreach ($name in $previous.Keys) {
         [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
     }
-    $resolved = (Resolve-Path -LiteralPath $runtime).Path
+    $resolved = (Resolve-Path -LiteralPath $runtime -ErrorAction SilentlyContinue).Path
     if ($resolved -eq $runtime) {
-        [IO.Directory]::Delete($resolved, $true)
+        try {
+            [IO.Directory]::Delete($resolved, $true)
+        } catch {
+            Write-Warning "Failed to remove temporary directory ${resolved}: $_"
+        }
     }
 }
