@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import {
   cn,
   MetricTile,
+  MotionGrid,
+  MotionGridItem,
   SpotlightCard,
   StatusPulse,
   TopoBeamsBackground,
@@ -62,7 +64,7 @@ describe('cn', () => {
   });
 });
 
-describe('v1.6 design tokens', () => {
+describe('Web and App design tokens', () => {
   it('locks the required client dependencies without heavy UI frameworks', () => {
     const deps = PACKAGE_JSON.dependencies ?? {};
     expect(deps['framer-motion']).toBeTruthy();
@@ -73,9 +75,9 @@ describe('v1.6 design tokens', () => {
 
   it('defines the Web tactical palette and keeps it isolated from App themes', () => {
     const web = blockFor(INDEX_CSS, '.web-tactical');
-    expect(token(web, 'tactical-bg')).toBe('#09090b');
-    expect(token(web, 'tactical-surface')).toBe('#111318');
-    expect(token(web, 'tactical-accent')).toBe('#d946ef');
+    expect(token(web, 'tactical-bg')).toBe('#061013');
+    expect(token(web, 'tactical-surface')).toBe('#0e2026');
+    expect(token(web, 'tactical-accent')).toBe('#10b981');
     expect(token(web, 'tactical-accent-iof')).toBe('#a626a4');
     expect(token(web, 'tactical-green')).toBe('#10b981');
     expect(token(web, 'tactical-amber')).toBe('#f59e0b');
@@ -106,8 +108,11 @@ describe('v1.6 design tokens', () => {
     expect(contrast(token(web, 'tactical-amber'), webSurface)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(token(web, 'tactical-danger'), webSurface)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(token(web, 'tactical-focus'), webSurface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(token(web, 'tactical-accent'), token(web, 'tactical-surface-2'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(token(web, 'tactical-on-accent'), token(web, 'tactical-accent'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(token(web, 'tactical-control-border'), token(web, 'tactical-bg-end'))).toBeGreaterThanOrEqual(3);
     // IOF 原色仅作线条/图形，要求达到非文本 3:1 边界
-    expect(contrast(token(web, 'tactical-accent-iof'), webSurface)).toBeGreaterThanOrEqual(3);
+    expect(contrast(token(web, 'tactical-accent-iof'), token(web, 'tactical-iof-ground'))).toBeGreaterThanOrEqual(3);
 
     for (const selector of ['.mobile-outdoor', '.mobile-night']) {
       const theme = blockFor(INDEX_CSS, selector);
@@ -138,7 +143,7 @@ describe('v1.6 design tokens', () => {
     expect(web).toContain('--ui-ink: var(--tactical-ink)');
     expect(web).toContain('--ui-surface: var(--tactical-surface)');
     expect(web).toContain('--ui-focus: var(--tactical-focus)');
-    expect(contrast(token(web, 'ui-border'), '#111318')).toBeGreaterThanOrEqual(3);
+    expect(contrast(token(web, 'ui-border'), '#0e2026')).toBeGreaterThanOrEqual(3);
     expect(contrast(token(web, 'ui-on-danger'), token(web, 'ui-danger-surface'))).toBeGreaterThanOrEqual(4.5);
 
     const outdoor = blockFor(sharedCss, '.mobile-outdoor');
@@ -154,7 +159,6 @@ describe('v1.6 design tokens', () => {
   it('disables primitive animations and transitions under prefers-reduced-motion', () => {
     const reduceBlock = WEB_UI_CSS.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*)\}\s*$/);
     expect(reduceBlock, 'missing reduced-motion media block').not.toBeNull();
-    expect(reduceBlock![1]).toContain('.tac-topo__beam');
     expect(reduceBlock![1]).toContain('.tac-status--pulsing');
     expect(reduceBlock![1]).toContain('animation: none');
     expect(reduceBlock![1]).toContain('transition: none');
@@ -179,14 +183,19 @@ describe('Web UI motion primitives', () => {
     expect(staticHtml).toContain('静态卡片');
   });
 
-  it('renders TopoBeamsBackground as hidden decorative contours and beams', () => {
+  it('renders the contour canvas as a hidden decoration', () => {
     const html = renderToStaticMarkup(<TopoBeamsBackground className="opacity-80" />);
     expect(html).toContain('aria-hidden="true"');
     expect(html).toContain('tac-topo opacity-80');
-    expect(html).toContain('tac-topo__beam--magenta');
-    expect(html).toContain('tac-topo__beam--green');
-    expect(html.match(/<ellipse/g)).toHaveLength(17);
-    expect(html.match(/tac-topo__contour--soft/g)).toHaveLength(5);
+    expect(html).toMatch(/^<canvas /);
+    expect(blockFor(WEB_UI_CSS, '.tac-topo')).toContain('pointer-events: none');
+  });
+
+  it('preserves native list semantics for staggered entries', () => {
+    const html = renderToStaticMarkup(
+      <MotionGrid as="ul"><MotionGridItem as="li">赛事</MotionGridItem></MotionGrid>,
+    );
+    expect(html).toMatch(/<ul[^>]*><li[^>]*>赛事<\/li><\/ul>/);
   });
 
   it('renders MetricTile with label, value, unit, hint and tone', () => {

@@ -12,6 +12,8 @@ const TOKEN_KEY = 'orienteering.admin.token.v1';
 function stubBrowser(): void {
   const data = new Map<string, string>([[TOKEN_KEY, 'test-token']]);
   vi.stubGlobal('window', {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
     location: { origin: 'http://192.0.2.10:15505', hostname: '192.0.2.10' },
     localStorage: {
       getItem: (key: string) => data.get(key) ?? null,
@@ -39,8 +41,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('v1.6 Web tactical shell', () => {
-  it('renders AdminLayout with persistent sidebar entries and the current page marked', () => {
+describe('Web tactical shell', () => {
+  it('renders AdminLayout with floating navigation links and the current page marked', () => {
     const html = render(
       <AdminLayout
         title="赛事列表"
@@ -53,15 +55,15 @@ describe('v1.6 Web tactical shell', () => {
     );
 
     expect(html).toContain('web-tactical');
-    expect(html).toContain('id="admin-sidebar"');
+    expect(html).toContain('<header aria-label="导航栏"');
     expect(html).toContain('aria-label="主导航"');
     expect(html).toContain('href="/events"');
     expect(html).toContain('href="/history"');
     expect(html).toContain('href="/map-studio"');
     expect(html).toContain('href="/events/new"');
-    expect(html).toContain('aria-current="page"');
-    expect(html).toContain('折叠导航栏');
-    expect(html).toContain('aria-expanded="true"');
+    expect(html).toMatch(/<a[^>]*aria-current="page"[^>]*href="\/events"/);
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="背景流动" aria-pressed="true"');
     expect(html).toContain('退出登录');
     expect(html).toContain('页面操作');
     expect(html).toContain('内容区');

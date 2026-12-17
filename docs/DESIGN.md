@@ -55,33 +55,36 @@ M1-3 风格提案，供 Gate 1 人工确认；静态预览见 [ui_demo.html](ui_
   - **隐私说明**：页脚提示“本机当前无其他选手的个人参赛记录与照片。”设置页领用清理复用同一弹窗规范并展示本机当前记录。
 - **已知限制**：3 秒长按为唯一确认方式，没有单击旁路，TalkBack/开关控制等辅助技术用户无法独立完成，需要现场工作人员或他人协助。
 
-## 双端视觉基础与动效原语（v1.6）
+## 双端视觉基础与动效原语
 
 v1.6 建立 Web 与 App 各自独立的主题容器与 Token，定义在 `client/src/index.css`，并通过 `client/tailwind.config.ts` 的 `tactical` / `mobile` 色板暴露给 Tailwind。三套主题类彼此隔离，互不继承颜色：Web 暗黑主题不得污染 App 户外强光模式。
 
 ### Web 暗黑战术主题 `.web-tactical`
 
-由 Web 页面根容器挂载，方向为“Aceternity 暗黑微光 × 定向越野战术指挥台”。
+v1.8 Web 根容器使用冷青深板岩、翡翠绿交互色与半透明玻璃表面。
 
-| Token | 值 | 用途与约束 |
+| Token | 值 | 用途 |
 | --- | --- | --- |
-| `--tactical-bg` | `#09090B` | 深炭页面底 |
-| `--tactical-surface` / `--tactical-surface-2` | `#111318` / `#161A21` | 卡片与抬升层 |
-| `--tactical-glass` / `--tactical-glass-strong` | `rgba(17,19,24,.72)` / `.88` | 悬浮毛玻璃 HUD 面板 |
-| `--tactical-border` / `--tactical-border-strong` | `rgba(255,255,255,.10)` / `rgba(217,70,239,.36)` | 1px 微光边框；悬停/聚焦强调 |
-| `--tactical-ink` / `--tactical-ink-muted` | `#F4F4F5` / `#A1A1AA` | 正文约 16.9:1；次要文字约 7.3:1（对 `#111318`） |
-| `--tactical-accent` / `--tactical-accent-hover` | `#D946EF` / `#E879F9` | 品红霓虹；用于文本与主强调，约 5.4:1；悬停提亮 |
-| `--tactical-accent-iof` | `#A626A4` | IOF 套印紫；仅用于线条、圆环与图形（约 3.0:1，不承载正文） |
-| `--tactical-green` | `#10B981` | 赛场绿（成功/在线/已同步），约 7.3:1 |
-| `--tactical-amber` | `#F59E0B` | 竞技琥珀（警告/计时），约 8.7:1 |
-| `--tactical-danger` | `#F87171` | 异常/危险，约 6.7:1 |
-| `--tactical-focus` | `#F0ABFC` | 键盘焦点环，约 10.6:1 |
-| `--tactical-on-accent` | `#09090B` | 绿色/琥珀/品红实底上的文字色 |
-| `--tactical-grid-dot` / `--tactical-topo-line` / `--tactical-beam` | 低透明度点阵、等高线、品红/绿光束 | 纯装饰纹理，不承载业务状态 |
+| `--tactical-bg` / `--tactical-bg-end` | `#061013` / `#0A181D` | 155° 冷青背景渐变 |
+| `--tactical-surface` / `--tactical-surface-2` | `#0E2026` / `#142B30` | 实色表面与次级表面 |
+| `--tactical-glass` / `--tactical-glass-strong` | `rgba(11,25,30,.56)` / `rgba(10,22,27,.78)` | 卡片与悬浮顶栏的半透明表面 |
+| `--tactical-border` / `--tactical-border-strong` | `rgba(148,226,213,.14)` / `rgba(16,185,129,.45)` | 玻璃装饰边框与悬停、激活态加强边框 |
+| `--tactical-highlight` / `--tactical-control-border` | `rgba(181,242,228,.14)` / `#547A76` | 顶部 1px 内高光与可操作控件边界 |
+| `--tactical-ink` / `--tactical-ink-muted` | `#F4F4F5` / `#A9BCC0` | 正文与次要文字 |
+| `--tactical-accent` / `--tactical-accent-hover` / `--tactical-on-accent` | `#10B981` / `#34D399` / `#061013` | 主交互、悬停与主色实底上的文字 |
+| `--tactical-accent-iof` / `--tactical-iof-ground` | `#A626A4` / `#03090B` | 赛道连线、检查点圆环与点位图形；路线拓扑预览使用低亮度底面以保持 3:1 对比 |
+| `--tactical-green` / `--tactical-amber` / `--tactical-danger` | `#10B981` / `#F59E0B` / `#F87171` | 成功、警告与异常状态 |
+| `--tactical-focus` | `#79F2CC` | 键盘焦点环 |
+| `--tactical-topo-line` / `--tactical-topo-line-soft` | `rgba(16,185,129,.22)` / `rgba(148,226,213,.09)` | 主、次装饰等高线 |
+| `--tactical-glow` / `--tactical-accent-soft` | `rgba(16,185,129,.14)` | 卡片聚光与激活表面 |
 
-- 数字、计时与统计值统一使用 `tabular-nums`（等宽数字）；`MetricTile` 的值使用 `--tactical-font-mono`。
-- Tailwind 可直接使用 `bg-tactical-bg`、`bg-tactical-surface`、`text-tactical-ink`、`text-tactical-muted`、`border-tactical-border`、`text-tactical-accent`、`bg-tactical-green` 等语义类，不新增散落十六进制色值。
-- 对比度底线：正文与次要文字 ≥ 4.5:1；非文本控件边界与装饰线 ≥ 3:1；状态不能仅靠颜色区分。
+- 正文与次要文字对比度至少 4.5:1，识别控件所需的图形与键盘焦点指示至少 3:1。状态使用文字与可见图形表达。低亮度等高线以及玻璃高光属于纯装饰。
+- 数字、计时与统计值使用 `tabular-nums`，`MetricTile` 的数值使用 `--tactical-font-mono`。页面使用 `bg-tactical-glass`、`bg-tactical-glass-strong`、`text-tactical-accent` 等语义类。
+
+### Web 管理端悬浮顶栏
+
+- 管理端在页面顶部留出外边距，依次放置 Compass 与 ORIENTEERING 标识、主导航、在线状态、背景流动开关和退出操作。窄屏时导航独占第二行。顶栏保留在文档流中，页面标题和本页操作位于其下。
+- 主导航使用链接和 `aria-current="page"`，键盘可到达所有操作并显示焦点环。背景流动按钮用 `aria-pressed` 表达状态，手动设置在当前浏览器标签页内保留。
 
 ### App 双光学模式 `.mobile-outdoor` / `.mobile-night`
 
@@ -106,14 +109,15 @@ App 根容器默认挂载 `.mobile-outdoor`（户外强光高对比码表风）�
 引入 `framer-motion`、`clsx`、`tailwind-merge`（仅 v1.6 基础任务维护 `client/package.json` 与 `client/pnpm-lock.yaml`，后续任务不再改锁文件），不引入 Ant Design、MUI 等重型 UI 框架。原语从 `client/src/web/ui`（或 `@/web/ui`）导入：
 
 - `cn(...inputs)`：合并条件类名并消解 Tailwind 冲突。
-- `SpotlightCard`：Aceternity Spotlight Card 轻量定制。用 `motion` value 驱动光标径向聚光（不触发 React 重渲染），配合 1px 微光边框与悬停/聚焦提亮；`interactive={false}` 关闭聚光层。装饰层 `aria-hidden`，内容层保持独立语义。
-- `TopoBeamsBackground`：装饰性背景层，叠加点阵、等高线与品红/赛场绿低亮度光束；`aria-hidden` 且 `pointer-events: none`，不遮挡交互与读屏。
+- `SpotlightCard` 使用 12px 背景模糊、1px 顶部内高光和光标径向聚光。可交互卡片悬停上移 4px 并放大至 1.006 倍，按下缩至 0.996 倍并回弹。表单与画布表面传入 `interactive={false}` 关闭抬升和聚光。
+- `TopoBeamsBackground` 通过 Canvas 绘制多谐波高度场的 Marching Squares 等值线，每三级加深一条主线，并叠加斜向青绿雷达扫光。采样网格在长边最多分为 120 格，目标约 30fps，DPR 上限 1.5。Canvas 使用 `aria-hidden` 和 `pointer-events: none`。
+- `MotionGrid` 与 `MotionGridItem` 提供列表和 Bento 网格错峰入场，支持 `ul`、`ol` 与 `li` 的原生语义。错峰间隔为 55ms。`AnimatedTabs` 提供基于 `layoutId` 的选中胶囊，弹簧刚度 380、阻尼 30，链接行为由调用方提供。
 - `MetricTile`：遥测 KPI 格，支持 `label`、`value`、`unit`、`hint`、`tone`（`default`/`magenta`/`green`/`amber`/`danger`）；数字等宽，顶部 2px 微光强调线，文案与提示解释状态。
 - `StatusPulse`：状态脉冲指示，圆点仅作装饰，`label` 文案始终可见；`tone` 支持 `live`/`success`/`warning`/`danger`/`idle`，`pulse` 默认仅 `live` 启用。
 
 动效与无障碍约定：
 
-- 所有装饰动画遵守 `prefers-reduced-motion: reduce`：`.web-tactical` / `.mobile-*` 容器内统一收敛动画与过渡；`TopoBeamsBackground` 停止光束漂移；`StatusPulse` 停止扩散脉冲；`SpotlightCard` 通过 `useReducedMotion` 关闭光标跟踪并保留静态卡片。
+- 系统开启 `prefers-reduced-motion: reduce` 时，背景仅绘制静态首帧（尺寸变化时重绘），停止帧循环，手动开关遵循系统偏好。卡片关闭抬升和聚光，列表直接显示，导航胶囊即时换位，状态圆点停止扩散。手动关闭背景流动时同样保留静态首帧。
 - 动效只作氛围与状态强调，不延迟信息呈现；关键状态、数值与操作结果必须有文字/图形表达，不得仅依赖动画或颜色。
 - 原语仅提供视觉与交互容器，不实现赛事逻辑、数据请求或路由；页面在各自任务中接入并保留既有路由、表单 id/label 与无障碍语义。
 - 共享控件 `client/src/shared/ui/ui.css` 已接入三套主题容器：挂载 `.web-tactical`、`.mobile-outdoor` 或 `.mobile-night` 后，`Button`、`Card`、`Input`、`Field`、`Badge`、`Dialog`、`HoldButton` 自动读取对应 Token（主按钮采用主题主色与匹配的文字色，危险按钮保持独立深红底白字）；未挂载主题容器时仍使用原 M1-3 浅色默认值，页面改造按各自任务推进。
