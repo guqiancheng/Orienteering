@@ -120,7 +120,8 @@ export function TelemetryBento({ eventId }: { eventId: number }) {
         <MetricTile label="最快配速" value={formatTelemetryPace(summary?.fastest_pace_sec_per_km ?? null)}
           unit="min/km" hint={summary?.leader_bib ? `领先号牌 #${summary.leader_bib}` : undefined} />
         <MetricTile label="近 10 分钟打卡 / 完赛" value={summary
-          ? `${summary.recent_10m_delta.punches} / ${summary.recent_10m_delta.finishes}` : '—'} tone="green" />
+          ? `${summary.recent_10m_delta.punches ?? '—'} / ${summary.recent_10m_delta.finishes}` : '—'}
+          hint={summary?.recent_10m_delta.punches === null ? '打卡数暂不可确认' : undefined} tone="green" />
         <MetricTile label="待人工裁决申诉" value={summary?.pending_appeals_count ?? '—'} tone="amber" />
       </div>
     </section>

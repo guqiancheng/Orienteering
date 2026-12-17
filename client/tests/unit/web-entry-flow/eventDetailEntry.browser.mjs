@@ -65,7 +65,7 @@ try {
         await route.fulfill({ json: {
           active_runners: 0, total_runners: 0, finished_runners: 0, finish_rate: 0,
           fastest_pace_sec_per_km: null, leader_bib: null,
-          recent_10m_delta: { punches: 0, finishes: 0 }, pending_appeals_count: 0,
+          recent_10m_delta: { punches: hasUnknownTimes ? null : 0, finishes: hasUnknownTimes ? 2 : 0 }, pending_appeals_count: 0,
         } });
       } else {
         await route.abort();
@@ -89,6 +89,8 @@ try {
         await expect(punch.getByText('用时 2:00')).toBeVisible();
         const appeal = telemetry.getByRole('listitem').filter({ hasText: '申诉 · 待裁决' });
         await expect(appeal.getByText('提交时间未记录')).toBeVisible();
+        await expect(telemetry.getByText('打卡数暂不可确认')).toBeVisible();
+        await expect(telemetry.getByText('— / 2', { exact: true })).toBeVisible();
       }
 
       if (mapMode === 'ONLINE' && status === 'DRAFT') {

@@ -1,5 +1,6 @@
 from app.api.admin_auth import issue_admin_token
 from app.models import Event, PunchAttempt, Run
+from app.services.run_tokens import derive_run_token, token_digest
 
 NOW = 1_800_000_000_000
 
@@ -68,7 +69,7 @@ def test_telemetry_merges_ties_and_aggregates_correctly(client, db_session, test
     assert summary == {
         "active_runners": 1, "total_runners": 4, "finished_runners": 2, "finish_rate": 0.5,
         "fastest_pace_sec_per_km": 300, "leader_bib": "B",
-        "recent_10m_delta": {"punches": 2, "finishes": 1}, "pending_appeals_count": 1,
+        "recent_10m_delta": {"punches": None, "finishes": 1}, "pending_appeals_count": 1,
     }
 
     params = {"limit": 1}
@@ -80,15 +81,15 @@ def test_telemetry_merges_ties_and_aggregates_correctly(client, db_session, test
     assert params["cursor"] is None
     assert len({entry["id"] for entry in entries}) == 7
     assert [entry["kind"] for entry in entries] == [
-        "punch", "appeal", "finish", "punch", "finish", "punch", "punch",
+        "appeal", "finish", "finish", "punch", "punch", "punch", "punch",
     ]
-    assert entries[1]["status"] == "pending_review"
-    assert entries[1]["occurred_at"] is None
-    assert entries[3]["checkpoint_seq"] == 1
-    assert entries[3]["elapsed_ms"] == 1000
+    assert entries[0]["status"] == "pending_review"
+    assert entries[0]["occurred_at"] is None
+    assert entries[-1]["checkpoint_seq"] == 1
+    assert entries[-1]["elapsed_ms"] == 1000
 
 
-def test_unconfirmed_punch_times_sort_last_and_stay_out_of_recent_counts(
+def test_unconfirmed_punch_times_keep_only_verifiable_elapsed(
     client, db_session, test_settings, monkeypatch,
 ):
     monkeypatch.setattr("app.api.admin_telemetry.utc_now_ms", lambda: NOW)
@@ -109,6 +110,7 @@ def test_unconfirmed_punch_times_sort_last_and_stay_out_of_recent_counts(
             join_request_id=bib, device_id=bib, phase="CLOSED", finish_type="ABANDONED",
             started_boot_id="boot", started_elapsed_ms=1000,
             server_started_at=server_start, finish_received_at=NOW - 30_000,
+            finished_boot_id="boot", finished_elapsed_ms=1_201_000 if bib == "offline" else 151_000,
         )
         db_session.add(run)
         db_session.flush()
@@ -131,11 +133,60 @@ def test_unconfirmed_punch_times_sort_last_and_stay_out_of_recent_counts(
         entries.extend(page["entries"])
     assert page["next_cursor"] is None
     assert [(entry["bib"], entry["occurred_at"], entry["elapsed_ms"]) for entry in entries] == [
-        ("online", NOW - 60_000, 120_000),
         ("before", None, None),
-        ("after", None, 150_001),
+        ("after", None, None),
         ("reboot", None, None),
         ("offline", None, 1_200_000),
+        ("online", None, 120_000),
     ]
     summary = client.get(f"{base}/summary", headers=headers).json()
-    assert summary["recent_10m_delta"] == {"punches": 1, "finishes": 0}
+    assert summary["recent_10m_delta"] == {"punches": None, "finishes": 0}
+
+
+def test_reconnect_start_receipt_does_not_shift_punch_into_recent_window(
+    client, db_session, test_settings, monkeypatch,
+):
+    monkeypatch.setattr("app.api.admin_telemetry.utc_now_ms", lambda: NOW)
+    event = Event(name="Reconnect", status="PUBLISHED", admin_pin_hash="unused")
+    db_session.add(event)
+    db_session.flush()
+    run = Run(event_id=event.id, bib="A", player_name="A", token_hash="unused",
+              join_request_id="A", device_id="A")
+    db_session.add(run)
+    db_session.flush()
+    event_id, run_id = event.id, run.id
+    token = derive_run_token(test_settings, event_id, run_id, run.token_version)
+    run.token_hash = token_digest(token)
+    db_session.commit()
+
+    start = {
+        "started_at_device": NOW - 1_800_000,
+        "started_boot_id": "boot",
+        "started_elapsed_ms": 1000,
+    }
+    player_headers = {"Authorization": f"Bearer {token}"}
+    monkeypatch.setattr("app.api.player.utc_now_ms", lambda: NOW - 1_200_000)
+    response = client.post(f"/api/v1/runs/{run_id}/start", json=start, headers=player_headers)
+    assert response.status_code == 200
+    assert response.json()["server_started_at"] == NOW - 1_200_000
+    monkeypatch.setattr("app.api.player.utc_now_ms", lambda: NOW)
+    response = client.post(f"/api/v1/runs/{run_id}/finish-intent", headers=player_headers, json={
+        **start, "type": "FINISHED", "finished_at_device": NOW, "finished_boot_id": "boot",
+        "finished_elapsed_ms": 1_801_000, "expected_attempt_ids": ["p1"],
+    })
+    assert response.status_code == 200
+    db_session.add(PunchAttempt(
+        run_id=run_id, seq=1, attempt_seq=1, client_attempt_id="p1",
+        captured_at_device=NOW - 900_000, captured_boot_id="boot", captured_elapsed_ms=901_000,
+        photo_path="unused", content_sha256="unused",
+    ))
+    db_session.commit()
+
+    headers = {"Authorization": f"Bearer {issue_admin_token(test_settings)[0]}"}
+    base = f"/api/v1/admin/events/{event_id}/telemetry"
+    entries = client.get(f"{base}/feed", headers=headers).json()["entries"]
+    assert [entry["kind"] for entry in entries] == ["finish", "punch"]
+    assert entries[1]["occurred_at"] is None
+    assert entries[1]["elapsed_ms"] == 900_000
+    summary = client.get(f"{base}/summary", headers=headers).json()
+    assert summary["recent_10m_delta"] == {"punches": None, "finishes": 1}

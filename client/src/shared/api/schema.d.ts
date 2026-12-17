@@ -2446,7 +2446,7 @@ export interface components {
         /** TelemetryRecentDelta */
         TelemetryRecentDelta: {
             /** Punches */
-            punches: number;
+            punches: number | null;
             /** Finishes */
             finishes: number;
         };

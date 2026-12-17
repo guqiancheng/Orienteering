@@ -1072,7 +1072,7 @@ class TelemetryFeed(BaseModel):
 
 
 class TelemetryRecentDelta(BaseModel):
-    punches: int
+    punches: int | None
     finishes: int
 
 

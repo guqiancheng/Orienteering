@@ -25,18 +25,15 @@ Db = Annotated[Session, Depends(get_db)]
 punch_elapsed = case(
     (
         (PunchAttempt.captured_boot_id == Run.started_boot_id)
-        & (PunchAttempt.captured_elapsed_ms >= Run.started_elapsed_ms),
+        & (PunchAttempt.captured_elapsed_ms >= Run.started_elapsed_ms)
+        & or_(
+            Run.finished_boot_id.is_distinct_from(PunchAttempt.captured_boot_id),
+            Run.finished_elapsed_ms.is_(None),
+            PunchAttempt.captured_elapsed_ms <= Run.finished_elapsed_ms,
+        ),
         PunchAttempt.captured_elapsed_ms - Run.started_elapsed_ms,
     ),
 )
-estimated_punch_time = Run.server_started_at + punch_elapsed
-# An offline start is backfilled with the finish receipt's timestamp.
-punch_time = case((
-    (Run.server_started_at > 0)
-    & (Run.server_started_at < Run.finish_received_at)
-    & (estimated_punch_time <= Run.finish_received_at),
-    estimated_punch_time,
-))
 duration = func.coalesce(Run.approved_duration_ms, Run.duration_ms)
 finished = (Run.finish_type == "FINISHED") & Run.finish_received_at.is_not(None)
 appealed = Run.appeal_state == "APPEALED"
@@ -52,10 +49,9 @@ def telemetry_feed(
     get_event(db, event_id)
     runners = Run.event_id == event_id
     identity = (Run.bib, Run.player_name)
-    visible_punch_time = case((punch_time <= utc_now_ms(), punch_time))
     stream = union_all(
         select(
-            func.coalesce(visible_punch_time, 0).label("sort_at"), literal(1).label("source"),
+            literal(0).label("sort_at"), literal(1).label("source"),
             PunchAttempt.id.label("row_id"), *identity,
             PunchAttempt.seq.label("checkpoint_seq"), punch_elapsed.label("elapsed_ms"),
         ).join(Run, Run.id == PunchAttempt.run_id).where(runners),
@@ -86,7 +82,7 @@ def telemetry_feed(
         TelemetryEntry(
             id=f"{row.source}.{row.row_id}",
             kind={1: "punch", 2: "finish", 3: "appeal"}[row.source],
-            occurred_at=None if row.source == 3 else (row.sort_at or None),
+            occurred_at=row.sort_at if row.source == 2 else None,
             bib=row.bib, player_name=row.player_name, group=None,
             checkpoint_seq=row.checkpoint_seq, elapsed_ms=row.elapsed_ms,
             status="pending_review" if row.source == 3 else None,
@@ -115,9 +111,9 @@ def telemetry_summary(event_id: EventId, db: Db) -> TelemetrySummary:
             func.count().filter(appealed),
         ).select_from(Run).where(enrolled)
     ).one()
-    recent_punches = db.scalar(
-        select(func.count()).select_from(PunchAttempt).join(Run)
-        .where(enrolled, punch_time.between(since, now))
+    # Existing punches lack a trusted occurrence timestamp.
+    has_punches = db.scalar(
+        select(select(PunchAttempt.id).join(Run).where(enrolled).exists())
     )
     leader = None
     if event.total_distance_m and event.total_distance_m > 0:
@@ -132,6 +128,6 @@ def telemetry_summary(event_id: EventId, db: Db) -> TelemetrySummary:
         finish_rate=finish_count / total if total else 0,
         fastest_pace_sec_per_km=leader.elapsed / event.total_distance_m if leader else None,
         leader_bib=leader.bib if leader else None,
-        recent_10m_delta=TelemetryRecentDelta(punches=recent_punches or 0, finishes=recent_finishes),
+        recent_10m_delta=TelemetryRecentDelta(punches=None if has_punches else 0, finishes=recent_finishes),
         pending_appeals_count=pending,
     )
