@@ -19,8 +19,8 @@
 
 ## 当前记录
 
-收口记录：`V1.7-WEB-UX-FIX2` R1 已合入 master（开发 `6e35ceb`、merge `60ea892`、采纳报告 `V1.7-WEB-UX-FIX2-R1-DeepSeek-013644.md` PASS）。
+收口记录：`V1.7-WEB-UX-FIX2` R1 已合入 master（开发 `6e35ceb`、merge `60ea892`、采纳报告 `V1.7-WEB-UX-FIX2-R1-DeepSeek-013644.md` PASS）；`V1.7-DOCS-SYNC` R1 已合入 master（开发 `2a52ab4`、merge `fd31e31`、采纳报告 `V1.7-DOCS-SYNC-R1-DeepSeek-100927.md` PASS）。当前无在途流水线任务。
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| V1.7-DOCS-SYNC | feat/v1.7-docs-sync | C:/Users/Administrator/.codex/worktrees/v1.7-docs-sync/Orienteering | 0c45d3d | R1 | 已发模板 1 给开发窗口 | — | — | 等待开发回模板 2 | 2026-12-17 |
+| — | — | — | — | — | — | — | — | — | 2026-12-17 |
