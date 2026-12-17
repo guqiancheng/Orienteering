@@ -15,7 +15,7 @@ import { useNavigate } from 'react-router-dom';
 import { apiClient, isApiClientError } from '../../shared/api';
 import { Button, Card, Dialog } from '../../shared/ui';
 import { LobbyCompassCard } from '../compass';
-import { MOBILE_ROUTES } from '../routes';
+import { MOBILE_ROUTES } from '../paths';
 import { ExitRunDialog } from './ExitRunDialog';
 import { loadPlayerSession, savePlayerSession, type PlayerSession } from './JoinPage';
 import { useExitFlow } from './useExitFlow';

@@ -55,7 +55,7 @@ import {
 } from '../../../shared/storage/surveyImages';
 import { Badge, Button, Card, Dialog, Field } from '../../../shared/ui';
 import { getCurrentFix } from '../../native/location';
-import { MOBILE_ROUTES } from '../../routes';
+import { MOBILE_ROUTES } from '../../paths';
 import { pickSurveyReferenceImage } from '../../survey/pickReferenceImage';
 import {
   sharedActiveSurveyUploads,

@@ -4,7 +4,7 @@ import { CheckCircle2, ListOrdered, RefreshCw, ShieldAlert, TriangleAlert, Troph
 import { Badge, Button, Card } from '../../../shared/ui';
 import type { components } from '../../../shared/api/schema';
 import { formatLeaderboardName } from '../../../shared/time';
-import { MOBILE_ROUTES } from '../../routes';
+import { MOBILE_ROUTES } from '../../paths';
 import { AdminShell } from './AdminShell';
 import { describeAdminError, fetchLeaderboard } from './api';
 import { CLOCK_REVIEW_LABELS, formatDateTime, formatDurationMs, formatTime } from './format';

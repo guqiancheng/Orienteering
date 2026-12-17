@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { WEB_ROUTES } from '../routes';
+import { WEB_ROUTES } from '../paths';
 import { clearAdminToken, describeApiError, isUnauthorized } from './adminApi';
 
 /**

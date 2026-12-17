@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Plus, RefreshCw } from 'lucide-react';
 import { Button } from '../../shared/ui';
 import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, StatusPulse } from '../ui';
-import { WEB_ROUTES, eventDetailPath } from '../routes';
+import { WEB_ROUTES, eventDetailPath } from '../paths';
 import { listAdminEvents, type AdminEventSummary, type EventStatus } from './adminApi';
 import { AdminLayout } from './AdminLayout';
 import { useAdminFailure } from './useAdminFailure';

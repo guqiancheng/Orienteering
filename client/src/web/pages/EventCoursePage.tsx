@@ -4,7 +4,7 @@ import { Info, Save } from 'lucide-react';
 import { Button } from '../../shared/ui';
 import { SpotlightCard, TopoBeamsBackground } from '../ui';
 import type { CourseInput, CourseMetrics } from '../course-editor';
-import { WEB_ROUTES, eventDetailPath } from '../routes';
+import { WEB_ROUTES, eventDetailPath } from '../paths';
 import {
   clearAdminToken,
   getAdminEvent,

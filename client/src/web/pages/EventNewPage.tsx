@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Field } from '../../shared/ui';
 import { MotionGrid, MotionGridItem, SpotlightCard } from '../ui';
-import { WEB_ROUTES, eventCoursePath, eventDetailPath } from '../routes';
+import { WEB_ROUTES, eventCoursePath, eventDetailPath } from '../paths';
 import { createAdminEvent } from './adminApi';
 import { AdminLayout } from './AdminLayout';
 import { useAdminFailure } from './useAdminFailure';

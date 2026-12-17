@@ -6,7 +6,7 @@ import { apiClient, isApiClientError } from '../../../shared/api';
 import { saveServerUrl } from '../JoinPage';
 import { parseDraftSurveyQrPayload } from '../../survey/surveyQr';
 import { startQrVideoScan, type QrScanHandle } from '../../native/scanner';
-import { MOBILE_ROUTES } from '../../routes';
+import { MOBILE_ROUTES } from '../../paths';
 import {
   describeAdminError,
   isMockAdminApiEnabled,

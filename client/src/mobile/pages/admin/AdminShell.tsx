@@ -10,7 +10,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { Badge, Button } from '../../../shared/ui';
-import { MOBILE_ROUTES } from '../../routes';
+import { MOBILE_ROUTES } from '../../paths';
 import { isMockAdminApiEnabled } from './api';
 import { adminPath } from './paths';
 import { clearAdminSession, type AdminSession } from './session';

@@ -27,28 +27,9 @@ import {
   type RaceStoreHandle,
   type UploadQueue,
 } from './race';
+import { MOBILE_ROUTES } from './paths';
 
-/**
- * Frozen Mobile App route table established in M1-1.
- * M3-3 wires the player pages into these paths; M4-2 later takes over the admin routes
- * without registering duplicate route trees.
- */
-export const MOBILE_ROUTES = {
-  JOIN: '/join',
-  LOBBY: '/lobby',
-  RACE: '/race',
-  UPLOAD: '/upload',
-  RESULT: '/result',
-  SETTINGS: '/settings',
-  ADMIN_LOGIN: '/admin/login',
-  ADMIN_SURVEY: '/admin/events/:eventId/survey',
-  ADMIN_MONITOR: '/admin/events/:eventId/monitor',
-  ADMIN_CLOCK_REVIEWS: '/admin/events/:eventId/clock-reviews',
-  ADMIN_APPEALS: '/admin/events/:eventId/appeals',
-  ADMIN_RUN_REVIEW: '/admin/events/:eventId/runs/:runId/review',
-  ADMIN_END_EVENT: '/admin/events/:eventId/end',
-  ADMIN_LEADERBOARD: '/admin/events/:eventId/leaderboard',
-} as const;
+export { MOBILE_ROUTES } from './paths';
 
 export interface MobileRouteElements {
   join?: ReactNode;

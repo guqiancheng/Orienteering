@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ImageUp, Library, MapPin, QrCode, RefreshCw, ScanLine } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
-import { eventCoursePath } from '../routes';
+import { eventCoursePath } from '../paths';
 import {
   clearImageDraftIntent,
   fetchEventBaseImage,
