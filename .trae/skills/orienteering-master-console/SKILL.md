@@ -101,6 +101,8 @@ git -C <worktree路径> status --short --branch
 
 先执行完整预检。只有当前用户消息明确指定任务并批准合入 master，且预检全部通过，才进入写入阶段；否则仅输出预检结果。
 
+获批合入时按任务记录实际经过时间，单位为秒：完整预检、Git 合并、任务表登记与 Excel 同步（含独立提交）、收件箱及 worktree/分支清理（含 §C 三步）、最终核对与看板整理。预检从读取本轮规则和状态开始计时；Git 合并单独记录执行命令到返回的时间。审批等待和暂停另列，未执行的阶段标为「未执行」。
+
 ### A. 只读预检
 
 1. 确认主目录为 `master` 且无实际未提交差异。以待合入的**最新开发 commit**核对基准与提交链，并读取模板 4 指定的收件箱采纳 PASS 报告文件（`<worktree>/docs/reviews/inbox/...`）：
@@ -122,10 +124,11 @@ git diff --name-status <基准>..<开发commit>
 ### B. 获批后的合入与收口
 
 1. 再次确认 HEAD、工作区和待合入 commit 未变化，然后以 `--no-ff` 合入指定的最新开发 commit，提交信息遵循中文结构化三段式和 Trailer，并记录采纳报告文件名及检验结论摘要。发生冲突立即暂停并报告，不自动解决、不继续更新任务表。
+   Git merge 成功并确认合并 commit 后，立即发送一条中间进度消息：「<任务ID>/<轮次> 已合入 master（<合并 commit>，Git 合并耗时 <N> 秒），登记与清理待完成。」发出消息后直接继续收口。
 2. 在 master 将任务状态由 `待合入` 更新为 `检验通过`，并登记最终轮次、最新开发 commit、采纳报告文件名/核验摘要和合入标记。
 3. 修改 `docs/TASKS.csv` 后运行 `python scripts/sync_tasks_xlsx.py`，独立提交（仅暂存 CSV，不夹带 Excel 或其他本地文件）。
 4. 确认提交已合入且对应 worktree 无未提交改动后，盘点并一次性清除任务 worktree 内 `<worktree>/docs/reviews/inbox/` 全部中间检验报告（或逐项核实归属后列入 `ApprovedIgnoredPath`），再按 §C 清理 worktree 和已合并分支。遇到锁、非 clean、长路径或清理失败时停止相关清理并报告，不强删未核实内容。
-5. 最后重新核对任务表、`git worktree list`、`git branch --no-merged master` 和主目录状态，输出《全局进度看板》。不自动附带下一任务模板 1。
+5. 清理复核后，重新核对任务表、`git worktree list`、`git branch --no-merged master` 和主目录状态。最终回复输出《全局进度看板》，在「本轮变动」列出各阶段耗时。若清理受阻，按实况报告已合入的 commit、清理残留和已记录的耗时。不自动附带下一任务模板 1。
 
 ### C. worktree 清理：预检 / 执行 / 复核
 
