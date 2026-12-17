@@ -14,12 +14,11 @@
   - 常用测试机：小米 17 Ultra（ADB `8ef364e5`，型号 `25128PNA1C`）、小米 12 Ultra（ADB `ca3b0b06`，型号 `2203121C`）。
   - 调试包构建流程：在 `client` 执行 `pnpm run build:mobile`、`pnpm exec cap sync android`，在 `client/android` 执行 `gradlew.bat assembleDebug`；安装前确认手机无在途拍摄/上传，禁止默认清空数据。
 - **在途工作树**（0/10）：无。
-- **待清理残留**（共 4 项）：
+- **待清理残留**（共 3 项）：
   - `V1.8-COPY-FIX` R1（worktree `C:/Users/Administrator/.codex/worktrees/v1.8-copy-fix/Orienteering`，分支 `fix/v1.8-copy-fix`，merge `cb8591c`，收件箱报告 `docs/reviews/inbox/V1.8-COPY-FIX-R1-Codex-212400.md`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.8-copy-fix-runtime`；检验报告载隔离临时副本 `C:/Users/Administrator/AppData/Local/Temp/orienteering-review-copy-810cbeeeea2f4e19a5eb74430c992db9` 待清理）。
   - `V1.8-DOCS-SYNC` R1（worktree `C:/Users/Administrator/.codex/worktrees/v1.8-docs-sync/Orienteering`，分支 `feat/v1.8-docs-sync`，merge `55b8cbf`，收件箱报告 `docs/reviews/inbox/V1.8-DOCS-SYNC-R1-TraeGLM-210520.md`，隔离根 `C:/Users/Administrator/.codex/tmp/v1.8-docs-sync-runtime`）。
   - `ENG-RACE-FLOW-T5` R1（worktree `C:/Users/Administrator/.codex/worktrees/eng-race-flow-t5/Orienteering`，分支 `codex/eng-race-flow-t5`，merge `a9afea7`，收件箱报告 `docs/reviews/inbox/ENG-RACE-FLOW-T5-R1-Trae-GLM-205831.md`）。
-  - `normal-race`（worktree `C:/Users/Administrator/.codex/worktrees/normal-race/Orienteering`，分支 `codex/normal-race`，HEAD `194dea1` 已包含于 master）：2026-12-17 清理执行失败（删除目录报 Win32=32 被占用），当前物理目录仍存在（已清空，Git 标记 `prunable`）、worktree 注册与分支仍在；待占用解除后按相同参数重新预检并执行，不得强删或强杀进程。
-- **已完成清理**（2026-12-17，负责人批准）：`MERGE-FLOW-OPT`、`V1.8-SIM-RUNNERS` R2、`V1.8-B1-APP-ADMIN` R1 的 worktree/分支/收件箱与 5 个空目录（`v1.7-docs-sync`、`v1.7-web-ux-fix2`、`v1.8-a1-web-visual`、`v1.8-a2-web-bento`、`v1.8-b1-telemetry`）已按清理脚本复核 Absent；6 个 `orienteering-review-*` 临时检验副本已按证据清单复核 Absent。此前经负责人确认的 53 个历史残留目录已于 2026-12-17 清理；`C:/Users/Administrator/.codex/tmp` 下其他内容未动。
+- **已完成清理**（2026-12-17，负责人批准）：`normal-race` 工作树占用已解除（负责人批准关闭占用目录的 Codex 桌面应用 `ChatGPT.exe` 进程组），`git worktree prune` 清除失效注册 `Orienteering3` 后，按 `ExpectedHead 194dea1` 与 `orphaned-worktree` 证据清单执行 `scripts/cleanup_worktree.ps1` 预检→执行→复核，物理目录、worktree 注册、分支 `codex/normal-race` 均为 `Absent`，空父目录已删除，临时证据文件已清理；`MERGE-FLOW-OPT`、`V1.8-SIM-RUNNERS` R2、`V1.8-B1-APP-ADMIN` R1 的 worktree/分支/收件箱与 5 个空目录（`v1.7-docs-sync`、`v1.7-web-ux-fix2`、`v1.8-a1-web-visual`、`v1.8-a2-web-bento`、`v1.8-b1-telemetry`）已按清理脚本复核 Absent；6 个 `orienteering-review-*` 临时检验副本已按证据清单复核 Absent。此前经负责人确认的 53 个历史残留目录已于 2026-12-17 清理；`C:/Users/Administrator/.codex/tmp` 下其他内容未动。
 - **本地工作区注意**：`.codex-attachments/` 为用户上传附件，不属于业务开发遗留，保留且不暂存或清理；主目录 `.agents/skills/ui-ux-pro-max/scripts/__pycache__/*.pyc` 为运行缓存变动，非开发提交，保留且不暂存或清理。
 
 ## 待裁决与延后事项入口
