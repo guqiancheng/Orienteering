@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import subprocess
 import sys
@@ -36,6 +37,25 @@ from tests.heavy.helpers import (
 pytestmark = pytest.mark.heavy
 
 
+def run_race_browser(live_server, event, code, tmp_path, **scenario):
+    subprocess.run(
+        ["node", "tests/e2e/race-flow.browser.mjs"],
+        cwd=REPO_ROOT / "client",
+        env={
+            **os.environ,
+            "RACE_BACKEND": live_server.base_url,
+            "RACE_EVENT": str(event),
+            "RACE_CODE": code,
+            "RACE_PIN": EVENT_PIN,
+            "RACE_WEB_PASSWORD": ADMIN_PASSWORD,
+            "RACE_BROWSER_TEMP": str(tmp_path),
+            **scenario,
+        },
+        check=True,
+        timeout=120,
+    )
+
+
 def test_runner_cli_distinguishes_execution_from_valid_scores(http, live_server, monkeypatch):
     admin = admin_login(http)
     event = create_event(http, admin, name="选手脚本统计测试")
@@ -60,10 +80,12 @@ def test_runner_cli_distinguishes_execution_from_valid_scores(http, live_server,
 
 
 @pytest.mark.parametrize("mixed", [False, True], ids=["normal", "mixed"])
-def test_race_closes_with_expected_results(http, monkeypatch, mixed):
+def test_race_closes_with_expected_results(http, live_server, monkeypatch, tmp_path, mixed):
+    if mixed and not os.getenv("RACE_BROWSER_CHANNEL"):
+        pytest.skip("Run scripts/test_race_flow.ps1 to exercise mixed-race administration")
     admin = admin_login(http)
     event = create_event(http, admin, name="整场仿真测试赛")
-    render_and_publish(http, admin, event, monkeypatch)
+    code = render_and_publish(http, admin, event, monkeypatch)
     marshal = event_admin_headers(http, event)
     event_path = f"{API}/events/{event}"
     admin_path = f"{API}/admin/events/{event}"
@@ -137,34 +159,33 @@ def test_race_closes_with_expected_results(http, monkeypatch, mixed):
     assert saw_active_and_finished, "未观察到在途和已冲线选手同时存在"
 
     preview = http.get(f"{event_path}/end-preview", headers=marshal).json()
-    payload = {"expected_state_version": preview["state_version"]}
     if mixed:
+        assert not preview["can_normal_end"]
         assert len(preview["pending_appeals"]) == 1
         dnf = [run for run, outcome in results.items() if outcome == "DNF"]
         assert [row["run_id"] for row in preview["not_finished"]] == dnf
-        blocked = http.post(f"{event_path}/end", headers=marshal, json=payload)
-        assert blocked.status_code == 409 and blocked.json()["code"] == "NORMAL_END_BLOCKED"
-        appeal_id = preview["pending_appeals"][0]["run_id"]
-        decision = http.post(
-            f"{API}/runs/{appeal_id}/appeal/resolve",
-            headers=marshal,
-            json={"decision": "REJECT", "note": "点标与该检查点不符"},
+        run_race_browser(
+            live_server, event, code, tmp_path,
+            RACE_MIXED=json.dumps({
+                "appeal": preview["pending_appeals"][0],
+                "dnf": preview["not_finished"][0],
+            }),
         )
-        assert decision.status_code == 200, decision.text
-        preview = http.get(f"{event_path}/end-preview", headers=marshal).json()
-        assert not preview["pending_appeals"]
-        payload = {
-            "mode": "FORCE",
-            "expected_state_version": preview["state_version"],
-            "confirm_dnf_run_ids": dnf,
-        }
+        monitor = http.get(f"{event_path}/monitor", headers=marshal).json()
+        assert monitor["status"] == "ENDED"
+        rows = {row["run_id"]: row for row in monitor["runners"]}
+        appeal = rows[preview["pending_appeals"][0]["run_id"]]
+        assert (appeal["appeal_state"], appeal["outcome"]) == ("REJECTED", "INVALID")
+        assert [row["run_id"] for row in rows.values() if row["outcome"] == "DNF"] == dnf
     else:
         assert preview["can_normal_end"], preview
-
-    end = http.post(f"{event_path}/end", headers=marshal, json=payload)
-    assert end.status_code == 200, end.text
-    assert end.json()["status"] == "ENDED"
-    assert end.json()["dnf_count"] == int(mixed)
+        end = http.post(
+            f"{event_path}/end", headers=marshal,
+            json={"expected_state_version": preview["state_version"]},
+        )
+        assert end.status_code == 200, end.text
+        assert end.json()["status"] == "ENDED"
+        assert end.json()["dnf_count"] == 0
     board = http.get(f"{event_path}/leaderboard", headers=marshal).json()
     assert board["locked"]
     assert {row["run_id"] for row in board["entries"]} == {
@@ -229,18 +250,4 @@ def test_browser_race_and_qr(http, live_server, monkeypatch, tmp_path):
             frame = Image.new("L", (width, height), 255)
             frame.paste(symbol, ((width - size) // 2, (height - size) // 2))
             stream.write((b"FRAME\n" + frame.tobytes() + chroma) * 15)
-    subprocess.run(
-        ["node", "tests/e2e/race-flow.browser.mjs"],
-        cwd=REPO_ROOT / "client",
-        env={
-            **os.environ,
-            "RACE_BACKEND": live_server.base_url,
-            "RACE_EVENT": str(event),
-            "RACE_CODE": code,
-            "RACE_PIN": EVENT_PIN,
-            "RACE_WEB_PASSWORD": ADMIN_PASSWORD,
-            "RACE_QR_VIDEO": str(camera_video),
-        },
-        check=True,
-        timeout=120,
-    )
+    run_race_browser(live_server, event, code, tmp_path, RACE_QR_VIDEO=str(camera_video))
