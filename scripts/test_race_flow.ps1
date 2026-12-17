@@ -1,7 +1,8 @@
 param(
     [ValidateRange(1, 20)][int]$Repeat = 1,
     [ValidateSet('chromium', 'msedge', 'chrome')][string]$Browser = 'chromium',
-    [switch]$MixedOnly
+    [switch]$MixedOnly,
+    [switch]$Full
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,6 +20,7 @@ $envOverrides = @{
     VITE_AMAP_SECURITY_CODE = ' '
     VITE_API_BASE_URL = ' '
     RACE_BROWSER_CHANNEL = $Browser
+    RACE_FULL = $(if ($Full) { '1' } else { '' })
     PYTHONUTF8 = '1'
     PYTHONDONTWRITEBYTECODE = '1'
 }

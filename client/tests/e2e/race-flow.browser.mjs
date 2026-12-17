@@ -6,7 +6,7 @@ import { createServer } from 'vite';
 
 const { RACE_BACKEND: backend, RACE_EVENT: event, RACE_CODE: code, RACE_PIN: pin,
   RACE_QR_VIDEO: video, RACE_WEB_PASSWORD: password, RACE_BROWSER_CHANNEL: channel,
-  RACE_BROWSER_TEMP: tempDir, RACE_MIXED: mixed, RACE_NORMAL: normal } = process.env;
+  RACE_BROWSER_TEMP: tempDir, RACE_MIXED: mixed, RACE_NORMAL: normal, RACE_ABANDON: abandon } = process.env;
 const eventApi = '/api/v1/events/' + event;
 const check = expect.configure({ timeout: 15_000 });
 const servers = [];
@@ -216,7 +216,14 @@ async function verifyBrowserRace(mobile, web) {
   await check(metric('冲线人数')).toHaveText('3');
   await check(metric('核验完成人数')).toHaveText('2');
   await check(metric('成绩有效人数')).toHaveText('1');
-  console.log('[网页端] 冲线/核验完成/成绩有效=3/2/1，缺照片选手只计冲线');
+  await marshal.getByRole('button', { name: '立即刷新现场看板' }).click();
+  const marshalMetric = (label) => marshal.locator('div.rounded-lg')
+    .filter({ has: marshal.getByText(label, { exact: true }) });
+  await check(marshalMetric('在途 / 总人数')).toContainText('0 / 4');
+  await check(marshalMetric('在途 / 总人数')).toContainText('冲线率 75.0% · 冲线 3');
+  await check(marshalMetric('核验完成')).toContainText('2');
+  await check(marshalMetric('成绩有效')).toContainText('1');
+  console.log('[网页/移动对账] 冲线/核验完成/成绩有效=3/2/1，双端指标一致');
   console.log('[网页端] 登录和创建草稿通过，赛事页自动更新在途人数和冲线动态');
 
   const session = await request(eventApi + '/admin-session', { pin });
@@ -587,13 +594,54 @@ async function runNormalEndToEnd(mobile, web, config) {
   await webContext.close();
 }
 
+async function runAbandonFlow(mobile) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const player = await context.newPage();
+  await player.goto(mobile + '/join');
+  await player.locator('#join-code').fill(code);
+  await player.getByRole('button', { name: '查询赛事' }).click();
+  await player.locator('#player-name').fill('退赛测试选手');
+  await player.getByRole('button', { name: '报名并进入候赛' }).click();
+  await check(player.getByText('候赛中', { exact: true })).toBeVisible();
+
+  await player.getByRole('button', { name: '开始比赛' }).click();
+  await player.getByRole('dialog', { name: /确认起表/ }).getByRole('button', { name: '确认起表' }).click();
+  await check(player).toHaveURL(/\/race$/);
+
+  const abandonBtn = player.getByRole('button', { name: '放弃比赛（长按 3 秒）' });
+  await holdButton(player, abandonBtn, 3200);
+  await check(player).toHaveURL(/\/upload$/);
+  await check(player.getByRole('heading', { name: '已弃权', exact: true })).toBeVisible();
+  await player.getByRole('button', { name: '查看成绩' }).click();
+  await check(player).toHaveURL(/\/result$/);
+  await check(player.getByText('已弃权', { exact: true }).first()).toBeVisible();
+
+  const storedBeforeExit = await player.evaluate(() => localStorage.getItem('CapacitorStorage.orienteering.race.state'));
+  expect(storedBeforeExit).not.toBeNull();
+  await player.getByRole('button', { name: '重跑或退出比赛' }).click();
+  const exitDialog = player.getByRole('dialog', { name: '确认重跑或退出比赛？' });
+  await holdButton(player, exitDialog.getByRole('button', { name: '确认退出（长按 3 秒）' }), 3200);
+  await check(player).toHaveURL(/\/join$/);
+
+  const storedAfterExit = await player.evaluate(() => localStorage.getItem('CapacitorStorage.orienteering.race.state'));
+  expect(storedAfterExit).toBeNull();
+  await player.locator('#join-code').fill(code);
+  await player.getByRole('button', { name: '查询赛事' }).click();
+  await player.locator('#player-name').fill('退赛重报选手');
+  await player.getByRole('button', { name: '报名并进入候赛' }).click();
+  await check(player.getByText('候赛中', { exact: true })).toBeVisible();
+  await context.close();
+}
+
 try {
   const mobile = await startFrontend('mobile');
   browser = await chromium.launch({
     channel,
     args: video ? ['--use-fake-device-for-media-stream', '--use-file-for-fake-video-capture=' + video] : [],
   });
-  if (normal) {
+  if (abandon) {
+    await runAbandonFlow(mobile);
+  } else if (normal) {
     await runNormalEndToEnd(mobile, await startFrontend('web'), JSON.parse(normal));
   } else if (mixed) {
     await administerMixedRace(mobile, JSON.parse(mixed));

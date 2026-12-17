@@ -146,7 +146,7 @@ function SummaryMetric({
   );
 }
 
-/** 顶部 2×2 实时态势摘要，数据直接取自现有 monitor 轮询响应。 */
+/** 顶部 3×2 实时态势摘要，数据直接取自现有 monitor 轮询响应。 */
 export function RealtimeSummaryCard({ telemetry }: { telemetry: TelemetrySummary }) {
   const pendingAppeals = telemetry.pending_appeals_count;
   const pendingClock = telemetry.pending_clock_reviews_count;
@@ -169,7 +169,7 @@ export function RealtimeSummaryCard({ telemetry }: { telemetry: TelemetrySummary
         <SummaryMetric
           label="在途 / 总人数"
           value={`${telemetry.active_runners} / ${telemetry.total_runners}`}
-          hint={`完赛率 ${(telemetry.finish_rate * 100).toFixed(1)}% · 完赛 ${telemetry.finished_runners}`}
+          hint={`冲线率 ${(telemetry.finish_rate * 100).toFixed(1)}% · 冲线 ${telemetry.finished_runners}`}
         />
         <SummaryMetric
           label="最快配速"
@@ -181,15 +181,25 @@ export function RealtimeSummaryCard({ telemetry }: { telemetry: TelemetrySummary
           }
         />
         <SummaryMetric
-          label="近 10 分钟完赛"
+          label="近 10 分钟冲线"
           value={String(telemetry.recent_10m_finishes)}
-          hint={`累计完赛 ${telemetry.finished_runners}`}
+          hint={`累计冲线 ${telemetry.finished_runners}`}
         />
         <SummaryMetric
           label="待办申诉 / 核时"
           value={`${pendingAppeals} / ${pendingClock}`}
           hint={pendingHint}
           tone={pendingTone}
+        />
+        <SummaryMetric
+          label="核验完成"
+          value={telemetry.verified_runners != null ? String(telemetry.verified_runners) : '—'}
+          hint="已冲线且核验就绪"
+        />
+        <SummaryMetric
+          label="成绩有效"
+          value={telemetry.valid_runners != null ? String(telemetry.valid_runners) : '—'}
+          hint="已核验且当前有效"
         />
       </div>
     </Card>

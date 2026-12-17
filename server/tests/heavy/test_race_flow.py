@@ -508,3 +508,24 @@ def test_browser_race_and_qr(http, live_server, monkeypatch, tmp_path):
     board = http.get(f"{API}/events/{event}/leaderboard", headers=marshal).json()
     assert board["locked"]
     assert len(board["entries"]) == 1
+
+
+@pytest.mark.skipif(
+    not os.getenv("RACE_BROWSER_CHANNEL") or not os.getenv("RACE_FULL"),
+    reason="Run scripts/test_race_flow.ps1 -Full to enable the abandon UI regression",
+)
+def test_browser_abandon_flow(http, live_server, monkeypatch, tmp_path):
+    monkeypatch.setattr(admin_artifacts, "_public_base_url", lambda *_: live_server.base_url)
+    admin = admin_login(http)
+    event = create_event(http, admin, name="浏览器退赛回归赛")
+    code = render_and_publish(http, admin, event, monkeypatch)
+    run_race_browser(live_server, event, code, tmp_path, RACE_ABANDON="1")
+    marshal = event_admin_headers(http, event)
+    monitor = http.get(f"{API}/events/{event}/monitor", headers=marshal).json()
+    abandoned = [row for row in monitor["runners"] if row["player_name"] == "退赛测试选手"]
+    assert len(abandoned) == 1
+    assert abandoned[0]["outcome"] == "ABANDONED"
+    rejoined = [row for row in monitor["runners"] if row["player_name"] == "退赛重报选手"]
+    assert len(rejoined) == 1
+    assert rejoined[0]["phase"] == "REGISTERED"
+    print("\n[退赛回归] 长按放弃比赛 → 已弃权 → 清理本地状态 → 再次报名通过")

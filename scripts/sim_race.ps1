@@ -1,7 +1,8 @@
 param(
     [ValidateRange(1, 20)][int]$Repeat = 1,
     [ValidateSet('chromium', 'msedge', 'chrome')][string]$Browser = 'chromium',
-    [switch]$MixedOnly
+    [switch]$MixedOnly,
+    [switch]$Full
 )
 
 $ErrorActionPreference = 'Stop'
