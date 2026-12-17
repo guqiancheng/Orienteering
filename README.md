@@ -11,6 +11,7 @@
 
 ## 项目文档
 
+- [v1.8.0 更新说明](docs/releases/v1.8.0.md)
 - [v1.7.1 更新说明](docs/releases/v1.7.1.md)
 - [v1.7.0 更新说明](docs/releases/v1.7.0.md)
 - [v1.5.0 更新说明](docs/releases/v1.5.0.md)
