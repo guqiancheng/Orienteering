@@ -1,6 +1,6 @@
 # 模板接力流水线在途状态
 
-仅由当前持有主控台的助手会话（调度者，身份以 `docs/MASTER_CONSOLE_STATE.md` 当前持有人为准）在 master 维护并独立提交，采用精简活跃态原则：只保留当前在途记录，历史由 Git 保留。本文件只记录流水线状态，不替代 `docs/TASKS.csv`；任务表状态仍由主控台在 master 核实证据后维护。规则见 [RELAY_PIPELINE.md](../RELAY_PIPELINE.md)。
+仅由当前主控台 Dot（身份以 `docs/MASTER_CONSOLE_STATE.md` 当前持有人为准）在 master 维护并独立提交，采用精简活跃态原则：只保留当前在途记录，历史由 Git 保留。本文件只记录流水线状态，不替代 `docs/TASKS.csv`；任务表状态仍由主控台在 master 核实证据后维护。规则见 [RELAY_PIPELINE.md](../RELAY_PIPELINE.md)。
 
 ## 字段说明
 

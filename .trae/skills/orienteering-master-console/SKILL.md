@@ -9,8 +9,8 @@ description: Run Orienteering master-console checks and approved merges. Use for
 
 ## 通用约束
 
-1. 每次先从主目录 master 读取最新已提交的 `AGENTS.md`、`docs/TASKS.csv`、`docs/PLAYBOOK.md`、`docs/MASTER_CONSOLE_STATE.md` 和与任务依赖相关的 `docs/TECH_PLAN.md` 章节。以当前仓库与当前用户指令为准，不凭旧交接参数操作。
-2. 确认主目录位于 `master`。日常单独调用 `status`、`scan`、`dispatch` 时保持只读；在**主控台接管**或**已核实节点需要登记**时，按 `AGENTS.md` 执行持有人更新（`MASTER_CONSOLE_STATE.md`）或状态补登（`TASKS.csv` + `sync_tasks_xlsx.py` 并独立提交）。`merge` 仅在当前用户消息明确批准合入且预检通过后执行合入与收口。
+1. 每次先从主目录 master 读取最新已提交的 `AGENTS.md`、`docs/TASKS.csv`、`docs/PLAYBOOK.md`、`docs/MASTER_CONSOLE_STATE.md`、`docs/RELAY_PIPELINE.md`、`docs/relay/STATE.md` 和与任务依赖相关的 `docs/TECH_PLAN.md` 章节。以当前仓库与当前用户指令为准，不凭旧交接参数操作。
+2. 确认主目录位于 `master`；每次调度前确认自己仍是唯一持有人；临时执行窗口只可在持有人委派的范围内执行操作。窗口标题不授予调度权。日常单独调用 `status`、`scan`、`dispatch` 时保持只读；在**主控台接管**或**已核实节点需要登记**时，按 `AGENTS.md` 执行持有人更新（`MASTER_CONSOLE_STATE.md`）或状态补登（`TASKS.csv` + `sync_tasks_xlsx.py` 并独立提交）。`merge` 仅在当前用户消息明确批准合入且预检通过后执行合入与收口。
 3. 活跃开发 worktree 上限读取 master `AGENTS.md` 当前执行口径，与用户最新明确指令冲突时以用户最新指令为准。历史残留须结合任务表、分支和实际提交识别，不仅凭目录名计数。
 4. 不把未提交修改视为开发完成，不把分支说明或提交 Trailer 单独视为检验通过证据。发现状态不一致、越权路径、commit 不对应或工作区异常时停止相关操作并报告。
 5. 未获负责人明确要求时不自动创建新任务 worktree；不创建另一套任务状态系统，不代替业务开发或独立检验。
