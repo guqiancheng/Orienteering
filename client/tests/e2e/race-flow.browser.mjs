@@ -56,7 +56,7 @@ try {
   await marshalContext.grantPermissions(['camera'], { origin: mobile });
   const marshal = await marshalContext.newPage();
   await marshal.goto(mobile + '/admin/login');
-  await marshal.getByRole('button', { name: '扫描草稿采点码' }).click();
+  await marshal.getByRole('button', { name: '扫描参赛码或草稿采点码', exact: true }).click();
   await check(marshal.locator('#admin-event-ref')).toHaveValue(code);
   await marshal.locator('#admin-pin').fill(pin);
   await marshal.getByRole('button', { name: '登录赛事管理' }).click();
@@ -109,11 +109,11 @@ try {
     confirm_incomplete_upload_run_ids: preview.incomplete_upload.map((row) => row.run_id),
   }, session.admin_token);
   expect(end.status).toBe('ENDED');
-  await page.reload();
-  await check(page.getByText('已结束', { exact: true }).first()).toBeVisible();
+  await check(page.getByRole('region', { name: '赛事信息' }).getByText('已结束', { exact: true })).toBeVisible();
+  await check(page.getByRole('complementary', { name: '赛事操作舱' }).getByText('已结束', { exact: true })).toBeVisible();
   await page.goto(web + '/history/' + event);
   await check(page.getByRole('heading', { name: '浏览器整场测试赛' })).toBeVisible();
-  console.log('[网页端] 刷新后显示已结束，历史详情可打开');
+  console.log('[网页端] 同一页面自动显示已结束，历史详情可打开');
 } finally {
   await browser?.close();
   for (const server of servers.reverse()) await server.close();

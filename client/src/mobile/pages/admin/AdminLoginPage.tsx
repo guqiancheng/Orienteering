@@ -77,7 +77,7 @@ export default function AdminLoginPage() {
         if (cancelled) return;
         const parsed = parseDraftSurveyQrPayload(rawText);
         if (!parsed) {
-          setScanError('无法识别该二维码。请使用网页端草稿采点码，或手动输入数字赛事 ID。');
+          setScanError('无法识别该二维码。请扫描正式参赛码或草稿采点码，也可手动输入赛事 ID 或赛事码。');
           return;
         }
         cancelled = true;
@@ -198,7 +198,7 @@ export default function AdminLoginPage() {
         <p className="text-sm font-semibold text-mobile-primary">管理员端 · 登录</p>
         <h1 className="mt-1 text-2xl font-bold leading-tight">登录赛事管理</h1>
         <p className="mt-2 text-base leading-6 text-mobile-muted">
-          请输入数字赛事 ID（或 6 位赛事码），再输入管理员密码（PIN）。草稿赛事登录后直接进入离线采点；也可扫描网页端草稿采点二维码。连续输错 5 次将锁定 5 分钟。
+          请输入数字赛事 ID（或 6 位赛事码），再输入管理员密码（PIN）。可扫描正式参赛码或草稿采点码。草稿赛事登录后直接进入离线采点。连续输错 5 次将锁定 5 分钟。
         </p>
       </div>
 
@@ -268,7 +268,7 @@ export default function AdminLoginPage() {
           </Button>
           <Button variant="secondary" disabled={submitting || savingScanServer} onClick={() => setScanOpen(true)}>
             <QrCode size={18} aria-hidden="true" />
-            扫描草稿采点码
+            扫描参赛码或草稿采点码
           </Button>
         </form>
 
@@ -308,8 +308,8 @@ export default function AdminLoginPage() {
       <Dialog
         open={scanOpen}
         onOpenChange={setScanOpen}
-        title="扫描草稿采点码"
-        description="将网页端草稿采点二维码置于取景框内。识别后仍需输入管理员 PIN，相机不可用时可关闭后手动输入。"
+        title="扫描参赛码或草稿采点码"
+        description="将正式参赛二维码（选手报名使用）或网页端草稿采点二维码置于取景框内。识别后仍需输入管理员 PIN，相机不可用时可关闭后手动输入。"
         cancelLabel="关闭"
       >
         <div className="grid gap-3">
@@ -319,7 +319,7 @@ export default function AdminLoginPage() {
             muted
             playsInline
             autoPlay
-            aria-label="草稿采点二维码扫描取景框"
+            aria-label="参赛码或草稿采点码扫描取景框"
           />
           {scanError ? (
             <p role="alert" className="text-sm font-bold text-mobile-danger">

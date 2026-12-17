@@ -221,9 +221,10 @@ export function isArtifactMockEnabled(): boolean {
   return import.meta.env.DEV === true && import.meta.env.VITE_ENABLE_ARTIFACT_MOCK === '1';
 }
 
-export async function getAdminEvent(eventId: number): Promise<AdminEventDetail> {
+export async function getAdminEvent(eventId: number, signal?: AbortSignal): Promise<AdminEventDetail> {
   const detail = await apiClient.request('get', '/api/v1/admin/events/{id}', {
     pathParams: { id: eventId },
+    signal,
   });
   return isArtifactMockEnabled() ? applyArtifactMockOverlay(detail) : detail;
 }

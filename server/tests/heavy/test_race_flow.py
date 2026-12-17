@@ -13,6 +13,7 @@ from PIL import Image
 
 from app.api import admin_artifacts
 from app.config import REPO_ROOT
+from app.services.qr import QR_BOX_SIZE
 from tests.heavy.helpers import (
     ADMIN_PASSWORD,
     API,
@@ -167,19 +168,22 @@ def test_browser_race_and_qr(http, live_server, monkeypatch, tmp_path):
     code = render_and_publish(http, admin, event, monkeypatch)
     qr = http.get(f"{API}/admin/events/{event}/artifacts/join_qr.png", headers=admin)
     assert qr.status_code == 200, qr.text
-    frame = Image.new("L", (640, 480), 255)
+    width, height = 640, 480
     with Image.open(io.BytesIO(qr.content)) as image:
-        assert image.width <= frame.width and image.height <= frame.height
-        frame.paste(image.convert("L"), ((640 - image.width) // 2, (480 - image.height) // 2))
+        qr_image = image.convert("L")
 
-    # Chromium loops a file-backed fake camera. Retain the original QR module
-    # pixels and supply neutral chroma, without canvas scaling or video timers.
+    # Feed successive sharp frames at a few plausible camera distances.
+    # Integer module sizes preserve all QR edges and the quiet zone.
     camera_video = tmp_path / "race-qr.y4m"
-    camera_video.write_bytes(
-        b"YUV4MPEG2 W640 H480 F15:1 Ip A1:1 C420jpeg\nFRAME\n"
-        + frame.tobytes()
-        + bytes([128]) * (640 * 480 // 2)
-    )
+    chroma = bytes([128]) * (width * height // 2)
+    with camera_video.open("wb") as stream:
+        stream.write(b"YUV4MPEG2 W640 H480 F15:1 Ip A1:1 C420jpeg\n")
+        for pixels_per_module in (7, 10, 5, 9):
+            size = qr_image.width // QR_BOX_SIZE * pixels_per_module
+            symbol = qr_image.resize((size, size), Image.Resampling.NEAREST)
+            frame = Image.new("L", (width, height), 255)
+            frame.paste(symbol, ((width - size) // 2, (height - size) // 2))
+            stream.write((b"FRAME\n" + frame.tobytes() + chroma) * 15)
     subprocess.run(
         ["node", "tests/e2e/race-flow.browser.mjs"],
         cwd=REPO_ROOT / "client",

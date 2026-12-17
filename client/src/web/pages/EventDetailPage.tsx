@@ -80,6 +80,33 @@ export function EventDetailPage() {
 
   const reload = useCallback(() => load(true), [load]);
 
+  const watchingPublishedEvent = event?.id === numericId && event.status === 'PUBLISHED';
+  useEffect(() => {
+    if (!watchingPublishedEvent) return;
+    const controller = new AbortController();
+    let timer: number;
+    async function checkForEnd() {
+      if (!document.hidden) {
+        try {
+          const detail = await getAdminEvent(numericId, controller.signal);
+          if (controller.signal.aborted) return;
+          if (detail.status === 'ENDED') {
+            setEvent((current) => current?.id === detail.id ? detail : current);
+            return;
+          }
+        } catch {
+          // Keep the last view until a background check succeeds.
+        }
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(checkForEnd, 7000);
+    }
+    timer = window.setTimeout(checkForEnd, 7000);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [numericId, watchingPublishedEvent]);
+
   const removeEvent = async () => {
     setDeleting(true);
     setError('');
