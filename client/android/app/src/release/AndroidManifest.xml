@@ -5,7 +5,8 @@
     <!-- Release profile: trusted HTTPS only, no cleartext and no mixed content.
          The debug (main) profile keeps LAN cleartext debugging. -->
     <application
-        android:allowBackup="false"
+        android:allowBackup="true"
         android:networkSecurityConfig="@xml/network_security_config"
-        tools:replace="android:networkSecurityConfig" />
+        android:usesCleartextTraffic="false"
+        tools:replace="android:usesCleartextTraffic,android:networkSecurityConfig" />
 </manifest>
