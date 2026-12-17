@@ -23,7 +23,68 @@ dependencies = [
 dev = [
     "pytest>=8.3.0,<9.0.0",
     "pytest-asyncio>=0.24.0,<1.0.0",
+    "ruff>=0.8.0,<1.0.0",
 ]
+
+[tool.ruff]
+target-version = "py310"
+# 现有代码统一按 120 列换行
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI 依赖注入与参数声明在函数默认值中调用 Depends/Query/File/Form 属于框架约定
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.Query",
+    "fastapi.File",
+    "fastapi.Form",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# 历史存量告警豁免清单（仅豁免列出的规则，新文件与未列出的规则继续强制检查）
+"alembic/env.py" = ["I001"]
+"alembic/versions/0001_initial_schema.py" = ["I001"]
+"alembic/versions/0002_takeover_same_event_fk.py" = ["I001"]
+"alembic/versions/0003_image_map_survey.py" = ["I001"]
+"alembic/versions/0004_image_render_mode.py" = ["I001"]
+"alembic/versions/0005_event_rule_version.py" = ["I001", "SIM102"]
+"alembic/versions/0006_run_registration_cancelled_at.py" = ["I001", "SIM102"]
+"alembic/versions/0007_map_library_point_binding.py" = ["I001"]
+"app/api/admin_auth.py" = ["I001"]
+"app/api/admin_events.py" = ["I001", "SIM105"]
+"app/api/admin_map_library.py" = ["SIM105"]
+"app/api/event_admin.py" = ["I001", "UP035"]
+"app/api/media.py" = ["I001"]
+"app/api/player.py" = ["I001", "F401"]
+"app/config.py" = ["SIM105"]
+"app/domain/scoring.py" = ["SIM114"]
+"app/main.py" = ["E501"]
+"app/models.py" = ["I001"]
+"app/schemas.py" = ["B905"]
+"app/services/amap_client.py" = ["UP035", "UP037"]
+"app/services/render_geo_map.py" = ["I001", "UP035", "B905"]
+"app/services/render_image_map.py" = ["I001", "B905"]
+"app/services/render_map.py" = ["I001", "F401"]
+"app/services/render_primitives.py" = ["B905"]
+"app/services/run_tokens.py" = ["UP012"]
+"app/services/storage.py" = ["SIM105"]
+"app/services/verification.py" = ["SIM105"]
+"scripts/spike_amap.py" = ["B905"]
+"scripts/spike_ocr.py" = ["B905", "SIM102"]
+"tests/conftest.py" = ["I001"]
+"tests/heavy/conftest.py" = ["I001"]
+"tests/heavy/helpers.py" = ["UP012"]
+"tests/heavy/test_concurrency.py" = ["I001"]
+"tests/unit/test_artifact_revision.py" = ["F541", "B905"]
+"tests/unit/test_openapi_contract.py" = ["E501", "SIM117", "UP012"]
+"tests/unit/test_receipts.py" = ["B007", "B905"]
+"tests/unit/test_render_map_layout.py" = ["B905"]
+"tests/unit/test_state.py" = ["I001"]
+"tests/unit/test_survey_collections.py" = ["B905"]
+"tests/unit/test_v1_7_map_library.py" = ["F401"]
 
 [tool.pytest.ini_options]
 # M1-1 建立 server/tests/ 目录后通过 uv run pytest -m "not heavy" 执行轻量测试

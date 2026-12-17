@@ -1,0 +1,33 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": {
+    "correctness": "error"
+  },
+  "ignorePatterns": ["dist-web/**", "dist-mobile/**", "android/**", "node_modules/**"],
+  "overrides": [
+    {
+      "files": ["src/web/pages/artifactMock.ts", "src/mobile/race/raceData.ts"],
+      "rules": {
+        "unicorn/no-useless-fallback-in-spread": "off"
+      }
+    },
+    {
+      "files": ["src/mobile/pages/admin/AdminMonitorPage.tsx"],
+      "rules": {
+        "eslint/no-unsafe-finally": "off"
+      }
+    },
+    {
+      "files": ["tests/unit/web-ui/webUiPrimitives.test.tsx"],
+      "rules": {
+        "eslint/no-constant-binary-expression": "off"
+      }
+    },
+    {
+      "files": ["src/shared/api/client.test.ts"],
+      "rules": {
+        "eslint/no-unsafe-optional-chaining": "off"
+      }
+    }
+  ]
+}
