@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, History, RefreshCw, ShieldAlert, Trophy } from 'lucide-react';
 import { Badge, Button, Card } from '../../shared/ui';
-import { MetricTile, cn } from '../ui';
+import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, cn } from '../ui';
 import { apiClient } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
 import { formatLeaderboardName } from '../../shared/time';
@@ -92,7 +92,7 @@ export function HistoryPage() {
         </Button>
       }
     >
-      <Card className="grid gap-4">
+      <MotionGrid><MotionGridItem><SpotlightCard interactive={false} className="grid gap-4 p-6">
         <div className="flex items-start gap-2 rounded-xl border border-tactical-border bg-tactical-surface-2 p-4 text-sm leading-6 text-tactical-muted">
           <History size={18} className="mt-0.5 shrink-0 text-tactical-accent" aria-hidden="true" />
           <p>
@@ -172,7 +172,7 @@ export function HistoryPage() {
             </table>
           </div>
         )}
-      </Card>
+      </SpotlightCard></MotionGridItem></MotionGrid>
     </AdminLayout>
   );
 }

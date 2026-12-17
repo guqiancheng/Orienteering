@@ -17,7 +17,7 @@ const TOKEN_KEY = 'orienteering.admin.token.v1';
 
 function stubBrowser(): void {
   const data = new Map<string, string>([[TOKEN_KEY, 'test-token']]);
-  vi.stubGlobal('window', {
+  vi.stubGlobal('window', Object.assign(new EventTarget(), {
     location: { origin: 'http://192.0.2.10:15503', hostname: '192.0.2.10' },
     localStorage: {
       getItem: (key: string) => data.get(key) ?? null,
@@ -28,7 +28,7 @@ function stubBrowser(): void {
         data.delete(key);
       },
     },
-  });
+  }));
 }
 
 function render(node: ReactNode, path: string): string {

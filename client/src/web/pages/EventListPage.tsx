@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Plus, RefreshCw } from 'lucide-react';
 import { Button } from '../../shared/ui';
-import { MetricTile, SpotlightCard, StatusPulse } from '../ui';
+import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, StatusPulse } from '../ui';
 import { WEB_ROUTES, eventDetailPath } from '../routes';
 import { listAdminEvents, type AdminEventSummary, type EventStatus } from './adminApi';
 import { AdminLayout } from './AdminLayout';
@@ -57,7 +57,7 @@ function MiniRouteTopology({
       viewBox="0 0 280 96"
       role="img"
       aria-label={`路线拓扑示意（非真实地图，${controlCount} 个打卡点）`}
-      className="h-auto w-full rounded-lg border border-tactical-border bg-tactical-surface-2"
+      className="h-40 w-full rounded-lg border border-tactical-border bg-tactical-surface-2"
     >
       <defs>
         <pattern id={`route-grid-${eventId}`} width="16" height="16" patternUnits="userSpaceOnUse">
@@ -170,36 +170,36 @@ export function EventListPage() {
       }
     >
       <div className="grid gap-6">
-        <section aria-label="赛事遥测" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <MetricTile
+        <MotionGrid aria-label="赛事态势" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <MotionGridItem><MetricTile
             label="赛事总数"
             value={events.length}
             unit="场"
             hint={`当前筛选范围：${filterLabel}`}
             tone="magenta"
-          />
-          <MetricTile
+          /></MotionGridItem>
+          <MotionGridItem><MetricTile
             label="已发布"
             value={publishedCount}
             unit="场"
             hint="可扫码报名与下载赛事二维码"
             tone="green"
-          />
-          <MetricTile
+          /></MotionGridItem>
+          <MotionGridItem><MetricTile
             label="草稿"
             value={draftCount}
             unit="场"
             hint="可继续选点、出图与调整设置"
             tone="amber"
-          />
-          <MetricTile
+          /></MotionGridItem>
+          <MotionGridItem><MetricTile
             label="累计报名"
             value={totalRegistered}
             unit="人"
             hint={`有效成绩 ${totalValid} 人`}
             tone="default"
-          />
-        </section>
+          /></MotionGridItem>
+        </MotionGrid>
 
         <SpotlightCard interactive={false} className="p-4">
           <div className="flex flex-wrap items-end justify-between gap-4">
@@ -243,9 +243,9 @@ export function EventListPage() {
             当前筛选条件下没有赛事。可新建赛事，或切换状态筛选。
           </p>
         ) : (
-          <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <MotionGrid as="ul" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {events.map((event) => (
-              <li key={event.id}>
+              <MotionGridItem as="li" key={event.id}>
                 <SpotlightCard className="flex h-full flex-col gap-4 p-5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -307,9 +307,9 @@ export function EventListPage() {
                     </Link>
                   </div>
                 </SpotlightCard>
-              </li>
+              </MotionGridItem>
             ))}
-          </ul>
+          </MotionGrid>
         )}
       </div>
     </AdminLayout>
