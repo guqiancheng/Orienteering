@@ -6,6 +6,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$head = (git -C $root rev-parse --short HEAD 2>$null)
+$dirty = (git -C $root status --porcelain 2>$null)
+Write-Host ("Target commit: {0}{1}" -f $head, $(if ($dirty) { " (dirty working tree)" } else { " (clean)" }))
 $runtime = Join-Path ([IO.Path]::GetTempPath()) ("orienteering-race-" + [guid]::NewGuid().ToString('N'))
 $envOverrides = @{
     DATA_DIR = Join-Path $runtime 'startup'

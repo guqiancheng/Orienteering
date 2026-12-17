@@ -1,3 +1,4 @@
+import { createServer as createNetServer } from 'node:net';
 import { join } from 'node:path';
 import { chromium, expect } from '@playwright/test';
 import { createServer } from 'vite';
@@ -10,12 +11,25 @@ const check = expect.configure({ timeout: 15_000 });
 const servers = [];
 let browser;
 
-async function startFrontend(target, port) {
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = createNetServer();
+    probe.unref();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      probe.close((err) => (err ? reject(err) : resolve(address.port)));
+    });
+  });
+}
+
+async function startFrontend(target) {
   process.env.VITE_TARGET = target;
   process.env.VITE_API_PROXY_TARGET = backend;
+  const port = await freePort();
   const server = await createServer({
     cacheDir: join(tempDir, '.vite-' + target),
-    server: { host: '127.0.0.1', port, hmr: false },
+    server: { host: '127.0.0.1', port, strictPort: true, hmr: false },
   });
   servers.push(server);
   await server.listen();
@@ -171,10 +185,17 @@ async function verifyBrowserRace(mobile, web) {
   console.log('[网页端] 冲线/核验完成/成绩有效=3/2/1，缺照片选手只计冲线');
   console.log('[网页端] 登录和创建草稿通过，赛事页自动更新在途人数和冲线动态');
 
+  const session = await request(eventApi + '/admin-session', { pin });
+  const preview = await request(eventApi + '/end-preview', undefined, session.admin_token);
   await marshal.getByRole('navigation', { name: '管理员页面切换' }).getByRole('button', { name: '关赛', exact: true }).click();
   await check(marshal.getByRole('heading', { name: '关赛预览' })).toBeVisible();
-  await check(marshal.getByRole('heading', { name: /^未收到停表回执 · 强制关赛记为未完赛（1）$/ })).toBeVisible();
-  await check(marshal.getByRole('heading', { name: /^已停表但照片未传齐（1）$/ })).toBeVisible();
+  const dnfHeading = marshal.getByRole('heading', { name: /^未收到停表回执 · 强制关赛记为未完赛（1）$/ });
+  await check(dnfHeading).toBeVisible();
+  await check(dnfHeading.locator('..').getByRole('listitem').getByText(/扫码测试选手/)).toBeVisible();
+  const incompleteHeading = marshal.getByRole('heading', { name: /^已停表但照片未传齐（1）$/ });
+  await check(incompleteHeading).toBeVisible();
+  await check(incompleteHeading.locator('..').getByRole('listitem').getByText(/网页观测选手/)).toBeVisible();
+
   await marshal.getByRole('button', { name: '强制关赛', exact: true }).click();
   const dialog = marshal.getByRole('dialog', { name: '强制关赛确认' });
   const confirmEnd = dialog.getByRole('button', { name: '确认强制关赛', exact: true });
@@ -190,6 +211,10 @@ async function verifyBrowserRace(mobile, web) {
   expect(endRequests).toHaveLength(0);
 
   await confirmDnf.check();
+  await confirmEnd.click();
+  await check(dialog.getByText('请核对受影响的选手，逐项勾选确认后再强制关赛。', { exact: true })).toBeVisible();
+  expect(endRequests).toHaveLength(0);
+
   await confirmIncomplete.check();
   const submitted = marshal.waitForResponse((res) => isEndRequest(res.request()));
   await confirmEnd.click();
@@ -197,9 +222,15 @@ async function verifyBrowserRace(mobile, web) {
   expect(end.status()).toBe(200);
   expect(end.request().postDataJSON()).toMatchObject({
     mode: 'FORCE',
+    expected_state_version: preview.state_version,
+    confirm_dnf_run_ids: preview.not_finished.map((row) => row.run_id),
     confirm_incomplete_upload_run_ids: [runner.run_id],
   });
-  expect(await end.json()).toMatchObject({ status: 'ENDED', dnf_count: 1 });
+  expect(await end.json()).toMatchObject({
+    status: 'ENDED',
+    dnf_count: 1,
+    incomplete_upload_count: 1,
+  });
   await check(marshal.getByText('赛事已结束，排行榜已锁定。', { exact: true })).toBeVisible();
   await marshalContext.close();
   console.log('[移动端] 管理员界面核对未完赛与缺照片名单后强制关赛');
@@ -212,7 +243,7 @@ async function verifyBrowserRace(mobile, web) {
 }
 
 try {
-  const mobile = await startFrontend('mobile', 0);
+  const mobile = await startFrontend('mobile');
   browser = await chromium.launch({
     channel,
     args: video ? ['--use-fake-device-for-media-stream', '--use-file-for-fake-video-capture=' + video] : [],
@@ -220,7 +251,7 @@ try {
   if (mixed) {
     await administerMixedRace(mobile, JSON.parse(mixed));
   } else {
-    await verifyBrowserRace(mobile, await startFrontend('web', 0));
+    await verifyBrowserRace(mobile, await startFrontend('web'));
   }
 } finally {
   await browser?.close();
