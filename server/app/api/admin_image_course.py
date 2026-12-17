@@ -15,13 +15,8 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.api.admin_auth import ADMIN_ERROR_RESPONSES, require_admin
-from app.api.admin_events import (
-    _base_image,
-    _checkpoint_response,
-    _ordered_checkpoints,
-    _require_draft,
-)
 from app.api.errors import ApiError
+from app.api.event_views import checkpoint_response
 from app.db import get_db
 from app.domain.codes import (
     CODE_COUNT,
@@ -39,6 +34,11 @@ from app.schemas import (
     SaveImageCoursePointsRequest,
 )
 from app.services.db_locking import lock_event_row
+from app.services.event_helpers import (
+    base_image as _base_image,
+    ordered_checkpoints as _ordered_checkpoints,
+    require_draft as _require_draft,
+)
 from app.services.run_helpers import get_event
 
 router = APIRouter(tags=["admin-image-course"], responses=ADMIN_ERROR_RESPONSES)
@@ -71,7 +71,7 @@ def _image_course_response(db: Session, event_id: int) -> ImageCourseResponse:
         control_count=sum(1 for row in rows if row.kind == "CONTROL"),
         bound_count=bound_count,
         unbound_count=len(rows) - bound_count,
-        checkpoints=[_checkpoint_response(row) for row in rows],
+        checkpoints=[checkpoint_response(row) for row in rows],
     )
 
 
