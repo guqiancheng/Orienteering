@@ -14,6 +14,8 @@ Provides:
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections import defaultdict
 from collections.abc import Sequence
 from typing import Any
@@ -49,9 +51,6 @@ from app.services.athlete_auth import _serializer as _athlete_serializer
 TRAINING_UPLOAD_TOKEN_SALT = "orienteering-training-upload"
 TRAINING_WINDOW_HOURS = 72
 TRAINING_WINDOW_MS = TRAINING_WINDOW_HOURS * 3_600_000
-#: Extra wall-clock slack so the business-layer ``expires_at`` check returns
-#: 410 TRAINING_WINDOW_CLOSED rather than a generic signature expiry.
-_TOKEN_MAX_AGE_SECONDS = TRAINING_WINDOW_HOURS * 3600 + 3600
 
 #: GPS fixes coarser than 50 m always fail training punch verification.
 MAX_TRAINING_GPS_ACCURACY_M = 50.0
@@ -149,9 +148,10 @@ def require_training_upload_token(
         raise ApiError(401, "UNAUTHORIZED", "Training upload token is required")
     settings: Settings = request.app.state.settings
     try:
-        claims = _serializer(settings).loads(token, max_age=_TOKEN_MAX_AGE_SECONDS)
-    except SignatureExpired as exc:
-        raise ApiError(401, "TOKEN_EXPIRED", "Training upload token has expired") from exc
+        # Verify the signature without a signature-age cap: once the 72h
+        # business window has closed (even days offline) callers must get
+        # 410 TRAINING_WINDOW_CLOSED from the frozen ``expires_at`` check.
+        claims = _serializer(settings).loads(token)
     except BadSignature as exc:
         raise ApiError(401, "INVALID_TOKEN", "Training upload token is invalid") from exc
     if not isinstance(claims, dict) or claims.get("role") != "training_upload":
@@ -176,7 +176,28 @@ def require_training_upload_token(
         or training_run.expires_at != expires_at
     ):
         raise ApiError(401, "INVALID_TOKEN", "Training upload token is invalid")
+    ensure_training_window_open(training_run, utc_now_ms())
     return training_run
+
+
+def canonical_training_finish_sha256(payload: TrainingFinishRequest) -> str:
+    """Recompute the documented canonical SHA-256 of a finish body.
+
+    Matches ``TrainingFinishRequest``'s contract: UTF-8 JSON of the fields sent
+    by the client (``payload_sha256`` omitted, unset defaults omitted), keys
+    sorted and separators ``(",", ":")`` with ``ensure_ascii=False``.
+    """
+
+    canonical_body = payload.model_dump(
+        mode="json", exclude_unset=True, exclude={"payload_sha256"}
+    )
+    encoded = json.dumps(
+        canonical_body,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def ordered_training_uploaded_keys(db: Session, training_run_id: int) -> list[str]:

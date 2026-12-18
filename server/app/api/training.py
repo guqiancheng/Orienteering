@@ -47,6 +47,7 @@ from app.services.tracks import (
 from app.services.training import (
     TRAINING_WINDOW_MS,
     build_training_run_response,
+    canonical_training_finish_sha256,
     ensure_training_window_open,
     get_training_run,
     issue_training_upload_token,
@@ -318,6 +319,12 @@ def finish_training_run(
         run = require_training_upload_token(request, db, id)
         now_ms = utc_now_ms()
         ensure_training_window_open(run, now_ms)
+        if normalized_sha != canonical_training_finish_sha256(payload):
+            raise ApiError(
+                422,
+                "VALIDATION_ERROR",
+                "payload_sha256 does not match the canonical finish payload",
+            )
         event = _get_event(db, run.event_id)
         controls = _control_rows(db, event.id)
 

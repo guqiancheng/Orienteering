@@ -7,11 +7,13 @@ import gzip
 import hashlib
 import io
 import json
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from itsdangerous.timed import TimestampSigner
 from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -27,7 +29,7 @@ from app.services.admin_pin import hash_admin_pin
 from app.services.athlete_auth import hash_pin as hash_athlete_pin
 from app.services.athlete_auth import issue_athlete_token
 from app.services.run_tokens import derive_run_token, token_digest
-from app.services.training import TRAINING_WINDOW_MS
+from app.services.training import TRAINING_WINDOW_MS, issue_training_upload_token
 
 _CONTROLS_GCJ = [
     (1, "31", 116.3970, 39.9080),
@@ -731,3 +733,141 @@ def test_g20_five_token_class_isolation(tmp_path: Path) -> None:
         client.get(f"/api/v1/athlete/training-runs/{tid1}/poster.png", headers=a2_headers).status_code
         == 403
     )
+
+
+def test_r2_finish_verifies_canonical_payload_sha256(tmp_path: Path) -> None:
+    holder: dict[str, int] = {}
+
+    def seed(db: Session) -> None:
+        ev = _seed_event(db, status="ENDED", allow_post_event_training=True)
+        ath = _seed_athlete(db)
+        holder.update(event=ev.id, athlete=ath.id)
+
+    client, settings, session_factory = _make_app(tmp_path, seed_fn=seed)
+    with session_factory() as db:
+        athlete = db.get(Athlete, holder["athlete"])
+        assert athlete is not None
+        athlete_token, _ = issue_athlete_token(settings, athlete)
+
+    prep = client.post(
+        "/api/v1/athlete/training-runs/prepare",
+        headers={"Authorization": f"Bearer {athlete_token}"},
+        json={"event_id": holder["event"], "client_training_id": "r2-sha-1"},
+    ).json()
+    rid = prep["training_run_id"]
+    up_headers = {"Authorization": f"Bearer {prep['training_upload_token']}"}
+
+    # Tampered content that keeps the original digest is rejected on first submit.
+    tampered = _finish_body()
+    tampered["finished_at_device"] += 60_000
+    bad = client.post(
+        f"/api/v1/athlete/training-runs/{rid}/finish", headers=up_headers, json=tampered
+    )
+    assert bad.status_code == 422
+    assert bad.json()["code"] == "VALIDATION_ERROR"
+    with session_factory() as db:
+        run = db.get(TrainingRun, rid)
+        assert run is not None
+        assert run.status == "IN_PROGRESS"
+        assert run.payload_sha256 is None
+
+    # The correctly hashed payload still submits.
+    body = _finish_body()
+    ok = client.post(
+        f"/api/v1/athlete/training-runs/{rid}/finish", headers=up_headers, json=body
+    )
+    assert ok.status_code == 200
+    assert ok.json()["deduplicated"] is False
+
+    # Modified punches reusing the stored digest are rejected instead of deduplicated.
+    tampered_replay = _finish_body(punches=[])
+    tampered_replay["payload_sha256"] = body["payload_sha256"]
+    replay_bad = client.post(
+        f"/api/v1/athlete/training-runs/{rid}/finish",
+        headers=up_headers,
+        json=tampered_replay,
+    )
+    assert replay_bad.status_code == 422
+    assert replay_bad.json()["code"] == "VALIDATION_ERROR"
+
+    # Correct replay stays idempotent; changed content with a valid new digest conflicts.
+    replay_ok = client.post(
+        f"/api/v1/athlete/training-runs/{rid}/finish", headers=up_headers, json=body
+    )
+    assert replay_ok.status_code == 200
+    assert replay_ok.json()["deduplicated"] is True
+    changed = client.post(
+        f"/api/v1/athlete/training-runs/{rid}/finish",
+        headers=up_headers,
+        json=_finish_body(punches=[]),
+    )
+    assert changed.status_code == 409
+    assert changed.json()["code"] == "TRAINING_CONFLICT"
+
+
+def test_r2_long_offline_submission_returns_410_window_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    holder: dict[str, int] = {}
+
+    def seed(db: Session) -> None:
+        ev = _seed_event(db, status="ENDED", allow_post_event_training=True)
+        ath = _seed_athlete(db)
+        holder.update(event=ev.id, athlete=ath.id)
+
+    client, settings, session_factory = _make_app(tmp_path, seed_fn=seed)
+    with session_factory() as db:
+        athlete = db.get(Athlete, holder["athlete"])
+        assert athlete is not None
+        athlete_token, _ = issue_athlete_token(settings, athlete)
+
+    t0 = utc_now_ms()
+    with monkeypatch.context() as mp:
+        mp.setattr("app.api.training.utc_now_ms", lambda: t0)
+        mp.setattr("app.services.training.utc_now_ms", lambda: t0)
+        prep = client.post(
+            "/api/v1/athlete/training-runs/prepare",
+            headers={"Authorization": f"Bearer {athlete_token}"},
+            json={"event_id": holder["event"], "client_training_id": "r2-offline"},
+        ).json()
+    rid = prep["training_run_id"]
+
+    # Re-sign the same claims with a timestamp far older than 73h wall-clock hours,
+    # simulating a device that reconnects long after the fixed 72h window closed.
+    old_signing_epoch = int(time.time()) - 10 * 86_400
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            TimestampSigner, "get_timestamp", lambda self: old_signing_epoch
+        )
+        aged_token = issue_training_upload_token(
+            settings,
+            athlete_id=holder["athlete"],
+            training_run_id=rid,
+            expires_at=prep["expires_at"],
+        )
+    up_headers = {"Authorization": f"Bearer {aged_token}"}
+
+    t_expired = t0 + TRAINING_WINDOW_MS + 10 * 86_400_000
+    monkeypatch.setattr("app.api.training.utc_now_ms", lambda: t_expired)
+    monkeypatch.setattr("app.services.training.utc_now_ms", lambda: t_expired)
+
+    fin = client.post(
+        f"/api/v1/athlete/training-runs/{rid}/finish",
+        headers=up_headers,
+        json=_finish_body(),
+    )
+    assert fin.status_code == 410
+    assert fin.json()["code"] == "TRAINING_WINDOW_CLOSED"
+
+    trk = client.put(
+        f"/api/v1/athlete/training-runs/{rid}/track",
+        headers=up_headers,
+        json={
+            "segment_key": "dev1:b1:0",
+            "start_boot_id": "boot-1",
+            "start_elapsed_ms": 1000,
+            "points_gzip_base64": _gzip_ndjson_b64(_sample_points()),
+        },
+    )
+    assert trk.status_code == 410
+    assert trk.json()["code"] == "TRAINING_WINDOW_CLOSED"
