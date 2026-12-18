@@ -9,14 +9,18 @@ directory.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import time
 import uuid
 from pathlib import Path
 
 _IDENTITY_FILE_NAME = ".server_instance_id"
-_READ_RETRY_ATTEMPTS = 25
-_READ_RETRY_DELAY_SECONDS = 0.02
+_LOCK_SUFFIX = ".recovery.lock"
+_ATTEMPT_LIMIT = 50
+_RETRY_DELAY_SECONDS = 0.02
+_REPLACE_ATTEMPTS = 25
+_LOCK_STALE_SECONDS = 5.0
 
 
 def _identity_path(data_dir: Path) -> Path:
@@ -38,12 +42,66 @@ def _read_existing(path: Path) -> str | None:
     return raw
 
 
+def _remove_stale_lock(lock_path: Path) -> None:
+    """Drop a recovery lock left behind by a crashed holder."""
+    try:
+        age = time.time() - lock_path.stat().st_mtime
+        if age >= _LOCK_STALE_SECONDS:
+            lock_path.unlink(missing_ok=True)
+    except OSError:
+        return
+
+
+def _write_atomically(path: Path, value: str) -> bool:
+    """Persist ``value`` via an atomic replace, retrying transient OS errors."""
+    temp_path = path.parent / f"{path.name}.{uuid.uuid4().hex}.tmp"
+    try:
+        temp_path.write_text(value, encoding="utf-8")
+        for _ in range(_REPLACE_ATTEMPTS):
+            try:
+                os.replace(temp_path, path)
+            except OSError:
+                time.sleep(_RETRY_DELAY_SECONDS)
+                continue
+            return True
+        return False
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def _recover_identity(path: Path) -> str | None:
+    """Create or replace the identity file with a single cross-process winner.
+
+    Callers race for an exclusive lock file. Only the holder writes the value
+    atomically and reads it back; losers return ``None`` so the caller re-reads
+    the persisted value on its next attempt instead of overwriting it.
+    """
+    lock_path = path.parent / f"{path.name}.{_LOCK_SUFFIX}"
+    try:
+        lock_fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        _remove_stale_lock(lock_path)
+        return None
+    os.close(lock_fd)
+    try:
+        existing = _read_existing(path)
+        if existing:
+            return existing
+        if not _write_atomically(path, str(uuid.uuid4())):
+            return None
+        return _read_existing(path)
+    finally:
+        with contextlib.suppress(OSError):
+            lock_path.unlink(missing_ok=True)
+
+
 def get_server_instance_id(data_dir: Path | str) -> str:
     """Return the persistent server instance UUID for ``data_dir``.
 
-    Generates and persists a UUID4 on first use. Concurrent first callers are
-    serialised by ``O_EXCL`` creation so all of them observe the same value;
-    an empty or malformed leftover file is replaced atomically.
+    Generates and persists a UUID4 on first use. Creation and recovery of an
+    empty or malformed leftover file are serialised across threads and
+    processes by an exclusive lock file with an atomic replace, and every
+    caller returns the value read back from disk.
     """
     directory = Path(data_dir)
     directory.mkdir(parents=True, exist_ok=True)
@@ -53,32 +111,16 @@ def get_server_instance_id(data_dir: Path | str) -> str:
     if existing:
         return existing
 
-    candidate = str(uuid.uuid4())
-    for _ in range(_READ_RETRY_ATTEMPTS):
-        try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            # Another caller created the file first; wait for it to be written.
-            existing = _read_existing(path)
-            if existing:
-                return existing
-            time.sleep(_READ_RETRY_DELAY_SECONDS)
-            continue
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(candidate)
-        except BaseException:
-            # Never leave an empty file behind that a later caller would treat
-            # as an existing identity.
-            path.unlink(missing_ok=True)
-            raise
-        return candidate
+    for _ in range(_ATTEMPT_LIMIT):
+        rebuilt = _recover_identity(path)
+        if rebuilt:
+            return rebuilt
+        existing = _read_existing(path)
+        if existing:
+            return existing
+        time.sleep(_RETRY_DELAY_SECONDS)
 
-    # The file exists but never became readable (crash/truncation): replace it.
-    temp_path = directory / f"{path.name}.{uuid.uuid4().hex}.tmp"
-    temp_path.write_text(candidate, encoding="utf-8")
-    try:
-        os.replace(temp_path, path)
-    finally:
-        temp_path.unlink(missing_ok=True)
-    return candidate
+    existing = _read_existing(path)
+    if existing:
+        return existing
+    raise RuntimeError(f"Unable to persist server instance id under {directory}")

@@ -9,6 +9,8 @@ both health endpoints.
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -1724,6 +1726,64 @@ def test_server_instance_id_concurrent_first_calls_return_same_uuid(tmp_path: Pa
     assert uuid.UUID(instance_ids[0]).version == 4
     assert (data_dir / ".server_instance_id").read_text(encoding="utf-8").strip() == instance_ids[0]
     assert get_server_instance_id(data_dir) == instance_ids[0]
+
+
+@pytest.mark.parametrize("leftover", ["", "not-a-valid-uuid"], ids=["empty", "corrupt"])
+def test_server_instance_id_concurrent_invalid_file_recovery(tmp_path: Path, leftover: str) -> None:
+    data_dir = tmp_path / "recovery-data"
+    data_dir.mkdir()
+    identity_file = data_dir / ".server_instance_id"
+    identity_file.write_text(leftover, encoding="utf-8")
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        instance_ids = list(executor.map(lambda _index: get_server_instance_id(data_dir), range(20)))
+
+    assert len(set(instance_ids)) == 1
+    recovered = instance_ids[0]
+    assert uuid.UUID(recovered).version == 4
+    assert str(uuid.UUID(recovered)) == recovered
+    assert identity_file.read_text(encoding="utf-8").strip() == recovered
+    assert {entry.name for entry in data_dir.iterdir()} == {".server_instance_id"}
+    # Later callers keep the recovered value instead of replacing it again.
+    assert get_server_instance_id(data_dir) == recovered
+    assert get_server_instance_id(data_dir) == recovered
+
+
+def test_server_instance_id_corrupt_file_recovery_across_processes(tmp_path: Path) -> None:
+    data_dir = tmp_path / "process-data"
+    data_dir.mkdir()
+    identity_file = data_dir / ".server_instance_id"
+    identity_file.write_text("corrupted", encoding="utf-8")
+
+    server_dir = Path(__file__).resolve().parents[2]
+    script = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from app.services.server_identity import get_server_instance_id\n"
+        "print(get_server_instance_id(Path(sys.argv[1])))\n"
+    )
+
+    def run_worker(_index: int) -> str:
+        completed = subprocess.run(
+            [sys.executable, "-c", script, str(data_dir)],
+            cwd=server_dir,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+        return completed.stdout.strip()
+
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        instance_ids = list(executor.map(run_worker, range(6)))
+
+    assert len(set(instance_ids)) == 1
+    recovered = instance_ids[0]
+    assert uuid.UUID(recovered).version == 4
+    assert str(uuid.UUID(recovered)) == recovered
+    assert identity_file.read_text(encoding="utf-8").strip() == recovered
+    assert {entry.name for entry in data_dir.iterdir()} == {".server_instance_id"}
+    assert get_server_instance_id(data_dir) == recovered
 
 
 def test_health_endpoints_expose_persisted_server_instance_id(client: TestClient, test_settings: Settings) -> None:
