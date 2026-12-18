@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -448,6 +448,51 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+export interface HistoryLoadTicket {
+  requestId: number;
+  epoch: number;
+}
+
+export interface HistoryRequestGate {
+  beginLoad(): HistoryLoadTicket;
+  beginWrite(): void;
+  endWrite(): void;
+  isCurrent(ticket: HistoryLoadTicket): boolean;
+}
+
+/**
+ * 协调历史详情读取与写操作：写操作期间及写操作前发出的读取结果一律作废，
+ * 避免迟到的 GET 响应覆盖刚成功的开关或清理状态。
+ */
+export function createHistoryRequestGate(): HistoryRequestGate {
+  let loadRequestId = 0;
+  let mutationEpoch = 0;
+  let activeWrites = 0;
+  return {
+    beginLoad() {
+      loadRequestId += 1;
+      return { requestId: loadRequestId, epoch: mutationEpoch };
+    },
+    beginWrite() {
+      activeWrites += 1;
+      mutationEpoch += 1;
+      loadRequestId += 1;
+    },
+    endWrite() {
+      activeWrites = Math.max(0, activeWrites - 1);
+      mutationEpoch += 1;
+      loadRequestId += 1;
+    },
+    isCurrent(ticket) {
+      return (
+        activeWrites === 0 &&
+        ticket.requestId === loadRequestId &&
+        ticket.epoch === mutationEpoch
+      );
+    },
+  };
+}
+
 /**
  * 网页历史提供只读赛事列表与最终排行榜摘要；详情页扩展为全员明细、点位/分段统计、
  * CSV 与战报导出及已结束赛事维护操作，现场仲裁仍在 App 管理员端完成。
@@ -597,6 +642,8 @@ export function HistoryDetailPage() {
   const [savingTraining, setSavingTraining] = useState(false);
   const [purgeDialogOpen, setPurgeDialogOpen] = useState(false);
   const [purging, setPurging] = useState(false);
+  const [loadGate] = useState(createHistoryRequestGate);
+  const writeInFlightRef = useRef(false);
 
   const eventId = params.eventId && /^\d+$/.test(params.eventId) ? Number(params.eventId) : null;
 
@@ -606,17 +653,21 @@ export function HistoryDetailPage() {
       setLoading(false);
       return;
     }
+    const ticket = loadGate.beginLoad();
     setLoading(true);
     setError('');
     try {
-      setHistory(await getEventHistory(eventId));
+      const response = await getEventHistory(eventId);
+      if (!loadGate.isCurrent(ticket)) return;
+      setHistory(response);
     } catch (err) {
+      if (!loadGate.isCurrent(ticket)) return;
       setHistory(null);
       setError(reportFailure(err));
     } finally {
-      setLoading(false);
+      if (loadGate.isCurrent(ticket)) setLoading(false);
     }
-  }, [eventId, reportFailure]);
+  }, [eventId, loadGate, reportFailure]);
 
   useEffect(() => {
     void load();
@@ -678,7 +729,9 @@ export function HistoryDetailPage() {
 
   const handleToggleTraining = useCallback(
     async (next: boolean) => {
-      if (!history) return;
+      if (!history || writeInFlightRef.current) return;
+      writeInFlightRef.current = true;
+      loadGate.beginWrite();
       setSavingTraining(true);
       setError('');
       setNotice('');
@@ -693,14 +746,18 @@ export function HistoryDetailPage() {
       } catch (err) {
         setError(reportFailure(err));
       } finally {
+        loadGate.endWrite();
+        writeInFlightRef.current = false;
         setSavingTraining(false);
       }
     },
-    [history, reportFailure],
+    [history, loadGate, reportFailure],
   );
 
   const handlePurgeMedia = useCallback(async () => {
-    if (!history) return;
+    if (!history || writeInFlightRef.current) return;
+    writeInFlightRef.current = true;
+    loadGate.beginWrite();
     setPurging(true);
     setError('');
     setNotice('');
@@ -715,14 +772,17 @@ export function HistoryDetailPage() {
     } catch (err) {
       setError(reportFailure(err));
     } finally {
+      loadGate.endWrite();
+      writeInFlightRef.current = false;
       setPurging(false);
       setPurgeDialogOpen(false);
     }
-  }, [history, reportFailure]);
+  }, [history, loadGate, reportFailure]);
 
   const purgedAt = history?.photo_purged_at ?? null;
   const isPurged = purgedAt != null;
   const allowTraining = history?.allow_post_event_training ?? true;
+  const manageBusy = savingTraining || purging;
 
   return (
     <AdminLayout
@@ -751,7 +811,7 @@ export function HistoryDetailPage() {
           <Button
             variant="secondary"
             className="min-h-11 px-3 py-1.5 text-sm"
-            disabled={loading}
+            disabled={loading || manageBusy}
             onClick={() => void load()}
           >
             <RefreshCw size={16} aria-hidden="true" />
@@ -874,7 +934,7 @@ export function HistoryDetailPage() {
                       role="switch"
                       aria-checked={allowTraining}
                       checked={allowTraining}
-                      disabled={savingTraining || history.status !== 'ENDED'}
+                      disabled={manageBusy || history.status !== 'ENDED'}
                       onChange={(event) => void handleToggleTraining(event.target.checked)}
                       className="h-5 w-5 accent-[var(--tactical-accent,#10B981)]"
                     />
@@ -902,7 +962,7 @@ export function HistoryDetailPage() {
                   <div className="mt-3">
                     <Button
                       variant="danger"
-                      disabled={isPurged || purging}
+                      disabled={isPurged || manageBusy}
                       onClick={() => setPurgeDialogOpen(true)}
                     >
                       <Trash2 size={16} aria-hidden="true" />
@@ -1100,7 +1160,7 @@ export function HistoryDetailPage() {
       <Dialog
         open={purgeDialogOpen}
         onOpenChange={(open) => {
-          if (!purging) setPurgeDialogOpen(open);
+          if (!manageBusy) setPurgeDialogOpen(open);
         }}
         title="确认清理本场过期原片？"
         description="将永久删除本赛事全部打卡原片并清空逐点定位坐标，操作不可恢复；基础底图、线上素材库与轨迹不受影响。"
@@ -1108,7 +1168,7 @@ export function HistoryDetailPage() {
         actions={
           <Button
             variant="danger"
-            disabled={purging}
+            disabled={manageBusy}
             onClick={() => void handlePurgeMedia()}
           >
             <Trash2 size={16} aria-hidden="true" />
