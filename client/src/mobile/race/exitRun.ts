@@ -5,8 +5,10 @@ import {
   archiveStoppedTrackDirectory,
   deletePersistedPhotoStrict,
   deleteTrackFileStrict,
+  gcRetainedTrackDirectories,
   listAllTrackFiles,
   listPersistedPhotos,
+  type RetainedTrackGcResult,
 } from '../native/files';
 import {
   clearActiveRunCredentials,
@@ -148,6 +150,8 @@ export interface ResumeCleanupOptions extends ExitCleanupDeps {
   /** Resolves once store hydration settled; hydration errors still allow cleanup. */
   ready?: Promise<void>;
   timeoutMs?: number;
+  /** Optional override for best-effort `tracks-retained-*` expiry/count GC. */
+  gcRetainedTracks?: () => Promise<RetainedTrackGcResult>;
 }
 
 export interface ResumeCleanupResult {
@@ -410,6 +414,39 @@ function resolveNotifySender(options: ExitCleanupDeps): PendingExitNotifySend {
 
 function resolveTimeout(options: ExitCleanupDeps & { timeoutMs?: number }): number {
   return options.timeoutMs ?? DEFAULT_EXIT_NOTIFY_TIMEOUT_MS;
+}
+
+/**
+ * Re-enumerates `tracks/` after the native recorder stops. Any final published
+ * segment joins the strict-delete list; any unpublished `.ndjson.active` residue
+ * or listing failure switches the journal to quarantine mode before deletion.
+ */
+async function recheckTracksAfterStop(
+  record: PendingCleanup,
+  listTracks: () => Promise<string[]>,
+  preferences: Pick<PreferencesLike, 'set'>,
+): Promise<void> {
+  try {
+    const postStopTracks = await listTracks();
+    const merged = normalizePhotoFiles([...record.trackFiles, ...postStopTracks]);
+    if (merged.some((file) => file.endsWith(TRACK_ACTIVE_SUFFIX))) {
+      record.trackFiles = merged;
+      record.trackArchiveId = defaultIdFactory();
+      record.trackOwnerVerified = false;
+      await writePendingCleanup(record, preferences);
+    } else if (merged.length !== record.trackFiles.length) {
+      record.trackFiles = merged;
+      await writePendingCleanup(record, preferences);
+    }
+  } catch {
+    record.trackArchiveId = defaultIdFactory();
+    record.trackOwnerVerified = false;
+    try {
+      await writePendingCleanup(record, preferences);
+    } catch (error) {
+      throw new ExitCleanupError(error);
+    }
+  }
 }
 
 /**
@@ -709,27 +746,7 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
   // Re-check tracks/ after stop when on the owned-delete path so a final segment
   // published during stop is deleted too, or abnormal residue is quarantined.
   if (needStopService && !record.trackArchiveId && record.trackOwnerVerified) {
-    try {
-      const postStopTracks = await listTracks();
-      const merged = normalizePhotoFiles([...record.trackFiles, ...postStopTracks]);
-      if (merged.some((file) => file.endsWith(TRACK_ACTIVE_SUFFIX))) {
-        record.trackFiles = merged;
-        record.trackArchiveId = defaultIdFactory();
-        record.trackOwnerVerified = false;
-        await writePendingCleanup(record, preferences);
-      } else if (merged.length !== record.trackFiles.length) {
-        record.trackFiles = merged;
-        await writePendingCleanup(record, preferences);
-      }
-    } catch {
-      record.trackArchiveId = defaultIdFactory();
-      record.trackOwnerVerified = false;
-      try {
-        await writePendingCleanup(record, preferences);
-      } catch (error) {
-        throw new ExitCleanupError(error);
-      }
-    }
+    await recheckTracksAfterStop(record, listTracks, preferences);
   }
 
   // Archive unknown/abnormal residues before clearing credentials so a failed move is recoverable.
@@ -809,6 +826,12 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
  * clears scope state, deletes photos and only then drops `pending_cleanup`.
  * On failure the journal stays and startup must block (fail-closed).
  */
+function scheduleRetainedTrackGc(gcRetained: () => Promise<RetainedTrackGcResult>): void {
+  void Promise.resolve()
+    .then(() => gcRetained())
+    .catch(() => undefined);
+}
+
 export async function resumePendingCleanup(
   options: ResumeCleanupOptions = {},
 ): Promise<ResumeCleanupResult | null> {
@@ -823,9 +846,12 @@ export async function resumePendingCleanup(
   const send = resolveNotifySender(options);
   const now = options.now ?? (() => Date.now());
 
+  const gcRetained = options.gcRetainedTracks ?? gcRetainedTrackDirectories;
   const record = await readPendingCleanup(preferences);
   if (!record) {
     setTrackExitInProgress(false);
+    // Best-effort idle/startup GC of expired or excess tracks-retained-* dirs.
+    scheduleRetainedTrackGc(gcRetained);
     return null;
   }
   setTrackExitInProgress(true);
@@ -873,27 +899,7 @@ export async function resumePendingCleanup(
   }
 
   if (stoppedService && record.trackArchiveId === null && record.trackOwnerVerified) {
-    try {
-      const postStopTracks = await listTracks();
-      const merged = normalizePhotoFiles([...record.trackFiles, ...postStopTracks]);
-      if (merged.some((file) => file.endsWith(TRACK_ACTIVE_SUFFIX))) {
-        record.trackFiles = merged;
-        record.trackArchiveId = defaultIdFactory();
-        record.trackOwnerVerified = false;
-        await writePendingCleanup(record, preferences);
-      } else if (merged.length !== record.trackFiles.length) {
-        record.trackFiles = merged;
-        await writePendingCleanup(record, preferences);
-      }
-    } catch {
-      record.trackArchiveId = defaultIdFactory();
-      record.trackOwnerVerified = false;
-      try {
-        await writePendingCleanup(record, preferences);
-      } catch (error) {
-        throw new ExitCleanupError(error);
-      }
-    }
+    await recheckTracksAfterStop(record, listTracks, preferences);
   }
 
   try {
@@ -946,5 +952,7 @@ export async function resumePendingCleanup(
     throw new ExitCleanupError(error);
   }
   setTrackExitInProgress(false);
+  // Best-effort GC after recovery; failures and slow scans never block starting a new race.
+  scheduleRetainedTrackGc(gcRetained);
   return { resumed: true, runId: record.runId, deleted };
 }

@@ -23,6 +23,11 @@ import {
   getRaceStore,
 } from '../race';
 import { startQrVideoScan, type QrScanHandle } from '../native/scanner';
+import {
+  clearAllRetainedTrackDirectories,
+  listRetainedTrackDirectories,
+  type RetainedTrackDirectory,
+} from '../native/files';
 import { prepareNewMemberTrackRecording, trackDirectoryOwner } from '../race/trackRecorder';
 import { getSessionGeneration } from '../race/session';
 import { MOBILE_ROUTES } from '../paths';
@@ -48,6 +53,13 @@ import {
 } from '../session/athleteSession';
 
 const SERVER_URL_EXAMPLE = 'http://192.168.1.23:8000'; // NOSONAR: 局域网调试地址示例，用户可配置 HTTPS。
+
+function formatRetainedSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 function parseTakeoverCode(rawText: string): string | null {
   const trimmed = rawText.trim();
@@ -132,6 +144,10 @@ export default function SettingsPage({
   const [memberLogoutOpen, setMemberLogoutOpen] = useState(false);
   const [memberLogoutBusy, setMemberLogoutBusy] = useState(false);
   const [memberLogoutError, setMemberLogoutError] = useState<string | null>(null);
+  const [retainedTracks, setRetainedTracks] = useState<RetainedTrackDirectory[]>([]);
+  const [retainedOpen, setRetainedOpen] = useState(false);
+  const [retainedBusy, setRetainedBusy] = useState(false);
+  const [retainedError, setRetainedError] = useState<string | null>(null);
   const takeoverCleanupAttemptedRef = useRef(false);
   const exitFlow = useExitFlow({ session, scene: 'settings' });
   const localRecordExists = hasLocalPlayerRecord(session, exitFlow.state.run !== null);
@@ -163,6 +179,18 @@ export default function SettingsPage({
     void loadActiveAthleteSession()
       .then((stored) => {
         if (!cancelled) setAthleteSession(stored);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listRetainedTrackDirectories()
+      .then((dirs) => {
+        if (!cancelled) setRetainedTracks(dirs);
       })
       .catch(() => undefined);
     return () => {
@@ -361,6 +389,25 @@ export default function SettingsPage({
     }
   };
 
+  const handleClearRetainedTracks = async () => {
+    setRetainedBusy(true);
+    setRetainedError(null);
+    try {
+      const result = await clearAllRetainedTrackDirectories();
+      setRetainedTracks(result.remaining);
+      if (result.failed.length > 0) {
+        setRetainedError(`仍有 ${result.failed.length} 份残留未能删除，请检查存储状态后重试。`);
+      } else {
+        setRetainedOpen(false);
+      }
+    } catch {
+      setRetainedError('清空失败：无法访问本机存储，请稍后重试。');
+    } finally {
+      setRetainedBusy(false);
+    }
+  };
+
+  const retainedTotalBytes = retainedTracks.reduce((sum, dir) => sum + dir.sizeBytes, 0);
   const effectiveBaseUrl = apiClient.getBaseUrl() || '当前页面地址';
 
   return (
@@ -666,6 +713,33 @@ export default function SettingsPage({
         现场管理员登录
       </Button>
 
+      {retainedTracks.length > 0 ? (
+        <Card className="p-4" data-testid="retained-tracks-card">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Trash2 size={20} className="text-mobile-warning" aria-hidden="true" />
+              <h2 className="text-lg font-bold">异常残留轨迹</h2>
+            </div>
+            <Badge tone="warning">{retainedTracks.length} 份</Badge>
+          </div>
+          <p className="mt-2 text-base leading-6 text-mobile-muted" data-testid="retained-tracks-summary">
+            检测到 {retainedTracks.length} 份未发布或归属不明的隔离轨迹目录，共约{' '}
+            {formatRetainedSize(retainedTotalBytes)}。超过 7 天的残留会在启动时自动清理；可确认隔离时间的残留还会按最近 5 份上限淘汰。
+          </p>
+          <Button
+            variant="secondary"
+            className="mt-3 w-full"
+            onClick={() => {
+              setRetainedError(null);
+              setRetainedOpen(true);
+            }}
+            disabled={retainedBusy}
+          >
+            清空异常残留轨迹
+          </Button>
+        </Card>
+      ) : null}
+
       <div className="flex items-start gap-2 rounded-xl border border-mobile-divider bg-mobile-surface p-3 text-xs leading-5 text-mobile-muted">
         <Trash2 size={18} className="mt-0.5 shrink-0 text-mobile-primary" aria-hidden="true" />
         <p>
@@ -791,6 +865,43 @@ export default function SettingsPage({
         ) : (
           <p className="text-base leading-6 text-mobile-muted">
             本机当前队员：{athleteSession?.athlete.name}（{athleteSession?.athlete.member_code}）。
+          </p>
+        )}
+      </Dialog>
+
+      <Dialog
+        open={retainedOpen}
+        onOpenChange={(next) => {
+          if (!retainedBusy) setRetainedOpen(next);
+        }}
+        title="清空异常残留轨迹？"
+        description={`将永久删除本机 ${retainedTracks.length} 份隔离轨迹残留（约 ${formatRetainedSize(retainedTotalBytes)}）。不会影响已上传成绩或当前比赛，且无法撤销。`}
+        initialFocusCancel
+        cancelLabel="取消"
+        actions={
+          <Button
+            variant="danger"
+            onClick={() => void handleClearRetainedTracks()}
+            disabled={retainedBusy}
+          >
+            {retainedBusy
+              ? '正在清空…'
+              : retainedError
+                ? '重试清空'
+                : '确认清空'}
+          </Button>
+        }
+      >
+        {retainedError ? (
+          <p
+            role="alert"
+            className="rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-base leading-6 text-mobile-danger-ink"
+          >
+            {retainedError}
+          </p>
+        ) : (
+          <p className="text-base leading-6 text-mobile-muted">
+            仅清理本机 `tracks-retained-*` 隔离目录；若存在需要排查的异常轨迹，请先联系管理员核对。
           </p>
         )}
       </Dialog>

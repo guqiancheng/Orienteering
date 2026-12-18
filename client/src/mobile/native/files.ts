@@ -251,32 +251,23 @@ export function deleteTrackFileStrict(trackFile: string): Promise<void> {
   return deletePersistedPhotoStrict(trackFile);
 }
 
-/**
- * Move the entire stopped recording directory outside the active namespace.
- * The caller persists the archive id before exit and retries the same rename.
- * Never overwrite a destination or silently discard a directory on failure.
- */
-export async function archiveStoppedTrackDirectory(archiveId: string): Promise<void> {
-  if (!Capacitor.isNativePlatform()) return;
-  if (!/^[a-zA-Z0-9_-]+$/.test(archiveId)) {
-    throw new Error('INVALID_TRACK_ARCHIVE_ID');
-  }
-  const to = `tracks-retained-${archiveId}`;
-  const exists = async (path: string): Promise<boolean> => {
-    try {
-      await Filesystem.stat({ path, directory: Directory.Data });
-      return true;
-    } catch (error) {
-      if (isFileNotFoundError(error)) return false;
-      throw error;
-    }
-  };
-  if (!(await exists(TRACK_STORAGE_DIR))) return;
-  if (await exists(to)) throw new Error('TRACK_ARCHIVE_ALREADY_EXISTS');
-  await Filesystem.rename({
-    from: TRACK_STORAGE_DIR,
-    to,
-    directory: Directory.Data,
-    toDirectory: Directory.Data,
-  });
-}
+export {
+  DEFAULT_RETAINED_TRACK_MAX_AGE_MS,
+  DEFAULT_RETAINED_TRACK_MAX_COUNT,
+  RETAINED_TRACK_DIR_PREFIX,
+  RETAINED_TRACK_META_FILE,
+  archiveStoppedTrackDirectory,
+  clearAllRetainedTrackDirectories,
+  deleteRetainedTrackDirectory,
+  gcRetainedTrackDirectories,
+  isRetainedTrackDirName,
+  listRetainedTrackDirectories,
+  selectRetainedTrackDirsToGc,
+} from './retainedTracks';
+export type {
+  RetainedTrackDirectory,
+  RetainedTrackGcOptions,
+  RetainedTrackGcResult,
+  RetainedTrackTimestampSource,
+  RetainedTrackTimestampState,
+} from './retainedTracks';

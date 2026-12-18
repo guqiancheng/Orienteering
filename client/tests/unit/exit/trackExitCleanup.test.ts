@@ -9,6 +9,12 @@ const mocks = vi.hoisted(() => ({
   deleteTrackFileStrict: vi.fn(async (_file: string) => undefined),
   listPersistedPhotos: vi.fn(async () => [] as string[]),
   archiveStoppedTrackDirectory: vi.fn(async (_id: string) => undefined),
+  gcRetainedTrackDirectories: vi.fn(async () => ({
+    total: 0,
+    deleted: [] as string[],
+    failed: [] as Array<{ name: string; error: unknown }>,
+    remaining: [] as Array<{ name: string; mtime: number; sizeBytes: number }>,
+  })),
 }));
 
 vi.mock('../../../src/mobile/native/files', () => ({
@@ -19,6 +25,7 @@ vi.mock('../../../src/mobile/native/files', () => ({
   deleteTrackFileStrict: mocks.deleteTrackFileStrict,
   listAllTrackFiles: mocks.listAllTrackFiles,
   archiveStoppedTrackDirectory: mocks.archiveStoppedTrackDirectory,
+  gcRetainedTrackDirectories: mocks.gcRetainedTrackDirectories,
   listPersistedPhotos: mocks.listPersistedPhotos,
   listTrackSegmentFiles: vi.fn(async () => []),
   listUnpublishedTrackFiles: vi.fn(async () => []),
@@ -415,6 +422,78 @@ describe('exitRun default tracks/ cleanup (G18)', () => {
     expect(archiveTracks.mock.calls).toEqual([[journal.trackArchiveId], [journal.trackArchiveId]]);
     expect(prefs.data.has(PENDING_CLEANUP_KEY)).toBe(false);
     expect(liveFiles).toEqual([]);
+  });
+
+  it('does not block idle startup on a pending or failing retained track GC', async () => {
+    const prefs = memoryPreferences();
+    const handle = createRaceStore({
+      storage: {
+        async getItem(name: string) { return prefs.data.get(name) ?? null; },
+        async setItem(name: string, value: string) { prefs.data.set(name, value); },
+        async removeItem(name: string) { prefs.data.delete(name); },
+      },
+      storageKey: 'orienteering.race.v1',
+    });
+    await handle.ready;
+    const gcRetainedTracks = vi.fn(() => new Promise<never>(() => undefined));
+
+    const result = await resumePendingCleanup({
+      handle,
+      preferences: prefs,
+      gcRetainedTracks,
+    });
+    expect(result).toBeNull();
+    await Promise.resolve();
+    expect(gcRetainedTracks).toHaveBeenCalledTimes(1);
+
+    const failingGc = vi.fn(async () => {
+      throw new Error('storage temporarily unavailable');
+    });
+    expect(await resumePendingCleanup({ handle, preferences: prefs, gcRetainedTracks: failingGc })).toBeNull();
+    await Promise.resolve();
+    expect(failingGc).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not block recovery completion on a pending retained track GC and triggers it after cleanup barrier', async () => {
+    const prefs = memoryPreferences();
+    await prefs.set({
+      key: PENDING_CLEANUP_KEY,
+      value: JSON.stringify({
+        scope: 'RACE_LEAVE',
+        runId: 99,
+        photoFiles: [],
+        trackFiles: [],
+        trackArchiveId: null,
+        trackOwnerVerified: false,
+        needStopService: false,
+        pendingNotify: null,
+      }),
+    });
+    const handle = createRaceStore({
+      storage: {
+        async getItem(name: string) { return prefs.data.get(name) ?? null; },
+        async setItem(name: string, value: string) { prefs.data.set(name, value); },
+        async removeItem(name: string) { prefs.data.delete(name); },
+      },
+      storageKey: 'orienteering.race.v1',
+    });
+    await handle.ready;
+    let sawKeyRemovedWhenGcStarted = false;
+    const gcRetainedTracks = vi.fn(() => {
+      sawKeyRemovedWhenGcStarted = !prefs.data.has(PENDING_CLEANUP_KEY);
+      return new Promise<never>(() => undefined);
+    });
+
+    const result = await resumePendingCleanup({
+      handle,
+      preferences: prefs,
+      gcRetainedTracks,
+    });
+    expect(result).toEqual({ resumed: true, runId: 99, deleted: 0 });
+    expect(prefs.data.has(PENDING_CLEANUP_KEY)).toBe(false);
+    await Promise.resolve();
+    expect(gcRetainedTracks).toHaveBeenCalledTimes(1);
+    expect(sawKeyRemovedWhenGcStarted).toBe(true);
   });
 
 });
