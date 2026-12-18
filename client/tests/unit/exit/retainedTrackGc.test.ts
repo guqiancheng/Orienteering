@@ -8,6 +8,7 @@ const fsMocks = vi.hoisted(() => ({
   rename: vi.fn(),
   writeFile: vi.fn(),
   readFile: vi.fn(),
+  deleteFile: vi.fn(),
 }));
 
 vi.mock('@capacitor/core', () => ({
@@ -27,6 +28,7 @@ vi.mock('@capacitor/filesystem', () => ({
     rename: fsMocks.rename,
     writeFile: fsMocks.writeFile,
     readFile: fsMocks.readFile,
+    deleteFile: fsMocks.deleteFile,
   },
 }));
 
@@ -47,6 +49,29 @@ import {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NOW = 1_700_000_000_000;
 
+function confirmedDir(
+  name: string,
+  archivedAt: number,
+  overrides: Partial<RetainedTrackDirectory> = {},
+): RetainedTrackDirectory {
+  return {
+    name,
+    mtime: archivedAt,
+    archivedAt,
+    sizeBytes: 10,
+    timestampState: 'confirmed',
+    ...overrides,
+  };
+}
+
+function unknownDir(
+  name: string,
+  timestampState: RetainedTrackDirectory['timestampState'],
+  mtime: number,
+): RetainedTrackDirectory {
+  return { name, mtime, sizeBytes: 10, timestampState };
+}
+
 describe('retained track directory GC helpers', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -63,18 +88,18 @@ describe('retained track directory GC helpers', () => {
     expect(isRetainedTrackDirName('tracks-retained-a/b')).toBe(false);
   });
 
-  it('keeps up to 5 newest dirs within 7 days and evicts expired or excess ones', () => {
+  it('keeps up to 5 newest confirmed dirs within 7 days and evicts expired or excess ones', () => {
     expect(DEFAULT_RETAINED_TRACK_MAX_AGE_MS).toBe(7 * DAY_MS);
     expect(DEFAULT_RETAINED_TRACK_MAX_COUNT).toBe(5);
 
     const dirs: RetainedTrackDirectory[] = [
-      { name: 'tracks-retained-1', mtime: NOW - 1 * DAY_MS, sizeBytes: 10 },
-      { name: 'tracks-retained-2', mtime: NOW - 2 * DAY_MS, sizeBytes: 20 },
-      { name: 'tracks-retained-3', mtime: NOW - 3 * DAY_MS, sizeBytes: 30 },
-      { name: 'tracks-retained-4', mtime: NOW - 4 * DAY_MS, sizeBytes: 40 },
-      { name: 'tracks-retained-5', mtime: NOW - 6 * DAY_MS, sizeBytes: 50 },
-      { name: 'tracks-retained-6', mtime: NOW - 6.5 * DAY_MS, sizeBytes: 60 },
-      { name: 'tracks-retained-old', mtime: NOW - 8 * DAY_MS, sizeBytes: 70 },
+      confirmedDir('tracks-retained-1', NOW - 1 * DAY_MS),
+      confirmedDir('tracks-retained-2', NOW - 2 * DAY_MS),
+      confirmedDir('tracks-retained-3', NOW - 3 * DAY_MS),
+      confirmedDir('tracks-retained-4', NOW - 4 * DAY_MS),
+      confirmedDir('tracks-retained-5', NOW - 6 * DAY_MS),
+      confirmedDir('tracks-retained-6', NOW - 6.5 * DAY_MS),
+      confirmedDir('tracks-retained-old', NOW - 8 * DAY_MS),
     ];
 
     const toEvict = selectRetainedTrackDirsToGc(dirs, { nowMs: NOW });
@@ -84,18 +109,35 @@ describe('retained track directory GC helpers', () => {
     ]);
   });
 
-  it('evicts expired dir even when total count is within limit, and spares unknown mtime', () => {
+  it('evicts expired confirmed dirs and never evicts legacy-missing or unverified ones', () => {
     const dirs: RetainedTrackDirectory[] = [
-      { name: 'tracks-retained-fresh', mtime: NOW - 2 * DAY_MS, sizeBytes: 100 },
-      { name: 'tracks-retained-unknown', mtime: 0, sizeBytes: 100 },
-      { name: 'tracks-retained-expired', mtime: NOW - 7 * DAY_MS - 1, sizeBytes: 100 },
+      confirmedDir('tracks-retained-fresh', NOW - 2 * DAY_MS),
+      unknownDir('tracks-retained-legacy', 'legacy-missing', NOW - 30 * DAY_MS),
+      unknownDir('tracks-retained-unverified', 'unverified', NOW - 30 * DAY_MS),
+      confirmedDir('tracks-retained-expired', NOW - 7 * DAY_MS - 1),
     ];
 
     const toEvict = selectRetainedTrackDirsToGc(dirs, { nowMs: NOW });
     expect(toEvict.map((d) => d.name)).toEqual(['tracks-retained-expired']);
   });
 
-  it('lists only retained directories, computes recursive sizes, and sorts newest-first', async () => {
+  it('applies the count quota only to confirmed dirs and never evicts unknown ones', () => {
+    const dirs: RetainedTrackDirectory[] = [
+      confirmedDir('tracks-retained-1', NOW - 1 * DAY_MS),
+      confirmedDir('tracks-retained-2', NOW - 2 * DAY_MS),
+      confirmedDir('tracks-retained-3', NOW - 3 * DAY_MS),
+      confirmedDir('tracks-retained-4', NOW - 4 * DAY_MS),
+      confirmedDir('tracks-retained-5', NOW - 5 * DAY_MS),
+      confirmedDir('tracks-retained-6', NOW - 6 * DAY_MS),
+      unknownDir('tracks-retained-legacy', 'legacy-missing', NOW - 30 * DAY_MS),
+      unknownDir('tracks-retained-unverified', 'unverified', NOW - 30 * DAY_MS),
+    ];
+
+    const toEvict = selectRetainedTrackDirsToGc(dirs, { nowMs: NOW });
+    expect(toEvict.map((d) => d.name)).toEqual(['tracks-retained-6']);
+  });
+
+  it('lists only retained directories, computes recursive sizes, and sorts confirmed newest-first', async () => {
     fsMocks.readdir.mockImplementation(async ({ path }: { path: string }) => {
       if (path === '') {
         return {
@@ -119,6 +161,7 @@ describe('retained track directory GC helpers', () => {
           files: [
             { name: 'nested', type: 'directory', mtime: NOW - 1000, size: 0 },
             { name: 'last-stop.json', type: 'file', mtime: NOW - 500, size: 128 },
+            { name: RETAINED_TRACK_META_FILE, type: 'file', mtime: NOW, size: 32 },
           ],
         };
       }
@@ -131,15 +174,33 @@ describe('retained track directory GC helpers', () => {
       }
       return { files: [] };
     });
+    fsMocks.readFile.mockResolvedValueOnce({
+      data: JSON.stringify({ archivedAt: NOW - 1000 }),
+    });
 
     const listed = await listRetainedTrackDirectories();
     expect(listed).toEqual([
-      { name: 'tracks-retained-new', mtime: NOW - 200, sizeBytes: 1152 },
-      { name: 'tracks-retained-old', mtime: NOW - 8 * DAY_MS, sizeBytes: 512 },
+      {
+        name: 'tracks-retained-new',
+        mtime: NOW - 200,
+        archivedAt: NOW - 1000,
+        sizeBytes: 1152,
+        timestampState: 'confirmed',
+      },
+      {
+        name: 'tracks-retained-old',
+        mtime: NOW - 8 * DAY_MS,
+        sizeBytes: 512,
+        timestampState: 'legacy-missing',
+      },
     ]);
   });
 
   it('continues deleting remaining candidates when one GC deletion fails and never throws', async () => {
+    const archivedAtByName: Record<string, number> = {
+      'tracks-retained-old1': NOW - 10 * DAY_MS,
+      'tracks-retained-old2': NOW - 11 * DAY_MS,
+    };
     fsMocks.readdir.mockImplementation(async ({ path }: { path: string }) => {
       if (path === '') {
         return {
@@ -149,7 +210,11 @@ describe('retained track directory GC helpers', () => {
           ],
         };
       }
-      return { files: [] };
+      return { files: [{ name: RETAINED_TRACK_META_FILE, type: 'file', mtime: NOW, size: 20 }] };
+    });
+    fsMocks.readFile.mockImplementation(async ({ path }: { path: string }) => {
+      const dirName = path.split('/')[0];
+      return { data: JSON.stringify({ archivedAt: archivedAtByName[dirName] }) };
     });
     fsMocks.rmdir.mockImplementation(async ({ path }: { path: string }) => {
       if (path === 'tracks-retained-old1') {
@@ -204,25 +269,37 @@ describe('retained track directory GC helpers', () => {
     expect(fsMocks.readdir).not.toHaveBeenCalled();
   });
 
-  it('persists archivedAt on archive and protects freshly quarantined old-mtime tracks from immediate GC', async () => {
+  it('writes archivedAt before rename and protects freshly quarantined old-mtime tracks from GC', async () => {
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    const events: string[] = [];
     const metaStore = new Map<string, string>();
     const dirs = new Set<string>(['tracks']);
     fsMocks.stat.mockImplementation(async ({ path }: { path: string }) => {
       if (!dirs.has(path)) throw new Error('ENOENT: no such file or directory');
       return { type: 'directory' };
     });
+    fsMocks.writeFile.mockImplementation(async ({ path, data }: { path: string; data: string }) => {
+      events.push(`write:${path}`);
+      metaStore.set(path, data);
+    });
     fsMocks.rename.mockImplementation(async ({ from, to }: { from: string; to: string }) => {
+      events.push(`rename:${from}->${to}`);
       dirs.delete(from);
       dirs.add(to);
-    });
-    fsMocks.writeFile.mockImplementation(async ({ path, data }: { path: string; data: string }) => {
-      metaStore.set(path, data);
+      const liveMetaKey = `${from}/${RETAINED_TRACK_META_FILE}`;
+      const meta = metaStore.get(liveMetaKey);
+      if (meta !== undefined) {
+        metaStore.delete(liveMetaKey);
+        metaStore.set(`${to}/${RETAINED_TRACK_META_FILE}`, meta);
+      }
     });
     fsMocks.readFile.mockImplementation(async ({ path }: { path: string }) => {
       const data = metaStore.get(path);
       if (data === undefined) throw new Error('ENOENT: no such file or directory');
       return { data };
+    });
+    fsMocks.rmdir.mockImplementation(async ({ path }: { path: string }) => {
+      dirs.delete(path);
     });
     fsMocks.readdir.mockImplementation(async ({ path }: { path: string }) => {
       if (path === '') {
@@ -241,6 +318,8 @@ describe('retained track directory GC helpers', () => {
 
     try {
       await archiveStoppedTrackDirectory('just-quarantined');
+      expect(events[0]).toBe(`write:tracks/${RETAINED_TRACK_META_FILE}`);
+      expect(events[1]).toBe('rename:tracks->tracks-retained-just-quarantined');
       expect(metaStore.get(`tracks-retained-just-quarantined/${RETAINED_TRACK_META_FILE}`)).toBe(
         JSON.stringify({ archivedAt: NOW }),
       );
@@ -252,96 +331,341 @@ describe('retained track directory GC helpers', () => {
           mtime: NOW - 30 * DAY_MS,
           archivedAt: NOW,
           sizeBytes: 256,
+          timestampState: 'confirmed',
         },
       ]);
 
       const gcResult = await gcRetainedTrackDirectories({ nowMs: NOW });
       expect(gcResult.deleted).toEqual([]);
       expect(gcResult.remaining.map((d) => d.name)).toEqual(['tracks-retained-just-quarantined']);
+
+      const expiredResult = await gcRetainedTrackDirectories({ nowMs: NOW + 8 * DAY_MS });
+      expect(expiredResult.deleted).toEqual(['tracks-retained-just-quarantined']);
     } finally {
       nowSpy.mockRestore();
     }
   });
 
-  it('orders excess eviction by archivedAt instead of stale content mtime and falls back to mtime without meta', async () => {
-    const dirs: RetainedTrackDirectory[] = [
-      { name: 'tracks-retained-fresh-old-content', mtime: NOW - 30 * DAY_MS, archivedAt: NOW - 1000, sizeBytes: 10 },
-      { name: 'tracks-retained-2', mtime: NOW - 1 * DAY_MS, archivedAt: NOW - 2 * DAY_MS, sizeBytes: 10 },
-      { name: 'tracks-retained-3', mtime: NOW - 1 * DAY_MS, archivedAt: NOW - 3 * DAY_MS, sizeBytes: 10 },
-      { name: 'tracks-retained-4', mtime: NOW - 1 * DAY_MS, archivedAt: NOW - 4 * DAY_MS, sizeBytes: 10 },
-      { name: 'tracks-retained-5', mtime: NOW - 1 * DAY_MS, archivedAt: NOW - 5 * DAY_MS, sizeBytes: 10 },
-      { name: 'tracks-retained-earliest-legacy', mtime: NOW - 6 * DAY_MS, sizeBytes: 10 },
-    ];
+  it('still renames when metadata write fails and keeps the dir protected across restarts', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    const dirs = new Set<string>(['tracks']);
+    fsMocks.stat.mockImplementation(async ({ path }: { path: string }) => {
+      if (!dirs.has(path)) throw new Error('ENOENT: no such file or directory');
+      return { type: 'directory' };
+    });
+    fsMocks.writeFile.mockRejectedValue(new Error('ENOSPC: no space left on device'));
+    fsMocks.rename.mockImplementation(async ({ from, to }: { from: string; to: string }) => {
+      dirs.delete(from);
+      dirs.add(to);
+    });
+    fsMocks.readFile.mockRejectedValue(new Error('ENOENT: no such file or directory'));
+    fsMocks.rmdir.mockImplementation(async ({ path }: { path: string }) => {
+      dirs.delete(path);
+    });
+    fsMocks.readdir.mockImplementation(async ({ path }: { path: string }) => {
+      if (path === '') {
+        return {
+          files: [...dirs].map((name) => ({ name, type: 'directory', mtime: NOW - 30 * DAY_MS, size: 0 })),
+        };
+      }
+      return { files: [{ name: 'old.ndjson', type: 'file', mtime: NOW - 30 * DAY_MS, size: 256 }] };
+    });
 
-    const toEvict = selectRetainedTrackDirsToGc(dirs, { nowMs: NOW });
-    expect(toEvict.map((d) => d.name)).toEqual(['tracks-retained-earliest-legacy']);
+    try {
+      await archiveStoppedTrackDirectory('write-failed');
+      expect([...dirs]).toEqual(['tracks-retained-write-failed']);
 
+      const firstGc = await gcRetainedTrackDirectories({ nowMs: NOW + 10 * DAY_MS });
+      expect(firstGc.deleted).toEqual([]);
+      expect(firstGc.remaining.map((d) => d.name)).toEqual(['tracks-retained-write-failed']);
+      expect(firstGc.remaining[0].timestampState).toBe('unverified');
+
+      // Simulated process restart: still no metadata, GC must remain conservative.
+      const secondGc = await gcRetainedTrackDirectories({ nowMs: NOW + 20 * DAY_MS });
+      expect(secondGc.deleted).toEqual([]);
+      expect(secondGc.remaining.map((d) => d.name)).toEqual(['tracks-retained-write-failed']);
+
+      const cleared = await clearAllRetainedTrackDirectories();
+      expect(cleared.deleted).toEqual(['tracks-retained-write-failed']);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('treats unreadable or corrupt metadata as unverified and never falls back to old mtime', async () => {
     fsMocks.readdir.mockImplementation(async ({ path }: { path: string }) => {
       if (path === '') {
         return {
           files: [
             { name: 'tracks-retained-bad-meta', type: 'directory', mtime: NOW - 10 * DAY_MS, size: 0 },
+            { name: 'tracks-retained-unreadable', type: 'directory', mtime: NOW - 10 * DAY_MS, size: 0 },
+            { name: 'tracks-retained-non-numeric', type: 'directory', mtime: NOW - 10 * DAY_MS, size: 0 },
             { name: 'tracks-retained-unknown', type: 'directory', mtime: 0, size: 0 },
           ],
         };
       }
-      if (path === 'tracks-retained-bad-meta') {
-        return { files: [{ name: RETAINED_TRACK_META_FILE, type: 'file', mtime: NOW, size: 20 }] };
-      }
-      return { files: [] };
+      if (path === 'tracks-retained-unknown') return { files: [] };
+      return { files: [{ name: RETAINED_TRACK_META_FILE, type: 'file', mtime: NOW, size: 20 }] };
     });
-    fsMocks.readFile.mockResolvedValueOnce({ data: '{not-json' });
+    fsMocks.readFile.mockImplementation(async ({ path }: { path: string }) => {
+      if (path.startsWith('tracks-retained-bad-meta')) return { data: '{not-json' };
+      if (path.startsWith('tracks-retained-unreadable')) throw new Error('EACCES: permission denied');
+      return { data: JSON.stringify({ archivedAt: 'not-a-number' }) };
+    });
 
     const listed = await listRetainedTrackDirectories();
-    expect(listed).toEqual([
-      { name: 'tracks-retained-bad-meta', mtime: NOW - 10 * DAY_MS, sizeBytes: 0 },
-      { name: 'tracks-retained-unknown', mtime: 0, sizeBytes: 0 },
-    ]);
-    expect(selectRetainedTrackDirsToGc(listed, { nowMs: NOW }).map((d) => d.name)).toEqual([
+    expect(listed.every((d) => d.timestampState === 'unverified' || d.timestampState === 'legacy-missing')).toBe(true);
+    expect(listed.filter((d) => d.timestampState === 'unverified')).toHaveLength(3);
+
+    expect(selectRetainedTrackDirsToGc(listed, { nowMs: NOW })).toEqual([]);
+    const gcResult = await gcRetainedTrackDirectories({ nowMs: NOW });
+    // GC may backfill only the legacy-missing entry; unverified entries stay untouched.
+    expect(gcResult.deleted).toEqual([]);
+    expect(gcResult.remaining.map((d) => d.name).sort()).toEqual([
       'tracks-retained-bad-meta',
+      'tracks-retained-non-numeric',
+      'tracks-retained-unknown',
+      'tracks-retained-unreadable',
     ]);
   });
 
-  it('serializes concurrent GC, manual clear, and archive operations', async () => {
-    const events: string[] = [];
-    let releaseFirstReaddir!: () => void;
-    const firstReaddirGate = new Promise<void>((resolve) => {
-      releaseFirstReaddir = resolve;
+  it('backfills a fresh timestamp for legacy dirs on first GC discovery and evicts after 7 more days', async () => {
+    const metaStore = new Map<string, string>();
+    fsMocks.readdir.mockImplementation(async ({ path }: { path: string }) => {
+      if (path === '') {
+        return {
+          files: [
+            { name: 'tracks-retained-legacy', type: 'directory', mtime: NOW - 30 * DAY_MS, size: 0 },
+          ],
+        };
+      }
+      const files = [{ name: 'old.ndjson', type: 'file', mtime: NOW - 30 * DAY_MS, size: 100 }];
+      if (metaStore.has(`${path}/${RETAINED_TRACK_META_FILE}`)) {
+        files.push({ name: RETAINED_TRACK_META_FILE, type: 'file', mtime: NOW, size: 20 });
+      }
+      return { files };
     });
-    let readdirCalls = 0;
+    fsMocks.writeFile.mockImplementation(async ({ path, data }: { path: string; data: string }) => {
+      metaStore.set(path, data);
+    });
+    fsMocks.readFile.mockImplementation(async ({ path }: { path: string }) => {
+      const data = metaStore.get(path);
+      if (data === undefined) throw new Error('ENOENT: no such file or directory');
+      return { data };
+    });
+
+    const first = await gcRetainedTrackDirectories({ nowMs: NOW });
+    expect(first.deleted).toEqual([]);
+    expect(first.remaining).toEqual([
+      {
+        name: 'tracks-retained-legacy',
+        mtime: NOW - 30 * DAY_MS,
+        archivedAt: NOW,
+        sizeBytes: 100,
+        timestampState: 'confirmed',
+      },
+    ]);
+    expect(metaStore.get(`tracks-retained-legacy/${RETAINED_TRACK_META_FILE}`)).toBe(
+      JSON.stringify({ archivedAt: NOW }),
+    );
+
+    const withinRetention = await gcRetainedTrackDirectories({ nowMs: NOW + 6 * DAY_MS });
+    expect(withinRetention.deleted).toEqual([]);
+
+    const expired = await gcRetainedTrackDirectories({ nowMs: NOW + 7 * DAY_MS + 1 });
+    expect(expired.deleted).toEqual(['tracks-retained-legacy']);
+  });
+
+  it('backfills legacy timestamp with the GC clock when metadata writes recover', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    const dirs = new Set<string>(['tracks']);
+    const metaStore = new Map<string, string>();
+    let writesFailing = true;
+    fsMocks.stat.mockImplementation(async ({ path }: { path: string }) => {
+      if (!dirs.has(path)) throw new Error('ENOENT: no such file or directory');
+      return { type: 'directory' };
+    });
+    fsMocks.writeFile.mockImplementation(async ({ path, data }: { path: string; data: string }) => {
+      if (writesFailing) throw new Error('ENOSPC: no space left on device');
+      metaStore.set(path, data);
+    });
+    fsMocks.rename.mockImplementation(async ({ from, to }: { from: string; to: string }) => {
+      dirs.delete(from);
+      dirs.add(to);
+    });
+    fsMocks.readFile.mockImplementation(async ({ path }: { path: string }) => {
+      const data = metaStore.get(path);
+      if (data === undefined) throw new Error('ENOENT: no such file or directory');
+      return { data };
+    });
+    fsMocks.rmdir.mockImplementation(async ({ path }: { path: string }) => {
+      dirs.delete(path);
+    });
+    fsMocks.readdir.mockImplementation(async ({ path }: { path: string }) => {
+      if (path === '') {
+        return {
+          files: [...dirs].map((name) => ({
+            name,
+            type: 'directory',
+            mtime: NOW - 30 * DAY_MS,
+            size: 0,
+          })),
+        };
+      }
+      const files = [{ name: 'old.ndjson', type: 'file', mtime: NOW - 30 * DAY_MS, size: 100 }];
+      if (metaStore.has(`${path}/${RETAINED_TRACK_META_FILE}`)) {
+        files.push({ name: RETAINED_TRACK_META_FILE, type: 'file', mtime: NOW, size: 20 });
+      }
+      return { files };
+    });
+
+    try {
+      await archiveStoppedTrackDirectory('recover');
+      writesFailing = false;
+
+      const gcNow = NOW + 8 * DAY_MS;
+      const first = await gcRetainedTrackDirectories({ nowMs: gcNow });
+      expect(first.deleted).toEqual([]);
+      expect(metaStore.get(`tracks-retained-recover/${RETAINED_TRACK_META_FILE}`)).toBe(
+        JSON.stringify({ archivedAt: gcNow }),
+      );
+      expect(first.remaining[0]).toMatchObject({ archivedAt: gcNow, timestampState: 'confirmed' });
+
+      const later = await gcRetainedTrackDirectories({ nowMs: gcNow + 7 * DAY_MS + 1 });
+      expect(later.deleted).toEqual(['tracks-retained-recover']);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('does not block an exit archive behind a slow background GC scan', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    const events: string[] = [];
+    const dirs = new Set<string>(['tracks']);
+    const metaStore = new Map<string, string>();
+    let releaseGcGate!: () => void;
+    const gcGate = new Promise<void>((resolve) => {
+      releaseGcGate = resolve;
+    });
+    let gateUsed = false;
 
     fsMocks.readdir.mockImplementation(async ({ path }: { path: string }) => {
       if (path === '') {
-        readdirCalls += 1;
-        events.push(`readdir-start-${readdirCalls}`);
-        if (readdirCalls === 1) {
-          await firstReaddirGate;
+        events.push('gc-scan-start');
+        if (!gateUsed) {
+          gateUsed = true;
+          await gcGate;
         }
-        events.push(`readdir-end-${readdirCalls}`);
+        events.push('gc-scan-end');
+        return {
+          files: [...dirs]
+            .filter((name) => name !== 'tracks')
+            .map((name) => ({ name, type: 'directory', mtime: NOW - 30 * DAY_MS, size: 0 })),
+        };
       }
-      return { files: [] };
+      const files = [{ name: 'a.ndjson', type: 'file', mtime: NOW - 30 * DAY_MS, size: 100 }];
+      if (metaStore.has(`${path}/${RETAINED_TRACK_META_FILE}`)) {
+        files.push({ name: RETAINED_TRACK_META_FILE, type: 'file', mtime: NOW, size: 20 });
+      }
+      return { files };
     });
-    fsMocks.stat.mockImplementation(async () => {
-      events.push('archive-stat');
-      throw new Error('ENOENT: no such file or directory');
+    fsMocks.stat.mockImplementation(async ({ path }: { path: string }) => {
+      if (!dirs.has(path)) throw new Error('ENOENT: no such file or directory');
+      return { type: 'directory' };
+    });
+    fsMocks.writeFile.mockImplementation(async ({ path, data }: { path: string; data: string }) => {
+      if (path.startsWith('tracks/')) events.push('archive-meta-write');
+      metaStore.set(path, data);
+    });
+    fsMocks.rename.mockImplementation(async ({ from, to }: { from: string; to: string }) => {
+      events.push('archive-rename');
+      dirs.delete(from);
+      dirs.add(to);
+      const meta = metaStore.get(`${from}/${RETAINED_TRACK_META_FILE}`);
+      if (meta !== undefined) {
+        metaStore.delete(`${from}/${RETAINED_TRACK_META_FILE}`);
+        metaStore.set(`${to}/${RETAINED_TRACK_META_FILE}`, meta);
+      }
+    });
+    fsMocks.readFile.mockImplementation(async ({ path }: { path: string }) => {
+      const data = metaStore.get(path);
+      if (data === undefined) throw new Error('ENOENT: no such file or directory');
+      return { data };
+    });
+    fsMocks.rmdir.mockImplementation(async ({ path }: { path: string }) => {
+      dirs.delete(path);
+    });
+
+    try {
+      const gcPromise = gcRetainedTrackDirectories({ nowMs: NOW });
+      await vi.waitFor(() => expect(events).toContain('gc-scan-start'));
+
+      await archiveStoppedTrackDirectory('exit-during-gc');
+      expect(events.indexOf('archive-rename')).toBeGreaterThan(-1);
+      expect(events.indexOf('gc-scan-end')).toBe(-1);
+      expect(dirs.has('tracks-retained-exit-during-gc')).toBe(true);
+
+      releaseGcGate();
+      const gcResult = await gcPromise;
+      expect(gcResult.deleted).toEqual([]);
+      expect(gcResult.remaining.map((d) => d.name)).toContain('tracks-retained-exit-during-gc');
+      expect(events.indexOf('archive-rename')).toBeLessThan(events.indexOf('gc-scan-end'));
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('lets manual clear preempt an in-flight background GC', async () => {
+    const events: string[] = [];
+    const dirs = new Set<string>(['tracks-retained-old1', 'tracks-retained-old2']);
+    const metaStore = new Map<string, string>();
+    for (const name of dirs) {
+      metaStore.set(`${name}/${RETAINED_TRACK_META_FILE}`, JSON.stringify({ archivedAt: NOW - 10 * DAY_MS }));
+    }
+    let releaseGcGate!: () => void;
+    const gcGate = new Promise<void>((resolve) => {
+      releaseGcGate = resolve;
+    });
+    let gateUsed = false;
+
+    fsMocks.readdir.mockImplementation(async ({ path }: { path: string }) => {
+      if (path === '') {
+        events.push('root-readdir-start');
+        if (!gateUsed) {
+          gateUsed = true;
+          await gcGate;
+        }
+        events.push('root-readdir-end');
+        return {
+          files: [...dirs].map((name) => ({
+            name,
+            type: 'directory',
+            mtime: NOW - 10 * DAY_MS,
+            size: 0,
+          })),
+        };
+      }
+      return { files: [{ name: RETAINED_TRACK_META_FILE, type: 'file', mtime: NOW, size: 20 }] };
+    });
+    fsMocks.readFile.mockImplementation(async ({ path }: { path: string }) => ({
+      data: metaStore.get(path)!,
+    }));
+    fsMocks.rmdir.mockImplementation(async ({ path }: { path: string }) => {
+      events.push(`rmdir:${path}`);
+      dirs.delete(path);
     });
 
     const gcPromise = gcRetainedTrackDirectories({ nowMs: NOW });
+    await vi.waitFor(() => expect(events).toContain('root-readdir-start'));
+
     const clearPromise = clearAllRetainedTrackDirectories();
-    const archivePromise = archiveStoppedTrackDirectory('concurrent-id');
+    releaseGcGate();
 
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(events).toEqual(['readdir-start-1']);
+    const gcResult = await gcPromise;
+    expect(gcResult.deleted).toEqual([]);
 
-    releaseFirstReaddir();
-    await Promise.all([gcPromise, clearPromise, archivePromise]);
-    expect(events).toEqual([
-      'readdir-start-1',
-      'readdir-end-1',
-      'readdir-start-2',
-      'readdir-end-2',
-      'archive-stat',
-    ]);
+    const clearResult = await clearPromise;
+    expect(clearResult.deleted.sort()).toEqual(['tracks-retained-old1', 'tracks-retained-old2']);
+    expect(dirs.size).toBe(0);
   });
 });
