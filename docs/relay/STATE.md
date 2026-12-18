@@ -23,4 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| V2-ATHLETE-BACKEND | feat/v2-athlete-backend | C:/Users/Administrator/.codex/worktrees/v2-athlete-backend/Orienteering | 93efb33 | R1 | 已派发开发窗口 | — | — | 等待开发完成并回报模板 2 | 2026-12-18 |
+| V2-ATHLETE-BACKEND | feat/v2-athlete-backend | C:/Users/Administrator/.codex/worktrees/v2-athlete-backend/Orienteering | 93efb33 | R1 | 已转交检验窗口 | 4c05d3c | — | 等待 R1 独立检验结论 | 2026-12-18 |
