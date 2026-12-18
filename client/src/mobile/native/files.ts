@@ -3,6 +3,8 @@ import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 
 const PHOTO_STORAGE_DIR = 'photos';
 const TRACK_STORAGE_DIR = 'tracks';
+export const TRACK_PUBLISHED_SUFFIX = '.ndjson';
+export const TRACK_ACTIVE_SUFFIX = '.ndjson.active';
 export const LAST_STOP_RECORD_FILE = `${TRACK_STORAGE_DIR}/last-stop.json`;
 
 export interface PersistedPhoto {
@@ -204,9 +206,14 @@ async function listTrackDirectoryNames(): Promise<string[]> {
   }
 }
 
-/** Lists native track segment files (`tracks/*.ndjson`) awaiting upload. */
+/** Lists published native track segment files (`tracks/*.ndjson`) ready for upload. */
 export async function listTrackSegmentFiles(): Promise<string[]> {
-  return (await listTrackDirectoryNames()).filter((name) => name.endsWith('.ndjson'));
+  return (await listTrackDirectoryNames()).filter((name) => name.endsWith(TRACK_PUBLISHED_SUFFIX));
+}
+
+/** Lists unpublished in-progress or interrupted native segment files (`tracks/*.ndjson.active`). */
+export async function listUnpublishedTrackFiles(): Promise<string[]> {
+  return (await listTrackDirectoryNames()).filter((name) => name.endsWith(TRACK_ACTIVE_SUFFIX));
 }
 
 /** Lists every file under `tracks/` for exit cleanup (segments + last-stop.json). */

@@ -21,29 +21,38 @@ import java.util.Locale;
  */
 final class TrackSegmentWriter {
     static final String TRACKS_DIR_NAME = "tracks";
+    static final String PUBLISHED_SUFFIX = ".ndjson";
+    static final String ACTIVE_SUFFIX = ".ndjson.active";
     static final String STOP_RECORD_FILE_NAME = "last-stop.json";
     static final String STOP_RECORD_RELATIVE_PATH = TRACKS_DIR_NAME + "/" + STOP_RECORD_FILE_NAME;
 
     private static final int MAX_FILE_TOKEN_LENGTH = 48;
     private static final int MAX_SEGMENT_ATTEMPTS = 10_000;
 
-    private final File file;
-    private final String relativePath;
+    private File file;
+    private String relativePath;
+    private final File publishedFile;
+    private final String publishedRelativePath;
     private final String bootId;
     private final FileOutputStream outputStream;
     private final BufferedWriter writer;
     private int pointCount;
     private boolean closed;
+    private boolean published;
 
     private TrackSegmentWriter(
         File file,
         String relativePath,
+        File publishedFile,
+        String publishedRelativePath,
         String bootId,
         FileOutputStream outputStream,
         BufferedWriter writer
     ) {
         this.file = file;
         this.relativePath = relativePath;
+        this.publishedFile = publishedFile;
+        this.publishedRelativePath = publishedRelativePath;
         this.bootId = bootId;
         this.outputStream = outputStream;
         this.writer = writer;
@@ -68,26 +77,34 @@ final class TrackSegmentWriter {
             + Math.max(0L, startedElapsedRealtimeNanos)
             + "-"
             + Math.max(0L, wallClockMs);
-        File target = null;
+        File activeTarget = null;
+        File publishedTarget = null;
         for (int attempt = 1; attempt <= MAX_SEGMENT_ATTEMPTS; attempt++) {
             String suffix = attempt == 1 ? "" : "-" + attempt;
-            File candidate = new File(tracksDir, baseName + suffix + ".ndjson");
-            if (candidate.createNewFile()) {
-                target = candidate;
+            File candidatePublished = new File(tracksDir, baseName + suffix + PUBLISHED_SUFFIX);
+            File candidateActive = new File(tracksDir, baseName + suffix + ACTIVE_SUFFIX);
+            if (candidatePublished.exists() || candidateActive.exists()) {
+                continue;
+            }
+            if (candidateActive.createNewFile()) {
+                activeTarget = candidateActive;
+                publishedTarget = candidatePublished;
                 break;
             }
         }
-        if (target == null) {
+        if (activeTarget == null || publishedTarget == null) {
             throw new IOException("Unable to allocate a new track segment file");
         }
 
-        FileOutputStream fileOutputStream = new FileOutputStream(target, true);
+        FileOutputStream fileOutputStream = new FileOutputStream(activeTarget, true);
         BufferedWriter bufferedWriter = new BufferedWriter(
             new OutputStreamWriter(fileOutputStream, StandardCharsets.UTF_8)
         );
         return new TrackSegmentWriter(
-            target,
-            TRACKS_DIR_NAME + "/" + target.getName(),
+            activeTarget,
+            TRACKS_DIR_NAME + "/" + activeTarget.getName(),
+            publishedTarget,
+            TRACKS_DIR_NAME + "/" + publishedTarget.getName(),
             normalizedBootId,
             fileOutputStream,
             bufferedWriter
@@ -129,6 +146,40 @@ final class TrackSegmentWriter {
         }
     }
 
+    /**
+     * Atomically publishes a flushed, closed non-empty segment from
+     * {@code .ndjson.active} to {@code .ndjson} in the same directory so the
+     * upload queue only ever enumerates complete closed segments.
+     *
+     * Idempotent: once published, subsequent calls return the published path.
+     * An empty closed segment is never published as {@code .ndjson}.
+     */
+    synchronized boolean publish() throws IOException {
+        if (published) {
+            return true;
+        }
+        if (!closed) {
+            throw new IOException("Cannot publish an open track segment");
+        }
+        if (pointCount <= 0) {
+            return false;
+        }
+        if (publishedFile.exists()) {
+            throw new IOException("Published track segment already exists: " + publishedRelativePath);
+        }
+        if (!file.renameTo(publishedFile)) {
+            throw new IOException("Unable to publish track segment: " + publishedRelativePath);
+        }
+        file = publishedFile;
+        relativePath = publishedRelativePath;
+        published = true;
+        return true;
+    }
+
+    synchronized boolean isPublished() {
+        return published;
+    }
+
     synchronized int getPointCount() {
         return pointCount;
     }
@@ -141,11 +192,11 @@ final class TrackSegmentWriter {
         return bootId;
     }
 
-    String getRelativePath() {
+    synchronized String getRelativePath() {
         return relativePath;
     }
 
-    File getFile() {
+    synchronized File getFile() {
         return file;
     }
 

@@ -1,6 +1,6 @@
 import type { ClockSnapshot } from '../native/clock';
 import { assertSeq, assertSnapshot, RaceStoreError } from './raceErrors';
-import { hasAttemptForEveryControl, normalizeGps } from './raceData';
+import { canCompleteTrackUpload, hasAttemptForEveryControl, normalizeGps } from './raceData';
 import { bumpSessionGeneration } from './session';
 import {
   createInitialRaceData,
@@ -530,11 +530,10 @@ export function createRaceActions({ get, set, now, idFactory }: RaceActionContex
     completeTrackFileCleanup(file): void {
       const state = get();
       const cleanup = state.pendingTrackCleanupFiles.filter((item) => item !== file);
-      const done =
-        state.localStopped &&
-        state.pendingTrackFiles.length === 0 &&
-        cleanup.length === 0 &&
-        !state.trackSealPending;
+      const done = canCompleteTrackUpload({
+        ...state,
+        pendingTrackCleanupFiles: cleanup,
+      });
       set({
         pendingTrackCleanupFiles: cleanup,
         trackUploadComplete: done ? true : state.trackUploadComplete,
@@ -546,7 +545,7 @@ export function createRaceActions({ get, set, now, idFactory }: RaceActionContex
     },
 
     completeTrackUpload(): void {
-      if (get().trackSealPending) {
+      if (!canCompleteTrackUpload(get())) {
         return;
       }
       set({

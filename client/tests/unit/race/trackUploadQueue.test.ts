@@ -802,4 +802,64 @@ describe('TrackUploadQueue runtime uploads, recoverable failures and restart ord
     expect(handle.store.getState().trackSealPending).toBe(false);
     expect(handle.store.getState().trackUploadComplete).toBe(true);
   });
+
+  it('never consumes or deletes unpublished .ndjson.active files during runtime rotation', async () => {
+    const data = new Map<string, string>();
+    const handle = createRaceStore({
+      storage: {
+        async getItem(name: string) {
+          return data.get(name) ?? null;
+        },
+        async setItem(name: string, value: string) {
+          data.set(name, value);
+        },
+        async removeItem(name: string) {
+          data.delete(name);
+        },
+      },
+      storageKey: 'orienteering.race.v1',
+      now: () => T0,
+    });
+    await handle.ready;
+    handle.store.setState({
+      entryMode: 'MEMBER',
+      event: { eventId: 1, name: 'Test', controlCount: 1 },
+      run: {
+        runId: 101,
+        runToken: 'tok-1',
+        playerName: 'Runner',
+        bib: '101',
+        n: 1,
+      },
+      startSnapshot: {
+        bootId: 'boot-7',
+        elapsedMs: 1_000,
+        wallClockMs: T0,
+      },
+      localStopped: false,
+    });
+
+    const deleted: string[] = [];
+    const api = { uploadTrack: vi.fn(async () => okResponse()) };
+    const queue = createTrackUploadQueue({
+      store: handle.store,
+      api,
+      listFiles: async () => ['tracks/old.ndjson', 'tracks/new.ndjson.active'],
+      // Simulate the rotation race where activeSegmentFile still reports the
+      // previous file while the new segment is already created as .ndjson.active.
+      getActiveSegmentFile: async () => 'tracks/old.ndjson.active',
+      readText: async (file) => (file === 'tracks/new.ndjson.active' ? '' : FILE_TEXTS['tracks/a.ndjson']),
+      readLastStop: async () => null,
+      deleteFile: async (file) => {
+        deleted.push(file);
+      },
+      flush: async () => handle.flush(),
+    });
+
+    const result = await queue.syncOnce();
+    expect(result.outcome).toBe('idle');
+    expect(api.uploadTrack).toHaveBeenCalledTimes(1);
+    expect(deleted).toEqual(['tracks/old.ndjson']);
+    expect(deleted).not.toContain('tracks/new.ndjson.active');
+  });
 });

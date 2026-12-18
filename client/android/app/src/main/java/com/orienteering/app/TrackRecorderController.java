@@ -295,10 +295,12 @@ final class TrackRecorderController {
             );
             previousWriter.flush();
             previousWriter.close();
+            previousWriter.publish();
             synchronized (lock) {
                 if (state != State.RUNNING || writer != previousWriter) {
                     // stop() raced in while rotating; discard the unused file.
                     closeQuietly(newWriter);
+                    deleteQuietly(newWriter);
                     return false;
                 }
                 this.writer = newWriter;
@@ -311,9 +313,7 @@ final class TrackRecorderController {
         } catch (IOException | RuntimeException error) {
             if (newWriter != null) {
                 closeQuietly(newWriter);
-                try {
-                    newWriter.getFile().delete();
-                } catch (RuntimeException ignored) {}
+                deleteQuietly(newWriter);
             }
             return false;
         } finally {
@@ -321,6 +321,15 @@ final class TrackRecorderController {
                 rotating = false;
             }
         }
+    }
+
+    private static void deleteQuietly(TrackSegmentWriter target) {
+        if (target == null || target.getPointCount() > 0) {
+            return;
+        }
+        try {
+            target.getFile().delete();
+        } catch (RuntimeException ignored) {}
     }
 
     private boolean shouldRotateLocked(TrackSegmentWriter activeWriter, long elapsedRealtimeNanos) {
@@ -389,14 +398,11 @@ final class TrackRecorderController {
 
         final TrackSegmentWriter activeWriter = writerToClose;
         final int points = activeWriter != null ? activeWriter.getPointCount() : 0;
-        final TrackSegmentWriter.StopRecord record = new TrackSegmentWriter.StopRecord(
-            effectiveReason,
-            bootId,
-            segmentFile,
-            points,
-            System.currentTimeMillis(),
-            startedElapsedRealtimeNanos
-        );
+        final long currentSegmentStartNanos;
+        final String[] finalSegmentFile = new String[] { segmentFile };
+        synchronized (lock) {
+            currentSegmentStartNanos = segmentStartedElapsedRealtimeNanos;
+        }
         final Exception[] firstError = new Exception[1];
         TrackRecorderStopSequence.run(
             new TrackRecorderStopSequence.Resources() {
@@ -416,11 +422,21 @@ final class TrackRecorderController {
                 public void closeWriter() throws Exception {
                     if (activeWriter != null) {
                         activeWriter.close();
+                        activeWriter.publish();
+                        finalSegmentFile[0] = activeWriter.getRelativePath();
                     }
                 }
 
                 @Override
                 public void persistStopReason() throws Exception {
+                    TrackSegmentWriter.StopRecord record = new TrackSegmentWriter.StopRecord(
+                        effectiveReason,
+                        bootId,
+                        finalSegmentFile[0],
+                        points,
+                        System.currentTimeMillis(),
+                        currentSegmentStartNanos
+                    );
                     TrackSegmentWriter.writeStopRecord(dataDir, record);
                 }
 
@@ -437,7 +453,7 @@ final class TrackRecorderController {
             State.STOPPED,
             effectiveReason,
             bootId,
-            segmentFile,
+            finalSegmentFile[0],
             points,
             TrackSegmentWriter.STOP_RECORD_RELATIVE_PATH,
             errorMessage(firstError[0])
@@ -445,6 +461,7 @@ final class TrackRecorderController {
         List<StopCallback> lateCallbacks = null;
         synchronized (lock) {
             writer = null;
+            segmentFile = finalSegmentFile[0];
             state = State.STOPPED;
             stopReason = effectiveReason;
             pointCount = points;

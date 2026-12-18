@@ -158,7 +158,11 @@ public class TrackRecorderControllerTest {
         assertNotNull(record);
         assertEquals(TrackRecorderController.REASON_AUTO_STOP_6H, record.reason);
         assertEquals("bc-7", record.bootId);
-        assertEquals(segmentFile, record.segmentFile);
+        String publishedSegment = segmentFile.substring(
+            0,
+            segmentFile.length() - TrackSegmentWriter.ACTIVE_SUFFIX.length()
+        ) + TrackSegmentWriter.PUBLISHED_SUFFIX;
+        assertEquals(publishedSegment, record.segmentFile);
         assertEquals(2, record.pointCount);
         TrackRecorderController.StopResult inactive = TrackRecorderController.inactiveStopResult(
             dataDir
@@ -169,7 +173,7 @@ public class TrackRecorderControllerTest {
         assertEquals(2, inactive.pointCount);
 
         List<String> lines = Files.readAllLines(
-            new File(dataDir, segmentFile).toPath(),
+            new File(dataDir, publishedSegment).toPath(),
             StandardCharsets.UTF_8
         );
         assertEquals(2, lines.size());
@@ -214,7 +218,7 @@ public class TrackRecorderControllerTest {
                 platformAtCallback.set(new ArrayList<>(platform.calls));
                 recordAtCallback.set(TrackSegmentWriter.readStopRecord(dataDir));
                 try {
-                    Files.delete(new File(dataDir, segmentFile).toPath());
+                    Files.delete(new File(dataDir, result.segmentFile).toPath());
                     segmentDeletedAtCallback.set(true);
                 } catch (Throwable error) {
                     deleteAtCallbackError.set(error);
@@ -237,7 +241,11 @@ public class TrackRecorderControllerTest {
         assertEquals(TrackRecorderController.REASON_USER_STOP, record.reason);
         assertEquals(1, record.pointCount);
         assertEquals("bc-7", record.bootId);
-        assertEquals(segmentFile, record.segmentFile);
+        String publishedSegment = segmentFile.substring(
+            0,
+            segmentFile.length() - TrackSegmentWriter.ACTIVE_SUFFIX.length()
+        ) + TrackSegmentWriter.PUBLISHED_SUFFIX;
+        assertEquals(publishedSegment, record.segmentFile);
 
         TrackRecorderController.StopResult result = callbackResult.get();
         assertNotNull(result);
@@ -285,8 +293,8 @@ public class TrackRecorderControllerTest {
 
         assertTrue(controller.start("bc-7", 1_000L, 1_700_000_000_000L));
         assertTrue(controller.append(point(1_000_000_000L)));
-        String firstSegment = controller.snapshot().segmentFile;
         assertTrue(controller.stop(TrackRecorderController.REASON_USER_STOP, null));
+        String firstSegment = controller.snapshot().segmentFile;
         String firstContent = new String(
             Files.readAllBytes(new File(dataDir, firstSegment).toPath()),
             StandardCharsets.UTF_8
@@ -294,10 +302,10 @@ public class TrackRecorderControllerTest {
 
         assertTrue(controller.start("bc-7", 2_000L, 1_700_000_001_000L));
         assertTrue(controller.append(point(2_000_000_000L)));
+        assertTrue(controller.stop(TrackRecorderController.REASON_USER_STOP, null));
         String secondSegment = controller.snapshot().segmentFile;
         assertNotNull(secondSegment);
         assertNotEquals(firstSegment, secondSegment);
-        assertTrue(controller.stop(TrackRecorderController.REASON_USER_STOP, null));
 
         assertTrue(new File(dataDir, firstSegment).isFile());
         assertTrue(new File(dataDir, secondSegment).isFile());
@@ -602,17 +610,24 @@ public class TrackRecorderControllerTest {
         assertTrue(controller.start("bc-9", 1_000_000_000L, 1_700_000_000_000L));
         String firstSegment = controller.snapshot().segmentFile;
         assertNotNull(firstSegment);
+        assertTrue(firstSegment.endsWith(".ndjson.active"));
         assertTrue(controller.append(point(2_000_000_000L)));
         assertTrue(controller.append(point(8_000_000_000L)));
         assertEquals(firstSegment, controller.snapshot().segmentFile);
         assertEquals(2, controller.snapshot().pointCount);
 
-        // Next fix crosses the 10s rotation interval: old segment is flushed &
-        // closed, new segment receives this fix, no stop record is written.
+        // Next fix crosses the 10s rotation interval: old segment is flushed,
+        // closed & atomically published as .ndjson; new active segment stays
+        // .ndjson.active and is invisible to .ndjson enumeration.
         assertTrue(controller.append(point(12_000_000_000L)));
         String secondSegment = controller.snapshot().segmentFile;
         assertNotNull(secondSegment);
         assertNotEquals(firstSegment, secondSegment);
+        assertTrue(secondSegment.endsWith(".ndjson.active"));
+        String firstPublished = firstSegment.substring(
+            0,
+            firstSegment.length() - ".active".length()
+        );
         assertEquals(TrackRecorderController.State.RUNNING, controller.getState());
         assertEquals(1, controller.snapshot().pointCount);
         assertEquals(1, scheduler.scheduleCount);
@@ -620,17 +635,31 @@ public class TrackRecorderControllerTest {
         assertTrue(platform.calls.isEmpty());
         assertNull(TrackSegmentWriter.readStopRecord(dataDir));
 
-        File firstFile = new File(dataDir, firstSegment);
-        File secondFile = new File(dataDir, secondSegment);
+        File firstFile = new File(dataDir, firstPublished);
+        File secondActiveFile = new File(dataDir, secondSegment);
+        assertTrue(firstFile.isFile());
+        assertFalse(new File(dataDir, firstSegment).exists());
         assertEquals(2, Files.readAllLines(firstFile.toPath(), StandardCharsets.UTF_8).size());
-        assertEquals(1, Files.readAllLines(secondFile.toPath(), StandardCharsets.UTF_8).size());
+        assertEquals(1, Files.readAllLines(secondActiveFile.toPath(), StandardCharsets.UTF_8).size());
 
-        // Manual stop closes the second segment and leaves the first intact.
+        // Manual stop publishes the second segment as .ndjson and writes
+        // last-stop.json with the second segment's own start time (12s, not 1s).
         assertTrue(controller.stop(TrackRecorderController.REASON_USER_STOP, null));
-        assertEquals(secondSegment, controller.snapshot().segmentFile);
+        String secondPublished = secondSegment.substring(
+            0,
+            secondSegment.length() - ".active".length()
+        );
+        assertEquals(secondPublished, controller.snapshot().segmentFile);
         assertEquals(1, controller.snapshot().pointCount);
+        TrackSegmentWriter.StopRecord record = TrackSegmentWriter.readStopRecord(dataDir);
+        assertNotNull(record);
+        assertEquals(secondPublished, record.segmentFile);
+        assertEquals(12_000_000_000L, record.startedElapsedRealtimeNanos);
         assertEquals(2, Files.readAllLines(firstFile.toPath(), StandardCharsets.UTF_8).size());
-        assertEquals(1, Files.readAllLines(secondFile.toPath(), StandardCharsets.UTF_8).size());
+        assertEquals(
+            1,
+            Files.readAllLines(new File(dataDir, secondPublished).toPath(), StandardCharsets.UTF_8).size()
+        );
     }
 
     @Test
@@ -649,18 +678,25 @@ public class TrackRecorderControllerTest {
         assertTrue(controller.start("bc-10", 1_000_000_000L, 1_700_000_000_000L));
         assertFalse(controller.rotateSegment(2_000_000_000L, 1_700_000_001_000L));
         String firstSegment = controller.snapshot().segmentFile;
+        assertTrue(firstSegment.endsWith(".ndjson.active"));
         assertTrue(controller.append(point(2_000_000_000L)));
         assertTrue(controller.append(point(3_000_000_000L)));
         assertEquals(firstSegment, controller.snapshot().segmentFile);
 
-        // 3rd point exceeds maxPoints=2, so it lands in a new segment.
+        // 3rd point exceeds maxPoints=2, so it lands in a new active segment
+        // while the first is published as .ndjson.
         assertTrue(controller.append(point(4_000_000_000L)));
         String secondSegment = controller.snapshot().segmentFile;
+        String firstPublished = firstSegment.substring(
+            0,
+            firstSegment.length() - ".active".length()
+        );
         assertNotEquals(firstSegment, secondSegment);
+        assertTrue(secondSegment.endsWith(".ndjson.active"));
         assertNull(TrackSegmentWriter.readStopRecord(dataDir));
         assertEquals(
             2,
-            Files.readAllLines(new File(dataDir, firstSegment).toPath(), StandardCharsets.UTF_8).size()
+            Files.readAllLines(new File(dataDir, firstPublished).toPath(), StandardCharsets.UTF_8).size()
         );
         assertEquals(
             1,

@@ -8,6 +8,7 @@ import {
   readTrackFileText,
 } from '../native/files';
 import type { RaceStore } from './raceStore';
+import { getTrackCompletionBlocker } from './raceData';
 import { captureSession, isSessionCurrent, type SessionTicket } from './session';
 import type { BackoffOptions, TrackUploadApi } from './uploadQueue';
 import { computeBackoffMs } from './uploadQueue';
@@ -423,24 +424,14 @@ export class TrackUploadQueue {
         lastStop,
       });
       if (!segment) {
-        try {
-          await this.persistUploadConfirmed(file);
-          const cleanupError = await this.deleteConfirmedFile(session, file);
-          if (cleanupError) failures.push(cleanupError);
-        } catch (error) {
-          return { outcome: 'retry', uploaded, error };
-        }
+        const failed = await this.confirmAndDelete(session, file, undefined, failures);
+        if (failed) return { outcome: 'retry', uploaded, error: failed };
         continue;
       }
 
       if (this.store.getState().uploadedTrackKeys.includes(segment.segmentKey)) {
-        try {
-          await this.persistUploadConfirmed(file, segment.segmentKey);
-          const cleanupError = await this.deleteConfirmedFile(session, file);
-          if (cleanupError) failures.push(cleanupError);
-        } catch (error) {
-          return { outcome: 'retry', uploaded, error };
-        }
+        const failed = await this.confirmAndDelete(session, file, segment.segmentKey, failures);
+        if (failed) return { outcome: 'retry', uploaded, error: failed };
         continue;
       }
 
@@ -450,33 +441,17 @@ export class TrackUploadQueue {
       try {
         const response = await this.api.uploadTrack(runId, runToken, body);
         if (stale()) return dropped(uploaded);
-        try {
-          await this.persistUploadConfirmed(file, segment.segmentKey, response.expected_track_segments);
-        } catch (error) {
-          return { outcome: 'retry', uploaded, error };
-        }
-        const cleanupError = await this.deleteConfirmedFile(session, file);
-        if (cleanupError) {
-          failures.push(cleanupError);
-        }
+        const failed = await this.confirmAndDelete(
+          session,
+          file,
+          segment.segmentKey,
+          failures,
+          response.expected_track_segments,
+        );
+        if (failed) return { outcome: 'retry', uploaded, error: failed };
         uploaded += 1;
       } catch (error) {
-        if (stale()) return dropped(uploaded);
-        if (isWindowClosedError(error)) {
-          await this.cleanupLocalTracks();
-          this.store.getState().abortTrackUpload('window_closed');
-          return { outcome: 'window_closed', uploaded, error };
-        }
-        if (isAuthError(error)) {
-          await this.cleanupLocalTracks();
-          this.store.getState().abortTrackUpload('auth_failed');
-          return { outcome: 'auth_failed', uploaded, error };
-        }
-        if (!isRetryableError(error)) {
-          this.store.getState().markTrackConflict(errorText(error));
-          return { outcome: 'conflict', uploaded, error };
-        }
-        return { outcome: 'retry', uploaded, error };
+        return this.handleUploadError(session, uploaded, error);
       }
     }
 
@@ -523,15 +498,9 @@ export class TrackUploadQueue {
     let uploaded = 0;
 
     if (state.pendingTrackFiles.length === 0) {
-      if (state.pendingTrackCleanupFiles.length > 0) {
-        return { outcome: 'retry', uploaded, error: failures[0] ?? new Error('TRACK_CLEANUP_PENDING') };
-      }
-      if (state.trackSealPending) {
-        return {
-          outcome: 'retry',
-          uploaded,
-          error: failures[0] ?? new Error(state.trackSealError ?? 'TRACK_SEAL_PENDING'),
-        };
+      const blocker = getTrackCompletionBlocker(state, state.trackSealError);
+      if (blocker) {
+        return { outcome: 'retry', uploaded, error: failures[0] ?? new Error(blocker) };
       }
       if (failures.length > 0) {
         return { outcome: 'retry', uploaded, error: failures[0] };
@@ -575,13 +544,9 @@ export class TrackUploadQueue {
         lastStop,
       });
       if (!segment) {
-        try {
-          await this.persistUploadConfirmed(file);
-          const cleanupError = await this.deleteConfirmedFile(session, file);
-          if (cleanupError) failures.push(cleanupError);
-        } catch (error) {
-          if (stale()) return dropped(uploaded);
-          return { outcome: 'retry', uploaded, error };
+        const failed = await this.confirmAndDelete(session, file, undefined, failures);
+        if (failed) {
+          return stale() ? dropped(uploaded) : { outcome: 'retry', uploaded, error: failed };
         }
         continue;
       }
@@ -593,37 +558,17 @@ export class TrackUploadQueue {
       try {
         const response = await this.api.uploadTrack(runId, runToken, body);
         if (stale()) return dropped(uploaded);
-        try {
-          await this.persistUploadConfirmed(
-            file,
-            segment.segmentKey,
-            response.expected_track_segments,
-          );
-        } catch (error) {
-          return { outcome: 'retry', uploaded, error };
-        }
-        const cleanupError = await this.deleteConfirmedFile(session, file);
-        if (cleanupError) {
-          failures.push(cleanupError);
-        }
+        const failed = await this.confirmAndDelete(
+          session,
+          file,
+          segment.segmentKey,
+          failures,
+          response.expected_track_segments,
+        );
+        if (failed) return { outcome: 'retry', uploaded, error: failed };
         uploaded += 1;
       } catch (error) {
-        if (stale()) return dropped(uploaded);
-        if (isWindowClosedError(error)) {
-          await this.cleanupLocalTracks();
-          this.store.getState().abortTrackUpload('window_closed');
-          return { outcome: 'window_closed', uploaded, error };
-        }
-        if (isAuthError(error)) {
-          await this.cleanupLocalTracks();
-          this.store.getState().abortTrackUpload('auth_failed');
-          return { outcome: 'auth_failed', uploaded, error };
-        }
-        if (!isRetryableError(error)) {
-          this.store.getState().markTrackConflict(errorText(error));
-          return { outcome: 'conflict', uploaded, error };
-        }
-        return { outcome: 'retry', uploaded, error };
+        return this.handleUploadError(session, uploaded, error);
       }
     }
 
@@ -632,24 +577,55 @@ export class TrackUploadQueue {
     if (failures.length > 0) {
       return { outcome: 'retry', uploaded, error: failures[0] };
     }
-    if (state.pendingTrackFiles.length > 0) {
-      return {
-        outcome: 'retry',
-        uploaded,
-        error: new Error(state.trackUploadError ?? 'TRACK_PENDING_REMAINS'),
-      };
-    }
-    if (state.pendingTrackCleanupFiles.length > 0) {
-      return { outcome: 'retry', uploaded, error: new Error('TRACK_CLEANUP_PENDING') };
-    }
-    if (state.trackSealPending) {
-      return {
-        outcome: 'retry',
-        uploaded,
-        error: new Error(state.trackSealError ?? 'TRACK_SEAL_PENDING'),
-      };
+    const blocker = getTrackCompletionBlocker(state, state.trackSealError);
+    if (blocker) {
+      return { outcome: 'retry', uploaded, error: new Error(state.trackUploadError ?? blocker) };
     }
     return this.finishUpload(session, uploaded);
+  }
+
+  private async confirmAndDelete(
+    session: SessionTicket,
+    file: string,
+    segmentKey: string | undefined,
+    failures: unknown[],
+    serverExpectedKeys?: string[] | null,
+  ): Promise<unknown | null> {
+    try {
+      await this.persistUploadConfirmed(file, segmentKey, serverExpectedKeys);
+    } catch (error) {
+      return error;
+    }
+    const cleanupError = await this.deleteConfirmedFile(session, file);
+    if (cleanupError) {
+      failures.push(cleanupError);
+    }
+    return null;
+  }
+
+  private async handleUploadError(
+    session: SessionTicket,
+    uploaded: number,
+    error: unknown,
+  ): Promise<TrackSyncResult> {
+    if (!isSessionCurrent(this.store, session)) {
+      return { outcome: 'idle', uploaded };
+    }
+    if (isWindowClosedError(error)) {
+      await this.cleanupLocalTracks();
+      this.store.getState().abortTrackUpload('window_closed');
+      return { outcome: 'window_closed', uploaded, error };
+    }
+    if (isAuthError(error)) {
+      await this.cleanupLocalTracks();
+      this.store.getState().abortTrackUpload('auth_failed');
+      return { outcome: 'auth_failed', uploaded, error };
+    }
+    if (!isRetryableError(error)) {
+      this.store.getState().markTrackConflict(errorText(error));
+      return { outcome: 'conflict', uploaded, error };
+    }
+    return { outcome: 'retry', uploaded, error };
   }
 
   private async finishUpload(session: SessionTicket, uploaded: number): Promise<TrackSyncResult> {

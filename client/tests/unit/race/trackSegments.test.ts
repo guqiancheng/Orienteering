@@ -176,16 +176,21 @@ describe('trackSegments gaps, closed segments and read failures', () => {
     });
   });
 
-  it('selects only closed ndjson segments excluding the active native file', () => {
+  it('selects only published closed ndjson segments and excludes active files', () => {
     expect(
       selectClosedTrackSegmentFiles(
-        ['tracks/b.ndjson', 'tracks/a.ndjson', 'tracks/last-stop.json'],
+        [
+          'tracks/b.ndjson',
+          'tracks/a.ndjson',
+          'tracks/c.ndjson.active',
+          'tracks/last-stop.json',
+        ],
         'tracks/b.ndjson',
       ),
     ).toEqual(['tracks/a.ndjson']);
-    expect(selectClosedTrackSegmentFiles(['tracks/a.ndjson'], null)).toEqual([
-      'tracks/a.ndjson',
-    ]);
+    expect(
+      selectClosedTrackSegmentFiles(['tracks/a.ndjson', 'tracks/b.ndjson.active'], null),
+    ).toEqual(['tracks/a.ndjson']);
   });
 
   it('reports unreadable files and last-stop read failures without dropping readable segments', async () => {

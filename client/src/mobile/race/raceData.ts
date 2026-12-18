@@ -330,6 +330,39 @@ export function normalizeRaceData(persisted: unknown, nowMs: number = Date.now()
   };
 }
 
+export type TrackCompletionState = Pick<
+  RaceData,
+  'localStopped' | 'pendingTrackFiles' | 'pendingTrackCleanupFiles' | 'trackSealPending'
+>;
+
+/**
+ * Single source of truth for whether a member run's track upload may be marked
+ * complete: the run must be locally stopped, fully sealed, have zero pending
+ * segment uploads, and have zero pending local file cleanups.
+ */
+export function getTrackCompletionBlocker(
+  state: TrackCompletionState,
+  sealError?: string | null,
+): string | null {
+  if (!state.localStopped) {
+    return 'TRACK_RUN_NOT_STOPPED';
+  }
+  if (state.trackSealPending) {
+    return sealError || 'TRACK_SEAL_PENDING';
+  }
+  if (state.pendingTrackFiles.length > 0) {
+    return 'TRACK_PENDING_REMAINS';
+  }
+  if (state.pendingTrackCleanupFiles.length > 0) {
+    return 'TRACK_CLEANUP_PENDING';
+  }
+  return null;
+}
+
+export function canCompleteTrackUpload(state: TrackCompletionState): boolean {
+  return getTrackCompletionBlocker(state) === null;
+}
+
 export function hasAttemptForEveryControl(
   state: Pick<RaceData, 'attempts' | 'run' | 'event'>,
 ): boolean {
