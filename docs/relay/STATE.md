@@ -23,3 +23,5 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| V2-ATHLETE-WEB | feat/v2-athlete-web | C:/Users/Administrator/.codex/worktrees/v2-athlete-web/Orienteering | f1c8a20 | R1 | 已派发开发窗口 | — | — | 等待开发完成并回报模板 2 | 2026-12-18 |
+| V2-ATHLETE-APP-HUB | feat/v2-athlete-app-hub | C:/Users/Administrator/.codex/worktrees/v2-athlete-app-hub/Orienteering | f1c8a20 | R1 | 已派发开发窗口 | — | — | 等待开发完成并回报模板 2 | 2026-12-18 |
