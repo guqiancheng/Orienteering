@@ -1,27 +1,130 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, History, RefreshCw, ShieldAlert, Trophy } from 'lucide-react';
-import { Badge, Button, Card } from '../../shared/ui';
+import {
+  ArrowLeft,
+  Download,
+  History,
+  Image as ImageIcon,
+  RefreshCw,
+  ShieldAlert,
+  Trash2,
+  Trophy,
+} from 'lucide-react';
+import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, cn } from '../ui';
 import { apiClient } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
 import { formatLeaderboardName } from '../../shared/time';
 import { WEB_ROUTES } from '../paths';
 import { AdminLayout } from './AdminLayout';
+import {
+  exportEventHistoryCsv,
+  getEventHistory,
+  purgeEventMedia,
+  renderEventPoster,
+  updateEventTrainingSetting,
+} from './adminApi';
 import { useAdminFailure } from './useAdminFailure';
 import { STATUS_LABELS, formatMeters, formatTimestamp, statusTone } from './view';
 
 type AdminEventSummary = components['schemas']['AdminEventSummary'];
 type EventHistory = components['schemas']['EventHistoryResponse'];
 type LeaderboardEntry = components['schemas']['LeaderboardEntry'];
+type HistoryRunItem = components['schemas']['HistoryRunItem'];
+type ControlStatItem = components['schemas']['ControlStatItem'];
+type LegStatItem = components['schemas']['LegStatItem'];
+type EntryMode = components['schemas']['EntryMode'];
 
-function historyDetailPath(eventId: number): string {
-  return WEB_ROUTES.HISTORY_DETAIL.replace(':eventId', String(eventId));
+export type EntryModeFilter = 'ALL' | 'LIGHTWEIGHT' | 'MEMBER';
+export type HistoryRunStatusKey =
+  | 'VALID'
+  | 'INVALID'
+  | 'ABANDONED'
+  | 'DNF'
+  | 'INCOMPLETE_UPLOAD'
+  | 'CANCELLED'
+  | 'PENDING';
+export type BadgeTone = 'neutral' | 'success' | 'warning' | 'danger';
+
+export const ENTRY_MODE_LABELS: Record<EntryMode, string> = {
+  LIGHTWEIGHT: '轻量模式',
+  MEMBER: '队员模式',
+};
+
+export const ENTRY_MODE_FILTERS: readonly { value: EntryModeFilter; label: string }[] = [
+  { value: 'ALL', label: '全部' },
+  { value: 'LIGHTWEIGHT', label: '轻量模式' },
+  { value: 'MEMBER', label: '队员模式' },
+];
+
+export const RUN_STATUS_ORDER: readonly HistoryRunStatusKey[] = [
+  'VALID',
+  'INVALID',
+  'ABANDONED',
+  'DNF',
+  'INCOMPLETE_UPLOAD',
+  'CANCELLED',
+  'PENDING',
+];
+
+export const RUN_STATUS_META: Record<HistoryRunStatusKey, { label: string; tone: BadgeTone }> = {
+  VALID: { label: '有效', tone: 'success' },
+  INVALID: { label: '无效', tone: 'danger' },
+  ABANDONED: { label: '弃权', tone: 'warning' },
+  DNF: { label: 'DNF', tone: 'warning' },
+  INCOMPLETE_UPLOAD: { label: '缺件', tone: 'warning' },
+  CANCELLED: { label: '候赛取消', tone: 'neutral' },
+  PENDING: { label: '未出分', tone: 'neutral' },
+};
+
+export function normalizeEntryMode(mode?: EntryMode | null): EntryMode {
+  return mode === 'MEMBER' ? 'MEMBER' : 'LIGHTWEIGHT';
 }
 
-function formatEntryDuration(entry: LeaderboardEntry): string {
-  const ms = entry.effective_duration_ms;
-  if (!Number.isFinite(ms) || ms < 0) return '—';
+export function classifyHistoryRun(
+  run: Pick<HistoryRunItem, 'outcome' | 'registration_cancelled_at' | 'phase'>,
+): { key: HistoryRunStatusKey; label: string; tone: BadgeTone } {
+  if (run.registration_cancelled_at != null) {
+    return { key: 'CANCELLED', ...RUN_STATUS_META.CANCELLED };
+  }
+  if (run.outcome && run.outcome in RUN_STATUS_META) {
+    const key = run.outcome as HistoryRunStatusKey;
+    return { key, ...RUN_STATUS_META[key] };
+  }
+  return { key: 'PENDING', ...RUN_STATUS_META.PENDING };
+}
+
+export function filterLeaderboardByMode(
+  entries: LeaderboardEntry[],
+  mode: EntryModeFilter,
+): LeaderboardEntry[] {
+  if (mode === 'ALL') return entries;
+  return entries.filter((entry) => normalizeEntryMode(entry.entry_mode) === mode);
+}
+
+export function filterRunsByMode(runs: HistoryRunItem[], mode: EntryModeFilter): HistoryRunItem[] {
+  if (mode === 'ALL') return runs;
+  return runs.filter((run) => normalizeEntryMode(run.entry_mode) === mode);
+}
+
+export function summarizeRunStatuses(
+  runs: HistoryRunItem[],
+): Record<HistoryRunStatusKey, number> {
+  const summary: Record<HistoryRunStatusKey, number> = {
+    VALID: 0,
+    INVALID: 0,
+    ABANDONED: 0,
+    DNF: 0,
+    INCOMPLETE_UPLOAD: 0,
+    CANCELLED: 0,
+    PENDING: 0,
+  };
+  for (const run of runs) summary[classifyHistoryRun(run).key] += 1;
+  return summary;
+}
+
+export function formatDurationMs(ms?: number | null): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '—';
   const totalTenths = Math.round(ms / 100);
   const tenths = totalTenths % 10;
   const totalSeconds = Math.floor(totalTenths / 10);
@@ -30,6 +133,293 @@ function formatEntryDuration(entry: LeaderboardEntry): string {
   const hours = Math.floor(totalSeconds / 3600);
   const body = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${tenths}`;
   return hours > 0 ? `${hours}:${body}` : body;
+}
+
+export function formatPassRate(rate?: number | null): string {
+  if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0) return '—';
+  const clamped = Math.min(1, Math.max(0, rate));
+  return `${(clamped * 100).toFixed(1)}%`;
+}
+
+export function formatPace(secPerKm?: number | null): string {
+  if (typeof secPerKm !== 'number' || !Number.isFinite(secPerKm) || secPerKm <= 0) return '—';
+  const rounded = Math.round(secPerKm);
+  const minutes = Math.floor(rounded / 60);
+  const seconds = rounded % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')} /km`;
+}
+
+export function formatLegInterval(
+  leg: Pick<LegStatItem, 'from_seq' | 'to_seq'>,
+  controlCount: number,
+): string {
+  const from = leg.from_seq === 0 ? '起点' : `第 ${leg.from_seq} 点`;
+  const to = leg.to_seq > controlCount ? '终点' : `第 ${leg.to_seq} 点`;
+  return `${from} → ${to}`;
+}
+
+export function formatRunNotes(run: HistoryRunItem): string {
+  const notes: string[] = [];
+  if (run.tied) notes.push('并列');
+  if (run.clock_anomaly) notes.push('时钟异常');
+  if (run.clock_review_state === 'APPROVED') notes.push('已核准用时');
+  else if (run.clock_review_state === 'REJECTED') notes.push('核时驳回');
+  else if (run.clock_review_state === 'PENDING') notes.push('待核时');
+  if (run.appeal_state === 'APPEALED') notes.push('申诉中');
+  else if (run.appeal_state === 'ACCEPTED') notes.push('申诉成立');
+  else if (run.appeal_state === 'REJECTED') notes.push('申诉驳回');
+  else if (run.appeal_state === 'AUTO_LOCKED') notes.push('自动锁定');
+  if (run.missing && run.missing.length > 0) notes.push(`缺件 ${run.missing.length} 项`);
+  if (run.track_status === 'PARTIAL') notes.push('轨迹部分上传');
+  else if (run.track_status === 'FAILED') notes.push('轨迹上传失败');
+  return notes.length > 0 ? notes.join(' · ') : '—';
+}
+
+export function EntryModeBadge({ mode }: { mode?: EntryMode | null }) {
+  const normalized = normalizeEntryMode(mode);
+  return (
+    <Badge tone={normalized === 'MEMBER' ? 'success' : 'neutral'}>
+      {ENTRY_MODE_LABELS[normalized]}
+    </Badge>
+  );
+}
+
+export function RunStatusBadge({
+  run,
+}: {
+  run: Pick<HistoryRunItem, 'outcome' | 'registration_cancelled_at' | 'phase'>;
+}) {
+  const status = classifyHistoryRun(run);
+  return <Badge tone={status.tone}>{status.label}</Badge>;
+}
+
+export function AllRunsTable({
+  runs,
+  emptyMessage = '本赛事暂无全员参赛明细。',
+}: {
+  runs: HistoryRunItem[];
+  emptyMessage?: string;
+}) {
+  if (runs.length === 0) {
+    return (
+      <p className="mt-3 rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+        {emptyMessage}
+      </p>
+    );
+  }
+  return (
+    <div className="mt-3 overflow-x-auto">
+      <table className="w-full border-collapse text-left text-sm">
+        <thead>
+          <tr className="border-b border-tactical-border text-tactical-muted">
+            <th scope="col" className="py-2 pr-4">
+              参赛号
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              选手
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              参与模式
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              组别
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              状态
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              名次
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              用时
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              上传
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              备注
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {runs.map((run) => {
+            const status = classifyHistoryRun(run);
+            return (
+              <tr
+                key={run.run_id}
+                data-run-status={status.key}
+                className="border-b border-tactical-divider last:border-b-0"
+              >
+                <td className="py-3 pr-4 align-top tabular-nums">{run.bib}</td>
+                <th scope="row" className="py-3 pr-4 text-left align-top text-base font-bold">
+                  {formatLeaderboardName(run)}
+                </th>
+                <td className="py-3 pr-4 align-top">
+                  <EntryModeBadge mode={run.entry_mode} />
+                </td>
+                <td className="py-3 pr-4 align-top">{run.group_name_snapshot ?? '—'}</td>
+                <td className="py-3 pr-4 align-top">
+                  <RunStatusBadge run={run} />
+                </td>
+                <td className="py-3 pr-4 align-top tabular-nums">{run.rank ?? '—'}</td>
+                <td className="py-3 pr-4 align-top tabular-nums">
+                  {formatDurationMs(run.effective_duration_ms ?? run.duration_ms)}
+                </td>
+                <td className="py-3 pr-4 align-top tabular-nums">
+                  {run.expected_count > 0 ? `${run.uploaded_count} / ${run.expected_count}` : '—'}
+                </td>
+                <td className="py-3 pr-4 align-top">{formatRunNotes(run)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function ControlStatsTable({ stats }: { stats: ControlStatItem[] }) {
+  if (stats.length === 0) {
+    return (
+      <p className="mt-3 rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+        暂无点位通过率统计。
+      </p>
+    );
+  }
+  return (
+    <div className="mt-3 overflow-x-auto">
+      <table className="w-full border-collapse text-left text-sm">
+        <thead>
+          <tr className="border-b border-tactical-border text-tactical-muted">
+            <th scope="col" className="py-2 pr-4">
+              序号
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              点标
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              通过
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              未通过
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              缺件
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              通过率
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {stats.map((stat) => {
+            const rateWidth =
+              stat.total > 0 ? Math.min(100, Math.max(0, Math.round(stat.pass_rate * 100))) : 0;
+            return (
+              <tr key={stat.seq} className="border-b border-tactical-divider last:border-b-0">
+                <td className="py-3 pr-4 tabular-nums">{stat.seq}</td>
+                <td className="py-3 pr-4 font-bold tracking-widest">{stat.expected_code ?? '—'}</td>
+                <td className="py-3 pr-4 tabular-nums">{stat.passed}</td>
+                <td className="py-3 pr-4 tabular-nums">{stat.failed}</td>
+                <td className="py-3 pr-4 tabular-nums">{stat.missing}</td>
+                <td className="min-w-[150px] py-3 pr-4 align-top">
+                  <span className="font-bold tabular-nums">
+                    {stat.total > 0 ? formatPassRate(stat.pass_rate) : '—'}
+                  </span>
+                  {stat.total > 0 ? (
+                    <div
+                      className="mt-1.5 h-1.5 w-full max-w-[160px] overflow-hidden rounded-full bg-tactical-surface-2"
+                      aria-hidden="true"
+                    >
+                      <div
+                        className={cn(
+                          'h-full rounded-full',
+                          rateWidth >= 80
+                            ? 'bg-tactical-green'
+                            : rateWidth >= 50
+                              ? 'bg-tactical-amber'
+                              : 'bg-tactical-danger',
+                        )}
+                        style={{ width: `${rateWidth}%` }}
+                      />
+                    </div>
+                  ) : null}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function LegStatsTable({
+  stats,
+  controlCount,
+}: {
+  stats: LegStatItem[];
+  controlCount: number;
+}) {
+  if (stats.length === 0) {
+    return (
+      <p className="mt-3 rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+        暂无分段用时统计。
+      </p>
+    );
+  }
+  return (
+    <div className="mt-3 overflow-x-auto">
+      <table className="w-full border-collapse text-left text-sm">
+        <thead>
+          <tr className="border-b border-tactical-border text-tactical-muted">
+            <th scope="col" className="py-2 pr-4">
+              赛段
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              区间
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              样本
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              平均用时
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              最快
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              最慢
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              平均配速
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              距离
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {stats.map((leg) => (
+            <tr key={leg.leg_index} className="border-b border-tactical-divider last:border-b-0">
+              <td className="py-3 pr-4 tabular-nums">{leg.leg_index}</td>
+              <td className="py-3 pr-4">{formatLegInterval(leg, controlCount)}</td>
+              <td className="py-3 pr-4 tabular-nums">{leg.sample_count}</td>
+              <td className="py-3 pr-4 tabular-nums">{formatDurationMs(leg.avg_duration_ms)}</td>
+              <td className="py-3 pr-4 tabular-nums">{formatDurationMs(leg.min_duration_ms)}</td>
+              <td className="py-3 pr-4 tabular-nums">{formatDurationMs(leg.max_duration_ms)}</td>
+              <td className="py-3 pr-4 tabular-nums">{formatPace(leg.avg_pace_sec_per_km)}</td>
+              <td className="py-3 pr-4 tabular-nums">{formatMeters(leg.distance_m)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function historyDetailPath(eventId: number): string {
+  return WEB_ROUTES.HISTORY_DETAIL.replace(':eventId', String(eventId));
 }
 
 function rankBadgeClass(rank: number): string {
@@ -46,9 +436,21 @@ function rankBadgeLabel(rank: number): string | null {
   return null;
 }
 
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = 'noopener';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 /**
- * 网页历史仅提供只读赛事列表与最终排行榜摘要，不展示照片、逐点定位或仲裁操作；
- * 现场仲裁在 App 管理员端完成。
+ * 网页历史提供只读赛事列表与最终排行榜摘要；详情页扩展为全员明细、点位/分段统计、
+ * CSV 与战报导出及已结束赛事维护操作，现场仲裁仍在 App 管理员端完成。
  */
 export function HistoryPage() {
   const reportFailure = useAdminFailure();
@@ -79,7 +481,7 @@ export function HistoryPage() {
   return (
     <AdminLayout
       title="历史赛事"
-      description="仅展示已结束赛事与最终排行榜摘要，供赛后只读参考。"
+      description="展示已结束赛事与最终排行榜摘要；进入详情可查看全员明细、统计并导出 CSV 与战报长图。"
       actions={
         <Button
           variant="secondary"
@@ -92,87 +494,91 @@ export function HistoryPage() {
         </Button>
       }
     >
-      <MotionGrid><MotionGridItem><SpotlightCard interactive={false} className="grid gap-4 p-6">
-        <div className="flex items-start gap-2 rounded-xl border border-tactical-border bg-tactical-surface-2 p-4 text-sm leading-6 text-tactical-muted">
-          <History size={18} className="mt-0.5 shrink-0 text-tactical-accent" aria-hidden="true" />
-          <p>
-            网页历史为只读聚合视图：不提供照片、逐点定位与仲裁入口；赛后照片与定位由管理员按清理时限删除。
-          </p>
-        </div>
+      <MotionGrid>
+        <MotionGridItem>
+          <SpotlightCard interactive={false} className="grid gap-4 p-6">
+            <div className="flex items-start gap-2 rounded-xl border border-tactical-border bg-tactical-surface-2 p-4 text-sm leading-6 text-tactical-muted">
+              <History size={18} className="mt-0.5 shrink-0 text-tactical-accent" aria-hidden="true" />
+              <p>
+                网页历史为只读聚合视图：展示全员参赛明细、点位通过率与分段统计，支持导出 CSV、生成战报长图并由管理员清理本场过期原片；现场仲裁仍在 App 管理员端完成。
+              </p>
+            </div>
 
-        {error ? (
-          <p
-            role="alert"
-            className="rounded-xl border border-tactical-danger bg-tactical-surface-2 px-4 py-3 text-sm font-bold text-tactical-danger"
-          >
-            {error}
-          </p>
-        ) : null}
+            {error ? (
+              <p
+                role="alert"
+                className="rounded-xl border border-tactical-danger bg-tactical-surface-2 px-4 py-3 text-sm font-bold text-tactical-danger"
+              >
+                {error}
+              </p>
+            ) : null}
 
-        {loading ? (
-          <p className="text-sm leading-6 text-tactical-muted">正在加载历史赛事…</p>
-        ) : events.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
-            暂无已结束赛事。赛事关赛后会自动出现在此列表。
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-b border-tactical-border text-tactical-muted">
-                  <th scope="col" className="py-2 pr-4">
-                    赛事名称
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    状态
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    打卡点
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    路线总长
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    累计报名 / 候赛取消 / 当前占位
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    完赛 / 有效
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    结束时间
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {events.map((event) => (
-                  <tr key={event.id} className="border-b border-tactical-divider last:border-b-0">
-                    <th scope="row" className="py-3 pr-4 text-base font-bold">
-                      <Link
-                        className="text-tactical-ink underline decoration-tactical-border underline-offset-4 transition-colors hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
-                        to={historyDetailPath(event.id)}
-                      >
-                        {event.name}
-                      </Link>
-                    </th>
-                    <td className="py-3 pr-4">
-                      <Badge tone={statusTone(event.status)}>{STATUS_LABELS[event.status]}</Badge>
-                    </td>
-                    <td className="py-3 pr-4 tabular-nums">{event.control_count}</td>
-                    <td className="py-3 pr-4 tabular-nums">{formatMeters(event.total_distance_m)}</td>
-                    <td className="py-3 pr-4 tabular-nums">
-                      {event.registered_count} / {event.registration_cancelled_count} / {event.occupied_count}
-                    </td>
-                    <td className="py-3 pr-4 tabular-nums">
-                      {event.finished_count} / {event.valid_count}
-                    </td>
-                    <td className="py-3 pr-4">{formatTimestamp(event.ended_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </SpotlightCard></MotionGridItem></MotionGrid>
+            {loading ? (
+              <p className="text-sm leading-6 text-tactical-muted">正在加载历史赛事…</p>
+            ) : events.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+                暂无已结束赛事。赛事关赛后会自动出现在此列表。
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-tactical-border text-tactical-muted">
+                      <th scope="col" className="py-2 pr-4">
+                        赛事名称
+                      </th>
+                      <th scope="col" className="py-2 pr-4">
+                        状态
+                      </th>
+                      <th scope="col" className="py-2 pr-4">
+                        打卡点
+                      </th>
+                      <th scope="col" className="py-2 pr-4">
+                        路线总长
+                      </th>
+                      <th scope="col" className="py-2 pr-4">
+                        累计报名 / 候赛取消 / 当前占位
+                      </th>
+                      <th scope="col" className="py-2 pr-4">
+                        完赛 / 有效
+                      </th>
+                      <th scope="col" className="py-2 pr-4">
+                        结束时间
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {events.map((event) => (
+                      <tr key={event.id} className="border-b border-tactical-divider last:border-b-0">
+                        <th scope="row" className="py-3 pr-4 text-base font-bold">
+                          <Link
+                            className="text-tactical-ink underline decoration-tactical-border underline-offset-4 transition-colors hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                            to={historyDetailPath(event.id)}
+                          >
+                            {event.name}
+                          </Link>
+                        </th>
+                        <td className="py-3 pr-4">
+                          <Badge tone={statusTone(event.status)}>{STATUS_LABELS[event.status]}</Badge>
+                        </td>
+                        <td className="py-3 pr-4 tabular-nums">{event.control_count}</td>
+                        <td className="py-3 pr-4 tabular-nums">{formatMeters(event.total_distance_m)}</td>
+                        <td className="py-3 pr-4 tabular-nums">
+                          {event.registered_count} / {event.registration_cancelled_count} / {event.occupied_count}
+                        </td>
+                        <td className="py-3 pr-4 tabular-nums">
+                          {event.finished_count} / {event.valid_count}
+                        </td>
+                        <td className="py-3 pr-4">{formatTimestamp(event.ended_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SpotlightCard>
+        </MotionGridItem>
+      </MotionGrid>
     </AdminLayout>
   );
 }
@@ -184,6 +590,13 @@ export function HistoryDetailPage() {
   const [history, setHistory] = useState<EventHistory | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [modeFilter, setModeFilter] = useState<EntryModeFilter>('ALL');
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const [posterBusy, setPosterBusy] = useState(false);
+  const [savingTraining, setSavingTraining] = useState(false);
+  const [purgeDialogOpen, setPurgeDialogOpen] = useState(false);
+  const [purging, setPurging] = useState(false);
 
   const eventId = params.eventId && /^\d+$/.test(params.eventId) ? Number(params.eventId) : null;
 
@@ -196,10 +609,7 @@ export function HistoryDetailPage() {
     setLoading(true);
     setError('');
     try {
-      const response = await apiClient.request('get', '/api/v1/admin/events/{id}/history', {
-        pathParams: { id: eventId },
-      });
-      setHistory(response);
+      setHistory(await getEventHistory(eventId));
     } catch (err) {
       setHistory(null);
       setError(reportFailure(err));
@@ -212,37 +622,156 @@ export function HistoryDetailPage() {
     void load();
   }, [load]);
 
-  const entries: LeaderboardEntry[] = history?.leaderboard ?? [];
-  const maxDurationMs = entries.reduce((max, entry) => {
+  const allRuns = useMemo(() => history?.all_runs ?? [], [history]);
+  const leaderboard = useMemo(() => history?.leaderboard ?? [], [history]);
+  const filteredRuns = useMemo(() => filterRunsByMode(allRuns, modeFilter), [allRuns, modeFilter]);
+  const filteredEntries = useMemo(
+    () => filterLeaderboardByMode(leaderboard, modeFilter),
+    [leaderboard, modeFilter],
+  );
+  const modeCounts = useMemo(() => {
+    const sourceRuns = allRuns.length > 0 ? allRuns : leaderboard;
+    return {
+      ALL: sourceRuns.length,
+      LIGHTWEIGHT: sourceRuns.filter((item) => normalizeEntryMode(item.entry_mode) === 'LIGHTWEIGHT')
+        .length,
+      MEMBER: sourceRuns.filter((item) => normalizeEntryMode(item.entry_mode) === 'MEMBER').length,
+    } satisfies Record<EntryModeFilter, number>;
+  }, [allRuns, leaderboard]);
+  const runStatusSummary = useMemo(() => summarizeRunStatuses(filteredRuns), [filteredRuns]);
+  const maxDurationMs = filteredEntries.reduce((max, entry) => {
     const ms = entry.effective_duration_ms;
     return Number.isFinite(ms) && ms >= 0 ? Math.max(max, ms) : max;
   }, 0);
 
+  const handleExportCsv = useCallback(async () => {
+    if (!history) return;
+    setExportingCsv(true);
+    setError('');
+    setNotice('');
+    try {
+      const { blob, filename } = await exportEventHistoryCsv(history.event_id);
+      triggerBlobDownload(blob, filename);
+      setNotice('已导出 CSV 成绩明细。');
+    } catch (err) {
+      setError(reportFailure(err));
+    } finally {
+      setExportingCsv(false);
+    }
+  }, [history, reportFailure]);
+
+  const handleDownloadPoster = useCallback(async () => {
+    if (!history) return;
+    setPosterBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const { blob, filename } = await renderEventPoster(history.event_id);
+      triggerBlobDownload(blob, filename);
+      setNotice('已生成并下载战报长图 PNG。');
+    } catch (err) {
+      setError(reportFailure(err));
+    } finally {
+      setPosterBusy(false);
+    }
+  }, [history, reportFailure]);
+
+  const handleToggleTraining = useCallback(
+    async (next: boolean) => {
+      if (!history) return;
+      setSavingTraining(true);
+      setError('');
+      setNotice('');
+      try {
+        const result = await updateEventTrainingSetting(history.event_id, next);
+        setHistory((current) =>
+          current
+            ? { ...current, allow_post_event_training: result.allow_post_event_training }
+            : current,
+        );
+        setNotice(result.allow_post_event_training ? '已开启赛后复用训练。' : '已关闭赛后复用训练。');
+      } catch (err) {
+        setError(reportFailure(err));
+      } finally {
+        setSavingTraining(false);
+      }
+    },
+    [history, reportFailure],
+  );
+
+  const handlePurgeMedia = useCallback(async () => {
+    if (!history) return;
+    setPurging(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await purgeEventMedia(history.event_id);
+      setHistory((current) =>
+        current ? { ...current, photo_purged_at: result.photo_purged_at } : current,
+      );
+      setNotice(
+        `已清理本场原片 ${result.purged_photo_count} 张，清除逐点定位坐标 ${result.cleared_location_count} 条。`,
+      );
+    } catch (err) {
+      setError(reportFailure(err));
+    } finally {
+      setPurging(false);
+      setPurgeDialogOpen(false);
+    }
+  }, [history, reportFailure]);
+
+  const purgedAt = history?.photo_purged_at ?? null;
+  const isPurged = purgedAt != null;
+  const allowTraining = history?.allow_post_event_training ?? true;
+
   return (
     <AdminLayout
       title={history ? history.name : '历史赛事榜单'}
-      description="只读最终排行榜摘要；核时驳回、无效、弃权与未完赛记录不进入榜单。"
+      description="只读历史详情：全员参赛明细、点位通过率与分段统计，支持导出 CSV、生成战报长图与赛后维护。"
       actions={
-        <Button
-          variant="secondary"
-          className="min-h-11 px-3 py-1.5 text-sm"
-          disabled={loading}
-          onClick={() => void load()}
-        >
-          <RefreshCw size={16} aria-hidden="true" />
-          刷新
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            className="min-h-11 px-3 py-1.5 text-sm"
+            disabled={loading || exportingCsv || !history}
+            onClick={() => void handleExportCsv()}
+          >
+            <Download size={16} aria-hidden="true" />
+            {exportingCsv ? '正在导出…' : '导出 CSV'}
+          </Button>
+          <Button
+            variant="secondary"
+            className="min-h-11 px-3 py-1.5 text-sm"
+            disabled={loading || posterBusy || !history}
+            onClick={() => void handleDownloadPoster()}
+          >
+            <ImageIcon size={16} aria-hidden="true" />
+            {posterBusy ? '正在生成…' : '生成战报长图'}
+          </Button>
+          <Button
+            variant="secondary"
+            className="min-h-11 px-3 py-1.5 text-sm"
+            disabled={loading}
+            onClick={() => void load()}
+          >
+            <RefreshCw size={16} aria-hidden="true" />
+            刷新
+          </Button>
+        </div>
       }
     >
       <div className="grid gap-4">
-        <Button
-          variant="secondary"
-          className="w-fit"
-          onClick={() => navigate(WEB_ROUTES.HISTORY)}
-        >
-          <ArrowLeft size={18} aria-hidden="true" />
-          返回历史列表
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            className="w-fit"
+            onClick={() => navigate(WEB_ROUTES.HISTORY)}
+          >
+            <ArrowLeft size={18} aria-hidden="true" />
+            返回历史列表
+          </Button>
+          {isPurged ? <Badge tone="success">原片已清理</Badge> : null}
+        </div>
 
         {error ? (
           <p
@@ -251,6 +780,14 @@ export function HistoryDetailPage() {
           >
             <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
             {error}
+          </p>
+        ) : null}
+        {notice ? (
+          <p
+            role="status"
+            className="rounded-xl border border-tactical-border-strong bg-tactical-surface-2 px-4 py-3 text-sm font-bold text-tactical-accent"
+          >
+            {notice}
           </p>
         ) : null}
 
@@ -266,20 +803,14 @@ export function HistoryDetailPage() {
                   <Trophy size={20} className="text-tactical-amber" aria-hidden="true" />
                   <h2 className="text-lg font-bold">赛事摘要</h2>
                 </div>
-                <Badge tone={statusTone(history.status)}>{STATUS_LABELS[history.status]}</Badge>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone={statusTone(history.status)}>{STATUS_LABELS[history.status]}</Badge>
+                  {isPurged ? <Badge tone="success">原片已清理</Badge> : null}
+                </div>
               </div>
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <MetricTile
-                  label="打卡点"
-                  value={history.control_count}
-                  unit="个"
-                  tone="magenta"
-                />
-                <MetricTile
-                  label="路线总长"
-                  value={formatMeters(history.total_distance_m)}
-                  tone="default"
-                />
+                <MetricTile label="打卡点" value={history.control_count} unit="个" tone="magenta" />
+                <MetricTile label="路线总长" value={formatMeters(history.total_distance_m)} tone="default" />
                 <MetricTile
                   label="累计报名"
                   value={history.registered_count}
@@ -294,7 +825,7 @@ export function HistoryDetailPage() {
                   tone="amber"
                 />
               </div>
-              <dl className="grid gap-3 rounded-xl border border-tactical-divider bg-tactical-surface-2 p-4 text-sm sm:grid-cols-2">
+              <dl className="grid gap-3 rounded-xl border border-tactical-divider bg-tactical-surface-2 p-4 text-sm sm:grid-cols-2 xl:grid-cols-4">
                 <div>
                   <dt className="text-tactical-muted">发布时间</dt>
                   <dd className="mt-0.5 font-bold">{formatTimestamp(history.published_at)}</dd>
@@ -303,14 +834,118 @@ export function HistoryDetailPage() {
                   <dt className="text-tactical-muted">结束时间</dt>
                   <dd className="mt-0.5 font-bold">{formatTimestamp(history.ended_at)}</dd>
                 </div>
+                <div>
+                  <dt className="text-tactical-muted">原片状态</dt>
+                  <dd className="mt-0.5 font-bold">
+                    {isPurged ? `已清理（${formatTimestamp(purgedAt)}）` : '未清理'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-tactical-muted">赛后复用训练</dt>
+                  <dd className="mt-0.5 font-bold">{allowTraining ? '已开启' : '已关闭'}</dd>
+                </div>
               </dl>
+            </Card>
+
+            <Card className="grid gap-4" aria-labelledby="history-maintenance-title">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="history-maintenance-title" className="text-lg font-bold">
+                  赛后设置与数据清理
+                </h2>
+                {isPurged ? (
+                  <Badge tone="success">原片已清理</Badge>
+                ) : (
+                  <Badge tone="neutral">原片未清理</Badge>
+                )}
+              </div>
+              <div className="grid gap-4 lg:grid-cols-2">
+                <div className="rounded-xl border border-tactical-divider bg-tactical-surface-2 p-4">
+                  <h3 className="text-base font-bold">赛后复用训练</h3>
+                  <p className="mt-1 text-sm leading-6 text-tactical-muted">
+                    开启后，队员模式可在本赛事结束后携带原纸质地图复用该路线训练；训练记录独立保存，不写入正式榜单、不占参赛名额。
+                  </p>
+                  <label
+                    htmlFor="allow-post-event-training"
+                    className="mt-3 flex cursor-pointer items-center gap-3 text-sm font-bold"
+                  >
+                    <input
+                      id="allow-post-event-training"
+                      type="checkbox"
+                      role="switch"
+                      aria-checked={allowTraining}
+                      checked={allowTraining}
+                      disabled={savingTraining || history.status !== 'ENDED'}
+                      onChange={(event) => void handleToggleTraining(event.target.checked)}
+                      className="h-5 w-5 accent-[var(--tactical-accent,#10B981)]"
+                    />
+                    <span>{allowTraining ? '已开启赛后复用训练' : '已关闭赛后复用训练'}</span>
+                    {savingTraining ? (
+                      <span className="text-xs font-normal text-tactical-muted">正在保存…</span>
+                    ) : null}
+                  </label>
+                </div>
+                <div className="rounded-xl border border-tactical-divider bg-tactical-surface-2 p-4">
+                  <h3 className="text-base font-bold">本场原片与定位坐标清理</h3>
+                  {isPurged ? (
+                    <p className="mt-1 text-sm leading-6 text-tactical-muted">
+                      本场原片与逐点定位坐标已于{' '}
+                      <strong className="font-bold text-tactical-ink">
+                        {formatTimestamp(purgedAt)}
+                      </strong>{' '}
+                      清理，不再可恢复；基础底图、线上素材库与轨迹不受影响。
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-sm leading-6 text-tactical-muted">
+                      仅删除本赛事全部打卡原片并清空逐点定位坐标；不会删除基础底图、线上素材库或轨迹，也不影响 72 小时轨迹补传窗口。操作不可恢复。
+                    </p>
+                  )}
+                  <div className="mt-3">
+                    <Button
+                      variant="danger"
+                      disabled={isPurged || purging}
+                      onClick={() => setPurgeDialogOpen(true)}
+                    >
+                      <Trash2 size={16} aria-hidden="true" />
+                      {isPurged ? '本场原片已清理' : '清理本场过期原片'}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </Card>
+
+            <Card className="grid gap-4" aria-labelledby="history-mode-filter-title">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 id="history-mode-filter-title" className="text-lg font-bold">
+                    参与模式筛选
+                  </h2>
+                  <p className="mt-1 text-sm leading-6 text-tactical-muted">
+                    轻量模式与队员模式允许同场混排；筛选仅影响下方榜单与全员明细的展示，不改变统计口径与原始名次。
+                  </p>
+                </div>
+                <div role="group" aria-label="参与模式筛选" className="flex flex-wrap items-center gap-2">
+                  {ENTRY_MODE_FILTERS.map(({ value, label }) => (
+                    <Button
+                      key={value}
+                      variant={modeFilter === value ? 'primary' : 'secondary'}
+                      aria-pressed={modeFilter === value}
+                      className="min-h-10 px-3 py-1.5 text-sm"
+                      onClick={() => setModeFilter(value)}
+                    >
+                      {label} ({modeCounts[value]})
+                    </Button>
+                  ))}
+                </div>
+              </div>
             </Card>
 
             <Card>
               <h2 className="text-lg font-bold">最终排行榜</h2>
-              {entries.length === 0 ? (
+              {filteredEntries.length === 0 ? (
                 <p className="mt-3 rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
-                  本赛事没有可计入榜单的有效成绩。
+                  {leaderboard.length === 0
+                    ? '本赛事没有可计入榜单的有效成绩。'
+                    : '当前筛选下没有可计入榜单的有效成绩。'}
                 </p>
               ) : (
                 <div className="mt-3 overflow-x-auto">
@@ -324,6 +959,12 @@ export function HistoryDetailPage() {
                           选手
                         </th>
                         <th scope="col" className="py-2 pr-4">
+                          参与模式
+                        </th>
+                        <th scope="col" className="py-2 pr-4">
+                          组别
+                        </th>
+                        <th scope="col" className="py-2 pr-4">
                           参赛号
                         </th>
                         <th scope="col" className="py-2 pr-4">
@@ -335,7 +976,7 @@ export function HistoryDetailPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {entries.map((entry) => {
+                      {filteredEntries.map((entry) => {
                         const ms = entry.effective_duration_ms;
                         const barWidth =
                           Number.isFinite(ms) && ms >= 0 && maxDurationMs > 0
@@ -364,10 +1005,14 @@ export function HistoryDetailPage() {
                             <th scope="row" className="py-3 pr-4 text-left align-top text-base font-bold">
                               {formatLeaderboardName(entry)}
                             </th>
+                            <td className="py-3 pr-4 align-top">
+                              <EntryModeBadge mode={entry.entry_mode} />
+                            </td>
+                            <td className="py-3 pr-4 align-top">{entry.group_name_snapshot ?? '—'}</td>
                             <td className="py-3 pr-4 align-top tabular-nums">{entry.bib}</td>
                             <td className="min-w-[160px] py-3 pr-4 align-top">
                               <span className="font-bold tabular-nums">
-                                {formatEntryDuration(entry)}
+                                {formatDurationMs(entry.effective_duration_ms)}
                               </span>
                               {barWidth > 0 ? (
                                 <div
@@ -398,9 +1043,83 @@ export function HistoryDetailPage() {
                 </div>
               )}
             </Card>
+
+            <Card aria-labelledby="history-all-runs-title">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="history-all-runs-title" className="text-lg font-bold">
+                  全员参赛明细
+                </h2>
+                <span className="text-xs text-tactical-muted">
+                  当前显示 {filteredRuns.length} / {allRuns.length} 条
+                </span>
+              </div>
+              {filteredRuns.length > 0 ? (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {RUN_STATUS_ORDER.filter((key) => runStatusSummary[key] > 0).map((key) => (
+                    <Badge key={key} tone={RUN_STATUS_META[key].tone}>
+                      {RUN_STATUS_META[key].label} {runStatusSummary[key]}
+                    </Badge>
+                  ))}
+                </div>
+              ) : null}
+              <AllRunsTable
+                runs={filteredRuns}
+                emptyMessage={
+                  allRuns.length === 0 ? '本赛事暂无全员参赛明细。' : '当前筛选下没有参赛记录。'
+                }
+              />
+            </Card>
+
+            <div className="grid gap-4 xl:grid-cols-2">
+              <Card aria-labelledby="history-control-stats-title">
+                <h2 id="history-control-stats-title" className="text-lg font-bold">
+                  点位通过率统计
+                </h2>
+                <p className="mt-1 text-xs leading-5 text-tactical-muted">
+                  按结果明细聚合，含补拍采纳结果；无结果明细的记录不计入分母。
+                </p>
+                <ControlStatsTable stats={history.control_stats ?? []} />
+              </Card>
+              <Card aria-labelledby="history-leg-stats-title">
+                <h2 id="history-leg-stats-title" className="text-lg font-bold">
+                  分段用时统计
+                </h2>
+                <p className="mt-1 text-xs leading-5 text-tactical-muted">
+                  按赛段聚合已采纳打卡用时；时钟异常或跨开机周期的样本由服务端排除。
+                </p>
+                <LegStatsTable
+                  stats={history.leg_stats ?? []}
+                  controlCount={history.control_count}
+                />
+              </Card>
+            </div>
           </>
         ) : null}
       </div>
+
+      <Dialog
+        open={purgeDialogOpen}
+        onOpenChange={(open) => {
+          if (!purging) setPurgeDialogOpen(open);
+        }}
+        title="确认清理本场过期原片？"
+        description="将永久删除本赛事全部打卡原片并清空逐点定位坐标，操作不可恢复；基础底图、线上素材库与轨迹不受影响。"
+        initialFocusCancel
+        actions={
+          <Button
+            variant="danger"
+            disabled={purging}
+            onClick={() => void handlePurgeMedia()}
+          >
+            <Trash2 size={16} aria-hidden="true" />
+            {purging ? '正在清理…' : '确认清理'}
+          </Button>
+        }
+      >
+        <p className="text-sm leading-6 text-tactical-muted">
+          仅限已结束赛事；清理后本场将标记为「原片已清理」，重复执行保持幂等。
+        </p>
+      </Dialog>
     </AdminLayout>
   );
 }
