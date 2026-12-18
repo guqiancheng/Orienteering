@@ -13,12 +13,13 @@ import { MOBILE_ROUTES } from '../paths';
 import { loadActiveAthleteSession, type AthleteSession } from '../session/athleteSession';
 import {
   applyTrainingDetail,
+  createTrainingExitGate,
   describeTrainingError,
   fetchTrainingPoster,
   formatTrainingDateTime,
   formatTrainingDuration,
   getTrainingRun,
-  loadActiveTrainingState,
+  loadResumableTrainingState,
   saveTrainingState,
   type TrainingPunchResultItem,
   type TrainingRunResponse,
@@ -87,6 +88,7 @@ export default function TrainingResultPage({
   const posterUrlRef = useRef<string | null>(null);
   const saveRef = useRef(saveState);
   const nowRef = useRef(now);
+  const exitGateRef = useRef(createTrainingExitGate());
 
   const revokePoster = useCallback(() => {
     if (posterUrlRef.current) {
@@ -98,6 +100,7 @@ export default function TrainingResultPage({
 
   useEffect(() => {
     return () => {
+      void exitGateRef.current.freeze();
       if (posterUrlRef.current) {
         URL.revokeObjectURL(posterUrlRef.current);
         posterUrlRef.current = null;
@@ -115,14 +118,9 @@ export default function TrainingResultPage({
           : await loadActiveAthleteSession(nowRef.current());
         if (cancelled) return;
         setSession(active);
-        if (!active) {
-          setState(null);
-          setLoaded(true);
-          return;
-        }
         const persisted = initialState !== undefined
           ? initialState
-          : await loadActiveTrainingState(active, nowRef.current());
+          : await loadResumableTrainingState();
         if (cancelled) return;
         if (!persisted) {
           setState(null);
@@ -153,7 +151,7 @@ export default function TrainingResultPage({
 
   const refreshDetail = async (activeSession = session) => {
     const current = state;
-    if (!current || !activeSession) return;
+    if (!current || !activeSession || exitGateRef.current.isExited()) return;
     setDetailLoading(true);
     setDetailError(null);
     try {
@@ -161,13 +159,20 @@ export default function TrainingResultPage({
         loadDetail ??
         ((runId: number, token: string) => getTrainingRun(runId, token));
       const detail = await loader(current.trainingRunId, activeSession.token);
+      if (exitGateRef.current.isExited()) return;
       const next = applyTrainingDetail(current, detail, nowRef.current());
       setState(next);
-      await saveRef.current(next).catch(() => undefined);
+      await exitGateRef.current
+        .write(async () => {
+          await saveRef.current(next);
+        })
+        .catch(() => undefined);
     } catch (error) {
-      setDetailError(describeTrainingError(error, '刷新训练结果失败，请稍后重试。'));
+      if (!exitGateRef.current.isExited()) {
+        setDetailError(describeTrainingError(error, '刷新训练结果失败，请稍后重试。'));
+      }
     } finally {
-      setDetailLoading(false);
+      if (!exitGateRef.current.isExited()) setDetailLoading(false);
     }
   };
 
@@ -183,7 +188,7 @@ export default function TrainingResultPage({
   const handlePoster = async () => {
     const current = state;
     const activeSession = session;
-    if (!current || !activeSession) return;
+    if (!current || !activeSession || exitGateRef.current.isExited()) return;
     setPosterLoading(true);
     setPosterError(null);
     try {
@@ -304,6 +309,15 @@ export default function TrainingResultPage({
         ) : null}
       </Card>
 
+      {!session ? (
+        <div
+          role="status"
+          className="rounded-xl border border-mobile-warning-border bg-mobile-warning-surface p-3 text-base leading-6 text-mobile-warning"
+        >
+          队员登录已过期或已退出，结果仍保留在本机；重新登录后可刷新逐点判定并生成个人训练战报。
+        </div>
+      ) : null}
+
       {detailError ? (
         <div
           role="alert"
@@ -323,7 +337,7 @@ export default function TrainingResultPage({
             variant="secondary"
             className="h-10 px-3"
             onClick={() => void refreshDetail()}
-            disabled={detailLoading}
+            disabled={detailLoading || !session}
           >
             <RefreshCw size={16} aria-hidden="true" />
             {detailLoading ? '刷新中…' : '刷新'}
@@ -411,6 +425,7 @@ export default function TrainingResultPage({
         className="w-full"
         label="返回队员主页并清理本机"
         disabled={posterLoading || detailLoading}
+        beforeExit={() => exitGateRef.current.freeze()}
       />
     </main>
   );

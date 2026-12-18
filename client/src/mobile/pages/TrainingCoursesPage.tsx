@@ -203,8 +203,12 @@ export default function TrainingCoursesPage({
       navigate(MOBILE_ROUTES.TRAINING_RUN, { replace: true });
     } catch (startError) {
       if (isTrainingWindowClosedError(startError)) {
-        await cleanupTrainingLocal().catch(() => undefined);
-        navigate(MOBILE_ROUTES.HUB, { replace: true });
+        try {
+          await cleanupTrainingLocal();
+          navigate(MOBILE_ROUTES.HUB, { replace: true });
+        } catch {
+          setError('训练窗口已关闭，本机训练记录清理未完成，请重试。');
+        }
         return;
       }
       if (isTrainingConflictError(startError)) {

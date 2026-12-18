@@ -275,6 +275,21 @@ describe('training pages render contracts', () => {
     expect(html).not.toContain('<img');
   });
 
+  it('keeps a completed training result visible when the athlete login has expired', () => {
+    const html = render(
+      <TrainingResultPage
+        initialState={resultState()}
+        initialSession={null}
+        now={() => T0 + 13 * 3600 * 1000}
+      />,
+      '/training/result',
+    );
+    expect(html).toContain('训练结果');
+    expect(html).toContain('第 1 点');
+    expect(html).toContain('队员登录已过期或已退出');
+    expect(html).toContain('返回队员主页并清理本机');
+  });
+
   it('exposes training library entry on the athlete hub', () => {
     const html = render(
       <AthleteHubPage

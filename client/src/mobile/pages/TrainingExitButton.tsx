@@ -9,6 +9,8 @@ export interface TrainingExitButtonProps {
   disabled?: boolean;
   className?: string;
   label?: string;
+  /** Freeze page work (timers/in-flight persistence) before cleanup starts. */
+  beforeExit?: () => Promise<void> | void;
 }
 
 /**
@@ -19,6 +21,7 @@ export default function TrainingExitButton({
   disabled = false,
   className = 'w-full',
   label = '退出训练并清理本机',
+  beforeExit,
 }: TrainingExitButtonProps) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -29,6 +32,7 @@ export default function TrainingExitButton({
     setBusy(true);
     setError(null);
     try {
+      await beforeExit?.();
       await cleanupTrainingLocal();
       setOpen(false);
       navigate(MOBILE_ROUTES.HUB, { replace: true });

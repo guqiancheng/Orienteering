@@ -13,12 +13,13 @@ import { MOBILE_ROUTES } from '../paths';
 import {
   applyTrainingSeal,
   cleanupTrainingLocal,
+  createTrainingExitGate,
   createTrainingSubmissionApi,
   describeTrainingError,
   ensureTrainingFinishRequest,
   formatTrainingDateTime,
   formatTrainingDuration,
-  loadActiveTrainingState,
+  loadResumableTrainingState,
   saveTrainingState,
   syncTrainingSubmissionOnce,
   type TrainingSubmissionApi,
@@ -26,7 +27,6 @@ import {
   type TrainingState,
 } from '../training';
 import { stopAndSealTrainingTrackRecording } from '../race/trackRecorder';
-import { loadActiveAthleteSession } from '../session/athleteSession';
 import TrainingExitButton from './TrainingExitButton';
 
 export interface TrainingUploadPageProps {
@@ -65,7 +65,7 @@ export default function TrainingUploadPage({
   const [error, setError] = useState<string | null>(null);
   const [cleaning, setCleaning] = useState(false);
   const [cleanupRequired, setCleanupRequired] = useState(false);
-  const exitedRef = useRef(false);
+  const exitGateRef = useRef(createTrainingExitGate());
   const runningRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attemptRef = useRef(0);
@@ -77,11 +77,13 @@ export default function TrainingUploadPage({
   const saveRef = useRef(saveState);
   const nowRef = useRef(now);
 
+  const isExited = () => exitGateRef.current.isExited();
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      exitedRef.current = true;
+      void exitGateRef.current.freeze();
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = null;
     };
@@ -92,13 +94,7 @@ export default function TrainingUploadPage({
     let cancelled = false;
     void (async () => {
       try {
-        const session = await loadActiveAthleteSession(nowRef.current());
-        if (cancelled) return;
-        if (!session) {
-          navigate(MOBILE_ROUTES.HUB, { replace: true });
-          return;
-        }
-        const active = await loadActiveTrainingState(session, nowRef.current());
+        const active = await loadResumableTrainingState();
         if (cancelled) return;
         if (!active) {
           navigate(MOBILE_ROUTES.HUB, { replace: true });
@@ -128,9 +124,11 @@ export default function TrainingUploadPage({
   }, [initialState, navigate]);
 
   const persist = async (next: TrainingState) => {
-    if (exitedRef.current) throw new Error('TRAINING_EXITED');
-    await saveRef.current(next);
-    if (exitedRef.current) return;
+    if (isExited()) throw new Error('TRAINING_EXITED');
+    await exitGateRef.current.write(async () => {
+      await saveRef.current(next);
+    });
+    if (isExited()) throw new Error('TRAINING_EXITED');
     stateRef.current = next;
     setState(next);
   };
@@ -140,16 +138,22 @@ export default function TrainingUploadPage({
     timerRef.current = null;
   };
 
-  const performWindowCleanup = async () => {
-    exitedRef.current = true;
+  const freezeSubmission = async () => {
     clearRetryTimer();
+    await exitGateRef.current.freeze();
+  };
+
+  const performWindowCleanup = async () => {
+    clearRetryTimer();
+    const frozen = exitGateRef.current.freeze();
     setCleaning(true);
     setError(null);
     try {
+      await frozen;
       await cleanupTrainingLocal();
       navigate(MOBILE_ROUTES.HUB, { replace: true });
     } catch {
-      exitedRef.current = false;
+      exitGateRef.current.unfreeze();
       setCleanupRequired(true);
       setError('训练窗口已关闭，本机记录清理未完成，请重试清理。');
     } finally {
@@ -158,7 +162,7 @@ export default function TrainingUploadPage({
   };
 
   const runOnce = async (manual = false) => {
-    if (runningRef.current || exitedRef.current) return;
+    if (runningRef.current || isExited()) return;
     const startingState = stateRef.current;
     if (!startingState) return;
     if (manual) {
@@ -189,7 +193,7 @@ export default function TrainingUploadPage({
         deleteFile,
         now: () => nowRef.current(),
       });
-      if (exitedRef.current) return;
+      if (isExited()) return;
       if (result.outcome === 'complete') {
         navigate(MOBILE_ROUTES.TRAINING_RESULT, { replace: true });
         return;
@@ -204,14 +208,14 @@ export default function TrainingUploadPage({
       }
       setError(result.message ?? '提交尚未完成，将自动重试。');
       attemptRef.current += 1;
-      if (!mountedRef.current || exitedRef.current) return;
+      if (!mountedRef.current || isExited()) return;
       const delay = Math.min(30_000, 1_000 * 2 ** Math.min(attemptRef.current - 1, 5));
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
         void runOnce();
       }, delay);
     } catch (submitError) {
-      if (exitedRef.current || !mountedRef.current) return;
+      if (isExited() || !mountedRef.current) return;
       setError(describeTrainingError(submitError, '提交训练记录失败，将自动重试。'));
       attemptRef.current += 1;
       const delay = Math.min(30_000, 1_000 * 2 ** Math.min(attemptRef.current - 1, 5));
@@ -226,7 +230,7 @@ export default function TrainingUploadPage({
   };
 
   useEffect(() => {
-    if (!loaded || !state || exitedRef.current) return;
+    if (!loaded || !state || isExited()) return;
     if (state.phase === 'result' && state.trackUploadComplete && !state.trackUploadError) {
       navigate(MOBILE_ROUTES.TRAINING_RESULT, { replace: true });
       return;
@@ -447,7 +451,7 @@ export default function TrainingUploadPage({
         </Card>
       ) : null}
 
-      <TrainingExitButton disabled={cleaning} />
+      <TrainingExitButton disabled={cleaning} beforeExit={freezeSubmission} />
       <p className="text-xs leading-5 text-mobile-muted">
         退出或超过 72 小时窗口会停止轨迹服务并清理本机训练态与未上传轨迹；已提交到服务器的成绩不受影响。
       </p>

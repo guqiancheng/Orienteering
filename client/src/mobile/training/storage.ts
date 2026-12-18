@@ -1,8 +1,9 @@
 import { Preferences } from '@capacitor/preferences';
+import { apiClient } from '../../shared/api';
 import { MOBILE_ROUTES } from '../paths';
 import { normalizeClockSnapshot } from '../native/clock';
 import {
-  isAthleteSessionUsable,
+  loadAthleteSession,
   type AthleteSession,
 } from '../session/athleteSession';
 import type { PreferencesLike } from '../race/types';
@@ -226,15 +227,19 @@ export function trainingStateMatchesSession(
 }
 
 /**
- * Recovers the single active training slot only for the current server/athlete
- * session. A persisted state from another account or server is never resumed.
+ * Recovers the single active training slot for the matching server/athlete
+ * identity. It intentionally does not depend on the athlete login token
+ * lifetime or `is_active`: a prepared training keeps its own upload token and
+ * remains submittable inside the fixed 72h window even after the athlete
+ * credential expires or the account is deactivated. A persisted state from
+ * another account or server is never resumed.
  */
 export async function loadActiveTrainingState(
   session: AthleteSession | null | undefined,
-  nowMs: number = Date.now(),
+  _nowMs: number = Date.now(),
   preferences: PreferencesLike = Preferences,
 ): Promise<TrainingState | null> {
-  if (!isAthleteSessionUsable(session, nowMs)) return null;
+  if (!session) return null;
   const state = await loadTrainingState(preferences);
   return trainingStateMatchesSession(state, session) ? state : null;
 }
@@ -247,10 +252,59 @@ export function trainingResumeRoute(state: TrainingState): string {
 
 export async function loadActiveTrainingResumeTarget(
   session: AthleteSession | null | undefined,
-  nowMs: number = Date.now(),
+  _nowMs: number = Date.now(),
   preferences: PreferencesLike = Preferences,
 ): Promise<string | null> {
-  const state = await loadActiveTrainingState(session, nowMs, preferences);
+  const state = await loadActiveTrainingState(session, _nowMs, preferences);
+  return state ? trainingResumeRoute(state) : null;
+}
+
+export interface TrainingResumeOptions {
+  preferences?: PreferencesLike;
+  /** Defaults to the active API base URL; override only for isolated tests. */
+  currentBaseUrl?: string;
+}
+
+/**
+ * Resolves the stored athlete identity for training recovery without requiring
+ * an unexpired login token. Server switching still isolates old training slots:
+ * when a concrete current server address is configured it must match the
+ * stored session's server address.
+ */
+async function loadTrainingIdentitySession(
+  options: TrainingResumeOptions,
+): Promise<AthleteSession | null> {
+  const preferences = options.preferences ?? Preferences;
+  const session = await loadAthleteSession(preferences);
+  if (!session) return null;
+  const currentBaseUrl = normalizeBaseUrl(options.currentBaseUrl ?? apiClient.getBaseUrl());
+  if (
+    currentBaseUrl &&
+    normalizeBaseUrl(session.serverBaseUrl) !== currentBaseUrl
+  ) {
+    return null;
+  }
+  return session;
+}
+
+/**
+ * Cold-start/page recovery entry for an in-flight training slot: binds only the
+ * stored `(serverInstanceId, athleteId, serverBaseUrl)` identity, ignoring
+ * athlete token expiry and account deactivation.
+ */
+export async function loadResumableTrainingState(
+  options: TrainingResumeOptions = {},
+): Promise<TrainingState | null> {
+  const preferences = options.preferences ?? Preferences;
+  const session = await loadTrainingIdentitySession(options);
+  if (!session) return null;
+  return loadActiveTrainingState(session, Date.now(), preferences);
+}
+
+export async function loadResumableTrainingResumeTarget(
+  options: TrainingResumeOptions = {},
+): Promise<string | null> {
+  const state = await loadResumableTrainingState(options);
   return state ? trainingResumeRoute(state) : null;
 }
 

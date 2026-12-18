@@ -6,4 +6,5 @@ export * from './state';
 export * from './prepare';
 export * from './format';
 export * from './cleanup';
+export * from './exitGate';
 export * from './submission';

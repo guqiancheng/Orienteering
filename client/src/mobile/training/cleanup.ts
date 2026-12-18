@@ -16,10 +16,12 @@ import {
 } from '../race/trackRecorder';
 import type { PreferencesLike } from '../race/types';
 import {
-  clearTrainingPrepareDraft,
-  clearTrainingState,
-  loadTrainingState,
-} from './storage';
+  PENDING_CLEANUP_KEY,
+  resumePendingCleanup,
+  type PendingCleanup,
+} from '../race/exitRun';
+import { getRaceStore, type RaceStoreHandle } from '../race/raceStore';
+import { loadTrainingState } from './storage';
 
 export interface TrainingCleanupDeps {
   preferences?: PreferencesLike;
@@ -29,8 +31,7 @@ export interface TrainingCleanupDeps {
   deleteFile?: (file: string) => Promise<void>;
   archiveTracks?: (archiveId: string) => Promise<void>;
   idFactory?: () => string;
-  clearState?: () => Promise<void>;
-  clearDraft?: () => Promise<void>;
+  handle?: RaceStoreHandle;
 }
 
 export interface TrainingCleanupResult {
@@ -39,9 +40,10 @@ export interface TrainingCleanupResult {
 }
 
 /**
- * Removes every local trace of a finished, exited or expired training run:
- * stop the native probe, delete/quarantine its track directory, drop owner
- * marker, state and prepare draft. Any failure throws so the page can retry.
+ * Removes every local trace of a finished, exited or expired training run.
+ * The cleanup intent is persisted once as a `TRAINING_LEAVE` pending_cleanup
+ * journal before any stop/delete/clear step, then executed through the shared
+ * fail-closed recovery path so a crash mid-cleanup resumes on next cold start.
  */
 export async function cleanupTrainingLocal(
   deps: TrainingCleanupDeps = {},
@@ -53,53 +55,89 @@ export async function cleanupTrainingLocal(
   const deleteFile = deps.deleteFile ?? deleteTrackFileStrict;
   const archiveTracks = deps.archiveTracks ?? archiveStoppedTrackDirectory;
   const idFactory = deps.idFactory ?? defaultIdFactory;
-  const clearState = deps.clearState ?? (() => clearTrainingState(preferences));
-  const clearDraft = deps.clearDraft ?? (() => clearTrainingPrepareDraft(preferences));
 
   setTrackExitInProgress(true);
   bumpSessionGeneration();
+
+  const state = await loadTrainingState(preferences).catch(() => null);
+  let storedOwner: string | null = null;
   try {
-    const state = await loadTrainingState(preferences).catch(() => null);
-    let storedOwner: string | null = null;
-    try {
-      storedOwner = (await preferences.get({ key: TRACK_DIRECTORY_OWNER_KEY })).value ?? null;
-    } catch {
-      storedOwner = null;
-    }
-    const verifiedOwner =
-      state && storedOwner === trainingTrackDirectoryOwner(state) ? storedOwner : null;
-    if (verifiedOwner) {
-      await stopTrack('USER_EXIT');
-      const allFiles = await listAllFiles();
-      const unpublished = await listUnpublishedFiles();
-      const activeResidue = [
-        ...new Set([
-          ...unpublished,
-          ...allFiles.filter((file) => file.endsWith(TRACK_ACTIVE_SUFFIX)),
-        ]),
-      ];
-      if (activeResidue.length > 0) {
-        await archiveTracks(idFactory());
-        await preferences.remove({ key: TRACK_DIRECTORY_OWNER_KEY });
-        await clearState();
-        await clearDraft();
-        return { deletedFiles: [], archived: true };
-      }
-      const deletedFiles: string[] = [];
-      for (const file of allFiles) {
-        await deleteFile(file);
-        deletedFiles.push(file);
-      }
-      await preferences.remove({ key: TRACK_DIRECTORY_OWNER_KEY });
-      await clearState();
-      await clearDraft();
-      return { deletedFiles, archived: false };
-    }
-    // Prepare-only or already cleaned slots must never touch unrelated tracks.
-    await clearState();
-    await clearDraft();
-    return { deletedFiles: [], archived: false };
-  } finally {
-    setTrackExitInProgress(false);
+    storedOwner = (await preferences.get({ key: TRACK_DIRECTORY_OWNER_KEY })).value ?? null;
+  } catch {
+    storedOwner = null;
   }
+  const verifiedOwner = Boolean(
+    state && storedOwner === trainingTrackDirectoryOwner(state),
+  );
+
+  let trackFiles: string[] = [];
+  let trackArchiveId: string | null = null;
+  let trackOwnerVerified = false;
+  let needStopService = false;
+
+  if (verifiedOwner) {
+    needStopService = true;
+    let allFiles: string[] = [];
+    let unpublished: string[] = [];
+    let listFailed = false;
+    try {
+      allFiles = await listAllFiles();
+    } catch {
+      listFailed = true;
+    }
+    if (!listFailed) {
+      try {
+        unpublished = await listUnpublishedFiles();
+      } catch {
+        listFailed = true;
+      }
+    }
+    const activeResidue = [
+      ...new Set([
+        ...unpublished,
+        ...allFiles.filter((file) => file.endsWith(TRACK_ACTIVE_SUFFIX)),
+      ]),
+    ];
+    trackFiles = allFiles;
+    if (listFailed || activeResidue.length > 0) {
+      trackArchiveId = idFactory();
+      trackOwnerVerified = false;
+    } else {
+      trackOwnerVerified = true;
+    }
+  }
+
+  const record: PendingCleanup = {
+    scope: 'TRAINING_LEAVE',
+    runId: null,
+    photoFiles: [],
+    trackFiles,
+    trackArchiveId,
+    trackOwnerVerified,
+    needStopService,
+    pendingNotify: null,
+    preservedCredentials: null,
+  };
+  await preferences.set({
+    key: PENDING_CLEANUP_KEY,
+    value: JSON.stringify(record),
+  });
+
+  await resumePendingCleanup({
+    handle: deps.handle ?? getRaceStore(),
+    preferences,
+    stopService: async () => {
+      await stopTrack('USER_EXIT');
+    },
+    listTracks: listAllFiles,
+    deleteTrack: deleteFile,
+    archiveTracks,
+    isOnline: () => false,
+    gcRetainedTracks: async () => ({ total: 0, deleted: [], failed: [], remaining: [] }),
+  });
+
+  return {
+    deletedFiles: trackArchiveId ? [] : [...trackFiles],
+    archived: trackArchiveId !== null,
+  };
 }

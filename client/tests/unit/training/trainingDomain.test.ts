@@ -12,9 +12,19 @@ import { MOBILE_ROUTES } from '../../../src/mobile/paths';
 import type { ClockSnapshot } from '../../../src/mobile/native/clock';
 import type { PreferencesLike } from '../../../src/mobile/race/types';
 import {
+  PENDING_CLEANUP_KEY,
+  readPendingCleanup,
+  resumePendingCleanup,
+} from '../../../src/mobile/race/exitRun';
+import type { RaceStoreHandle } from '../../../src/mobile/race/raceStore';
+import {
   TRACK_DIRECTORY_OWNER_KEY,
   trainingTrackDirectoryOwner,
 } from '../../../src/mobile/race/trackRecorder';
+import {
+  ATHLETE_SESSION_KEY,
+  type AthleteSession,
+} from '../../../src/mobile/session/athleteSession';
 import {
   applyTrainingFinishResponse,
   applyTrainingSeal,
@@ -29,8 +39,11 @@ import {
   finishTrainingLocally,
   loadActiveTrainingResumeTarget,
   loadActiveTrainingState,
+  loadResumableTrainingResumeTarget,
+  loadResumableTrainingState,
   loadTrainingPrepareDraft,
   loadTrainingState,
+  markTrainingUploadTerminal,
   recordTrainingPunch,
   resolveTrainingPrepareDraft,
   saveTrainingPrepareDraft,
@@ -68,7 +81,7 @@ const IDENTITY: TrainingIdentity = {
   athleteId: 12,
 };
 
-const SESSION = {
+const SESSION: AthleteSession = {
   token: 'athlete-token',
   expiresAt: T0 + 24 * 3600 * 1000,
   serverInstanceId: 'srv-a',
@@ -220,6 +233,61 @@ describe('training local state persistence and prepare idempotency', () => {
     expect(await loadActiveTrainingResumeTarget(SESSION, T0 + 100, prefs)).toBe(
       MOBILE_ROUTES.TRAINING_RESULT,
     );
+  });
+
+  it('recovers an in-flight training slot with expired or inactive athlete credentials while isolating identity', async () => {
+    const prefs = memoryPreferences();
+    const state = makeState({ phase: 'upload', localStopped: true });
+    await saveTrainingState(state, prefs);
+    const expired: AthleteSession = {
+      ...SESSION,
+      expiresAt: T0 + 12 * 3600 * 1000,
+      athlete: { ...SESSION.athlete, is_active: false },
+    };
+    const now = T0 + 13 * 3600 * 1000;
+    expect(now).toBeLessThan(state.expiresAt);
+    expect(await loadActiveTrainingState(expired, now, prefs)).not.toBeNull();
+    expect(await loadActiveTrainingResumeTarget(expired, now, prefs)).toBe(
+      MOBILE_ROUTES.TRAINING_UPLOAD,
+    );
+
+    await prefs.set({ key: ATHLETE_SESSION_KEY, value: JSON.stringify(expired) });
+    expect(
+      await loadResumableTrainingState({
+        preferences: prefs,
+        currentBaseUrl: SESSION.serverBaseUrl,
+      }),
+    ).not.toBeNull();
+    expect(
+      await loadResumableTrainingResumeTarget({
+        preferences: prefs,
+        currentBaseUrl: SESSION.serverBaseUrl,
+      }),
+    ).toBe(MOBILE_ROUTES.TRAINING_UPLOAD);
+    expect(
+      await loadResumableTrainingState({
+        preferences: prefs,
+        currentBaseUrl: 'http://10.0.0.9:18339',
+      }),
+    ).toBeNull();
+
+    await prefs.set({
+      key: ATHLETE_SESSION_KEY,
+      value: JSON.stringify({ ...expired, athlete: { ...expired.athlete, id: 99 } }),
+    });
+    expect(
+      await loadResumableTrainingState({
+        preferences: prefs,
+        currentBaseUrl: SESSION.serverBaseUrl,
+      }),
+    ).toBeNull();
+    await prefs.remove({ key: ATHLETE_SESSION_KEY });
+    expect(
+      await loadResumableTrainingState({
+        preferences: prefs,
+        currentBaseUrl: SESSION.serverBaseUrl,
+      }),
+    ).toBeNull();
   });
 
   it('reuses the prepare draft id for lost-response replay and rotates for another course', async () => {
@@ -521,5 +589,219 @@ describe('training local cleanup', () => {
     expect(deleteFile).not.toHaveBeenCalled();
     expect(archiveTracks).toHaveBeenCalledWith('archive-1');
     expect(await loadTrainingState(prefs)).toBeNull();
+  });
+
+  it('persists a TRAINING_LEAVE journal before stopping and recovers after an interrupted stop', async () => {
+    const prefs = memoryPreferences();
+    const state = makeState();
+    await saveTrainingState(state, prefs);
+    await saveTrainingPrepareDraft(
+      {
+        version: 1,
+        serverInstanceId: 'srv-a',
+        serverBaseUrl: IDENTITY.serverBaseUrl,
+        athleteId: 12,
+        eventId: 7,
+        clientTrainingId: 'client-1',
+        createdAt: T0,
+      },
+      prefs,
+    );
+    await prefs.set({
+      key: TRACK_DIRECTORY_OWNER_KEY,
+      value: trainingTrackDirectoryOwner(state),
+    });
+    const deleteFile = vi.fn(async () => undefined);
+    const failStop = vi.fn(async () => {
+      throw new Error('stop failed');
+    });
+
+    await expect(
+      cleanupTrainingLocal({
+        preferences: prefs,
+        stopTrack: failStop,
+        listAllFiles: async () => ['tracks/a.ndjson', 'tracks/last-stop.json'],
+        listUnpublishedFiles: async () => [],
+        deleteFile,
+      }),
+    ).rejects.toThrow('本机清理未完成');
+
+    const journal = await readPendingCleanup(prefs);
+    expect(journal?.scope).toBe('TRAINING_LEAVE');
+    expect(journal?.runId).toBeNull();
+    expect(journal?.needStopService).toBe(true);
+    expect(journal?.trackOwnerVerified).toBe(true);
+    expect(journal?.trackFiles).toEqual(['tracks/a.ndjson', 'tracks/last-stop.json']);
+    expect(deleteFile).not.toHaveBeenCalled();
+    expect(await loadTrainingState(prefs)).not.toBeNull();
+    expect(prefs.data.has(TRACK_DIRECTORY_OWNER_KEY)).toBe(true);
+
+    const retried = await cleanupTrainingLocal({
+      preferences: prefs,
+      stopTrack: async () => undefined,
+      listAllFiles: async () => ['tracks/a.ndjson', 'tracks/last-stop.json'],
+      listUnpublishedFiles: async () => [],
+      deleteFile,
+    });
+    expect(retried).toEqual({
+      deletedFiles: ['tracks/a.ndjson', 'tracks/last-stop.json'],
+      archived: false,
+    });
+    expect(prefs.data.has(PENDING_CLEANUP_KEY)).toBe(false);
+    expect(await loadTrainingState(prefs)).toBeNull();
+    expect(await loadTrainingPrepareDraft(prefs)).toBeNull();
+    expect(prefs.data.has(TRACK_DIRECTORY_OWNER_KEY)).toBe(false);
+  });
+
+  it('keeps the journal when mid-cleanup clearing fails so cold-start recovery completes it', async () => {
+    const base = memoryPreferences();
+    const state = makeState();
+    await saveTrainingState(state, base);
+    await saveTrainingPrepareDraft(
+      {
+        version: 1,
+        serverInstanceId: 'srv-a',
+        serverBaseUrl: IDENTITY.serverBaseUrl,
+        athleteId: 12,
+        eventId: 7,
+        clientTrainingId: 'client-1',
+        createdAt: T0,
+      },
+      base,
+    );
+    await base.set({
+      key: TRACK_DIRECTORY_OWNER_KEY,
+      value: trainingTrackDirectoryOwner(state),
+    });
+    let failTrainingClear = true;
+    const flakyPrefs: PreferencesLike = {
+      get: (args) => base.get(args),
+      set: (args) => base.set(args),
+      remove: async ({ key }) => {
+        if (failTrainingClear && key === 'orienteering.training.state.v1') {
+          throw new Error('disk busy');
+        }
+        await base.remove({ key });
+      },
+    };
+    const deleteFile = vi.fn(async () => undefined);
+    const stopTrack = vi.fn(async () => undefined);
+
+    await expect(
+      cleanupTrainingLocal({
+        preferences: flakyPrefs,
+        stopTrack,
+        listAllFiles: async () => ['tracks/a.ndjson'],
+        listUnpublishedFiles: async () => [],
+        deleteFile,
+      }),
+    ).rejects.toThrow();
+
+    expect(stopTrack).toHaveBeenCalledWith('USER_EXIT');
+    expect(deleteFile).not.toHaveBeenCalled();
+    expect((await readPendingCleanup(base))?.scope).toBe('TRAINING_LEAVE');
+    expect(await loadTrainingState(base)).not.toBeNull();
+
+    failTrainingClear = false;
+    const handle: RaceStoreHandle = {
+      store: {
+        getState: () => ({ invalidateSession: () => undefined }),
+      } as unknown as RaceStoreHandle['store'],
+      ready: Promise.resolve(),
+      getHydrationError: () => null,
+      flush: async () => undefined,
+      clearPersisted: async () => undefined,
+    };
+    const resumed = await resumePendingCleanup({
+      preferences: base,
+      handle,
+      stopService: async () => undefined,
+      listTracks: async () => ['tracks/a.ndjson'],
+      deleteTrack: deleteFile,
+      archiveTracks: async () => undefined,
+      isOnline: () => false,
+      gcRetainedTracks: async () => ({ total: 0, deleted: [], failed: [], remaining: [] }),
+    });
+    expect(resumed?.resumed).toBe(true);
+    expect(await loadTrainingState(base)).toBeNull();
+    expect(await loadTrainingPrepareDraft(base)).toBeNull();
+    expect(base.data.has(PENDING_CLEANUP_KEY)).toBe(false);
+    expect(base.data.has(TRACK_DIRECTORY_OWNER_KEY)).toBe(false);
+    expect(deleteFile).toHaveBeenCalledWith('tracks/a.ndjson');
+  });
+
+  it('journals 410 window-closed cleanup before stopping or deleting and clears through the protocol', async () => {
+    const base = memoryPreferences();
+    const state = markTrainingUploadTerminal(
+      makeState({ phase: 'upload', localStopped: true }),
+      'window_closed',
+      '窗口已关闭',
+      T0 + 100,
+    );
+    await saveTrainingState(state, base);
+    await base.set({
+      key: TRACK_DIRECTORY_OWNER_KEY,
+      value: trainingTrackDirectoryOwner(state),
+    });
+    const events: string[] = [];
+    const prefs: PreferencesLike = {
+      get: (args) => base.get(args),
+      set: async (args) => {
+        if (args.key === PENDING_CLEANUP_KEY) events.push('journal');
+        await base.set(args);
+      },
+      remove: async (args) => {
+        events.push(`remove:${args.key}`);
+        await base.remove(args);
+      },
+    };
+    const stopTrack = vi.fn(async () => {
+      events.push('stop');
+    });
+    const deleteFile = vi.fn(async (file: string) => {
+      events.push(`delete:${file}`);
+    });
+
+    await cleanupTrainingLocal({
+      preferences: prefs,
+      stopTrack,
+      listAllFiles: async () => ['tracks/a.ndjson'],
+      listUnpublishedFiles: async () => [],
+      deleteFile,
+    });
+
+    expect(events.indexOf('journal')).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf('journal')).toBeLessThan(events.indexOf('stop'));
+    expect(events.indexOf('stop')).toBeLessThan(events.indexOf('delete:tracks/a.ndjson'));
+    expect(events.lastIndexOf(`remove:${PENDING_CLEANUP_KEY}`)).toBeGreaterThan(
+      events.indexOf('delete:tracks/a.ndjson'),
+    );
+    expect(await loadTrainingState(base)).toBeNull();
+    expect(base.data.has(PENDING_CLEANUP_KEY)).toBe(false);
+  });
+
+  it('does not stop or delete unrelated tracks when the training slot owner is unverified', async () => {
+    const prefs = memoryPreferences();
+    await saveTrainingState(makeState(), prefs);
+    await prefs.set({ key: TRACK_DIRECTORY_OWNER_KEY, value: 'race-owner' });
+    const stopTrack = vi.fn(async () => undefined);
+    const deleteFile = vi.fn(async () => undefined);
+    const archiveTracks = vi.fn(async () => undefined);
+
+    await cleanupTrainingLocal({
+      preferences: prefs,
+      stopTrack,
+      listAllFiles: async () => ['tracks/race.ndjson'],
+      listUnpublishedFiles: async () => [],
+      deleteFile,
+      archiveTracks,
+    });
+
+    expect(stopTrack).not.toHaveBeenCalled();
+    expect(deleteFile).not.toHaveBeenCalled();
+    expect(archiveTracks).not.toHaveBeenCalled();
+    expect(prefs.data.get(TRACK_DIRECTORY_OWNER_KEY)).toBe('race-owner');
+    expect(await loadTrainingState(prefs)).toBeNull();
+    expect(prefs.data.has(PENDING_CLEANUP_KEY)).toBe(false);
   });
 });

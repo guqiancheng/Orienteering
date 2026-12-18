@@ -13,6 +13,7 @@ import type { ClockSnapshot } from '../../../src/mobile/native/clock';
 import { packTrackSegment } from '../../../src/mobile/race/trackSegments';
 import {
   applyTrainingSeal,
+  createTrainingExitGate,
   createTrainingStateFromPrepare,
   ensureTrainingFinishRequest,
   finishTrainingLocally,
@@ -351,6 +352,46 @@ describe('two-step idempotent training submission', () => {
     expect(uploadTrack).toHaveBeenCalledTimes(1);
     expect(second.state.pendingTrackCleanupFiles).toEqual([]);
     expect(files).toEqual({});
+  });
+
+  it('drops a delayed finish result persisted after exit cleanup froze the slot', async () => {
+    const { state, segmentKey } = await readyState();
+    const gate = createTrainingExitGate();
+    let persisted: TrainingState | null = state;
+    const save = vi.fn(async (next: TrainingState) => {
+      persisted = next;
+    });
+    let resolveFinish: (response: TrainingFinishResponse) => void = () => undefined;
+    const finish = vi.fn(
+      (_id: number, _token: string, _body: TrainingFinishRequest) =>
+        new Promise<TrainingFinishResponse>((resolve) => {
+          resolveFinish = resolve;
+        }),
+    );
+    const uploadTrack = vi.fn();
+    const sync = syncTrainingSubmissionOnce(state, {
+      api: { finish, uploadTrack },
+      save: (next) => gate.write(async () => save(next)),
+      readLastStop: async () => null,
+      deleteFile: vi.fn(async () => undefined),
+      now: () => T0 + 70_000,
+    });
+    await Promise.resolve();
+    expect(finish).toHaveBeenCalledTimes(1);
+
+    await gate.freeze();
+    persisted = null;
+    resolveFinish({
+      ...FINISH_RESPONSE,
+      payload_sha256: state.finishRequest?.payload_sha256 ?? null,
+      expected_track_segments: [segmentKey],
+      track_status: 'NONE',
+    });
+
+    await expect(sync).rejects.toThrow('TRAINING_EXITED');
+    expect(save).not.toHaveBeenCalled();
+    expect(persisted).toBeNull();
+    expect(uploadTrack).not.toHaveBeenCalled();
   });
 
   it('retries a pending seal before finish and uploads with the resealed manifest', async () => {

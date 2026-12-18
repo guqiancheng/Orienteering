@@ -19,7 +19,6 @@ import {
   type GeoFix,
 } from '../native/location';
 import { MOBILE_ROUTES } from '../paths';
-import { loadActiveAthleteSession } from '../session/athleteSession';
 import {
   ensureTrainingTrackRecording,
   prepareNewTrainingTrackRecording,
@@ -29,12 +28,13 @@ import {
 } from '../race/trackRecorder';
 import {
   applyTrainingSeal,
+  createTrainingExitGate,
   ensureTrainingFinishRequest,
   finishTrainingLocally,
   formatTrainingElapsed,
   formatTrainingWindowRemaining,
   isTrainingRecordError,
-  loadActiveTrainingState,
+  loadResumableTrainingState,
   recordTrainingPunch,
   saveTrainingState,
   setTrainingCurrentSeq,
@@ -167,25 +167,30 @@ export default function TrainingRunPage({
   const [nowMs, setNowMs] = useState(now);
   const startPendingRef = useRef(false);
   const recorderKeyRef = useRef<string | null>(null);
+  const exitGateRef = useRef(createTrainingExitGate());
 
   const persist = async (next: TrainingState) => {
-    await saveState(next);
+    if (exitGateRef.current.isExited()) throw new Error('TRAINING_EXITED');
+    await exitGateRef.current.write(async () => {
+      await saveState(next);
+    });
+    if (exitGateRef.current.isExited()) throw new Error('TRAINING_EXITED');
     stateRef.current = next;
     setState(next);
   };
+
+  useEffect(() => {
+    return () => {
+      void exitGateRef.current.freeze();
+    };
+  }, []);
 
   useEffect(() => {
     if (initialState !== undefined) return undefined;
     let cancelled = false;
     void (async () => {
       try {
-        const session = await loadActiveAthleteSession(now());
-        if (cancelled) return;
-        if (!session) {
-          navigate(MOBILE_ROUTES.HUB, { replace: true });
-          return;
-        }
-        const active = await loadActiveTrainingState(session, now());
+        const active = await loadResumableTrainingState();
         if (cancelled) return;
         if (!active) {
           navigate(MOBILE_ROUTES.HUB, { replace: true });
@@ -724,7 +729,11 @@ export default function TrainingRunPage({
             <Flag size={18} aria-hidden="true" />
             完成训练并停表（长按 3 秒）
           </HoldButton>
-          <TrainingExitButton className="w-full" disabled={busy} />
+          <TrainingExitButton
+            className="w-full"
+            disabled={busy}
+            beforeExit={() => exitGateRef.current.freeze()}
+          />
         </div>
         <p className="mt-3 text-xs leading-5 text-mobile-muted">
           长按期间请勿松开或移出按钮；松开、滑出或切到后台都会取消。退出训练会停止轨迹服务并清理本机未上传记录。

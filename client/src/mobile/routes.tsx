@@ -46,7 +46,7 @@ import {
 } from './race';
 import { MOBILE_ROUTES } from './paths';
 import { loadActiveAthleteSession } from './session/athleteSession';
-import { loadActiveTrainingResumeTarget, loadActiveTrainingState } from './training';
+import { loadResumableTrainingResumeTarget, loadResumableTrainingState } from './training';
 import type { RaceView } from './race';
 
 export { MOBILE_ROUTES } from './paths';
@@ -246,8 +246,7 @@ async function startRunWithRuntime(runtime: PlayerRuntime, session: PlayerSessio
   const { store } = runtime;
   if (session.entryMode === 'MEMBER' && !session.started &&
       store.store.getState().run?.runId !== session.runId) {
-    const athleteSession = await loadActiveAthleteSession().catch(() => null);
-    const activeTraining = await loadActiveTrainingState(athleteSession).catch(() => null);
+    const activeTraining = await loadResumableTrainingState().catch(() => null);
     if (activeTraining) {
       throw new Error('当前有进行中的赛后训练，请先完成或退出训练后再开始正式赛。');
     }
@@ -328,9 +327,7 @@ function PlayerHomeRedirect({ runtime }: { runtime: PlayerRuntime }) {
     setSessionCheckDone(false);
     void Promise.all([loadActiveAthleteSession(), loadPlayerSession()])
       .then(async ([athleteSession, playerSession]) => {
-        const trainingTarget = athleteSession
-          ? await loadActiveTrainingResumeTarget(athleteSession).catch(() => null)
-          : null;
+        const trainingTarget = await loadResumableTrainingResumeTarget().catch(() => null);
         if (cancelled) return;
         setHasActiveAthleteSession(Boolean(athleteSession));
         setHasActivePlayerSession(Boolean(playerSession));
