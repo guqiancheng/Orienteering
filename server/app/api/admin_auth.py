@@ -45,11 +45,13 @@ def require_admin(request: Request) -> None:
     token = authorization[len("Bearer ") :].strip()
     settings: Settings = request.app.state.settings
     try:
-        _serializer(settings).loads(token, max_age=ADMIN_TOKEN_TTL_SECONDS)
+        claims = _serializer(settings).loads(token, max_age=ADMIN_TOKEN_TTL_SECONDS)
     except SignatureExpired as exc:
         raise ApiError(401, "TOKEN_EXPIRED", "Admin token has expired, log in again") from exc
     except BadSignature as exc:
         raise ApiError(401, "INVALID_TOKEN", "Admin token is invalid") from exc
+    if not isinstance(claims, dict) or claims.get("role") != "admin":
+        raise ApiError(401, "INVALID_TOKEN", "Admin token is invalid")
 
 
 @router.post(
