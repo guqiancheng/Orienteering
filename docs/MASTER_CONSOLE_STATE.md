@@ -4,8 +4,8 @@
 
 ## 当前持有人与项目现状
 
-- **当前持有人**：2026-12-18（UTC+8）负责人指定 Trae Dot 会话（本会话）接手主控台，接替前持有人（登记至 `40fd2aa` 的 Trae Dot 主控台会话）；当前持有人最后主控写入为派发 API-SYNC-3 R1。标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
-- **当前进度**：`V2-CONTRACTS-DB` R1→R2 已合入 master（R2 `6e6a7cc`，merge `43b326c`，待清理）；`V2-ANDROID-FGS-SPIKE` R1→R3 已合入 master（R3 `819a8f5`，merge `918b8b1`，待清理）；`V2-HISTORY-WEB` R1→R2 已合入 master（R1 `d8e8caa` NEEDS_FIX、R2 `43fe695`，采纳报告 `V2-HISTORY-WEB-R2-Codex-191602.md` PASS，merge `83c8213`，待清理）；`V2-HISTORY-BACKEND` R1→R2 已登记待检验（R1 `1f3bd0d` NEEDS_FIX、R2 `cd9a3fa` 修复后 R2 报告判定前置条件阻塞、暂不作 PASS/NEEDS_FIX 结论：四条新增路由未进入冻结路由清单与 `schema.d.ts`）；已派发 `API-SYNC-3` R1（基准 `b4a08b2`）完成统一契约同步与组合验证，之后安排 V2-HISTORY-BACKEND R2 复核。v1.8.1 及更早发布与合入明细见 Git 历史、`docs/TASKS.csv` 与 `docs/releases/`。当前无待人工验收闸门；活跃开发在途 2/10（另有 3 个已合入待清理工作树）。
+- **当前持有人**：2026-12-18（UTC+8）负责人指定 Trae Dot 会话（本会话）接手主控台，接替前持有人（登记至 `40fd2aa` 的 Trae Dot 主控台会话）；当前持有人最后主控写入为登记 API-SYNC-3 R1 待合入与 R2 复核入口。标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
+- **当前进度**：`V2-CONTRACTS-DB` R1→R2 已合入 master（R2 `6e6a7cc`，merge `43b326c`，待清理）；`V2-ANDROID-FGS-SPIKE` R1→R3 已合入 master（R3 `819a8f5`，merge `918b8b1`，待清理）；`V2-HISTORY-WEB` R1→R2 已合入 master（R1 `d8e8caa` NEEDS_FIX、R2 `43fe695`，采纳报告 `V2-HISTORY-WEB-R2-Codex-191602.md` PASS，merge `83c8213`，待清理）；`V2-HISTORY-BACKEND` R1→R2 已登记待检验（R1 `1f3bd0d` NEEDS_FIX、R2 `cd9a3fa` 修复后 R2 报告判定前置条件阻塞、暂不作 PASS/NEEDS_FIX 结论：四条新增路由未进入冻结路由清单与 `schema.d.ts`）；`API-SYNC-3` R1 已交付并登记待合入（`d0bc21d`，采纳报告 `API-SYNC-3-R1-Codex-194217.md` PASS，组合验证固定 master `b4a08b2` + 业务提交 `cd9a3fa` + 同步提交 `d0bc21d`；预检机械核查通过），待 V2-HISTORY-BACKEND/R2 在固定组合上复核 PASS 后由负责人整批批准并按业务在前、同步在后串行合入。v1.8.1 及更早发布与合入明细见 Git 历史、`docs/TASKS.csv` 与 `docs/releases/`。当前无待人工验收闸门；活跃开发在途 2/10（另有 3 个已合入待清理工作树）。
 
 ## 当前活跃运行现场与常用环境
 
@@ -22,7 +22,7 @@
 
 ## 待裁决与延后事项入口
 
-- **API-SYNC-3 与 V2-HISTORY-BACKEND 复核**：固定组合为 master `b4a08b2` + V2-HISTORY-BACKEND 开发提交 `cd9a3fa`（含 `1f3bd0d`）+ API-SYNC-3 同步提交；按 `TECH_PLAN.md` §6.2.1 完成组合测试、前端类型检查与生成类型零漂移后，再由负责人安排 V2-HISTORY-BACKEND R2 复核（随后按业务在前、同步在后顺序合入）。候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待后续核实登记清理。
+- **API-SYNC-3 与 V2-HISTORY-BACKEND 复核**：固定组合为 master `b4a08b2` + V2-HISTORY-BACKEND 开发提交 `cd9a3fa`（含 `1f3bd0d`）+ API-SYNC-3 同步提交 `d0bc21d`。API-SYNC-3 R1 已交付 PASS（采纳报告 `API-SYNC-3-R1-Codex-194217.md`，组合契约测试 29 项通过、前端类型检查通过、生成类型零漂移，预检机械核查通过、已登记待合入）；当前不可单独先合入同步提交，待 V2-HISTORY-BACKEND/R2 在固定组合上复核并取得 PASS 后，由负责人同批批准两项并按业务在前、同步在后串行合入。候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待后续核实登记清理。
 - **管理员指南同步**：`V2-HISTORY-WEB` 与 `V2-HISTORY-BACKEND` R2 报告均记载 `docs/user-guides/admin.md` 第 12、13 节及相关截图需反映新历史操作，纳入已登记的 `V2-PRE-DEVICE-GATES` 文档同步收口。
 - **v2.3 后续派发**：按最新任务表与“路由变更契约自闭环”口径，`V2-ATHLETE-BACKEND` 须待 `V2-HISTORY-BACKEND` 与 `API-SYNC-3` 合入 master（提供 `poster.py` 且收口 v2.0 契约）后再定稿派发；`V2-ATHLETE-WEB` 与 `V2-ATHLETE-APP-HUB` 待 `V2-ATHLETE-BACKEND` 合入（生成真实 `schema.d.ts` 路径）后再并行派发；其余 v2.1/v2.2 任务依赖按最新 `docs/TASKS.csv` 顺序解锁。
 - **存量告警**：v1.8 管理员指南同步、SonarCloud 修复与 v1.8.1 发布均已闭环（详见 Git 历史）；未决项仅剩 3 项存量 Android 清单 Security 告警（负责人已决定保持现状，不影响新代码门禁）。

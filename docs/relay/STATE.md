@@ -23,5 +23,5 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| V2-HISTORY-BACKEND | feat/v2-history-backend | C:/Users/Administrator/.codex/worktrees/v2-history-backend/Orienteering | e635dc2 | R2 | 已转交检验窗口 | cd9a3fa848e96c072eb3a351fb0795061330aa48 | — | R2 报告前置阻塞，待 API-SYNC-3 组合验证后复核 | 2026-12-18 |
-| API-SYNC-3 | feat/api-sync-3 | C:/Users/Administrator/.codex/worktrees/api-sync-3/Orienteering | b4a08b2 | R1 | 已派发开发窗口 | — | — | 等待开发交付模板 2 | 2026-12-18 |
+| V2-HISTORY-BACKEND | feat/v2-history-backend | C:/Users/Administrator/.codex/worktrees/v2-history-backend/Orienteering | e635dc2 | R2 | 已转交检验窗口 | cd9a3fa848e96c072eb3a351fb0795061330aa48 | — | 固定组合已就绪（含 API-SYNC-3 d0bc21d），待 R2 复核 | 2026-12-18 |
+| API-SYNC-3 | feat/api-sync-3 | C:/Users/Administrator/.codex/worktrees/api-sync-3/Orienteering | b4a08b2 | R1 | 已交回主控台合入 | d0bc21d0d5d70b3c655f69ebbc9947c95c0c07ce | docs/reviews/inbox/API-SYNC-3-R1-Codex-194217.md | 待 V2-HISTORY-BACKEND/R2 PASS 后同批按业务在前、同步在后串行合入 | 2026-12-18 |
