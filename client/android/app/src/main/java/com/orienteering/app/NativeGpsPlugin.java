@@ -1,16 +1,20 @@
 package com.orienteering.app;
 
 import android.Manifest;
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -24,6 +28,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.json.JSONObject;
 
 /**
  * Zero-GMS Capacitor plugin wrapping Android's native LocationManager.
@@ -38,6 +43,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
                 Manifest.permission.ACCESS_FINE_LOCATION,
                 Manifest.permission.ACCESS_COARSE_LOCATION
             }
+        ),
+        @Permission(
+            alias = "notifications",
+            strings = { Manifest.permission.POST_NOTIFICATIONS }
         )
     }
 )
@@ -51,6 +60,23 @@ public class NativeGpsPlugin extends Plugin {
     private static final int MAX_BUFFER_SIZE = 50;
     private static final double UNKNOWN_ACCURACY_M = 9_999.0;
 
+    /**
+     * Keep legacy no-argument requests on the location alias only. The probe's
+     * notification alias is requested explicitly by the tracking bridge and
+     * must never leak into the check-in permission dialog.
+     */
+    @Override
+    @PluginMethod
+    public void requestPermissions(PluginCall call) {
+        JSArray provided = call.getArray("permissions");
+        if (provided == null || provided.length() == 0) {
+            JSArray onlyLocation = new JSArray();
+            onlyLocation.put("location");
+            call.getData().put("permissions", onlyLocation);
+        }
+        super.requestPermissions(call);
+    }
+
     private final Object lock = new Object();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Deque<GpsFixSelector.Fix> recentFixes = new ArrayDeque<>();
@@ -58,6 +84,7 @@ public class NativeGpsPlugin extends Plugin {
 
     private LocationListener watchListener;
     private boolean watching = false;
+    private TrackProbeBridgeCoordinator trackProbeCoordinator;
 
     private static final class OneShotRequest {
         LocationListener listener;
@@ -68,15 +95,221 @@ public class NativeGpsPlugin extends Plugin {
     @PluginMethod
     public void getProviderStatus(PluginCall call) {
         LocationManager lm = getLocationManager();
+        Context ctx = getContext();
+        boolean notificationGranted = ctx != null
+            && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED;
         JSObject ret = new JSObject();
         ret.put("hasFinePermission", hasFineLocationPermission());
         ret.put("hasCoarsePermission", hasCoarseLocationPermission());
         ret.put("hasPermission", hasAnyLocationPermission());
+        ret.put(
+            "hasNotificationPermission",
+            TrackRecorderGate.isNotificationPermissionGranted(
+                Build.VERSION.SDK_INT,
+                notificationGranted
+            )
+        );
         ret.put("gpsEnabled", isProviderEnabledSafe(lm, LocationManager.GPS_PROVIDER));
         ret.put("networkEnabled", isProviderEnabledSafe(lm, LocationManager.NETWORK_PROVIDER));
         synchronized (lock) {
             ret.put("watching", watching);
         }
+        call.resolve(ret);
+    }
+
+    /**
+     * Starts the Android 14 location foreground-service probe. The promise is
+     * only accepted after the bridge has verified a visible MainActivity, an
+     * exact (fine) location grant and the notification permission. The service
+     * repeats the same gate before calling startForeground().
+     */
+    @PluginMethod
+    public void startTrackProbe(PluginCall call) {
+        Activity activity = getActivity();
+        Context context = getContext();
+        boolean activityVisible = activity != null
+            && context != null
+            && !activity.isFinishing()
+            && !activity.isDestroyed()
+            && activity instanceof MainActivity
+            && MainActivity.isActivityVisible();
+        String rejection = TrackRecorderService.evaluateStartGate(context, activityVisible);
+        if (rejection != null) {
+            call.reject("Track probe start blocked: " + rejection, rejection);
+            return;
+        }
+
+        int minTimeMs = Math.max(
+            250,
+            call.getInt("minTimeMs", (int) TrackRecorderService.DEFAULT_MIN_TIME_MS)
+        );
+        float minDistanceM = Math.max(
+            0f,
+            call.getFloat("minDistanceM", TrackRecorderService.DEFAULT_MIN_DISTANCE_M)
+        );
+        getTrackProbeCoordinator().start(minTimeMs, minDistanceM, (started, reason, alreadyRunning) -> {
+            if (!started) {
+                String code = reason == null
+                    ? TrackProbeBridgeCoordinator.REASON_START_FAILED
+                    : reason;
+                String message;
+                if (TrackProbeBridgeCoordinator.REASON_START_TIMEOUT.equals(code)) {
+                    message = "Timed out waiting for track probe service to start";
+                } else if (TrackProbeBridgeCoordinator.REASON_START_FAILED.equals(code)) {
+                    message = "Failed to start track probe service";
+                } else {
+                    message = "Track probe start blocked: " + code;
+                }
+                call.reject(message, code);
+                return;
+            }
+            JSObject ret = new JSObject();
+            ret.put("started", true);
+            ret.put("alreadyRunning", alreadyRunning);
+            call.resolve(ret);
+        });
+    }
+
+    /**
+     * Stops the probe. This promise only resolves after the service has
+     * unregistered its location listener, flushed and closed the segment file,
+     * persisted the reason and removed the foreground notification.
+     */
+    @PluginMethod
+    public void stopTrackProbe(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.reject("Application context unavailable", "UNAVAILABLE");
+            return;
+        }
+        String rawReason = call.getString("reason", TrackRecorderController.REASON_USER_STOP);
+        String reason = rawReason == null || rawReason.trim().isEmpty()
+            ? TrackRecorderController.REASON_USER_STOP
+            : rawReason;
+        getTrackProbeCoordinator().stop(reason, result -> {
+            if (result.error != null) {
+                call.reject("Track probe stop failed: " + result.error, "STOP_FAILED");
+                return;
+            }
+            call.resolve(toStopResultJSObject(result));
+        });
+    }
+
+    private synchronized TrackProbeBridgeCoordinator getTrackProbeCoordinator() {
+        if (trackProbeCoordinator == null) {
+            TrackProbeBridgeCoordinator.Platform platform =
+                new TrackProbeBridgeCoordinator.Platform() {
+                    @Override
+                    public void launchStart(long requestId, int minTimeMs, float minDistanceM) {
+                        launchTrackProbeStart(requestId, minTimeMs, minDistanceM);
+                    }
+
+                    @Override
+                    public void cancelStartOnTimeout(long requestId) {
+                        cancelTrackProbeStartOnTimeout(requestId);
+                    }
+
+                    @Override
+                    public void requestStop(
+                        String reason,
+                        TrackRecorderController.StopCallback callback
+                    ) {
+                        Context ctx = getContext();
+                        if (ctx == null) {
+                            callback.onStopped(
+                                new TrackRecorderController.StopResult(
+                                    false,
+                                    TrackRecorderController.State.IDLE,
+                                    TrackRecorderController.REASON_NOT_RUNNING,
+                                    null,
+                                    null,
+                                    0,
+                                    null,
+                                    "UNAVAILABLE"
+                                )
+                            );
+                            return;
+                        }
+                        TrackRecorderService.requestStopFromBridge(ctx, reason, callback);
+                    }
+                };
+            TrackProbeBridgeCoordinator.Scheduler scheduler =
+                new TrackProbeBridgeCoordinator.Scheduler() {
+                    @Override
+                    public Cancelable schedule(Runnable task, long delayMs) {
+                        mainHandler.postDelayed(task, delayMs);
+                        return () -> mainHandler.removeCallbacks(task);
+                    }
+                };
+            trackProbeCoordinator = new TrackProbeBridgeCoordinator(
+                platform,
+                scheduler,
+                TrackRecorderService.START_ACK_TIMEOUT_MS
+            );
+        }
+        return trackProbeCoordinator;
+    }
+
+    private void launchTrackProbeStart(long requestId, int minTimeMs, float minDistanceM) {
+        Activity activity = getActivity();
+        Context context = getContext();
+        if (activity == null || context == null) {
+            throw new IllegalStateException("Activity unavailable");
+        }
+        TrackRecorderService.setPendingStartAck(
+            requestId,
+            (started, reason, alreadyRunning) ->
+                getTrackProbeCoordinator().onServiceStartAck(
+                    requestId,
+                    started,
+                    reason,
+                    alreadyRunning
+                )
+        );
+        Intent intent = TrackRecorderService.createStartIntent(
+            context,
+            minTimeMs,
+            minDistanceM,
+            requestId
+        );
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activity.startForegroundService(intent);
+            } else {
+                activity.startService(intent);
+            }
+        } catch (RuntimeException error) {
+            TrackRecorderService.clearPendingStartAck(requestId);
+            throw error;
+        }
+    }
+
+    private void cancelTrackProbeStartOnTimeout(long requestId) {
+        Context context = getContext();
+        if (context == null) {
+            TrackRecorderService.clearPendingStartAck(requestId);
+            return;
+        }
+        TrackRecorderService.cancelPendingStartOnTimeout(context, requestId);
+    }
+
+    @PluginMethod
+    public void getTrackProbeStatus(PluginCall call) {
+        Context context = getContext();
+        if (context == null) {
+            call.reject("Application context unavailable", "UNAVAILABLE");
+            return;
+        }
+        TrackRecorderController.Snapshot snapshot = TrackRecorderService.getStatusSnapshot(context);
+        JSObject ret = new JSObject();
+        ret.put("state", snapshot.state.name());
+        ret.put("recording", snapshot.recording);
+        putNullable(ret, "bootId", snapshot.bootId);
+        putNullable(ret, "segmentFile", snapshot.segmentFile);
+        ret.put("pointCount", snapshot.pointCount);
+        putNullable(ret, "stopReason", snapshot.stopReason);
+        putNullable(ret, "stopRecordFile", snapshot.stopRecordFile);
         call.resolve(ret);
     }
 
@@ -493,5 +726,21 @@ public class NativeGpsPlugin extends Plugin {
         obj.put("receivedAt", fix.effectiveTimeMs());
         obj.put("provider", fix.provider);
         return obj;
+    }
+
+    private static JSObject toStopResultJSObject(TrackRecorderController.StopResult result) {
+        JSObject ret = new JSObject();
+        ret.put("stopped", result.stopped);
+        ret.put("state", result.state.name());
+        ret.put("reason", result.reason);
+        putNullable(ret, "bootId", result.bootId);
+        putNullable(ret, "segmentFile", result.segmentFile);
+        ret.put("pointCount", result.pointCount);
+        putNullable(ret, "stopRecordFile", result.stopRecordFile);
+        return ret;
+    }
+
+    private static void putNullable(JSObject target, String key, String value) {
+        target.put(key, value == null ? JSONObject.NULL : value);
     }
 }

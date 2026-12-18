@@ -9,6 +9,36 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 
 public class MainActivity extends BridgeActivity {
+    private static volatile boolean activityVisible = false;
+
+    /**
+     * True while this Activity is visible (between onStart and onStop). Android
+     * 14 allows a while-in-use foreground service while an Activity is visible;
+     * RESUMED would be too strict because a permission dialog briefly pauses
+     * the Activity just before the bridge handles its result.
+     */
+    public static boolean isActivityVisible() {
+        return activityVisible;
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        activityVisible = true;
+    }
+
+    @Override
+    public void onStop() {
+        activityVisible = false;
+        super.onStop();
+    }
+
+    @Override
+    public void onDestroy() {
+        activityVisible = false;
+        super.onDestroy();
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NativeGpsPlugin.class);

@@ -1,5 +1,37 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+type MockPermissionState = 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied';
+
+interface MockPermissionStatus {
+  location?: MockPermissionState;
+  notifications?: MockPermissionState;
+}
+
+interface MockTrackProbeStartResult {
+  started: boolean;
+  alreadyRunning?: boolean;
+}
+
+interface MockTrackProbeStopResult {
+  stopped: boolean;
+  state: string;
+  reason: string;
+  bootId: string | null;
+  segmentFile: string | null;
+  pointCount: number;
+  stopRecordFile: string | null;
+}
+
+interface MockTrackProbeStatus {
+  state: string;
+  recording: boolean;
+  bootId: string | null;
+  segmentFile: string | null;
+  pointCount: number;
+  stopReason: string | null;
+  stopRecordFile: string | null;
+}
+
 const mocks = vi.hoisted(() => {
   let activeLocationCallback: ((fix: unknown) => void) | null = null;
   const listenerRemove = vi.fn(async () => {
@@ -28,12 +60,41 @@ const mocks = vi.hoisted(() => {
         hasFinePermission: true,
         hasCoarsePermission: true,
         hasPermission: true,
+        hasNotificationPermission: true,
         gpsEnabled: true,
         networkEnabled: true,
         watching: false,
       })),
-      checkPermissions: vi.fn(async () => ({ location: 'granted' })),
-      requestPermissions: vi.fn(async () => ({ location: 'granted' })),
+      checkPermissions: vi.fn(async (): Promise<MockPermissionStatus> => ({ location: 'granted' })),
+      requestPermissions: vi.fn(
+        async (_options?: { permissions?: string[] }): Promise<MockPermissionStatus> => ({
+          location: 'granted',
+        }),
+      ),
+      startTrackProbe: vi.fn(
+        async (): Promise<MockTrackProbeStartResult> => ({
+          started: true,
+          alreadyRunning: false,
+        }),
+      ),
+      stopTrackProbe: vi.fn(async (options?: { reason?: string }): Promise<MockTrackProbeStopResult> => ({
+        stopped: true,
+        state: 'STOPPED',
+        reason: options?.reason ?? 'USER_STOP',
+        bootId: 'bc-7',
+        segmentFile: 'tracks/track-bc-7.ndjson',
+        pointCount: 2,
+        stopRecordFile: 'tracks/last-stop.json',
+      })),
+      getTrackProbeStatus: vi.fn(async (): Promise<MockTrackProbeStatus> => ({
+        state: 'IDLE',
+        recording: false,
+        bootId: null,
+        segmentFile: null,
+        pointCount: 0,
+        stopReason: null,
+        stopRecordFile: null,
+      })),
     },
     listenerRemove,
     emitNativeFix: (fix: unknown) => {
@@ -78,12 +139,20 @@ import {
   buildMockFix,
   clearFixBuffer,
   createLocationWatchSession,
+  ensureFineLocationForTracking,
   ensureLocationPermission,
+  ensureNotificationPermissionForTracking,
+  ensureTrackProbePermissions,
+  getBestRecentFix,
+  getCurrentFix,
+  getTrackProbeStatus,
   isMockGpsAllowed,
   resetLocationPermissionPromptState,
   selectBestFix,
   setMockGpsConfig,
+  startTrackProbe,
   startLocationWatch,
+  stopTrackProbe,
   type GeoFix,
 } from './location';
 import {
@@ -251,14 +320,16 @@ describe('startLocationWatch lifecycle & ref-counting', () => {
   });
 });
 
-function providerStatus(hasPermission: boolean) {
+function providerStatus(hasPermission: boolean, overrides: Record<string, unknown> = {}) {
   return {
     hasFinePermission: hasPermission,
     hasCoarsePermission: hasPermission,
     hasPermission,
+    hasNotificationPermission: true,
     gpsEnabled: hasPermission,
     networkEnabled: hasPermission,
     watching: false,
+    ...overrides,
   };
 }
 
@@ -270,6 +341,9 @@ describe('check-in location permission', () => {
 
     await expect(ensureLocationPermission()).resolves.toEqual({ granted: true, status: 'granted' });
     expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledTimes(1);
+    expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledWith({
+      permissions: ['location'],
+    });
   });
 
   it('uses an existing grant without prompting again', async () => {
@@ -302,7 +376,9 @@ describe('check-in location permission', () => {
 
   it('accepts a COARSE-only grant without opening the dialog', async () => {
     mocks.nativeGps.checkPermissions.mockResolvedValueOnce({ location: 'prompt' });
-    mocks.nativeGps.getProviderStatus.mockResolvedValueOnce(providerStatus(true));
+    mocks.nativeGps.getProviderStatus.mockResolvedValueOnce(
+      providerStatus(false, { hasCoarsePermission: true, hasPermission: true }),
+    );
 
     await expect(ensureLocationPermission()).resolves.toEqual({ granted: true, status: 'granted' });
     expect(mocks.nativeGps.requestPermissions).not.toHaveBeenCalled();
@@ -316,6 +392,349 @@ describe('check-in location permission', () => {
     await expect(ensureLocationPermission()).resolves.toEqual({ granted: false, status: 'denied' });
     await expect(ensureLocationPermission()).resolves.toEqual({ granted: false, status: 'denied' });
     expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('fine location permission for track probe', () => {
+  const coarseOnly = providerStatus(false, {
+    hasCoarsePermission: true,
+    hasPermission: true,
+    hasNotificationPermission: false,
+  });
+
+  it('accepts an existing fine grant without prompting', async () => {
+    mocks.nativeGps.getProviderStatus.mockResolvedValueOnce(providerStatus(true));
+
+    await expect(ensureFineLocationForTracking()).resolves.toEqual({
+      granted: true,
+      hasFinePermission: true,
+      status: 'granted',
+    });
+    expect(mocks.nativeGps.checkPermissions).not.toHaveBeenCalled();
+    expect(mocks.nativeGps.requestPermissions).not.toHaveBeenCalled();
+  });
+
+  it('requests only the location alias and re-validates raw hasFinePermission after the prompt', async () => {
+    mocks.nativeGps.getProviderStatus
+      .mockResolvedValueOnce(providerStatus(false, { hasPermission: false }))
+      .mockResolvedValueOnce(providerStatus(true));
+    mocks.nativeGps.checkPermissions.mockResolvedValueOnce({ location: 'prompt' });
+    mocks.nativeGps.requestPermissions.mockResolvedValueOnce({ location: 'granted' });
+
+    await expect(ensureFineLocationForTracking()).resolves.toEqual({
+      granted: true,
+      hasFinePermission: true,
+      status: 'granted',
+    });
+    expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledTimes(1);
+    expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledWith({
+      permissions: ['location'],
+    });
+  });
+
+  it('rejects COARSE-only even when Capacitor reports the location alias as granted', async () => {
+    mocks.nativeGps.getProviderStatus
+      .mockResolvedValueOnce(coarseOnly)
+      .mockResolvedValueOnce(coarseOnly);
+    mocks.nativeGps.checkPermissions.mockResolvedValueOnce({ location: 'granted' });
+
+    await expect(ensureFineLocationForTracking()).resolves.toEqual({
+      granted: false,
+      hasFinePermission: false,
+      status: 'coarse-only',
+    });
+    expect(mocks.nativeGps.requestPermissions).not.toHaveBeenCalled();
+  });
+
+  it('rejects when a granted prompt result still leaves hasFinePermission false', async () => {
+    mocks.nativeGps.getProviderStatus
+      .mockResolvedValueOnce(coarseOnly)
+      .mockResolvedValueOnce(coarseOnly);
+    mocks.nativeGps.checkPermissions.mockResolvedValueOnce({
+      location: 'prompt-with-rationale',
+    });
+    mocks.nativeGps.requestPermissions.mockResolvedValueOnce({ location: 'granted' });
+
+    await expect(ensureFineLocationForTracking()).resolves.toEqual({
+      granted: false,
+      hasFinePermission: false,
+      status: 'coarse-only',
+    });
+    expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledWith({
+      permissions: ['location'],
+    });
+  });
+
+  it('does not re-prompt a denied location permission', async () => {
+    mocks.nativeGps.getProviderStatus
+      .mockResolvedValueOnce(providerStatus(false, { hasPermission: false }))
+      .mockResolvedValueOnce(providerStatus(false, { hasPermission: false }));
+    mocks.nativeGps.checkPermissions.mockResolvedValueOnce({ location: 'denied' });
+
+    await expect(ensureFineLocationForTracking()).resolves.toEqual({
+      granted: false,
+      hasFinePermission: false,
+      status: 'denied',
+    });
+    expect(mocks.nativeGps.requestPermissions).not.toHaveBeenCalled();
+  });
+
+  it('returns unavailable on non-native platforms without touching native permissions', async () => {
+    mocks.isNativePlatform.mockReturnValue(false);
+
+    await expect(ensureFineLocationForTracking()).resolves.toEqual({
+      granted: false,
+      hasFinePermission: false,
+      status: 'unavailable',
+    });
+    expect(mocks.nativeGps.getProviderStatus).not.toHaveBeenCalled();
+    expect(mocks.nativeGps.requestPermissions).not.toHaveBeenCalled();
+  });
+});
+
+describe('track probe notification permission and combined precheck', () => {
+  it('reuses hasNotificationPermission from the native provider status without prompting', async () => {
+    mocks.nativeGps.getProviderStatus.mockResolvedValueOnce(providerStatus(true));
+
+    await expect(ensureNotificationPermissionForTracking()).resolves.toEqual({
+      granted: true,
+      status: 'granted',
+    });
+    expect(mocks.nativeGps.checkPermissions).not.toHaveBeenCalled();
+    expect(mocks.nativeGps.requestPermissions).not.toHaveBeenCalled();
+  });
+
+  it('requests only the notifications alias when prompt and grants after approval', async () => {
+    mocks.nativeGps.getProviderStatus.mockResolvedValueOnce(
+      providerStatus(true, { hasNotificationPermission: false }),
+    );
+    mocks.nativeGps.checkPermissions.mockResolvedValueOnce({
+      location: 'granted',
+      notifications: 'prompt',
+    });
+    mocks.nativeGps.requestPermissions.mockResolvedValueOnce({ notifications: 'granted' });
+
+    await expect(ensureNotificationPermissionForTracking()).resolves.toEqual({
+      granted: true,
+      status: 'granted',
+    });
+    expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledTimes(1);
+    expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledWith({
+      permissions: ['notifications'],
+    });
+  });
+
+  it('does not prompt when notification permission is denied', async () => {
+    mocks.nativeGps.getProviderStatus.mockResolvedValueOnce(
+      providerStatus(true, { hasNotificationPermission: false }),
+    );
+    mocks.nativeGps.checkPermissions.mockResolvedValueOnce({
+      location: 'granted',
+      notifications: 'denied',
+    });
+
+    await expect(ensureNotificationPermissionForTracking()).resolves.toEqual({
+      granted: false,
+      status: 'denied',
+    });
+    expect(mocks.nativeGps.requestPermissions).not.toHaveBeenCalled();
+  });
+
+  it('reports COARSE_ONLY_REJECTED and never asks for notifications or native start', async () => {
+    const coarseOnly = providerStatus(false, {
+      hasCoarsePermission: true,
+      hasPermission: true,
+      hasNotificationPermission: false,
+    });
+    mocks.nativeGps.getProviderStatus
+      .mockResolvedValueOnce(coarseOnly)
+      .mockResolvedValueOnce(coarseOnly);
+    mocks.nativeGps.checkPermissions.mockResolvedValueOnce({ location: 'prompt' });
+    mocks.nativeGps.requestPermissions.mockResolvedValueOnce({ location: 'granted' });
+
+    await expect(startTrackProbe()).resolves.toEqual({
+      started: false,
+      reason: 'COARSE_ONLY_REJECTED',
+    });
+    expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledTimes(1);
+    expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledWith({
+      permissions: ['location'],
+    });
+    expect(mocks.nativeGps.startTrackProbe).not.toHaveBeenCalled();
+  });
+
+  it('blocks starting when notification permission is denied', async () => {
+    mocks.nativeGps.getProviderStatus
+      .mockResolvedValueOnce(providerStatus(true))
+      .mockResolvedValueOnce(providerStatus(true, { hasNotificationPermission: false }));
+    mocks.nativeGps.checkPermissions.mockResolvedValueOnce({
+      location: 'granted',
+      notifications: 'prompt',
+    });
+    mocks.nativeGps.requestPermissions.mockResolvedValueOnce({ notifications: 'denied' });
+
+    await expect(startTrackProbe()).resolves.toEqual({
+      started: false,
+      reason: 'NOTIFICATION_PERMISSION_REQUIRED',
+    });
+    expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledWith({
+      permissions: ['notifications'],
+    });
+    expect(mocks.nativeGps.startTrackProbe).not.toHaveBeenCalled();
+  });
+
+  it('checks fine location before notifications and returns ready only when both succeed', async () => {
+    mocks.nativeGps.getProviderStatus
+      .mockResolvedValueOnce(providerStatus(true))
+      .mockResolvedValueOnce(providerStatus(true));
+
+    await expect(ensureTrackProbePermissions()).resolves.toEqual({
+      ready: true,
+      fineLocation: { granted: true, hasFinePermission: true, status: 'granted' },
+      notifications: { granted: true, status: 'granted' },
+    });
+    expect(mocks.nativeGps.checkPermissions).not.toHaveBeenCalled();
+    expect(mocks.nativeGps.requestPermissions).not.toHaveBeenCalled();
+  });
+});
+
+describe('track probe start/stop/status bridge', () => {
+  it('starts only after both prechecks pass and forwards probe options', async () => {
+    await expect(
+      startTrackProbe({ minTimeMs: 1_500, minDistanceM: 2 }),
+    ).resolves.toEqual({ started: true, alreadyRunning: false });
+
+    expect(mocks.nativeGps.startTrackProbe).toHaveBeenCalledTimes(1);
+    expect(mocks.nativeGps.startTrackProbe).toHaveBeenCalledWith({
+      minTimeMs: 1_500,
+      minDistanceM: 2,
+    });
+    expect(mocks.nativeGps.requestPermissions).not.toHaveBeenCalled();
+  });
+
+  it('maps alreadyRunning and not-started native results', async () => {
+    mocks.nativeGps.startTrackProbe.mockResolvedValueOnce({ started: true, alreadyRunning: true });
+    await expect(startTrackProbe()).resolves.toEqual({ started: true, alreadyRunning: true });
+
+    mocks.nativeGps.startTrackProbe.mockResolvedValueOnce({ started: false });
+    await expect(startTrackProbe()).resolves.toEqual({ started: false, alreadyRunning: false });
+  });
+
+  it('propagates a native foreground/activity rejection instead of claiming started', async () => {
+    mocks.nativeGps.startTrackProbe.mockRejectedValueOnce(
+      Object.assign(new Error('Track probe start blocked: ACTIVITY_NOT_VISIBLE'), {
+        code: 'ACTIVITY_NOT_VISIBLE',
+      }),
+    );
+
+    await expect(startTrackProbe()).rejects.toThrow('ACTIVITY_NOT_VISIBLE');
+  });
+
+  it('resolves stopTrackProbe only after the native stop promise settles', async () => {
+    type StopResultShape = Awaited<ReturnType<typeof mocks.nativeGps.stopTrackProbe>>;
+    let resolveStop!: (value: StopResultShape) => void;
+    mocks.nativeGps.stopTrackProbe.mockImplementationOnce(
+      () =>
+        new Promise<StopResultShape>((resolve) => {
+          resolveStop = resolve;
+        }),
+    );
+    let settled = false;
+    const promise = stopTrackProbe('AUTO_STOP_6H').finally(() => {
+      settled = true;
+    });
+    await vi.waitFor(() =>
+      expect(mocks.nativeGps.stopTrackProbe).toHaveBeenCalledWith({ reason: 'AUTO_STOP_6H' }),
+    );
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    resolveStop({
+      stopped: true,
+      state: 'STOPPED',
+      reason: 'AUTO_STOP_6H',
+      bootId: 'bc-7',
+      segmentFile: 'tracks/track-bc-7.ndjson',
+      pointCount: 2,
+      stopRecordFile: 'tracks/last-stop.json',
+    });
+    await expect(promise).resolves.toMatchObject({
+      stopped: true,
+      state: 'STOPPED',
+      reason: 'AUTO_STOP_6H',
+    });
+  });
+
+  it('defaults the stop reason to USER_STOP and rejects STOP_FAILED', async () => {
+    await stopTrackProbe();
+    expect(mocks.nativeGps.stopTrackProbe).toHaveBeenCalledWith({ reason: 'USER_STOP' });
+
+    mocks.nativeGps.stopTrackProbe.mockRejectedValueOnce(
+      Object.assign(new Error('Track probe stop failed: flush failed'), {
+        code: 'STOP_FAILED',
+      }),
+    );
+    await expect(stopTrackProbe()).rejects.toThrow('flush failed');
+  });
+
+  it('forwards getTrackProbeStatus and reports UNAVAILABLE consistently on non-native', async () => {
+    const status = {
+      state: 'STOPPED',
+      recording: false,
+      bootId: 'bc-7',
+      segmentFile: 'tracks/track-bc-7.ndjson',
+      pointCount: 2,
+      stopReason: 'AUTO_STOP_6H',
+      stopRecordFile: 'tracks/last-stop.json',
+    };
+    mocks.nativeGps.getTrackProbeStatus.mockResolvedValueOnce(status);
+    await expect(getTrackProbeStatus()).resolves.toEqual(status);
+
+    mocks.isNativePlatform.mockReturnValue(false);
+    await expect(startTrackProbe()).resolves.toEqual({
+      started: false,
+      reason: 'UNAVAILABLE',
+    });
+    await expect(stopTrackProbe()).resolves.toMatchObject({
+      stopped: false,
+      state: 'UNAVAILABLE',
+    });
+    await expect(getTrackProbeStatus()).resolves.toMatchObject({
+      state: 'UNAVAILABLE',
+      recording: false,
+    });
+    expect(mocks.nativeGps.startTrackProbe).not.toHaveBeenCalled();
+    expect(mocks.nativeGps.stopTrackProbe).not.toHaveBeenCalled();
+    expect(mocks.nativeGps.getTrackProbeStatus).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('lightweight check-in path isolation (G04 precondition)', () => {
+  it('never calls track probe APIs or requests notification permission during check-in flows', async () => {
+    mocks.nativeGps.checkPermissions.mockResolvedValueOnce({ location: 'prompt' });
+    mocks.nativeGps.getProviderStatus.mockResolvedValueOnce(
+      providerStatus(false, { hasPermission: false }),
+    );
+    mocks.nativeGps.requestPermissions.mockResolvedValueOnce({ location: 'granted' });
+
+    await expect(ensureLocationPermission()).resolves.toEqual({ granted: true, status: 'granted' });
+    expect(mocks.nativeGps.requestPermissions).toHaveBeenCalledWith({
+      permissions: ['location'],
+    });
+
+    const watch = await startLocationWatch();
+    const current = await getCurrentFix();
+    const recent = await getBestRecentFix();
+    await watch.stop();
+    expect(current).toBeNull();
+    expect(recent).toBeNull();
+
+    expect(mocks.nativeGps.startTrackProbe).not.toHaveBeenCalled();
+    expect(mocks.nativeGps.stopTrackProbe).not.toHaveBeenCalled();
+    expect(mocks.nativeGps.getTrackProbeStatus).not.toHaveBeenCalled();
+    expect(mocks.nativeGps.requestPermissions).not.toHaveBeenCalledWith({
+      permissions: ['notifications'],
+    });
   });
 });
 
