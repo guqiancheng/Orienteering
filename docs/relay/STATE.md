@@ -19,9 +19,7 @@
 
 ## 当前记录
 
-收口记录（2026-12-18）：`V2-CONTRACTS-DB` R2 已合入 master（两轮提交 `2272c3b`→`6e6a7cc`，采纳报告 `V2-CONTRACTS-DB-R2-Codex-181500.md` PASS，merge `43b326c`，快速合入，待清理）；`V2-ANDROID-FGS-SPIKE` R3 已合入 master（三轮提交 `e83e3aa`→`6b96ef8`→`819a8f5`，采纳报告 `V2-ANDROID-FGS-SPIKE-R3-Codex-183541.md` PASS，merge `918b8b1`，快速合入，待清理）；`V2-HISTORY-WEB` R2 已合入 master（两轮提交 `d8e8caa`→`43fe695`，采纳报告 `V2-HISTORY-WEB-R2-Codex-191602.md` PASS，merge `83c8213`，快速合入，待清理）。更早收口记录见 Git 历史。
+收口记录（2026-12-18）：`V2-CONTRACTS-DB` R2 已合入 master（两轮提交 `2272c3b`→`6e6a7cc`，采纳报告 `V2-CONTRACTS-DB-R2-Codex-181500.md` PASS，merge `43b326c`，快速合入，待清理）；`V2-ANDROID-FGS-SPIKE` R3 已合入 master（三轮提交 `e83e3aa`→`6b96ef8`→`819a8f5`，采纳报告 `V2-ANDROID-FGS-SPIKE-R3-Codex-183541.md` PASS，merge `918b8b1`，快速合入，待清理）；`V2-HISTORY-WEB` R2 已合入 master（两轮提交 `d8e8caa`→`43fe695`，采纳报告 `V2-HISTORY-WEB-R2-Codex-191602.md` PASS，merge `83c8213`，快速合入，待清理）；`V2-HISTORY-BACKEND` R2 与 `API-SYNC-3` R1 整批已按 TECH_PLAN §6.2.1 业务在前、同步在后合入 master（V2-HISTORY-BACKEND：两轮提交 `1f3bd0d`→`cd9a3fa`，采纳报告 `V2-HISTORY-BACKEND-R2-Codex-195258.md` PASS，merge `ac63971`；API-SYNC-3：`d0bc21d`，采纳报告 `API-SYNC-3-R1-Codex-194217.md` PASS，merge `6aaac0d`；固定组合 master `b4a08b2` + `cd9a3fa` + `d0bc21d`，契约同步闭环，快速合入，待清理）。更早收口记录见 Git 历史。
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| V2-HISTORY-BACKEND | feat/v2-history-backend | C:/Users/Administrator/.codex/worktrees/v2-history-backend/Orienteering | e635dc2 | R2 | 已转交检验窗口 | cd9a3fa848e96c072eb3a351fb0795061330aa48 | — | 固定组合已就绪（含 API-SYNC-3 d0bc21d），待 R2 复核 | 2026-12-18 |
-| API-SYNC-3 | feat/api-sync-3 | C:/Users/Administrator/.codex/worktrees/api-sync-3/Orienteering | b4a08b2 | R1 | 已交回主控台合入 | d0bc21d0d5d70b3c655f69ebbc9947c95c0c07ce | docs/reviews/inbox/API-SYNC-3-R1-Codex-194217.md | 待 V2-HISTORY-BACKEND/R2 PASS 后同批按业务在前、同步在后串行合入 | 2026-12-18 |
