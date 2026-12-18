@@ -5,19 +5,25 @@ import type { components } from '../../shared/api/schema';
 import {
   EVENT_NOT_DRAFT_MESSAGE,
   clearImageDraftIntent,
+  createAdminAthlete,
+  deleteAdminAthleteTracks,
   describeApiError,
   downloadEventArtifact,
+  getAdminAthleteHistory,
   getAdminEvent,
+  importAdminAthletes,
   isArtifactMockEnabled,
   isDraftEventStatus,
   isEventNotDraftError,
   isUnauthorized,
+  listAdminAthletes,
   normalizeRenderMode,
   publishEvent,
   readImageDraftIntent,
   renderEventArtifacts,
   saveImageDraftIntent,
   unpublishEvent,
+  updateAdminAthlete,
 } from './adminApi';
 
 type AdminEventDetail = components['schemas']['EventDetailResponse'];
@@ -111,6 +117,124 @@ describe('describeApiError', () => {
   it('falls back for non-API failures', () => {
     expect(describeApiError(new Error('网络中断'))).toBe('网络中断');
     expect(describeApiError('boom')).toBe('请求失败，请稍后重试。');
+  });
+
+  it('explains duplicate athlete codes, missing athlete and invalid CSV headers', () => {
+    expect(
+      describeApiError(new ApiClientError(409, 'ATHLETE_EXISTS', 'exists', { member_code: 'A001' })),
+    ).toBe('队员编号「A001」已存在，请更换编号或直接编辑已有队员。');
+    expect(describeApiError(new ApiClientError(404, 'ATHLETE_NOT_FOUND', 'not found'))).toContain(
+      '刷新队员列表',
+    );
+    const invalidCsv = describeApiError(
+      new ApiClientError(422, 'INVALID_CSV', 'CSV header must include member_code,name,group_name,pin', {
+        missing_columns: ['pin', 'group_name'],
+      }),
+    );
+    expect(invalidCsv).toContain('缺少列：pin、group_name');
+    expect(invalidCsv).toContain('member_code,name,group_name,pin');
+  });
+});
+
+describe('athlete admin endpoints', () => {
+  const athlete = {
+    id: 5,
+    member_code: 'A001',
+    name: '张三',
+    group_name: 'A组',
+    is_active: true,
+    created_at: 100,
+    updated_at: 200,
+    token_version: 1,
+  };
+
+  it('lists athletes with the admin bearer token', async () => {
+    const fetchImpl = fetchMock().mockResolvedValue(jsonResponse({ items: [athlete] }));
+
+    await expect(listAdminAthletes()).resolves.toEqual([athlete]);
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe('/api/v1/admin/athletes');
+    expect(init?.method).toBe('GET');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer unit-test-token');
+  });
+
+  it('creates, updates, deletes tracks and reads history with the real contract', async () => {
+    const fetchImpl = fetchMock()
+      .mockResolvedValueOnce(jsonResponse(athlete, 201))
+      .mockResolvedValueOnce(jsonResponse({ ...athlete, token_version: 2 }))
+      .mockResolvedValueOnce(
+        jsonResponse({ athlete_id: 5, deleted: true, deleted_segments: 3 }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          athlete_id: 5,
+          member_code: 'A001',
+          name: '张三',
+          is_active: true,
+          items: [],
+        }),
+      );
+
+    await expect(
+      createAdminAthlete({ member_code: 'A001', name: '张三', group_name: 'A组', pin: '1234' }),
+    ).resolves.toEqual(athlete);
+    await expect(updateAdminAthlete(5, { pin: '5678' })).resolves.toMatchObject({
+      token_version: 2,
+    });
+    await expect(deleteAdminAthleteTracks(5)).resolves.toMatchObject({ deleted_segments: 3 });
+    await expect(getAdminAthleteHistory(5)).resolves.toMatchObject({
+      athlete_id: 5,
+      member_code: 'A001',
+    });
+
+    expect(fetchImpl.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      ['/api/v1/admin/athletes', 'POST'],
+      ['/api/v1/admin/athletes/5', 'PATCH'],
+      ['/api/v1/admin/athletes/5/tracks', 'DELETE'],
+      ['/api/v1/admin/athletes/5/history', 'GET'],
+    ]);
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
+      member_code: 'A001',
+      name: '张三',
+      group_name: 'A组',
+      pin: '1234',
+    });
+    expect(JSON.parse(String(fetchImpl.mock.calls[1][1]?.body))).toEqual({ pin: '5678' });
+  });
+
+  it('uploads the CSV as multipart form data', async () => {
+    const csv = 'member_code,name,group_name,pin\nA001,张三,A组,1234\n';
+    const result = {
+      total_rows: 1,
+      created_count: 1,
+      updated_count: 0,
+      skipped_count: 0,
+      error_count: 0,
+      rows: [
+        {
+          row: 1,
+          member_code: 'A001',
+          name: '张三',
+          group_name: 'A组',
+          status: 'CREATED',
+          message: null,
+        },
+      ],
+    };
+    const fetchImpl = fetchMock().mockResolvedValue(jsonResponse(result));
+    const file = new File([csv], 'athletes.csv', { type: 'text/csv' });
+
+    await expect(importAdminAthletes(file)).resolves.toMatchObject({ created_count: 1 });
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe('/api/v1/admin/athletes/import');
+    expect(init?.method).toBe('POST');
+    expect(init?.body).toBeInstanceOf(FormData);
+    const form = init?.body as FormData;
+    const uploaded = form.get('file') as File;
+    expect(uploaded).toBeInstanceOf(File);
+    expect(uploaded.name).toBe('athletes.csv');
+    expect(await uploaded.text()).toBe(csv);
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer unit-test-token');
   });
 });
 

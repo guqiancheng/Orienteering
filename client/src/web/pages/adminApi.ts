@@ -30,6 +30,15 @@ export type EventHistory = components['schemas']['EventHistoryResponse'];
 export type HistoryRunItem = components['schemas']['HistoryRunItem'];
 export type PurgeMediaResult = components['schemas']['PurgeMediaResponse'];
 export type TrainingSettingResult = components['schemas']['TrainingSettingResponse'];
+export type AdminAthlete = components['schemas']['AthleteAdminResponse'];
+export type CreateAthleteBody = components['schemas']['CreateAthleteRequest'];
+export type UpdateAthleteBody = components['schemas']['UpdateAthleteRequest'];
+export type AthleteImportResult = components['schemas']['AthleteImportResponse'];
+export type AthleteImportRow = components['schemas']['AthleteImportRow'];
+export type AthleteImportRowStatus = components['schemas']['AthleteImportRowStatus'];
+export type AthleteHistory = components['schemas']['AthleteHistoryResponse'];
+export type AthleteRunSummary = components['schemas']['AthleteRunSummary'];
+export type DeleteAthleteTracksResult = components['schemas']['DeleteAthleteTracksResponse'];
 
 const TOKEN_KEY = 'orienteering.admin.token.v1';
 const TOKEN_EXPIRES_KEY = 'orienteering.admin.token_expires_at.v1';
@@ -185,6 +194,19 @@ export function describeApiError(error: unknown): string {
   if (error.code === 'SURVEY_POINT_NOT_FOUND') {
     return '所选手机采集点不属于当前赛事或已被移除，请刷新采集点池后重试。';
   }
+  if (error.code === 'ATHLETE_EXISTS') {
+    const memberCode = typeof error.details?.member_code === 'string' ? error.details.member_code : '';
+    return `队员编号${memberCode ? `「${memberCode}」` : ''}已存在，请更换编号或直接编辑已有队员。`;
+  }
+  if (error.code === 'INVALID_CSV') {
+    const missing = detailList(error.details, 'missing_columns');
+    const suffix = missing ? `（缺少列：${missing}）` : '';
+    const message = error.message?.trim() || 'CSV 文件格式不正确';
+    return `${message}${suffix}。请使用包含 member_code,name,group_name,pin 表头的 UTF-8 或 GB18030 CSV 文件。`;
+  }
+  if (error.code === 'ATHLETE_NOT_FOUND') {
+    return '队员不存在或已被移除，请刷新队员列表后重试。';
+  }
   const message = error.message?.trim() || '请求失败';
   const code = error.code ? `（${error.code}）` : '';
   if (error.status === 409) return `${message}${code} 当前状态或版本已变化，请刷新后重试。`;
@@ -192,10 +214,14 @@ export function describeApiError(error: unknown): string {
   return `${message}${code}`;
 }
 
+function detailList(details: Record<string, unknown>, key: string): string {
+  const value = details?.[key];
+  if (!Array.isArray(value)) return '';
+  return value.filter((item): item is string => typeof item === 'string').join('、');
+}
+
 function missingDetailLabels(details: Record<string, unknown>): string {
-  const missing = details?.missing;
-  if (!Array.isArray(missing)) return '';
-  return missing.filter((item): item is string => typeof item === 'string').join('、');
+  return detailList(details, 'missing');
 }
 
 export async function loginAdmin(password: string): Promise<void> {
@@ -506,4 +532,49 @@ export function updateEventTrainingSetting(
     '/api/v1/admin/events/{id}/training-setting',
     { pathParams: { id: eventId }, body },
   );
+}
+
+/** v2.1 P2 队员管理、CSV 逐行导入、个人历史与个人轨迹删除调用。 */
+
+export async function listAdminAthletes(signal?: AbortSignal): Promise<AdminAthlete[]> {
+  const response = await apiClient.request('get', '/api/v1/admin/athletes', { signal });
+  return response.items ?? [];
+}
+
+export function createAdminAthlete(body: CreateAthleteBody): Promise<AdminAthlete> {
+  return apiClient.request('post', '/api/v1/admin/athletes', { body });
+}
+
+export function updateAdminAthlete(
+  athleteId: number,
+  body: UpdateAthleteBody,
+): Promise<AdminAthlete> {
+  return apiClient.request('patch', '/api/v1/admin/athletes/{id}', {
+    pathParams: { id: athleteId },
+    body,
+  });
+}
+
+export async function importAdminAthletes(file: File): Promise<AthleteImportResult> {
+  const form = new FormData();
+  form.append('file', file, file.name || 'athletes.csv');
+  return apiClient.requestMultipart('post', '/api/v1/admin/athletes/import', form);
+}
+
+export function deleteAdminAthleteTracks(
+  athleteId: number,
+): Promise<DeleteAthleteTracksResult> {
+  return apiClient.request('delete', '/api/v1/admin/athletes/{id}/tracks', {
+    pathParams: { id: athleteId },
+  });
+}
+
+export function getAdminAthleteHistory(
+  athleteId: number,
+  signal?: AbortSignal,
+): Promise<AthleteHistory> {
+  return apiClient.request('get', '/api/v1/admin/athletes/{id}/history', {
+    pathParams: { id: athleteId },
+    signal,
+  });
 }

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { Compass, History as HistoryIcon, ListChecks, LogOut, Map as MapIcon, Plus, Waves } from 'lucide-react';
+import { Compass, History as HistoryIcon, ListChecks, LogOut, Map as MapIcon, Plus, Users, Waves } from 'lucide-react';
 import { AnimatedTabs, cn, StatusPulse, TopoBeamsBackground } from '../ui';
 import { useTacticalReducedMotion } from '../ui/useTacticalReducedMotion';
 import { WEB_ROUTES } from '../paths';
@@ -20,6 +20,7 @@ function buildNavItems() {
   return [
     { to: WEB_ROUTES.EVENTS, label: '赛事列表', icon: ListChecks },
     { to: WEB_ROUTES.HISTORY, label: '历史赛事', icon: HistoryIcon },
+    { to: WEB_ROUTES.ATHLETES, label: '队员管理', icon: Users },
     { to: WEB_ROUTES.MAP_STUDIO, label: '制图台', icon: MapIcon },
     { to: WEB_ROUTES.EVENT_NEW, label: '新建赛事', icon: Plus },
   ] as const;
@@ -31,6 +32,9 @@ function isNavActive(pathname: string, to: string): boolean {
     return pathname === WEB_ROUTES.EVENTS || /^\/events\/\d+(\/course)?$/.test(pathname);
   }
   if (to === WEB_ROUTES.HISTORY) return pathname.startsWith(WEB_ROUTES.HISTORY);
+  if (to === WEB_ROUTES.ATHLETES) {
+    return pathname === WEB_ROUTES.ATHLETES || /^\/athletes\/\d+(\/history)?$/.test(pathname);
+  }
   return pathname === WEB_ROUTES.MAP_STUDIO || pathname.endsWith('/map-studio');
 }
 
