@@ -12,6 +12,7 @@ import {
   Smartphone,
   Sun,
   Trash2,
+  UserRound,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient, isApiClientError } from '../../shared/api';
@@ -34,6 +35,7 @@ import {
 import { useMobileTheme } from './mobileTheme';
 import { buildRedeemedSession, hasLocalPlayerRecord } from './settingsFlow';
 import { useExitFlow } from './useExitFlow';
+import { loadActiveAthleteSession, type AthleteSession } from '../session/athleteSession';
 
 const SERVER_URL_EXAMPLE = 'http://192.168.1.23:8000'; // NOSONAR: 局域网调试地址示例，用户可配置 HTTPS。
 
@@ -101,6 +103,7 @@ export default function SettingsPage({
 }: SettingsPageProps = {}) {
   const navigate = useNavigate();
   const [session, setSession] = useState<PlayerSession | null>(initialSession ?? null);
+  const [athleteSession, setAthleteSession] = useState<AthleteSession | null>(null);
   const [serverUrl, setServerUrl] = useState(initialServerUrl ?? '');
   const [urlError, setUrlError] = useState<string | null>(null);
   const [urlNotice, setUrlNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
@@ -136,6 +139,18 @@ export default function SettingsPage({
       cancelled = true;
     };
   }, [initialSession, initialServerUrl]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadActiveAthleteSession()
+      .then((stored) => {
+        if (!cancelled) setAthleteSession(stored);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!scanOpen || !scanVideo) return;
@@ -352,6 +367,37 @@ export default function SettingsPage({
             <span className="mobile-switch-thumb" aria-hidden="true" />
           </button>
         </div>
+      </Card>
+
+      <Card className="p-4">
+        <div className="flex items-center gap-2">
+          <UserRound size={20} className="text-mobile-primary" aria-hidden="true" />
+          <h2 className="text-lg font-bold">队员模式</h2>
+        </div>
+        {athleteSession ? (
+          <>
+            <p className="mt-2 text-base leading-6 text-mobile-muted">
+              当前已登录队员：{athleteSession.athlete.name}（队员编号 {athleteSession.athlete.member_code}）。
+              历史摘要按当前服务器与队员账号隔离保存。
+            </p>
+            <Button className="mt-3 w-full" onClick={() => navigate(MOBILE_ROUTES.HUB)}>
+              进入队员主页
+            </Button>
+          </>
+        ) : (
+          <>
+            <p className="mt-2 text-base leading-6 text-mobile-muted">
+              本机未登录队员账号。队员登录后可查看个人历史战绩与个人战报；切换服务器后会切换到对应服务器的隔离槽位，需重新登录该服务器的队员账号。
+            </p>
+            <Button
+              variant="secondary"
+              className="mt-3 w-full"
+              onClick={() => navigate(MOBILE_ROUTES.ATHLETE_LOGIN)}
+            >
+              队员登录
+            </Button>
+          </>
+        )}
       </Card>
 
       <Card className="p-4">
