@@ -164,6 +164,8 @@ class Settings:
     database_url: str
     cors_origins: tuple[str, ...]
     web_dist_dir: Path = WEB_DIST_DIR
+    #: Hours after ``events.ended_at`` during which member track segments may arrive.
+    track_upload_grace_hours: int = 72
 
 
 def load_settings(*, load_dotenv_file: bool = True) -> Settings:
@@ -181,6 +183,11 @@ def load_settings(*, load_dotenv_file: bool = True) -> Settings:
         default=120,
         name="REVIEW_WINDOW_SECONDS",
     )
+    track_upload_grace_hours = _parse_positive_int(
+        os.getenv("TRACK_UPLOAD_GRACE_HOURS"),
+        default=72,
+        name="TRACK_UPLOAD_GRACE_HOURS",
+    )
     database_url = os.getenv("DATABASE_URL", "").strip()
     if not database_url:
         data_dir.mkdir(parents=True, exist_ok=True)
@@ -195,6 +202,7 @@ def load_settings(*, load_dotenv_file: bool = True) -> Settings:
         data_dir=data_dir,
         database_url=database_url,
         cors_origins=_parse_cors_origins(os.getenv("CORS_ORIGINS")),
+        track_upload_grace_hours=track_upload_grace_hours,
     )
 
 

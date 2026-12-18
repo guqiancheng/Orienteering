@@ -902,7 +902,8 @@ export default function ResultPage({
             <h2 className="text-lg font-bold">重跑或退出比赛</h2>
             <p className="mt-2 text-base leading-6 text-mobile-muted">
               {exitFlow.copy.level === 'strong'
-                ? '本机仍有未上传完成的比赛记录或照片。继续退出会永久删除本机未上传资料；服务器已收到的记录将按实际状态保留。'
+                ? (exitFlow.copy.warning ??
+                  '本机仍有未上传完成的比赛记录或照片。继续退出会永久删除本机未上传资料；服务器已收到的记录将按实际状态保留。')
                 : '退出后会清空本机当前记录与照片缓存，回到空白报名页；已提交的成绩会保留在服务器。'}
             </p>
             {exitFlow.error ? (

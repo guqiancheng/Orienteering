@@ -51,6 +51,7 @@ export function pickRaceData(state: RaceData): RaceData {
   return {
     deviceId: state.deviceId,
     joinRequestId: state.joinRequestId,
+    entryMode: state.entryMode,
     event: state.event,
     run: state.run,
     startSnapshot: state.startSnapshot,
@@ -60,6 +61,16 @@ export function pickRaceData(state: RaceData): RaceData {
     localStopped: state.localStopped,
     expectedAttemptIds: state.expectedAttemptIds,
     receipt: state.receipt,
+    expectedSegmentKeys: state.expectedSegmentKeys,
+    pendingTrackFiles: [...state.pendingTrackFiles],
+    pendingTrackCleanupFiles: [...state.pendingTrackCleanupFiles],
+    uploadedTrackKeys: [...state.uploadedTrackKeys],
+    trackSealPending: state.trackSealPending,
+    trackSealError: state.trackSealError,
+    trackUploadComplete: state.trackUploadComplete,
+    trackUploadStatus: state.trackUploadStatus,
+    trackUploadError: state.trackUploadError,
+    trackNextRetryAt: state.trackNextRetryAt,
     retakeReturnSeq: state.retakeReturnSeq,
     currentSeq: state.currentSeq,
     unlockedThrough: state.unlockedThrough,
@@ -104,6 +115,15 @@ function normalizePendingCapture(raw: unknown): PendingCapture | null {
 
 const VALID_VIEWS = new Set<RaceView>(['join', 'race', 'confirm', 'upload', 'result']);
 const VALID_FINISH_TYPES = new Set<FinishType>(['FINISHED', 'ABANDONED']);
+const VALID_TRACK_STATUSES = new Set<string>([
+  'idle',
+  'running',
+  'waiting',
+  'complete',
+  'window_closed',
+  'auth_failed',
+  'conflict',
+]);
 const VALID_UPLOAD_STATUSES = new Set<UploadStatus>([
   'idle',
   'running',
@@ -229,9 +249,36 @@ export function normalizeRaceData(persisted: unknown, nowMs: number = Date.now()
     view = 'upload';
   }
 
+  const entryMode = partial.entryMode === 'MEMBER' ? 'MEMBER' : 'LIGHTWEIGHT';
+  const trackStatusCandidate =
+    typeof partial.trackUploadStatus === 'string' &&
+    VALID_TRACK_STATUSES.has(partial.trackUploadStatus)
+      ? partial.trackUploadStatus
+      : 'idle';
+  const trackUploadStatus = (
+    trackStatusCandidate === 'running' ? 'idle' : trackStatusCandidate
+  ) as RaceData['trackUploadStatus'];
+  const pendingTrackFiles = Array.isArray(partial.pendingTrackFiles)
+    ? partial.pendingTrackFiles.filter(
+        (file): file is string => typeof file === 'string' && file.length > 0,
+      )
+    : [];
+  const pendingTrackCleanupFiles = Array.isArray(partial.pendingTrackCleanupFiles)
+    ? partial.pendingTrackCleanupFiles.filter(
+        (file): file is string => typeof file === 'string' && file.length > 0,
+      )
+    : [];
+  const uploadedTrackKeys = Array.isArray(partial.uploadedTrackKeys)
+    ? partial.uploadedTrackKeys.filter(
+        (key): key is string => typeof key === 'string' && key.length > 0,
+      )
+    : [];
+  const trackSealPending = partial.trackSealPending === true;
+
   return {
     ...base,
     ...partial,
+    entryMode,
     run,
     startSnapshot,
     finishSnapshot: localStopped ? finishSnapshot : null,
@@ -241,6 +288,26 @@ export function normalizeRaceData(persisted: unknown, nowMs: number = Date.now()
       ? partial.expectedAttemptIds.filter((id): id is string => typeof id === 'string')
       : null,
     receipt: localStopped ? (partial.receipt ?? null) : null,
+    expectedSegmentKeys: localStopped && Array.isArray(partial.expectedSegmentKeys)
+      ? partial.expectedSegmentKeys.filter((key): key is string => typeof key === 'string')
+      : null,
+    pendingTrackFiles,
+    pendingTrackCleanupFiles,
+    uploadedTrackKeys,
+    trackSealPending,
+    trackSealError:
+      typeof partial.trackSealError === 'string' ? partial.trackSealError : null,
+    trackUploadComplete: trackSealPending
+      ? false
+      : typeof partial.trackUploadComplete === 'boolean'
+        ? partial.trackUploadComplete
+        : true,
+    trackUploadStatus,
+    trackUploadError: typeof partial.trackUploadError === 'string' ? partial.trackUploadError : null,
+    trackNextRetryAt:
+      typeof partial.trackNextRetryAt === 'number' && Number.isFinite(partial.trackNextRetryAt)
+        ? partial.trackNextRetryAt
+        : null,
     attempts,
     pendingCapture,
     unlockedThrough,
@@ -261,6 +328,39 @@ export function normalizeRaceData(persisted: unknown, nowMs: number = Date.now()
       nextRetryAt: null,
     },
   };
+}
+
+export type TrackCompletionState = Pick<
+  RaceData,
+  'localStopped' | 'pendingTrackFiles' | 'pendingTrackCleanupFiles' | 'trackSealPending'
+>;
+
+/**
+ * Single source of truth for whether a member run's track upload may be marked
+ * complete: the run must be locally stopped, fully sealed, have zero pending
+ * segment uploads, and have zero pending local file cleanups.
+ */
+export function getTrackCompletionBlocker(
+  state: TrackCompletionState,
+  sealError?: string | null,
+): string | null {
+  if (!state.localStopped) {
+    return 'TRACK_RUN_NOT_STOPPED';
+  }
+  if (state.trackSealPending) {
+    return sealError || 'TRACK_SEAL_PENDING';
+  }
+  if (state.pendingTrackFiles.length > 0) {
+    return 'TRACK_PENDING_REMAINS';
+  }
+  if (state.pendingTrackCleanupFiles.length > 0) {
+    return 'TRACK_CLEANUP_PENDING';
+  }
+  return null;
+}
+
+export function canCompleteTrackUpload(state: TrackCompletionState): boolean {
+  return getTrackCompletionBlocker(state) === null;
 }
 
 export function hasAttemptForEveryControl(

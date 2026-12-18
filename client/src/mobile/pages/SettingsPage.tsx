@@ -17,8 +17,14 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { apiClient, isApiClientError } from '../../shared/api';
 import { Badge, Button, Card, Dialog, Field, HoldButton } from '../../shared/ui';
-import { EXIT_LOCAL_CLEANUP_ERROR_MESSAGE, getRaceStore } from '../race';
+import {
+  EXIT_LOCAL_CLEANUP_ERROR_MESSAGE,
+  ensureMemberTrackRecording,
+  getRaceStore,
+} from '../race';
 import { startQrVideoScan, type QrScanHandle } from '../native/scanner';
+import { prepareNewMemberTrackRecording, trackDirectoryOwner } from '../race/trackRecorder';
+import { getSessionGeneration } from '../race/session';
 import { MOBILE_ROUTES } from '../paths';
 import { ExitRunDialog } from './ExitRunDialog';
 import { exitCurrentRunFromPage, logoutMemberMode } from './exitFlow';
@@ -275,6 +281,14 @@ export default function SettingsPage({
       setSession(nextSession);
       setRedeemedSession(nextSession);
       setTakeoverCode('');
+      if (nextSession.entryMode === 'MEMBER') {
+        // Persist the redeemed credentials before local admission. A failed
+        // move can be retried at the lobby without redeeming the code again.
+        const generation = getSessionGeneration();
+        await prepareNewMemberTrackRecording(trackDirectoryOwner(nextSession));
+        if (generation !== getSessionGeneration()) return;
+        await ensureMemberTrackRecording(nextSession.entryMode);
+      }
       onRedeemed?.(nextSession);
     } catch (error) {
       setRedeemError(describeTakeoverError(error));

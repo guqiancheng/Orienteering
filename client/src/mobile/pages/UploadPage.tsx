@@ -16,10 +16,14 @@ import { Badge, Button, Card } from '../../shared/ui';
 import {
   conflictingUploadAttempts,
   createRaceApi,
+  createTrackUploadQueue,
   createUploadQueue,
+  detectTrackSegmentGaps,
   getRaceStore,
   type RaceApi,
   type RaceStoreHandle,
+  type TrackUploadApi,
+  type TrackUploadQueue,
   type UploadQueue,
   type UploadStatus,
 } from '../race';
@@ -33,6 +37,8 @@ export interface UploadPageProps {
   store?: RaceStoreHandle;
   /** Shared queue from the app wiring; a page-local queue is created when omitted. */
   queue?: UploadQueue;
+  /** Shared member track segment queue from the app wiring. */
+  trackQueue?: TrackUploadQueue;
   api?: RaceApi;
 }
 
@@ -123,11 +129,104 @@ const TERMINAL_UPLOAD_STATUSES: ReadonlySet<UploadStatus> = new Set([
   'rejected',
 ]);
 
+function trackSealPendingCopy(trackSealError: string | null | undefined): {
+  text: string;
+  tone: 'warning';
+  badge: string;
+} {
+  if (trackSealError?.includes('TRACK_UNPUBLISHED_PENDING')) {
+    return {
+      text: '检测到未发布的本机轨迹残留，已保留且不会在退出时删除；成绩停表与照片上传不受影响。',
+      tone: 'warning',
+      badge: '残留待处理',
+    };
+  }
+  if (trackSealError?.includes('TRACK_UNPUBLISHED_ENUM_FAILED')) {
+    return {
+      text: '无法可靠检查本机未发布轨迹残留，暂不标记轨迹完成；成绩停表与照片上传不受影响。',
+      tone: 'warning',
+      badge: '待检查',
+    };
+  }
+  return {
+    text: '轨迹封存尚未完成，稍后会自动重试；成绩停表与照片上传不受影响。',
+    tone: 'warning',
+    badge: '封存待重试',
+  };
+}
+
+function trackUploadStatusText(race: {
+  trackUploadStatus: string;
+  pendingTrackFiles: string[];
+  pendingTrackCleanupFiles: string[];
+  trackSealPending: boolean;
+  trackSealError?: string | null;
+  trackUploadComplete: boolean;
+}): { text: string; tone: 'neutral' | 'success' | 'warning' | 'danger'; badge: string } {
+  switch (race.trackUploadStatus) {
+    case 'complete':
+      return { text: '轨迹已上传完成。', tone: 'success', badge: '已收齐' };
+    case 'running':
+      return { text: '正在上传轨迹分段…', tone: 'neutral', badge: '上传中' };
+    case 'waiting':
+      if (race.trackSealPending) {
+        return trackSealPendingCopy(race.trackSealError);
+      }
+      return {
+        text: '轨迹上传暂不可用，稍后自动重试（关赛后 72 小时内均可补传）。',
+        tone: 'warning',
+        badge: '待重试',
+      };
+    case 'window_closed':
+      return {
+        text: '已超过关赛 72 小时补传窗口，不再上传轨迹；已上传的照片与成绩不受影响。',
+        tone: 'warning',
+        badge: '已关闭',
+      };
+    case 'auth_failed':
+      return {
+        text: '参赛凭证已失效，已停止补传并清理本机未传轨迹；可联系工作人员核验。',
+        tone: 'danger',
+        badge: '已停止',
+      };
+    case 'conflict':
+      return {
+        text: '轨迹与服务器记录不一致，已停止自动重试，请联系工作人员核对。',
+        tone: 'danger',
+        badge: '已停止',
+      };
+    default:
+      if (race.trackSealPending) {
+        return trackSealPendingCopy(race.trackSealError);
+      }
+      if (race.pendingTrackCleanupFiles.length > 0) {
+        return {
+          text: '轨迹已上传，正在清理本机临时分段文件，稍后自动重试。',
+          tone: 'warning',
+          badge: '清理中',
+        };
+      }
+      if (race.trackUploadComplete && race.pendingTrackFiles.length === 0) {
+        return { text: '本次没有需要上传的轨迹。', tone: 'neutral', badge: '无轨迹' };
+      }
+      return {
+        text: `待上传 ${race.pendingTrackFiles.length} 段轨迹，联网后自动上传。`,
+        tone: 'warning',
+        badge: '待上传',
+      };
+  }
+}
+
 /**
  * 停表回执与集中上传页（docs/PRD.md §3、docs/TECH_PLAN.md §4.5）。
  * 上传顺序、幂等重试、退避与终态判定全部由 M3-2 队列负责，本页只展示双态与进度。
  */
-export default function UploadPage({ store = getRaceStore(), queue, api }: UploadPageProps = {}) {
+export default function UploadPage({
+  store = getRaceStore(),
+  queue,
+  trackQueue,
+  api,
+}: UploadPageProps = {}) {
   const navigate = useNavigate();
   const race = useStore(store.store);
   const [failure, setFailure] = useState<string | null>(null);
@@ -142,6 +241,18 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
         ready: store.ready,
       }),
     [api, queue, store],
+  );
+
+  const memberTrackQueue = useMemo(
+    () =>
+      trackQueue ??
+      createTrackUploadQueue({
+        store: store.store,
+        api: (api ?? createRaceApi(apiClient)) as RaceApi & TrackUploadApi,
+        ready: store.ready,
+        flush: store.flush,
+      }),
+    [api, store, trackQueue],
   );
 
   const terminalStatus = TERMINAL_UPLOAD_STATUSES.has(race.upload.status);
@@ -161,6 +272,37 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
     };
   }, [race.localStopped, terminalStatus, uploadQueue]);
 
+  const trackTerminal =
+    race.trackUploadComplete ||
+    race.trackUploadStatus === 'conflict' ||
+    race.trackUploadStatus === 'window_closed' ||
+    race.trackUploadStatus === 'auth_failed';
+
+  const trackHasPendingWork =
+    race.pendingTrackFiles.length > 0 ||
+    race.pendingTrackCleanupFiles.length > 0 ||
+    race.trackSealPending;
+
+  useEffect(() => {
+    if (
+      !race.localStopped ||
+      race.entryMode !== 'MEMBER' ||
+      !race.receipt ||
+      trackTerminal ||
+      !trackHasPendingWork
+    ) {
+      return;
+    }
+    void memberTrackQueue.start().catch(() => undefined);
+  }, [
+    race.localStopped,
+    race.entryMode,
+    race.receipt,
+    trackTerminal,
+    trackHasPendingWork,
+    memberTrackQueue,
+  ]);
+
   const run = race.run;
   const receipt = race.receipt;
   const expected = race.expectedAttemptIds ?? [];
@@ -172,11 +314,23 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
   const conflicts = conflictingUploadAttempts(race);
   const missing = receipt?.missing ?? [];
   const status = queueStatusText(race.upload.status);
+  const trackStatus = trackUploadStatusText(race);
+  const trackGaps = detectTrackSegmentGaps(race.expectedSegmentKeys ?? []);
 
   const handleRetry = () => {
     setFailure(null);
     void uploadQueue.start().catch((error: unknown) => setFailure(describeFailure(error)));
     uploadQueue.nudge();
+    if (
+      race.entryMode === 'MEMBER' &&
+      race.localStopped &&
+      race.receipt &&
+      !trackTerminal &&
+      trackHasPendingWork
+    ) {
+      void memberTrackQueue.start().catch(() => undefined);
+      memberTrackQueue.nudge();
+    }
   };
 
   if (!run) {
@@ -343,6 +497,49 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
         </div>
       </Card>
 
+      {race.entryMode === 'MEMBER' ? (
+        <Card className="p-4" data-track-upload-status={race.trackUploadStatus}>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold tracking-wide text-mobile-muted">轨迹上传</p>
+              <h2 className="mt-1 text-xl font-bold leading-tight">
+                {race.pendingTrackFiles.length > 0
+                  ? `待补传 ${race.pendingTrackFiles.length} 段`
+                  : race.trackUploadComplete
+                    ? '无待补传分段'
+                    : '轨迹处理中'}
+              </h2>
+            </div>
+            <Badge tone={trackStatus.tone}>{trackStatus.badge}</Badge>
+          </div>
+          <p className="mt-3 text-base leading-6 text-mobile-muted">{trackStatus.text}</p>
+          {trackGaps.hasGap ? (
+            <p
+              className="mt-2 text-sm leading-6 text-mobile-muted"
+              data-track-gap={trackGaps.reasons.join(',')}
+            >
+              {trackGaps.reasons.includes('DEVICE_CHANGE')
+                ? '检测到换机断档：轨迹由不同设备的多个分段组成，换机前已上传的分段会保留并标注断档。'
+                : '检测到重启断档：轨迹跨越多个启动周期，已按断档标记保存。'}
+            </p>
+          ) : null}
+          {race.trackSealPending && race.trackSealError ? (
+            <p className="mt-2 text-sm leading-6 text-mobile-muted">
+              封存待处理详情（供管理员核对）：{race.trackSealError}
+            </p>
+          ) : race.trackUploadError ? (
+            <p className="mt-2 text-sm leading-6 text-mobile-muted">
+              轨迹状态详情（供管理员核对）：{race.trackUploadError}
+            </p>
+          ) : null}
+          {race.trackNextRetryAt ? (
+            <p className="mt-2 text-sm leading-6 text-mobile-muted">
+              预计 {formatTime(race.trackNextRetryAt)} 自动重试轨迹上传。
+            </p>
+          ) : null}
+        </Card>
+      ) : null}
+
       <div className="flex items-start gap-2 rounded-xl border border-mobile-divider bg-mobile-surface p-3 text-xs leading-5 text-mobile-muted">
         {race.upload.status === 'complete' ? (
           <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-mobile-primary" aria-hidden="true" />
@@ -358,7 +555,8 @@ export default function UploadPage({ store = getRaceStore(), queue, api }: Uploa
         <h2 className="text-lg font-bold">退出比赛</h2>
         <p className="mt-2 text-base leading-6 text-mobile-muted">
           {exitFlow.copy.level === 'strong'
-            ? '本机仍有未上传完成的比赛记录或照片。继续退出会永久删除本机未上传资料；服务器已收到的记录将按实际状态保留。'
+            ? (exitFlow.copy.warning ??
+              '本机仍有未上传完成的比赛记录或照片。继续退出会永久删除本机未上传资料；服务器已收到的记录将按实际状态保留。')
             : '本机记录已同步至服务器。可以退出或重跑，退出后会清空本机当前记录与照片缓存，回到空白报名页。'}
         </p>
         {exitFlow.error ? (

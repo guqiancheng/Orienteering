@@ -67,11 +67,27 @@ public class TrackSegmentWriterTest {
         assertTrue(lines.get(1).contains("\"elapsedRealtimeNanos\":124456789000"));
         assertEquals(2, writer.getPointCount());
         assertEquals("tracks/" + writer.getFile().getName(), writer.getRelativePath());
-        assertTrue(writer.getRelativePath().endsWith(".ndjson"));
+        assertTrue(writer.getRelativePath().endsWith(".ndjson.active"));
         assertTrue(writer.getRelativePath().startsWith("tracks/"));
 
         writer.close();
         assertTrue(writer.isClosed());
+        assertTrue(writer.publish());
+        assertTrue(writer.isPublished());
+        assertTrue(writer.getRelativePath().endsWith(".ndjson"));
+        assertTrue(writer.publish());
+    }
+
+    @Test
+    public void closedEmptySegmentLeavesNoActiveFile() throws Exception {
+        File dataDir = temporaryFolder.newFolder("zero-points");
+        TrackSegmentWriter writer = TrackSegmentWriter.open(dataDir, "boot", 123L, 456L);
+        assertTrue(writer.getFile().exists());
+        writer.flush();
+        writer.close();
+        assertFalse(writer.publish());
+        assertFalse(writer.getFile().exists());
+        assertFalse(writer.publish());
     }
 
     @Test

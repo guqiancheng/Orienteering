@@ -16,6 +16,8 @@ import java.util.List;
 final class TrackRecorderController {
     static final long AUTO_STOP_TIMEOUT_MS = 6L * 60L * 60L * 1000L;
     private static final long AUTO_STOP_TIMEOUT_NANOS = AUTO_STOP_TIMEOUT_MS * 1_000_000L;
+    static final long DEFAULT_SEGMENT_ROTATE_INTERVAL_MS = 5L * 60L * 1000L;
+    static final int DEFAULT_SEGMENT_ROTATE_MAX_POINTS = 500;
 
     static final String REASON_USER_STOP = "USER_STOP";
     static final String REASON_AUTO_STOP_6H = "AUTO_STOP_6H";
@@ -122,6 +124,8 @@ final class TrackRecorderController {
     private final Platform platform;
     private final Scheduler scheduler;
     private final File dataDir;
+    private final long segmentRotateIntervalNanos;
+    private final int segmentRotateMaxPoints;
     private final Object lock = new Object();
     private final List<StopCallback> pendingStopCallbacks = new ArrayList<>();
 
@@ -130,18 +134,40 @@ final class TrackRecorderController {
     private String bootId;
     private String segmentFile;
     private long startedElapsedRealtimeNanos;
+    private long segmentStartedElapsedRealtimeNanos;
+    private boolean rotating;
     private int pointCount;
     private String stopReason;
     private Scheduler.Cancelable autoStopDeadline;
     private StopResult lastStopResult;
 
     TrackRecorderController(Platform platform, Scheduler scheduler, File dataDir) {
+        this(
+            platform,
+            scheduler,
+            dataDir,
+            DEFAULT_SEGMENT_ROTATE_INTERVAL_MS,
+            DEFAULT_SEGMENT_ROTATE_MAX_POINTS
+        );
+    }
+
+    TrackRecorderController(
+        Platform platform,
+        Scheduler scheduler,
+        File dataDir,
+        long segmentRotateIntervalMs,
+        int segmentRotateMaxPoints
+    ) {
         if (platform == null || scheduler == null || dataDir == null) {
             throw new IllegalArgumentException("platform, scheduler and dataDir are required");
         }
         this.platform = platform;
         this.scheduler = scheduler;
         this.dataDir = dataDir;
+        this.segmentRotateIntervalNanos = segmentRotateIntervalMs > 0L
+            ? segmentRotateIntervalMs * 1_000_000L
+            : 0L;
+        this.segmentRotateMaxPoints = Math.max(0, segmentRotateMaxPoints);
     }
 
     /**
@@ -163,6 +189,8 @@ final class TrackRecorderController {
             this.bootId = newWriter.getBootId();
             this.segmentFile = newWriter.getRelativePath();
             this.startedElapsedRealtimeNanos = startedElapsedRealtimeNanos;
+            this.segmentStartedElapsedRealtimeNanos = startedElapsedRealtimeNanos;
+            this.rotating = false;
             this.pointCount = 0;
             this.stopReason = null;
             TrackSegmentWriter.clearStopRecord(dataDir);
@@ -190,6 +218,7 @@ final class TrackRecorderController {
     boolean append(TrackSegmentWriter.TrackPoint point) {
         TrackSegmentWriter activeWriter;
         final boolean deadlineReached;
+        boolean shouldRotate = false;
         synchronized (lock) {
             if (state != State.RUNNING || writer == null) {
                 return false;
@@ -200,6 +229,10 @@ final class TrackRecorderController {
                 activeWriter = null;
             } else {
                 activeWriter = writer;
+                shouldRotate = !rotating && point != null && point.isValid() && shouldRotateLocked(
+                    activeWriter,
+                    point.elapsedRealtimeNanos
+                );
             }
         }
         if (deadlineReached) {
@@ -207,6 +240,15 @@ final class TrackRecorderController {
             // immediately even if the deadline wakeup has not been delivered.
             stop(REASON_AUTO_STOP_6H, null);
             return false;
+        }
+        if (shouldRotate) {
+            rotateSegment(point.elapsedRealtimeNanos, point.timestamp);
+            synchronized (lock) {
+                if (state != State.RUNNING || writer == null) {
+                    return false;
+                }
+                activeWriter = writer;
+            }
         }
         try {
             boolean appended = activeWriter.append(point);
@@ -222,6 +264,93 @@ final class TrackRecorderController {
             stop(REASON_WRITE_FAILED, null);
             return false;
         }
+    }
+
+    /**
+     * Rotates the active NDJSON segment without interrupting location updates,
+     * removing the foreground notification, writing last-stop.json, or
+     * resetting the 6h auto-stop deadline. The previous segment is flushed and
+     * closed BEFORE {@code segmentFile} switches so consumers never observe an
+     * unflushed file as closed.
+     */
+    boolean rotateSegment(long elapsedRealtimeNanos, long wallClockMs) {
+        final TrackSegmentWriter previousWriter;
+        final String currentBootId;
+        synchronized (lock) {
+            if (state != State.RUNNING || writer == null || rotating || writer.getPointCount() == 0) {
+                return false;
+            }
+            rotating = true;
+            previousWriter = writer;
+            currentBootId = bootId;
+        }
+
+        TrackSegmentWriter newWriter = null;
+        try {
+            newWriter = TrackSegmentWriter.open(
+                dataDir,
+                currentBootId,
+                elapsedRealtimeNanos,
+                wallClockMs
+            );
+            previousWriter.flush();
+            previousWriter.close();
+            previousWriter.publish();
+            synchronized (lock) {
+                if (state != State.RUNNING || writer != previousWriter) {
+                    // stop() raced in while rotating; discard the unused file.
+                    closeQuietly(newWriter);
+                    deleteQuietly(newWriter);
+                    return false;
+                }
+                this.writer = newWriter;
+                this.segmentFile = newWriter.getRelativePath();
+                this.segmentStartedElapsedRealtimeNanos = elapsedRealtimeNanos;
+                this.pointCount = 0;
+                newWriter = null;
+                return true;
+            }
+        } catch (IOException | RuntimeException error) {
+            if (newWriter != null) {
+                closeQuietly(newWriter);
+                deleteQuietly(newWriter);
+            }
+            return false;
+        } finally {
+            synchronized (lock) {
+                rotating = false;
+            }
+        }
+    }
+
+    private static void deleteQuietly(TrackSegmentWriter target) {
+        if (target == null || target.getPointCount() > 0) {
+            return;
+        }
+        try {
+            target.getFile().delete();
+        } catch (RuntimeException ignored) {}
+    }
+
+    private boolean shouldRotateLocked(TrackSegmentWriter activeWriter, long elapsedRealtimeNanos) {
+        int currentPoints = activeWriter.getPointCount();
+        if (currentPoints <= 0) {
+            return false;
+        }
+        if (segmentRotateMaxPoints > 0 && currentPoints >= segmentRotateMaxPoints) {
+            return true;
+        }
+        return segmentRotateIntervalNanos > 0L
+            && elapsedRealtimeNanos - segmentStartedElapsedRealtimeNanos >= segmentRotateIntervalNanos;
+    }
+
+    private static void closeQuietly(TrackSegmentWriter target) {
+        if (target == null) {
+            return;
+        }
+        try {
+            target.close();
+        } catch (IOException ignored) {}
     }
 
     /**
@@ -269,14 +398,11 @@ final class TrackRecorderController {
 
         final TrackSegmentWriter activeWriter = writerToClose;
         final int points = activeWriter != null ? activeWriter.getPointCount() : 0;
-        final TrackSegmentWriter.StopRecord record = new TrackSegmentWriter.StopRecord(
-            effectiveReason,
-            bootId,
-            segmentFile,
-            points,
-            System.currentTimeMillis(),
-            startedElapsedRealtimeNanos
-        );
+        final long currentSegmentStartNanos;
+        final String[] finalSegmentFile = new String[] { segmentFile };
+        synchronized (lock) {
+            currentSegmentStartNanos = segmentStartedElapsedRealtimeNanos;
+        }
         final Exception[] firstError = new Exception[1];
         TrackRecorderStopSequence.run(
             new TrackRecorderStopSequence.Resources() {
@@ -296,11 +422,21 @@ final class TrackRecorderController {
                 public void closeWriter() throws Exception {
                     if (activeWriter != null) {
                         activeWriter.close();
+                        activeWriter.publish();
+                        finalSegmentFile[0] = activeWriter.getRelativePath();
                     }
                 }
 
                 @Override
                 public void persistStopReason() throws Exception {
+                    TrackSegmentWriter.StopRecord record = new TrackSegmentWriter.StopRecord(
+                        effectiveReason,
+                        bootId,
+                        finalSegmentFile[0],
+                        points,
+                        System.currentTimeMillis(),
+                        currentSegmentStartNanos
+                    );
                     TrackSegmentWriter.writeStopRecord(dataDir, record);
                 }
 
@@ -317,7 +453,7 @@ final class TrackRecorderController {
             State.STOPPED,
             effectiveReason,
             bootId,
-            segmentFile,
+            finalSegmentFile[0],
             points,
             TrackSegmentWriter.STOP_RECORD_RELATIVE_PATH,
             errorMessage(firstError[0])
@@ -325,6 +461,7 @@ final class TrackRecorderController {
         List<StopCallback> lateCallbacks = null;
         synchronized (lock) {
             writer = null;
+            segmentFile = finalSegmentFile[0];
             state = State.STOPPED;
             stopReason = effectiveReason;
             pointCount = points;

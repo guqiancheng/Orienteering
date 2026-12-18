@@ -124,6 +124,8 @@ EXPECTED_V1_OPERATIONS: set[tuple[str, str]] = TELEMETRY_OPERATIONS | {
     ("POST", "/api/v1/events/{id}/runs"),
     ("POST", "/api/v1/runs/{id}/start"),
     ("POST", "/api/v1/runs/{id}/finish-intent"),
+    # V2-TRACK-UPLOAD-PIPELINE: member track segment upload (P4).
+    ("PUT", "/api/v1/runs/{id}/track"),
     ("PUT", "/api/v1/runs/{id}/attempts/{client_attempt_id}"),
     ("GET", "/api/v1/runs/{id}/result"),
     ("POST", "/api/v1/runs/{id}/confirm"),
@@ -251,6 +253,11 @@ V2_ATHLETE_BACKEND_OPERATIONS: set[tuple[str, str]] = {
     ("GET", "/api/v1/athlete/runs/{run_id}/poster.png"),
 }
 
+#: V2-TRACK-UPLOAD-PIPELINE mounts the P4 member track segment upload route.
+V2_TRACK_UPLOAD_OPERATIONS: set[tuple[str, str]] = {
+    ("PUT", "/api/v1/runs/{id}/track"),
+}
+
 IMPLEMENTED_OPERATIONS = (
     M2_1_IMPLEMENTED_OPERATIONS
     | M3_1A_IMPLEMENTED_OPERATIONS
@@ -260,6 +267,7 @@ IMPLEMENTED_OPERATIONS = (
     | V1_7_MAP_LIB_OPERATIONS
     | V2_HISTORY_BACKEND_OPERATIONS
     | V2_ATHLETE_BACKEND_OPERATIONS
+    | V2_TRACK_UPLOAD_OPERATIONS
     | TELEMETRY_OPERATIONS
     | {("GET", "/api/v1/health")}
 )
@@ -306,6 +314,16 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
     ]
     attempt_id_param = next(p for p in upload_params if p["name"] == "client_attempt_id")
     assert attempt_id_param["schema"]["pattern"] == ATTEMPT_ID_PATTERN
+
+    # V2-TRACK-UPLOAD-PIPELINE: typed request/response and documented error envelope.
+    track_op = spec["paths"]["/api/v1/runs/{id}/track"]["put"]
+    assert track_op["operationId"] == "uploadRunTrack"
+    track_request = track_op["requestBody"]["content"]["application/json"]["schema"]
+    assert track_request["$ref"].endswith("/TrackUploadRequest")
+    assert track_op["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/TrackUploadResponse",
+    }
+    assert {"401", "404", "409", "410", "413", "422"} <= set(track_op["responses"])
 
     # Registration replays the frozen 201: no undeclared 200 on the same operation.
     join_op = spec["paths"]["/api/v1/events/{id}/runs"]["post"]

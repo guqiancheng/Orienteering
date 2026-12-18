@@ -16,6 +16,15 @@ export interface PreferencesLike {
 
 export type FinishType = 'FINISHED' | 'ABANDONED';
 
+export type TrackUploadStatus =
+  | 'idle'
+  | 'running'
+  | 'waiting'
+  | 'complete'
+  | 'window_closed'
+  | 'auth_failed'
+  | 'conflict';
+
 type UploadStateName =
   | 'NONE'
   | 'FINISHING'
@@ -102,6 +111,8 @@ export interface FinishReceipt {
   missing: string[];
   outcome?: RunOutcomeName | null;
   receivedAtDevice: number;
+  trackStatus?: string | null;
+  expectedTrackSegments?: string[] | null;
 }
 
 export type UploadStatus =
@@ -125,6 +136,7 @@ export interface UploadQueueState {
 export interface RaceData {
   deviceId: string | null;
   joinRequestId: string | null;
+  entryMode: EntryMode;
   event: RaceEventRef | null;
   run: RaceRunRef | null;
   startSnapshot: ClockSnapshot | null;
@@ -134,6 +146,20 @@ export interface RaceData {
   localStopped: boolean;
   expectedAttemptIds: string[] | null;
   receipt: FinishReceipt | null;
+  /** Member-only sealed track segment keys sent with finish-intent / track uploads. */
+  expectedSegmentKeys: string[] | null;
+  pendingTrackFiles: string[];
+  /** Files confirmed uploaded in persisted state and awaiting recoverable deletion. */
+  pendingTrackCleanupFiles: string[];
+  /** Segment keys already confirmed by the server (runtime + post-finish). */
+  uploadedTrackKeys: string[];
+  /** Stop/list/read failures keep sealing pending until a retry completes. */
+  trackSealPending: boolean;
+  trackSealError: string | null;
+  trackUploadComplete: boolean;
+  trackUploadStatus: TrackUploadStatus;
+  trackUploadError: string | null;
+  trackNextRetryAt: number | null;
   retakeReturnSeq: number | null;
   currentSeq: number;
   unlockedThrough: number;
@@ -150,6 +176,7 @@ export function createInitialRaceData(nowMs: number = Date.now()): RaceData {
   return {
     deviceId: null,
     joinRequestId: null,
+    entryMode: 'LIGHTWEIGHT',
     event: null,
     run: null,
     startSnapshot: null,
@@ -159,6 +186,16 @@ export function createInitialRaceData(nowMs: number = Date.now()): RaceData {
     localStopped: false,
     expectedAttemptIds: null,
     receipt: null,
+    expectedSegmentKeys: null,
+    pendingTrackFiles: [],
+    pendingTrackCleanupFiles: [],
+    uploadedTrackKeys: [],
+    trackSealPending: false,
+    trackSealError: null,
+    trackUploadComplete: true,
+    trackUploadStatus: 'idle',
+    trackUploadError: null,
+    trackNextRetryAt: null,
     retakeReturnSeq: null,
     currentSeq: 1,
     unlockedThrough: 1,

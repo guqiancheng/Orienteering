@@ -10,6 +10,8 @@ import {
 import { startPendingExitNotifyScheduler } from './race/exitNotifyScheduler';
 import { loadPlayerSession } from './session/playerSession';
 import { readClockSnapshot } from './native/clock';
+import { prepareNewMemberTrackRecording, trackDirectoryOwner } from './race/trackRecorder';
+import { getSessionGeneration } from './race/session';
 import AthleteHubPage from './pages/AthleteHubPage';
 import AthleteLoginPage from './pages/AthleteLoginPage';
 import JoinPage, { applyStoredServerUrl, type PlayerSession } from './pages/JoinPage';
@@ -29,10 +31,13 @@ import AdminRunReviewPage from './pages/admin/AdminRunReviewPage';
 import AdminSurveyPage from './pages/admin/AdminSurveyPage';
 import {
   createRaceApi,
+  createTrackUploadQueue,
   createUploadQueue,
+  ensureMemberTrackRecording,
   getRaceStore,
   installRaceCameraRecovery,
   type RaceStoreHandle,
+  type TrackUploadQueue,
   type UploadQueue,
 } from './race';
 import { MOBILE_ROUTES } from './paths';
@@ -92,6 +97,7 @@ function MobileRoutePlaceholder({
 interface PlayerRuntime {
   store: RaceStoreHandle;
   queue: UploadQueue | null;
+  trackQueue?: TrackUploadQueue | null;
   /** Hydration or bootstrap failure; the app stays read-only and shows the reason. */
   startupError: unknown | null;
   /** Fail-closed gate: pending_cleanup could not finish; old session must not revive. */
@@ -120,11 +126,17 @@ async function createPlayerRuntime(): Promise<PlayerRuntime> {
     startupError = error ?? new Error('RACE_STORE_HYDRATION_FAILED');
   }
   if (startupError !== null) {
-    return { store, queue: null, startupError, cleanupError: null };
+    return { store, queue: null, trackQueue: null, startupError, cleanupError: null };
   }
 
   const api = createRaceApi(apiClient);
   const queue = createUploadQueue({ store: store.store, api, ready: store.ready });
+  const trackQueue = createTrackUploadQueue({
+    store: store.store,
+    api,
+    ready: store.ready,
+    flush: store.flush,
+  });
   const recovery = await installRaceCameraRecovery({
     store: store.store,
     flush: store.flush,
@@ -136,8 +148,31 @@ async function createPlayerRuntime(): Promise<PlayerRuntime> {
   if (state.run && ((state.startSnapshot && !state.startReported) || state.localStopped)) {
     void queue.start().catch(() => undefined);
   }
+  const trackHasPendingWork =
+    state.pendingTrackFiles.length > 0 ||
+    state.pendingTrackCleanupFiles.length > 0 ||
+    state.trackSealPending;
+  if (
+    state.run &&
+    state.entryMode === 'MEMBER' &&
+    state.localStopped &&
+    state.receipt &&
+    (trackHasPendingWork || !state.trackUploadComplete)
+  ) {
+    void trackQueue.start().catch(() => undefined);
+  } else if (
+    state.run &&
+    state.entryMode === 'MEMBER' &&
+    !state.localStopped &&
+    state.startSnapshot !== null &&
+    state.trackUploadStatus !== 'window_closed' &&
+    state.trackUploadStatus !== 'auth_failed' &&
+    state.trackUploadStatus !== 'conflict'
+  ) {
+    void trackQueue.start().catch(() => undefined);
+  }
 
-  return { store, queue, startupError: null, cleanupError: null };
+  return { store, queue, trackQueue, startupError: null, cleanupError: null };
 }
 
 function getPlayerRuntime(): Promise<PlayerRuntime> {
@@ -200,7 +235,14 @@ function usePlayerRuntime(): [PlayerRuntime | null, () => void] {
  */
 async function startRunWithRuntime(runtime: PlayerRuntime, session: PlayerSession): Promise<void> {
   const { store } = runtime;
+  if (session.entryMode === 'MEMBER' && !session.started &&
+      store.store.getState().run?.runId !== session.runId) {
+    const generation = getSessionGeneration();
+    await prepareNewMemberTrackRecording(trackDirectoryOwner(session));
+    if (generation !== getSessionGeneration()) throw new Error('TRACK_EXIT_PENDING');
+  }
   store.store.getState().applyJoinResult({
+    entryMode: session.entryMode,
     event: {
       ruleVersion: session.ruleVersion,
       eventId: session.eventId,
@@ -221,9 +263,13 @@ async function startRunWithRuntime(runtime: PlayerRuntime, session: PlayerSessio
     const snapshot = await readClockSnapshot();
     store.store.getState().startRun(snapshot);
   }
+  if (session.entryMode === 'MEMBER') {
+    await ensureMemberTrackRecording(session.entryMode, store.store);
+  }
   await store.flush();
 
   void runtime.queue?.start().catch(() => undefined);
+  void runtime.trackQueue?.start().catch(() => undefined);
 }
 
 /**
@@ -365,7 +411,13 @@ function MobileRoutes({ elements = {} }: { elements?: MobileRouteElements }) {
       <LobbyPage startRun={(session) => startRunWithRuntime(runtime, session)} />
     ),
     race: <RacePage store={runtime.store} />,
-    upload: <UploadPage store={runtime.store} queue={runtime.queue ?? undefined} />,
+    upload: (
+      <UploadPage
+        store={runtime.store}
+        queue={runtime.queue ?? undefined}
+        trackQueue={runtime.trackQueue ?? undefined}
+      />
+    ),
     result: <ResultPage />,
     settings: <SettingsPage />,
     adminLogin: <AdminLoginPage />,

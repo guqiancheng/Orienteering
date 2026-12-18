@@ -1,7 +1,11 @@
 import { Capacitor } from '@capacitor/core';
-import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 
 const PHOTO_STORAGE_DIR = 'photos';
+const TRACK_STORAGE_DIR = 'tracks';
+export const TRACK_PUBLISHED_SUFFIX = '.ndjson';
+export const TRACK_ACTIVE_SUFFIX = '.ndjson.active';
+export const LAST_STOP_RECORD_FILE = `${TRACK_STORAGE_DIR}/last-stop.json`;
 
 export interface PersistedPhoto {
   photoFile: string;
@@ -182,4 +186,97 @@ export async function deletePersistedPhotoStrict(photoFile: string): Promise<voi
       throw error;
     }
   }
+}
+
+async function listTrackDirectoryNames(): Promise<string[]> {
+  try {
+    const result = await Filesystem.readdir({
+      path: TRACK_STORAGE_DIR,
+      directory: Directory.Data,
+    });
+    return (result.files ?? [])
+      .map((entry) => entry.name)
+      .filter((name): name is string => typeof name === 'string' && name.length > 0)
+      .map((name) => (name.includes('/') ? name : `${TRACK_STORAGE_DIR}/${name}`));
+  } catch (error) {
+    if (isFileNotFoundError(error)) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+/** Lists published native track segment files (`tracks/*.ndjson`) ready for upload. */
+export async function listTrackSegmentFiles(): Promise<string[]> {
+  return (await listTrackDirectoryNames()).filter((name) => name.endsWith(TRACK_PUBLISHED_SUFFIX));
+}
+
+/** Lists unpublished in-progress or interrupted native segment files (`tracks/*.ndjson.active`). */
+export async function listUnpublishedTrackFiles(): Promise<string[]> {
+  return (await listTrackDirectoryNames()).filter((name) => name.endsWith(TRACK_ACTIVE_SUFFIX));
+}
+
+/** Lists every file under `tracks/` for exit cleanup (segments + last-stop.json). */
+export async function listAllTrackFiles(): Promise<string[]> {
+  if (!Capacitor.isNativePlatform()) return [];
+  return listTrackDirectoryNames();
+}
+
+/** Reads a text file (track NDJSON or stop record) from Directory.Data as UTF-8. */
+export async function readTrackFileText(relativePath: string): Promise<string> {
+  const result = await Filesystem.readFile({
+    path: relativePath,
+    directory: Directory.Data,
+    encoding: Encoding.UTF8,
+  });
+  if (typeof result.data !== 'string') {
+    throw new Error(`Track file ${relativePath} was not returned as UTF-8 text`);
+  }
+  return result.data;
+}
+
+/** Reads `tracks/last-stop.json`; only a missing stop record is optional. */
+export async function readLastStopRecordText(): Promise<string | null> {
+  try {
+    return await readTrackFileText(LAST_STOP_RECORD_FILE);
+  } catch (error) {
+    if (isFileNotFoundError(error)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export function deleteTrackFileStrict(trackFile: string): Promise<void> {
+  return deletePersistedPhotoStrict(trackFile);
+}
+
+/**
+ * Move the entire stopped recording directory outside the active namespace.
+ * The caller persists the archive id before exit and retries the same rename.
+ * Never overwrite a destination or silently discard a directory on failure.
+ */
+export async function archiveStoppedTrackDirectory(archiveId: string): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  if (!/^[a-zA-Z0-9_-]+$/.test(archiveId)) {
+    throw new Error('INVALID_TRACK_ARCHIVE_ID');
+  }
+  const to = `tracks-retained-${archiveId}`;
+  const exists = async (path: string): Promise<boolean> => {
+    try {
+      await Filesystem.stat({ path, directory: Directory.Data });
+      return true;
+    } catch (error) {
+      if (isFileNotFoundError(error)) return false;
+      throw error;
+    }
+  };
+  if (!(await exists(TRACK_STORAGE_DIR))) return;
+  if (await exists(to)) throw new Error('TRACK_ARCHIVE_ALREADY_EXISTS');
+  await Filesystem.rename({
+    from: TRACK_STORAGE_DIR,
+    to,
+    directory: Directory.Data,
+    toDirectory: Directory.Data,
+  });
 }
