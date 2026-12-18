@@ -169,6 +169,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/events/{id}/training-setting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Toggle post-event reuse training for a published or ended event
+         * @description Only PUBLISHED/ENDED events may change the reuse switch; no state bump.
+         */
+        patch: operations["updateEventTrainingSetting"];
+        trace?: never;
+    };
     "/api/v1/admin/events/{id}/render": {
         parameters: {
             query?: never;
@@ -528,6 +548,68 @@ export interface paths {
         get: operations["getAdminEventHistory"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/events/{id}/history/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export the full participation table of an ended event as CSV (web admin) */
+        get: operations["exportAdminEventHistoryCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/events/{id}/poster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Render the event summary and leaderboard poster PNG on demand (web admin)
+         * @description P1 renders the summary + leaderboard; P6 adds the optional heat thumbnail.
+         */
+        post: operations["generateAdminEventPoster"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/events/{id}/purge-media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Purge ended event punch photos and per-punch coordinates (web admin)
+         * @description Delete only this event's punch photos; base images and library stay intact.
+         *
+         *     Files are deleted before any ORM field changes so ``photo_path`` keeps the
+         *     pending keys until deletion is confirmed. A deletion failure returns an
+         *     explicit error with the database untouched; missing files left by an
+         *     interrupted earlier request count as already deleted, making retries safe.
+         */
+        post: operations["purgeAdminEventMedia"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1707,6 +1789,14 @@ export interface components {
             telemetry: components["schemas"]["TelemetrySummary"];
         };
         /**
+         * EventPosterRequest
+         * @description Optional body for the poster endpoint; P6 may add the heat thumbnail.
+         */
+        EventPosterRequest: {
+            /** Include Track Heatmap */
+            include_track_heatmap?: boolean;
+        };
+        /**
          * EventStatus
          * @enum {string}
          */
@@ -2202,6 +2292,32 @@ export interface components {
             /** Artifact Revision */
             artifact_revision: number;
         };
+        /**
+         * PurgeMediaResponse
+         * @description Result of the ENDED-only punch-photo purge.
+         *
+         *     Only this event's ``PunchAttempt.photo_path`` files and per-punch
+         *     coordinates are removed; ``BaseImage``/``MapLibraryAsset``/``run_tracks``
+         *     stay untouched and the 72h track grace window is not blocked. Repeating
+         *     the call is idempotent: it returns the first ``photo_purged_at`` with zero
+         *     counts.
+         */
+        PurgeMediaResponse: {
+            /** Event Id */
+            event_id: number;
+            /** Photo Purged At */
+            photo_purged_at: number;
+            /**
+             * Purged Photo Count
+             * @default 0
+             */
+            purged_photo_count: number;
+            /**
+             * Cleared Location Count
+             * @default 0
+             */
+            cleared_location_count: number;
+        };
         /** RedeemTakeoverRequest */
         RedeemTakeoverRequest: {
             /** Code */
@@ -2674,6 +2790,18 @@ export interface components {
          * @enum {string}
          */
         TrackStatus: "NONE" | "RECORDING" | "PARTIAL" | "UPLOADED" | "FAILED";
+        /**
+         * TrainingSettingResponse
+         * @description Result of PATCH ``.../training-setting``; only PUBLISHED/ENDED events may
+         *     be changed (DRAFT answers 409). The switch does not bump ``state_version``.
+         */
+        TrainingSettingResponse: {
+            /** Event Id */
+            event_id: number;
+            status: components["schemas"]["EventStatus"];
+            /** Allow Post Event Training */
+            allow_post_event_training: boolean;
+        };
         /** UnpublishEventResponse */
         UnpublishEventResponse: {
             /** Event Id */
@@ -2724,6 +2852,11 @@ export interface components {
             course_revision: number;
             /** Checkpoints */
             checkpoints?: components["schemas"]["CheckpointResponse"][];
+        };
+        /** UpdateTrainingSettingRequest */
+        UpdateTrainingSettingRequest: {
+            /** Allow Post Event Training */
+            allow_post_event_training: boolean;
         };
         /** UploadAttemptResponse */
         UploadAttemptResponse: {
@@ -3127,14 +3260,6 @@ export interface components {
             previews?: components["schemas"]["TrackPreview"][];
         };
         /**
-         * EventPosterRequest
-         * @description Optional body for the poster endpoint; P6 may add the heat thumbnail.
-         */
-        EventPosterRequest: {
-            /** Include Track Heatmap */
-            include_track_heatmap?: boolean;
-        };
-        /**
          * HeatmapGrid
          * @description Server-side aggregated heat grid; ``values`` is row-major ``rows x cols``.
          */
@@ -3239,32 +3364,6 @@ export interface components {
              * @default false
              */
             replayed: boolean;
-        };
-        /**
-         * PurgeMediaResponse
-         * @description Result of the ENDED-only punch-photo purge.
-         *
-         *     Only this event's ``PunchAttempt.photo_path`` files and per-punch
-         *     coordinates are removed; ``BaseImage``/``MapLibraryAsset``/``run_tracks``
-         *     stay untouched and the 72h track grace window is not blocked. Repeating
-         *     the call is idempotent: it returns the first ``photo_purged_at`` with zero
-         *     counts.
-         */
-        PurgeMediaResponse: {
-            /** Event Id */
-            event_id: number;
-            /** Photo Purged At */
-            photo_purged_at: number;
-            /**
-             * Purged Photo Count
-             * @default 0
-             */
-            purged_photo_count: number;
-            /**
-             * Cleared Location Count
-             * @default 0
-             */
-            cleared_location_count: number;
         };
         /**
          * RegistrationMode
@@ -3784,18 +3883,6 @@ export interface components {
          */
         TrainingRunStatus: "IN_PROGRESS" | "SUBMITTED" | "ABANDONED";
         /**
-         * TrainingSettingResponse
-         * @description Result of PATCH ``.../training-setting``; only PUBLISHED/ENDED events may
-         *     be changed (DRAFT answers 409). The switch does not bump ``state_version``.
-         */
-        TrainingSettingResponse: {
-            /** Event Id */
-            event_id: number;
-            status: components["schemas"]["EventStatus"];
-            /** Allow Post Event Training */
-            allow_post_event_training: boolean;
-        };
-        /**
          * UpdateAthleteRequest
          * @description Partial update; only fields present in the request body are applied.
          *
@@ -3811,11 +3898,6 @@ export interface components {
             is_active?: boolean | null;
             /** Pin */
             pin?: string | null;
-        };
-        /** UpdateTrainingSettingRequest */
-        UpdateTrainingSettingRequest: {
-            /** Allow Post Event Training */
-            allow_post_event_training: boolean;
         };
     };
     responses: never;
@@ -4632,6 +4714,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UpdateCourseResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    updateEventTrainingSetting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTrainingSettingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrainingSettingResponse"];
                 };
             };
             /** @description Authentication required or invalid token */
@@ -6360,6 +6522,240 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EventHistoryResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    exportAdminEventHistoryCsv: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description UTF-8 BOM CSV file with formula-injection neutralising */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "text/csv": string;
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    generateAdminEventPoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["EventPosterRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Rendered poster PNG (never stored under media/) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "image/png": string;
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    purgeAdminEventMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurgeMediaResponse"];
                 };
             };
             /** @description Authentication required or invalid token */

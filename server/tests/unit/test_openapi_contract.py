@@ -88,6 +88,11 @@ EXPECTED_V1_OPERATIONS: set[tuple[str, str]] = TELEMETRY_OPERATIONS | {
     ("POST", "/api/v1/admin/events/{id}/unpublish"),
     ("GET", "/api/v1/admin/events/{id}/artifacts/{name}"),
     ("GET", "/api/v1/admin/events/{id}/history"),
+    # V2-HISTORY-BACKEND Web Admin: history export, poster, media purge and training switch.
+    ("GET", "/api/v1/admin/events/{id}/history/export.csv"),
+    ("POST", "/api/v1/admin/events/{id}/poster"),
+    ("POST", "/api/v1/admin/events/{id}/purge-media"),
+    ("PATCH", "/api/v1/admin/events/{id}/training-setting"),
     # IMG-2 Web Admin: IMAGE-mode materials, centres, style and survey loading.
     ("POST", "/api/v1/admin/events/{id}/base-image"),
     ("PUT", "/api/v1/admin/events/{id}/course/image-markers"),
@@ -210,6 +215,14 @@ V1_7_MAP_LIB_OPERATIONS: set[tuple[str, str]] = {
     ("PUT", "/api/v1/admin/events/{id}/checkpoints/{checkpoint_id}/binding"),
 }
 
+#: API-SYNC-3: V2-HISTORY-BACKEND mounts four new history/media/poster/training routes.
+V2_HISTORY_BACKEND_OPERATIONS: set[tuple[str, str]] = {
+    ("GET", "/api/v1/admin/events/{id}/history/export.csv"),
+    ("POST", "/api/v1/admin/events/{id}/poster"),
+    ("POST", "/api/v1/admin/events/{id}/purge-media"),
+    ("PATCH", "/api/v1/admin/events/{id}/training-setting"),
+}
+
 IMPLEMENTED_OPERATIONS = (
     M2_1_IMPLEMENTED_OPERATIONS
     | M3_1A_IMPLEMENTED_OPERATIONS
@@ -217,6 +230,7 @@ IMPLEMENTED_OPERATIONS = (
     | IMG_2_IMPLEMENTED_OPERATIONS
     | V1_4_EXIT_OPERATIONS
     | V1_7_MAP_LIB_OPERATIONS
+    | V2_HISTORY_BACKEND_OPERATIONS
     | TELEMETRY_OPERATIONS
     | {("GET", "/api/v1/health")}
 )
