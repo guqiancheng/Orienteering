@@ -247,6 +247,27 @@ export function EventDetailPage() {
               </p>
             )}
 
+            {event.status === 'ENDED' ? (
+              <Card className="grid gap-3" aria-labelledby="event-ended-history-title">
+                <h2 id="event-ended-history-title" className="text-xl font-bold">
+                  赛后历史与复用设置
+                </h2>
+                <p className="text-sm leading-6 text-tactical-muted">
+                  赛事已结束，可前往历史详情查看全员明细、导出 CSV 与战报长图、设置赛后复用训练或清理本场过期原片。
+                </p>
+                <div>
+                  <Button
+                    variant="secondary"
+                    onClick={() =>
+                      navigate(WEB_ROUTES.HISTORY_DETAIL.replace(':eventId', String(event.id)))
+                    }
+                  >
+                    查看历史详情
+                  </Button>
+                </div>
+              </Card>
+            ) : null}
+
             {event.map_mode === 'IMAGE' ? (
               <ImageMaterialsPanel
                 event={event}

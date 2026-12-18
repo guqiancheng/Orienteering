@@ -1,4 +1,4 @@
-import { apiClient, isApiClientError } from '../../shared/api';
+import { ApiClientError, apiClient, isApiClientError } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
 import {
   applyArtifactMockOverlay,
@@ -26,6 +26,10 @@ export type SurveyCollectionSummary = components['schemas']['SurveyCollectionSum
 export type SurveyPoint = components['schemas']['SurveyPointResponse'];
 export type UpdateCourseBody = components['schemas']['UpdateCourseRequest'];
 export type UpdateEventBody = components['schemas']['UpdateEventRequest'];
+export type EventHistory = components['schemas']['EventHistoryResponse'];
+export type HistoryRunItem = components['schemas']['HistoryRunItem'];
+export type PurgeMediaResult = components['schemas']['PurgeMediaResponse'];
+export type TrainingSettingResult = components['schemas']['TrainingSettingResponse'];
 
 const TOKEN_KEY = 'orienteering.admin.token.v1';
 const TOKEN_EXPIRES_KEY = 'orienteering.admin.token_expires_at.v1';
@@ -422,4 +426,84 @@ export async function downloadEventArtifact(
     pathParams: { id: eventId, name },
   });
   return { blob, filename: name };
+}
+
+/** v2.3 历史增强、CSV 导出、战报长图、原片清理与赛后复用开关调用。 */
+
+async function parseBinaryErrorResponse(response: Response): Promise<ApiClientError> {
+  let code = `HTTP_${response.status}`;
+  let message = response.statusText || `Request failed with status ${response.status}`;
+  let details: Record<string, unknown> = {};
+  const contentType = response.headers.get('content-type') ?? '';
+  if (contentType.includes('application/json')) {
+    try {
+      const body = (await response.json()) as Partial<components['schemas']['ErrorResponse']>;
+      if (typeof body.code === 'string' && body.code) code = body.code;
+      if (typeof body.message === 'string' && body.message) message = body.message;
+      if (body.details && typeof body.details === 'object' && !Array.isArray(body.details)) {
+        details = body.details as Record<string, unknown>;
+      }
+    } catch {
+      // 错误体不是合法 JSON 时保留 HTTP 状态回退信息。
+    }
+  }
+  return new ApiClientError(response.status, code, message, details);
+}
+
+export function getEventHistory(eventId: number, signal?: AbortSignal): Promise<EventHistory> {
+  return apiClient.request('get', '/api/v1/admin/events/{id}/history', {
+    pathParams: { id: eventId },
+    signal,
+  });
+}
+
+export async function exportEventHistoryCsv(
+  eventId: number,
+): Promise<{ blob: Blob; filename: string }> {
+  const blob = await apiClient.fetchBinary('/api/v1/admin/events/{id}/history/export.csv', {
+    pathParams: { id: eventId },
+  });
+  return { blob, filename: `event-${eventId}-history.csv` };
+}
+
+export async function renderEventPoster(
+  eventId: number,
+  body: components['schemas']['EventPosterRequest'] = {},
+): Promise<{ blob: Blob; filename: string }> {
+  const url = apiClient.buildUrl('/api/v1/admin/events/{id}/poster', { id: eventId });
+  const headers: Record<string, string> = {
+    Accept: 'image/png',
+    'Content-Type': 'application/json',
+  };
+  const token = readAdminToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await globalThis.fetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw await parseBinaryErrorResponse(response);
+  return { blob: await response.blob(), filename: `event-${eventId}-poster.png` };
+}
+
+export function purgeEventMedia(eventId: number): Promise<PurgeMediaResult> {
+  return apiClient.requestUnchecked<PurgeMediaResult>(
+    'post',
+    '/api/v1/admin/events/{id}/purge-media',
+    { pathParams: { id: eventId } },
+  );
+}
+
+export function updateEventTrainingSetting(
+  eventId: number,
+  allowPostEventTraining: boolean,
+): Promise<TrainingSettingResult> {
+  const body: components['schemas']['UpdateTrainingSettingRequest'] = {
+    allow_post_event_training: allowPostEventTraining,
+  };
+  return apiClient.requestUnchecked<TrainingSettingResult>(
+    'patch',
+    '/api/v1/admin/events/{id}/training-setting',
+    { pathParams: { id: eventId }, body },
+  );
 }
