@@ -31,6 +31,10 @@ TILE_GAP = 16
 EMPTY_AREA_HEIGHT = 120
 OVERFLOW_NOTE_HEIGHT = 42
 FOOTER_HEIGHT = 86
+HEATMAP_HEIGHT = 300
+HEATMAP_CARD_PAD = 22
+HEATMAP_MAX_COLS = 128
+HEATMAP_MAX_ROWS = 128
 
 BACKGROUND = (11, 18, 32)
 CARD = (17, 26, 46)
@@ -67,6 +71,75 @@ class PosterRow:
     time_ms: int | None = None
     tied: bool = False
     clock_approved: bool = False
+
+
+@dataclass(frozen=True)
+class PosterHeatmap:
+    """Optional aggregated track heat grid overlaid on the event poster.
+
+    ``values`` is row-major ``rows x cols`` (row 0 = minimum latitude); the
+    renderer draws a rounded thumbnail card between the summary tiles and the
+    leaderboard. ``max_value`` defaults to the largest cell value when omitted.
+    """
+
+    cols: int
+    rows: int
+    values: Sequence[float]
+    max_value: float = 0.0
+
+
+def _normalise_heatmap(
+    heatmap: PosterHeatmap | None,
+) -> tuple[int, int, list[float], float] | None:
+    if heatmap is None:
+        return None
+    cols = int(heatmap.cols)
+    rows = int(heatmap.rows)
+    if not 1 <= cols <= HEATMAP_MAX_COLS or not 1 <= rows <= HEATMAP_MAX_ROWS:
+        return None
+    values = [float(value) for value in heatmap.values]
+    if len(values) != cols * rows:
+        return None
+    max_value = float(heatmap.max_value)
+    if max_value <= 0.0:
+        max_value = max(values) if values else 0.0
+    if max_value <= 0.0:
+        return None
+    return cols, rows, values, max_value
+
+
+def _draw_heatmap(
+    draw: ImageDraw.ImageDraw,
+    box: tuple[int, int, int, int],
+    heatmap: tuple[int, int, list[float], float],
+) -> None:
+    cols, rows, values, max_value = heatmap
+    draw.rounded_rectangle(box, radius=20, fill=CARD, outline=CARD_BORDER, width=2)
+    left, top, right, bottom = box
+    grid_left = left + HEATMAP_CARD_PAD
+    grid_top = top + HEATMAP_CARD_PAD
+    grid_right = right - HEATMAP_CARD_PAD
+    grid_bottom = bottom - HEATMAP_CARD_PAD
+    grid_width = max(1, grid_right - grid_left)
+    grid_height = max(1, grid_bottom - grid_top)
+    for row_index in range(rows):
+        for col_index in range(cols):
+            value = values[row_index * cols + col_index]
+            if value <= 0.0:
+                continue
+            intensity = min(1.0, max(0.0, value / max_value))
+            fill = (
+                int(CARD[0] + (ACCENT[0] - CARD[0]) * intensity),
+                int(CARD[1] + (ACCENT[1] - CARD[1]) * intensity),
+                int(CARD[2] + (ACCENT[2] - CARD[2]) * intensity),
+            )
+            x0 = grid_left + int(round(col_index * grid_width / cols))
+            x1 = grid_left + int(round((col_index + 1) * grid_width / cols))
+            # Row 0 is the minimum latitude; draw it at the bottom (north up).
+            y0 = grid_top + int(round((rows - 1 - row_index) * grid_height / rows))
+            y1 = grid_top + int(round((rows - row_index) * grid_height / rows))
+            if x1 > x0 and y1 > y0:
+                draw.rectangle((x0, y0, x1 - 1, y1 - 1), fill=fill)
 
 
 def _font(size_px: int) -> ImageFont.FreeTypeFont:
@@ -173,8 +246,13 @@ def render_event_poster(
     finished_count: int = 0,
     valid_count: int = 0,
     rows: Sequence[PosterRow] = (),
+    track_heatmap: PosterHeatmap | None = None,
 ) -> bytes:
-    """Render the event summary and leaderboard as one 1080px wide PNG."""
+    """Render the event summary and leaderboard as one 1080px wide PNG.
+
+    ``track_heatmap`` optionally adds a bounded heat-grid thumbnail; omitting it
+    keeps the P1 layout byte-for-byte compatible.
+    """
 
     title_font = _font(52)
     label_font = _font(26)
@@ -186,11 +264,21 @@ def render_event_poster(
     time_font = _font(30)
     note_font = _font(22)
 
+    heatmap = _normalise_heatmap(track_heatmap)
     label_y = PAD
     title_y = label_y + 44
     subtitle_y = title_y + 74
     tiles_y = subtitle_y + 66
-    section_y = tiles_y + TILE_HEIGHT + 34
+    if heatmap is not None:
+        heat_title_y = tiles_y + TILE_HEIGHT + 34
+        heat_box_top = heat_title_y + 60
+        heat_box_bottom = heat_box_top + HEATMAP_HEIGHT
+        section_y = heat_box_bottom + 34
+    else:
+        heat_title_y = 0
+        heat_box_top = 0
+        heat_box_bottom = 0
+        section_y = tiles_y + TILE_HEIGHT + 34
     rows_top = section_y + 60
 
     # Fixed vertical space consumed by header, tiles, section title and footer.
@@ -249,6 +337,20 @@ def render_event_poster(
             (left, tiles_y, left + tile_width, tiles_y + TILE_HEIGHT),
             label,
             value,
+        )
+
+    if heatmap is not None:
+        draw.text(
+            (PAD, heat_title_y + 4),
+            "轨迹热力缩略图",
+            font=section_font,
+            fill=TEXT,
+            anchor="la",
+        )
+        _draw_heatmap(
+            draw,
+            (PAD, heat_box_top, POSTER_WIDTH - PAD, heat_box_bottom),
+            heatmap,
         )
 
     # Section title + badge legend

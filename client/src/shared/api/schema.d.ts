@@ -1224,6 +1224,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/events/{id}/analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Aggregate coach analysis for one event (heatmap, IMAGE registration, detours, hotspots, previews) */
+        get: operations["getAdminEventAnalysis"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/tracks/{owner_type}/{owner_id}/segments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lazily load the full ordered track segments of one race or training owner (web admin) */
+        get: operations["listAdminTrackSegments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/runs/{id}/track-reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one race run's track reference for manual appeal arbitration */
+        get: operations["getAdminRunTrackReference"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -1338,6 +1389,12 @@ export interface components {
             /** Expires At */
             expires_at?: number | null;
         };
+        /**
+         * AnalysisScope
+         * @description Which track owners an analysis request aggregates.
+         * @enum {string}
+         */
+        AnalysisScope: "RACE" | "TRAINING" | "COMPARE";
         /**
          * AppealDecision
          * @enum {string}
@@ -2238,6 +2295,53 @@ export interface components {
             /** Expires At */
             expires_at?: number | null;
         };
+        /**
+         * EventAnalysisResponse
+         * @description Aggregated coach analysis for one event.
+         *
+         *     ``scope`` mirrors the request filter: ``RACE`` aggregates only race runs,
+         *     ``TRAINING`` only training runs, and ``COMPARE`` both (the per-owner
+         *     ``previews``/``leg_detours`` carry both kinds while ``entry_modes`` lists
+         *     every included mode). ``cache_key`` is bound to ``max(uploaded_at)`` so a
+         *     new/updated segment invalidates it.
+         */
+        EventAnalysisResponse: {
+            /** Event Id */
+            event_id: number;
+            /** @default RACE */
+            scope: components["schemas"]["AnalysisScope"];
+            /** Generated At */
+            generated_at: number;
+            /** Cache Key */
+            cache_key: string;
+            /** Entry Modes */
+            entry_modes?: components["schemas"]["EntryMode"][];
+            /**
+             * Track Count
+             * @default 0
+             */
+            track_count: number;
+            /**
+             * Segment Count
+             * @default 0
+             */
+            segment_count: number;
+            /**
+             * Point Count
+             * @default 0
+             */
+            point_count: number;
+            /** Max Uploaded At */
+            max_uploaded_at?: number | null;
+            heatmap?: components["schemas"]["HeatmapGrid"] | null;
+            registration?: components["schemas"]["ImageRegistrationResult"] | null;
+            /** Leg Detours */
+            leg_detours?: components["schemas"]["LegDetourStat"][];
+            /** Stop Hotspots */
+            stop_hotspots?: components["schemas"]["StopHotspot"][];
+            /** Previews */
+            previews?: components["schemas"]["TrackPreview"][];
+        };
         /** EventByCodeResponse */
         EventByCodeResponse: {
             rule_version?: components["schemas"]["RuleVersion"];
@@ -2481,6 +2585,25 @@ export interface components {
             server_instance_id: string;
         };
         /**
+         * HeatmapGrid
+         * @description Server-side aggregated heat grid; ``values`` is row-major ``rows x cols``.
+         */
+        HeatmapGrid: {
+            /** Cols */
+            cols: number;
+            /** Rows */
+            rows: number;
+            /**
+             * Max Value
+             * @default 0
+             */
+            max_value: number;
+            /** Values */
+            values?: number[];
+            /** Bbox Gcj02 */
+            bbox_gcj02?: number[] | null;
+        };
+        /**
          * HistoryRunItem
          * @description One row of the full participation table (every outcome, not only valid runs).
          *
@@ -2668,6 +2791,30 @@ export interface components {
             label_dy_mm: number;
         };
         /**
+         * ImageRegistrationResult
+         * @description IMAGE-mode pixel-plane registration summary for track overlays.
+         */
+        ImageRegistrationResult: {
+            mode: components["schemas"]["RegistrationMode"];
+            /**
+             * Point Count
+             * @default 0
+             */
+            point_count: number;
+            /** Matrix */
+            matrix?: number[][];
+            /** Rms M */
+            rms_m?: number | null;
+            /** Condition Number */
+            condition_number?: number | null;
+            /** Rank */
+            rank?: number | null;
+            /** Coverage Ratio */
+            coverage_ratio?: number | null;
+            /** Degraded Reason */
+            degraded_reason?: string | null;
+        };
+        /**
          * ImageRenderArtifactsResponse
          * @description IMAGE-mode render result: picture metadata replaces ``basemap_meta``.
          */
@@ -2771,6 +2918,31 @@ export interface components {
             ended_at?: number | null;
             /** Entries */
             entries?: components["schemas"]["LeaderboardEntry"][];
+        };
+        /**
+         * LegDetourStat
+         * @description Per-leg detour coefficient (track distance / direct distance).
+         */
+        LegDetourStat: {
+            /** Leg Index */
+            leg_index: number;
+            /** From Seq */
+            from_seq: number;
+            /** To Seq */
+            to_seq: number;
+            /**
+             * Sample Count
+             * @default 0
+             */
+            sample_count: number;
+            /** Direct Distance M */
+            direct_distance_m?: number | null;
+            /** Avg Track Distance M */
+            avg_track_distance_m?: number | null;
+            /** Max Track Distance M */
+            max_track_distance_m?: number | null;
+            /** Detour Ratio */
+            detour_ratio?: number | null;
         };
         /**
          * LegStatItem
@@ -2999,6 +3171,12 @@ export interface components {
             bib: string;
             entry_mode?: components["schemas"]["EntryMode"];
         };
+        /**
+         * RegistrationMode
+         * @description IMAGE pixel-plane registration branch chosen for the point set.
+         * @enum {string}
+         */
+        RegistrationMode: "SIMILARITY" | "AFFINE" | "DEGRADED";
         /** RenderArtifactsResponse */
         RenderArtifactsResponse: {
             /** Event Id */
@@ -3255,6 +3433,20 @@ export interface components {
             /** Server Started At */
             server_started_at: number;
         };
+        /** StopHotspot */
+        StopHotspot: {
+            /** Lng Gcj02 */
+            lng_gcj02: number;
+            /** Lat Gcj02 */
+            lat_gcj02: number;
+            /**
+             * Count
+             * @default 1
+             */
+            count: number;
+            /** Avg Pause Ms */
+            avg_pause_ms?: number | null;
+        };
         /** SubmitAppealRequest */
         SubmitAppealRequest: {
             /** Reason */
@@ -3447,6 +3639,123 @@ export interface components {
          * @enum {string}
          */
         TrackOwnerType: "RACE" | "TRAINING";
+        /**
+         * TrackPoint
+         * @description One normalised WGS84 track point; each NDJSON line of the gzip payload.
+         */
+        TrackPoint: {
+            /** Lng Wgs84 */
+            lng_wgs84: number;
+            /** Lat Wgs84 */
+            lat_wgs84: number;
+            /** Accuracy M */
+            accuracy_m?: number | null;
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Captured At Device */
+            captured_at_device?: number | null;
+        };
+        /**
+         * TrackPreview
+         * @description Decimated track preview for the analysis view.
+         */
+        TrackPreview: {
+            owner_type: components["schemas"]["TrackOwnerType"];
+            /** Owner Id */
+            owner_id: number;
+            /**
+             * Segment Count
+             * @default 0
+             */
+            segment_count: number;
+            /**
+             * Point Count
+             * @default 0
+             */
+            point_count: number;
+            /**
+             * Decimation Step
+             * @default 1
+             */
+            decimation_step: number;
+            /** Points */
+            points?: components["schemas"]["TrackPoint"][];
+        };
+        /**
+         * TrackReferenceResponse
+         * @description Arbitration-only track reference for one race run (single-event access).
+         */
+        TrackReferenceResponse: {
+            /** Run Id */
+            run_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Athlete Id */
+            athlete_id?: number | null;
+            /** @default LIGHTWEIGHT */
+            entry_mode: components["schemas"]["EntryMode"];
+            /** @default NONE */
+            track_status: components["schemas"]["TrackStatus"];
+            /** Expected Track Segments */
+            expected_track_segments?: string[] | null;
+            /** Segments */
+            segments?: components["schemas"]["TrackSegmentDetail"][];
+            registration?: components["schemas"]["ImageRegistrationResult"] | null;
+        };
+        /** TrackSegmentDetail */
+        TrackSegmentDetail: {
+            /** Id */
+            id: number;
+            owner_type: components["schemas"]["TrackOwnerType"];
+            /** Owner Id */
+            owner_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Segment Key */
+            segment_key: string;
+            /** Segment Seq */
+            segment_seq: number;
+            /** Start Boot Id */
+            start_boot_id: string;
+            /** Start Elapsed Ms */
+            start_elapsed_ms: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Point Count */
+            point_count: number;
+            /** Cleaned Point Count */
+            cleaned_point_count: number;
+            /** Total Distance M */
+            total_distance_m: number;
+            /** Uploaded At */
+            uploaded_at: number;
+            /** Break Before */
+            break_before?: boolean;
+            /** Break Reason */
+            break_reason?: string | null;
+            /** Points */
+            points?: components["schemas"]["TrackPoint"][];
+        };
+        /**
+         * TrackSegmentsResponse
+         * @description Segments for one owner, ordered by ``(start_boot_id, start_elapsed_ms,
+         *     segment_seq)`` for stitching; ``break_before`` marks each boot/device gap.
+         */
+        TrackSegmentsResponse: {
+            owner_type: components["schemas"]["TrackOwnerType"];
+            /** Owner Id */
+            owner_id: number;
+            /** Event Id */
+            event_id: number;
+            /** @default NONE */
+            track_status: components["schemas"]["TrackStatus"];
+            /** Expected Track Segments */
+            expected_track_segments?: string[] | null;
+            /** Max Uploaded At */
+            max_uploaded_at?: number | null;
+            /** Segments */
+            segments?: components["schemas"]["TrackSegmentDetail"][];
+        };
         /**
          * TrackStatus
          * @description Lifecycle of the continuous track attached to a race or training run.
@@ -3908,244 +4217,6 @@ export interface components {
          * @enum {string}
          */
         UploadState: "NONE" | "FINISHING" | "UPLOADING" | "VERIFYING" | "READY";
-        /**
-         * AnalysisScope
-         * @description Which track owners an analysis request aggregates.
-         * @enum {string}
-         */
-        AnalysisScope: "RACE" | "TRAINING" | "COMPARE";
-        /**
-         * EventAnalysisResponse
-         * @description Aggregated coach analysis for one event.
-         *
-         *     ``scope`` mirrors the request filter: ``RACE`` aggregates only race runs,
-         *     ``TRAINING`` only training runs, and ``COMPARE`` both (the per-owner
-         *     ``previews``/``leg_detours`` carry both kinds while ``entry_modes`` lists
-         *     every included mode). ``cache_key`` is bound to ``max(uploaded_at)`` so a
-         *     new/updated segment invalidates it.
-         */
-        EventAnalysisResponse: {
-            /** Event Id */
-            event_id: number;
-            /** @default RACE */
-            scope: components["schemas"]["AnalysisScope"];
-            /** Generated At */
-            generated_at: number;
-            /** Cache Key */
-            cache_key: string;
-            /** Entry Modes */
-            entry_modes?: components["schemas"]["EntryMode"][];
-            /**
-             * Track Count
-             * @default 0
-             */
-            track_count: number;
-            /**
-             * Segment Count
-             * @default 0
-             */
-            segment_count: number;
-            /**
-             * Point Count
-             * @default 0
-             */
-            point_count: number;
-            /** Max Uploaded At */
-            max_uploaded_at?: number | null;
-            heatmap?: components["schemas"]["HeatmapGrid"] | null;
-            registration?: components["schemas"]["ImageRegistrationResult"] | null;
-            /** Leg Detours */
-            leg_detours?: components["schemas"]["LegDetourStat"][];
-            /** Stop Hotspots */
-            stop_hotspots?: components["schemas"]["StopHotspot"][];
-            /** Previews */
-            previews?: components["schemas"]["TrackPreview"][];
-        };
-        /**
-         * HeatmapGrid
-         * @description Server-side aggregated heat grid; ``values`` is row-major ``rows x cols``.
-         */
-        HeatmapGrid: {
-            /** Cols */
-            cols: number;
-            /** Rows */
-            rows: number;
-            /**
-             * Max Value
-             * @default 0
-             */
-            max_value: number;
-            /** Values */
-            values?: number[];
-            /** Bbox Gcj02 */
-            bbox_gcj02?: number[] | null;
-        };
-        /**
-         * ImageRegistrationResult
-         * @description IMAGE-mode pixel-plane registration summary for track overlays.
-         */
-        ImageRegistrationResult: {
-            mode: components["schemas"]["RegistrationMode"];
-            /**
-             * Point Count
-             * @default 0
-             */
-            point_count: number;
-            /** Matrix */
-            matrix?: number[][];
-            /** Rms M */
-            rms_m?: number | null;
-            /** Condition Number */
-            condition_number?: number | null;
-            /** Rank */
-            rank?: number | null;
-            /** Coverage Ratio */
-            coverage_ratio?: number | null;
-            /** Degraded Reason */
-            degraded_reason?: string | null;
-        };
-        /**
-         * LegDetourStat
-         * @description Per-leg detour coefficient (track distance / direct distance).
-         */
-        LegDetourStat: {
-            /** Leg Index */
-            leg_index: number;
-            /** From Seq */
-            from_seq: number;
-            /** To Seq */
-            to_seq: number;
-            /**
-             * Sample Count
-             * @default 0
-             */
-            sample_count: number;
-            /** Direct Distance M */
-            direct_distance_m?: number | null;
-            /** Avg Track Distance M */
-            avg_track_distance_m?: number | null;
-            /** Max Track Distance M */
-            max_track_distance_m?: number | null;
-            /** Detour Ratio */
-            detour_ratio?: number | null;
-        };
-        /**
-         * RegistrationMode
-         * @description IMAGE pixel-plane registration branch chosen for the point set.
-         * @enum {string}
-         */
-        RegistrationMode: "SIMILARITY" | "AFFINE" | "DEGRADED";
-        /** StopHotspot */
-        StopHotspot: {
-            /** Lng Gcj02 */
-            lng_gcj02: number;
-            /** Lat Gcj02 */
-            lat_gcj02: number;
-            /**
-             * Count
-             * @default 1
-             */
-            count: number;
-            /** Avg Pause Ms */
-            avg_pause_ms?: number | null;
-        };
-        /**
-         * TrackPoint
-         * @description One normalised WGS84 track point; each NDJSON line of the gzip payload.
-         */
-        TrackPoint: {
-            /** Lng Wgs84 */
-            lng_wgs84: number;
-            /** Lat Wgs84 */
-            lat_wgs84: number;
-            /** Accuracy M */
-            accuracy_m?: number | null;
-            /** Elapsed Ms */
-            elapsed_ms: number;
-            /** Captured At Device */
-            captured_at_device?: number | null;
-        };
-        /**
-         * TrackPreview
-         * @description Decimated track preview for the analysis view.
-         */
-        TrackPreview: {
-            owner_type: components["schemas"]["TrackOwnerType"];
-            /** Owner Id */
-            owner_id: number;
-            /**
-             * Segment Count
-             * @default 0
-             */
-            segment_count: number;
-            /**
-             * Point Count
-             * @default 0
-             */
-            point_count: number;
-            /**
-             * Decimation Step
-             * @default 1
-             */
-            decimation_step: number;
-            /** Points */
-            points?: components["schemas"]["TrackPoint"][];
-        };
-        /**
-         * TrackReferenceResponse
-         * @description Arbitration-only track reference for one race run (single-event access).
-         */
-        TrackReferenceResponse: {
-            /** Run Id */
-            run_id: number;
-            /** Event Id */
-            event_id: number;
-            /** Athlete Id */
-            athlete_id?: number | null;
-            /** @default LIGHTWEIGHT */
-            entry_mode: components["schemas"]["EntryMode"];
-            /** @default NONE */
-            track_status: components["schemas"]["TrackStatus"];
-            /** Expected Track Segments */
-            expected_track_segments?: string[] | null;
-            /** Segments */
-            segments?: components["schemas"]["TrackSegmentDetail"][];
-            registration?: components["schemas"]["ImageRegistrationResult"] | null;
-        };
-        /** TrackSegmentDetail */
-        TrackSegmentDetail: {
-            /** Id */
-            id: number;
-            owner_type: components["schemas"]["TrackOwnerType"];
-            /** Owner Id */
-            owner_id: number;
-            /** Event Id */
-            event_id: number;
-            /** Segment Key */
-            segment_key: string;
-            /** Segment Seq */
-            segment_seq: number;
-            /** Start Boot Id */
-            start_boot_id: string;
-            /** Start Elapsed Ms */
-            start_elapsed_ms: number;
-            /** Content Sha256 */
-            content_sha256: string;
-            /** Point Count */
-            point_count: number;
-            /** Cleaned Point Count */
-            cleaned_point_count: number;
-            /** Total Distance M */
-            total_distance_m: number;
-            /** Uploaded At */
-            uploaded_at: number;
-            /** Break Before */
-            break_before?: boolean;
-            /** Break Reason */
-            break_reason?: string | null;
-            /** Points */
-            points?: components["schemas"]["TrackPoint"][];
-        };
         /** TrackSegmentSummary */
         TrackSegmentSummary: {
             /** Id */
@@ -4177,26 +4248,6 @@ export interface components {
             break_before?: boolean;
             /** Break Reason */
             break_reason?: string | null;
-        };
-        /**
-         * TrackSegmentsResponse
-         * @description Segments for one owner, ordered by ``(start_boot_id, start_elapsed_ms,
-         *     segment_seq)`` for stitching; ``break_before`` marks each boot/device gap.
-         */
-        TrackSegmentsResponse: {
-            owner_type: components["schemas"]["TrackOwnerType"];
-            /** Owner Id */
-            owner_id: number;
-            /** Event Id */
-            event_id: number;
-            /** @default NONE */
-            track_status: components["schemas"]["TrackStatus"];
-            /** Expected Track Segments */
-            expected_track_segments?: string[] | null;
-            /** Max Uploaded At */
-            max_uploaded_at?: number | null;
-            /** Segments */
-            segments?: components["schemas"]["TrackSegmentDetail"][];
         };
     };
     responses: never;
@@ -10018,6 +10069,237 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TelemetrySummary"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getAdminEventAnalysis: {
+        parameters: {
+            query?: {
+                scope?: components["schemas"]["AnalysisScope"];
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventAnalysisResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listAdminTrackSegments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner_type: components["schemas"]["TrackOwnerType"];
+                owner_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackSegmentsResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getAdminRunTrackReference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackReferenceResponse"];
                 };
             };
             /** @description Authentication required or invalid token */

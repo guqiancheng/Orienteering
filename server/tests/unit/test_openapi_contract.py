@@ -113,6 +113,10 @@ EXPECTED_V1_OPERATIONS: set[tuple[str, str]] = TELEMETRY_OPERATIONS | {
     ("GET", "/api/v1/athlete/training-runs/{id}/poster.png"),
     ("POST", "/api/v1/athlete/training-runs/{id}/finish"),
     ("PUT", "/api/v1/athlete/training-runs/{id}/track"),
+    # V2-COACH-ANALYSIS-BACKEND: P6 analysis, lazy segments and track reference.
+    ("GET", "/api/v1/admin/events/{id}/analysis"),
+    ("GET", "/api/v1/admin/tracks/{owner_type}/{owner_id}/segments"),
+    ("GET", "/api/v1/admin/runs/{id}/track-reference"),
     # IMG-2 Web Admin: IMAGE-mode materials, centres, style and survey loading.
     ("POST", "/api/v1/admin/events/{id}/base-image"),
     ("PUT", "/api/v1/admin/events/{id}/course/image-markers"),
@@ -275,6 +279,13 @@ V2_TRAINING_BACKEND_OPERATIONS: set[tuple[str, str]] = {
     ("PUT", "/api/v1/athlete/training-runs/{id}/track"),
 }
 
+#: V2-COACH-ANALYSIS-BACKEND mounts the three P6 coach-analysis routes.
+V2_COACH_ANALYSIS_BACKEND_OPERATIONS: set[tuple[str, str]] = {
+    ("GET", "/api/v1/admin/events/{id}/analysis"),
+    ("GET", "/api/v1/admin/tracks/{owner_type}/{owner_id}/segments"),
+    ("GET", "/api/v1/admin/runs/{id}/track-reference"),
+}
+
 IMPLEMENTED_OPERATIONS = (
     M2_1_IMPLEMENTED_OPERATIONS
     | M3_1A_IMPLEMENTED_OPERATIONS
@@ -286,6 +297,7 @@ IMPLEMENTED_OPERATIONS = (
     | V2_ATHLETE_BACKEND_OPERATIONS
     | V2_TRACK_UPLOAD_OPERATIONS
     | V2_TRAINING_BACKEND_OPERATIONS
+    | V2_COACH_ANALYSIS_BACKEND_OPERATIONS
     | TELEMETRY_OPERATIONS
     | {("GET", "/api/v1/health")}
 )
@@ -381,6 +393,34 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
     assert "429" in athlete_login_op["responses"]
     athlete_poster_op = spec["paths"]["/api/v1/athlete/runs/{run_id}/poster.png"]["get"]
     assert "image/png" in athlete_poster_op["responses"]["200"]["content"]
+
+    # V2-COACH-ANALYSIS-BACKEND: typed P6 coach analysis, lazy segments and track reference.
+    analysis_op = spec["paths"]["/api/v1/admin/events/{id}/analysis"]["get"]
+    assert analysis_op["operationId"] == "getAdminEventAnalysis"
+    assert analysis_op["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/EventAnalysisResponse",
+    }
+    assert {"401", "403", "404", "422"} <= set(analysis_op["responses"])
+    analysis_scope_param = next(
+        parameter for parameter in analysis_op["parameters"] if parameter["name"] == "scope"
+    )
+    assert analysis_scope_param["schema"]["$ref"].endswith("/AnalysisScope")
+    segments_op = spec["paths"]["/api/v1/admin/tracks/{owner_type}/{owner_id}/segments"]["get"]
+    assert segments_op["operationId"] == "listAdminTrackSegments"
+    assert segments_op["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/TrackSegmentsResponse",
+    }
+    assert {"401", "403", "404", "422"} <= set(segments_op["responses"])
+    owner_type_param = next(
+        parameter for parameter in segments_op["parameters"] if parameter["name"] == "owner_type"
+    )
+    assert owner_type_param["schema"]["$ref"].endswith("/TrackOwnerType")
+    reference_op = spec["paths"]["/api/v1/admin/runs/{id}/track-reference"]["get"]
+    assert reference_op["operationId"] == "getAdminRunTrackReference"
+    assert reference_op["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/TrackReferenceResponse",
+    }
+    assert {"401", "403", "404", "422"} <= set(reference_op["responses"])
 
     operation_ids: list[str] = []
 
