@@ -127,6 +127,7 @@ describe('TrackRecorderService member-only wiring (G04, G17, G18)', () => {
     const sealed = await stopAndSealMemberTrackRecording(handle.store, {
       stopProbe,
       listFiles,
+      listUnpublishedFiles: async () => [],
       readText: async (file) => files[file] ?? '',
       readLastStop: async () =>
         JSON.stringify({
@@ -155,6 +156,7 @@ describe('TrackRecorderService member-only wiring (G04, G17, G18)', () => {
     const sealed = await stopAndSealMemberTrackRecording(handle.store, {
       stopProbe: async () => ({ stopped: true }),
       listFiles: async () => [],
+      listUnpublishedFiles: async () => [],
       readText: async () => '',
       readLastStop: async () => null,
     });
@@ -190,6 +192,7 @@ describe('TrackRecorder recoverable sealing failures', () => {
     const retried = await stopAndSealMemberTrackRecording(handle.store, {
       stopProbe: async () => ({ stopped: true }),
       listFiles: async () => ['tracks/track-a.ndjson'],
+      listUnpublishedFiles: async () => [],
       readText: async () => `${NDJSON_LINE}\n`,
       readLastStop: async () => null,
     });
@@ -231,6 +234,7 @@ describe('TrackRecorder recoverable sealing failures', () => {
     const deps = {
       stopProbe: async () => ({ stopped: true }),
       listFiles: async () => ['tracks/track-a.ndjson', 'tracks/track-b.ndjson'],
+      listUnpublishedFiles: async () => [],
       readText: async (file: string) => {
         if (file === 'tracks/track-a.ndjson' && failFirst) {
           throw new Error('io error');
@@ -259,5 +263,63 @@ describe('TrackRecorder recoverable sealing failures', () => {
       'tracks/track-a.ndjson',
       'tracks/track-b.ndjson',
     ]);
+  });
+
+  it('keeps seal pending and excludes .ndjson.active residues from upload queue when found after stop', async () => {
+    const handle = await createStore('MEMBER');
+    const sealed = await stopAndSealMemberTrackRecording(handle.store, {
+      stopProbe: async () => ({ stopped: true }),
+      listFiles: async () => ['tracks/track-a.ndjson'],
+      listUnpublishedFiles: async () => ['tracks/crash-orphan.ndjson.active'],
+      readText: async () => `${NDJSON_LINE}\n`,
+      readLastStop: async () => null,
+    });
+    expect(sealed.files).toEqual(['tracks/track-a.ndjson']);
+    expect(handle.store.getState().pendingTrackFiles).toEqual(['tracks/track-a.ndjson']);
+    expect(handle.store.getState().trackSealPending).toBe(true);
+    expect(handle.store.getState().trackSealError).toContain('TRACK_UNPUBLISHED_PENDING');
+    expect(handle.store.getState().trackSealError).toContain('tracks/crash-orphan.ndjson.active');
+    expect(handle.store.getState().trackUploadComplete).toBe(false);
+  });
+
+  it('does not mark complete when unpublished residue enumeration fails', async () => {
+    const handle = await createStore('MEMBER');
+    await stopAndSealMemberTrackRecording(handle.store, {
+      stopProbe: async () => ({ stopped: true }),
+      listFiles: async () => [],
+      listUnpublishedFiles: async () => {
+        throw new Error('readdir denied');
+      },
+      readText: async () => '',
+      readLastStop: async () => null,
+    });
+    expect(handle.store.getState().trackSealPending).toBe(true);
+    expect(handle.store.getState().trackSealError).toContain('TRACK_UNPUBLISHED_ENUM_FAILED');
+    expect(handle.store.getState().trackUploadComplete).toBe(false);
+  });
+
+  it('completes normally when both published and unpublished track lists are empty', async () => {
+    const handle = await createStore('MEMBER');
+    const sealed = await stopAndSealMemberTrackRecording(handle.store, {
+      stopProbe: async () => ({ stopped: true }),
+      listFiles: async () => [],
+      listUnpublishedFiles: async () => [],
+      readText: async () => '',
+      readLastStop: async () => null,
+    });
+    expect(sealed).toEqual({ files: [], keys: [] });
+    expect(handle.store.getState().trackSealPending).toBe(false);
+    expect(handle.store.getState().trackUploadComplete).toBe(true);
+    expect(handle.store.getState().trackUploadStatus).toBe('complete');
+  });
+
+  it('never calls listUnpublishedFiles in LIGHTWEIGHT mode', async () => {
+    const handle = await createStore('LIGHTWEIGHT');
+    const listUnpublishedFiles = vi.fn(async () => ['tracks/orphan.ndjson.active']);
+    const sealed = await stopAndSealMemberTrackRecording(handle.store, {
+      listUnpublishedFiles,
+    });
+    expect(sealed).toEqual({ files: [], keys: [] });
+    expect(listUnpublishedFiles).not.toHaveBeenCalled();
   });
 });

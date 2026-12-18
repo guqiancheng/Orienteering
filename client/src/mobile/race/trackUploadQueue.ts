@@ -6,6 +6,7 @@ import {
   listTrackSegmentFiles,
   readLastStopRecordText,
   readTrackFileText,
+  TRACK_ACTIVE_SUFFIX,
 } from '../native/files';
 import type { RaceStore } from './raceStore';
 import { getTrackCompletionBlocker } from './raceData';
@@ -666,7 +667,9 @@ export class TrackUploadQueue {
     } catch {
       listed = [];
     }
-    const all = [...new Set([...pending, ...listed, LAST_STOP_RECORD_FILE])];
+    const all = [...new Set([...pending, ...listed, LAST_STOP_RECORD_FILE])].filter(
+      (file) => !file.endsWith(TRACK_ACTIVE_SUFFIX),
+    );
     for (const file of all) {
       await this.deleteFile(file).catch(() => undefined);
     }

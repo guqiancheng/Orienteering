@@ -862,4 +862,41 @@ describe('TrackUploadQueue runtime uploads, recoverable failures and restart ord
     expect(deleted).toEqual(['tracks/old.ndjson']);
     expect(deleted).not.toContain('tracks/new.ndjson.active');
   });
+
+  it('keeps pending and blocks completion when only unpublished residues remain after stop', async () => {
+    const { handle } = await createMemberStoppedStore({ files: [] });
+    handle.store.setState({
+      pendingTrackFiles: [],
+      pendingTrackCleanupFiles: [],
+      expectedSegmentKeys: [],
+      trackSealPending: true,
+      trackSealError: 'TRACK_UNPUBLISHED_PENDING: tracks/orphan.ndjson.active',
+      trackUploadComplete: false,
+      trackUploadStatus: 'idle',
+    });
+    const deleted: string[] = [];
+    const api = { uploadTrack: vi.fn(async () => okResponse()) };
+    const queue = createTrackUploadQueue({
+      store: handle.store,
+      api,
+      resumeSeal: async () => {
+        handle.store
+          .getState()
+          .markTrackSealPending([], [], 'TRACK_UNPUBLISHED_PENDING: tracks/orphan.ndjson.active');
+      },
+      listFiles: async () => [],
+      deleteFile: async (file) => {
+        deleted.push(file);
+      },
+      flush: async () => handle.flush(),
+    });
+    const result = await queue.syncOnce();
+    expect(result.outcome).toBe('retry');
+    expect(api.uploadTrack).not.toHaveBeenCalled();
+    expect(handle.store.getState().trackSealPending).toBe(true);
+    expect(handle.store.getState().trackUploadComplete).toBe(false);
+    expect(hasPendingTracks(handle.store.getState())).toBe(true);
+    expect(getExitWarningLevel(handle.store.getState())).toBe('strong');
+    expect(deleted).not.toContain('tracks/orphan.ndjson.active');
+  });
 });

@@ -27,6 +27,7 @@ const EXIT_OFFLINE_NOTICE_TEXT = '当前无网络，退出后仅清空本机记�
 /** Optional V2 P4 track facts keep P3 compile-compatible before tracks land. */
 export type ExitTrackFacts = {
   pendingTrackFiles?: string[] | null;
+  trackSealPending?: boolean;
   trackUploadComplete?: boolean;
 };
 
@@ -72,6 +73,7 @@ export function isRacePayloadComplete(
 export function hasPendingTracks(state: ExitTrackFacts): boolean {
   return (
     (Array.isArray(state.pendingTrackFiles) && state.pendingTrackFiles.length > 0) ||
+    state.trackSealPending === true ||
     state.trackUploadComplete === false
   );
 }

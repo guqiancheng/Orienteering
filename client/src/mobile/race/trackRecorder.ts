@@ -1,6 +1,7 @@
 import {
   LAST_STOP_RECORD_FILE,
   listTrackSegmentFiles,
+  listUnpublishedTrackFiles,
   readLastStopRecordText,
   readTrackFileText,
 } from '../native/files';
@@ -12,6 +13,7 @@ export interface TrackRecorderDeps {
   startProbe?: () => Promise<unknown>;
   stopProbe?: (reason: string) => Promise<unknown>;
   listFiles?: () => Promise<string[]>;
+  listUnpublishedFiles?: () => Promise<string[]>;
   readText?: (file: string) => Promise<string>;
   readLastStop?: () => Promise<string | null>;
 }
@@ -89,10 +91,26 @@ export async function stopAndSealMemberTrackRecording(
   } catch (error) {
     listError = error;
   }
-  if (stopError !== null || listError !== null) {
+  let unpublishedFiles: string[] = [];
+  let unpublishedError: unknown | null = null;
+  if (stopError === null) {
+    try {
+      unpublishedFiles = await (deps.listUnpublishedFiles ?? listUnpublishedTrackFiles)();
+    } catch (error) {
+      unpublishedError = error;
+    }
+  }
+  if (stopError !== null || listError !== null || unpublishedError !== null) {
     const knownFiles = listError === null ? listed : store.getState().pendingTrackFiles;
-    const reason = [stopError, listError].filter((item) => item !== null).map(errorText).join('; ');
-    store.getState().markTrackSealPending(knownFiles, null, `TRACK_SEAL_FAILED: ${reason}`);
+    const prefix =
+      stopError === null && listError === null && unpublishedError !== null
+        ? 'TRACK_UNPUBLISHED_ENUM_FAILED'
+        : 'TRACK_SEAL_FAILED';
+    const reason = [stopError, listError, unpublishedError]
+      .filter((item) => item !== null)
+      .map(errorText)
+      .join('; ');
+    store.getState().markTrackSealPending(knownFiles, null, `${prefix}: ${reason}`);
     return { files: knownFiles, keys: [] };
   }
 
@@ -118,12 +136,28 @@ export async function stopAndSealMemberTrackRecording(
       ...(collected.lastStopError !== null
         ? [`${LAST_STOP_RECORD_FILE}: ${errorText(collected.lastStopError)}`]
         : []),
+      ...(unpublishedFiles.length > 0
+        ? [`TRACK_UNPUBLISHED_PENDING: ${unpublishedFiles.join(', ')}`]
+        : []),
     ];
     const pendingFiles = [...new Set([...listed, ...sealedFiles])];
     store
       .getState()
       .markTrackSealPending(pendingFiles, keys, `TRACK_SEAL_INCOMPLETE: ${reasons.join('; ')}`);
     return { files: pendingFiles, keys };
+  }
+  if (unpublishedFiles.length > 0) {
+    // Keep unpublished `.ndjson.active` residues out of `pendingTrackFiles` so
+    // the upload queue never auto-uploads or deletes them; stay pending so
+    // completion and exit UI surface a warning without blocking score stop.
+    store
+      .getState()
+      .markTrackSealPending(
+        sealedFiles,
+        keys,
+        `TRACK_UNPUBLISHED_PENDING: ${unpublishedFiles.join(', ')}`,
+      );
+    return { files: sealedFiles, keys };
   }
   store.getState().sealTrackSegments(sealedFiles, keys);
   return { files: sealedFiles, keys };

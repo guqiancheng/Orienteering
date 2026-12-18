@@ -4,6 +4,7 @@ import {
   deletePersistedPhotoStrict,
   listAllTrackFiles,
   listPersistedPhotos,
+  TRACK_ACTIVE_SUFFIX,
 } from '../native/files';
 import {
   clearActiveRunCredentials,
@@ -561,11 +562,12 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
     ...(previous?.photoFiles ?? []),
     ...listed,
   ]);
+  // Conservative retention: never delete unpublished .ndjson.active residues.
   const trackFiles = normalizePhotoFiles([
     ...tracksFromState(stateBefore),
     ...(previous?.trackFiles ?? []),
     ...listedTracks,
-  ]);
+  ]).filter((file) => !file.endsWith(TRACK_ACTIVE_SUFFIX));
 
   let pendingNotify: PendingNotifyRecord | null = previous?.pendingNotify ?? null;
   const shouldNotify = options.notifyServer !== false && run !== null && Boolean(run.runToken);
@@ -788,6 +790,9 @@ export async function resumePendingCleanup(
       deleted += 1;
     }
     for (const file of record.trackFiles) {
+      if (file.endsWith(TRACK_ACTIVE_SUFFIX)) {
+        continue;
+      }
       await deleteTrack(file);
     }
     await removePendingCleanup(preferences);

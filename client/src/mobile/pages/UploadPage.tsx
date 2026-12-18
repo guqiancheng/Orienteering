@@ -129,11 +129,38 @@ const TERMINAL_UPLOAD_STATUSES: ReadonlySet<UploadStatus> = new Set([
   'rejected',
 ]);
 
+function trackSealPendingCopy(trackSealError: string | null | undefined): {
+  text: string;
+  tone: 'warning';
+  badge: string;
+} {
+  if (trackSealError?.includes('TRACK_UNPUBLISHED_PENDING')) {
+    return {
+      text: '检测到未发布的本机轨迹残留，已保留且不会在退出时删除；成绩停表与照片上传不受影响。',
+      tone: 'warning',
+      badge: '残留待处理',
+    };
+  }
+  if (trackSealError?.includes('TRACK_UNPUBLISHED_ENUM_FAILED')) {
+    return {
+      text: '无法可靠检查本机未发布轨迹残留，暂不标记轨迹完成；成绩停表与照片上传不受影响。',
+      tone: 'warning',
+      badge: '待检查',
+    };
+  }
+  return {
+    text: '轨迹封存尚未完成，稍后会自动重试；成绩停表与照片上传不受影响。',
+    tone: 'warning',
+    badge: '封存待重试',
+  };
+}
+
 function trackUploadStatusText(race: {
   trackUploadStatus: string;
   pendingTrackFiles: string[];
   pendingTrackCleanupFiles: string[];
   trackSealPending: boolean;
+  trackSealError?: string | null;
   trackUploadComplete: boolean;
 }): { text: string; tone: 'neutral' | 'success' | 'warning' | 'danger'; badge: string } {
   switch (race.trackUploadStatus) {
@@ -143,11 +170,7 @@ function trackUploadStatusText(race: {
       return { text: '正在上传轨迹分段…', tone: 'neutral', badge: '上传中' };
     case 'waiting':
       if (race.trackSealPending) {
-        return {
-          text: '轨迹封存尚未完成，稍后会自动重试；成绩停表与照片上传不受影响。',
-          tone: 'warning',
-          badge: '封存待重试',
-        };
+        return trackSealPendingCopy(race.trackSealError);
       }
       return {
         text: '轨迹上传暂不可用，稍后自动重试（关赛后 72 小时内均可补传）。',
@@ -174,11 +197,7 @@ function trackUploadStatusText(race: {
       };
     default:
       if (race.trackSealPending) {
-        return {
-          text: '轨迹封存尚未完成，稍后会自动重试；成绩停表与照片上传不受影响。',
-          tone: 'warning',
-          badge: '封存待重试',
-        };
+        return trackSealPendingCopy(race.trackSealError);
       }
       if (race.pendingTrackCleanupFiles.length > 0) {
         return {
