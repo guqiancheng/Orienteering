@@ -24,6 +24,6 @@
 
 - **API-SYNC-3 与 V2-HISTORY-BACKEND 复核**：固定组合为 master `b4a08b2` + V2-HISTORY-BACKEND 开发提交 `cd9a3fa`（含 `1f3bd0d`）+ API-SYNC-3 同步提交；按 `TECH_PLAN.md` §6.2.1 完成组合测试、前端类型检查与生成类型零漂移后，再由负责人安排 V2-HISTORY-BACKEND R2 复核（随后按业务在前、同步在后顺序合入）。候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待后续核实登记清理。
 - **管理员指南同步**：`V2-HISTORY-WEB` 与 `V2-HISTORY-BACKEND` R2 报告均记载 `docs/user-guides/admin.md` 第 12、13 节及相关截图需反映新历史操作，纳入已登记的 `V2-PRE-DEVICE-GATES` 文档同步收口。
-- **v2.3 后续派发**：`V2-ATHLETE-BACKEND`、`V2-ATHLETE-WEB` 前置已满足，但文件范围需在正式派发前由主控台定稿；其余 v2 任务依赖未解，待前置合入后再判断。
+- **v2.3 后续派发**：按最新任务表与“路由变更契约自闭环”口径，`V2-ATHLETE-BACKEND` 须待 `V2-HISTORY-BACKEND` 与 `API-SYNC-3` 合入 master（提供 `poster.py` 且收口 v2.0 契约）后再定稿派发；`V2-ATHLETE-WEB` 与 `V2-ATHLETE-APP-HUB` 待 `V2-ATHLETE-BACKEND` 合入（生成真实 `schema.d.ts` 路径）后再并行派发；其余 v2.1/v2.2 任务依赖按最新 `docs/TASKS.csv` 顺序解锁。
 - **存量告警**：v1.8 管理员指南同步、SonarCloud 修复与 v1.8.1 发布均已闭环（详见 Git 历史）；未决项仅剩 3 项存量 Android 清单 Security 告警（负责人已决定保持现状，不影响新代码门禁）。
 - 无法访问外部证据目录时须明确标注，不得将旧记录文字当作验证成功。

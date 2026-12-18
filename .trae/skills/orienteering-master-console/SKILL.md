@@ -204,6 +204,7 @@ git branch --list '<已合并分支>'
 2. 排除非待开发任务、前置 Gate 或依赖未满足任务、已有 worktree/未合并分支/在途执行记录的任务，以及与进行中任务存在未授权共享路径冲突的任务。
 3. 按共享文件顺序接管规则判断是否可以独立执行；有阻塞时说明具体原因。
 4. 按当前并发上限计算名额。名额为零时输出“当前可独立派发：无”。
+5. **派发前范围与依赖自检（定稿必查）**：正式派发或定稿待开发任务文件范围前，逐项核查四点：① 任务若新增/改动 `/api/v1/...` 路由或 OpenAPI 定义，默认将 `server/app/api/__init__.py`（如需挂载新 router）、`server/tests/unit/test_openapi_contract.py`（仅本任务新增/改动路由清单与断言）及隔离环境用锁定 `openapi-typescript` 自动再生成的 `client/src/shared/api/schema.d.ts`（严禁手改）纳入该任务授权（仅多条并行后端任务冲突写上述文件时预先规划 `API-SYNC`）；② 任务目标若复用前置任务新建模块（如 `poster.py`），核对前置任务已合入 master；③ 任务目标若要求修改存量公共文件（如 `admin_auth.py`、`routes.tsx`），核对对应文件已写入授权清单；④ 核对并行在途任务无共享文件写重叠（尤其是 `schema.d.ts`、`test_openapi_contract.py`、`routes.tsx`）。
 
 ## 主控台窗口转移（一句话接管）
 

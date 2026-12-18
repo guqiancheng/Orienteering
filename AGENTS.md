@@ -3,6 +3,7 @@
 - 主目录 `D:\Learning _projects\Orienteering` 常驻 master。模板 4 交当前主控台，当前持有人见 `docs/MASTER_CONSOLE_STATE.md`。活跃开发 worktree 上限 **10 个**，交接或变更以负责人最新明确指令为准。
 - 模板接力流水线规则见 `docs/RELAY_PIPELINE.md`（在途状态见 `docs/relay/STATE.md`）：接管流水线的 Dot 同时担任项目唯一主控台，负责发起、转交和终止，权限以 `docs/MASTER_CONSOLE_STATE.md` 当前持有人为准；开发窗口与检验窗口仅执行收到的模板并按模板回报，禁止自行派发、转交、合入或改动任务表。
 - 所有窗口先从主目录读取最新已提交的 `AGENTS.md`、`docs/TASKS.csv` 和 `docs/PLAYBOOK.md`（也可用 `git show master:路径`），覆盖旧 worktree 的相反协作说明，无需为此合并 master。主控台合入预检优先用 `scripts/merge_precheck.ps1` 只读提取目标任务行与机械核查项，无需全量读取 `docs/TASKS.csv`。跨任务同步流程另见 master 的 `TECH_PLAN.md` §6.2.1；跨版本契约差异须明确处理。
+- **路由变更契约自闭环（负责人裁决）**：自 `v2.1` 起，凡新增或改动 `/api/v1/...` 路由或公开 OpenAPI 契约的后端任务，若无同批次并行后端任务竞争修改共享契约文件，主控台派发定稿范围时默认将 `server/app/api/__init__.py`（如需挂载新 router）、`server/tests/unit/test_openapi_contract.py`（仅更新本任务新增/改动路由的冻结清单与断言）及 `client/src/shared/api/schema.d.ts`（仅隔离环境用锁定 `openapi-typescript` 自动再生成，严禁手改）一并纳入该任务授权范围，实现单任务契约自闭环、顺序检验合入；仅当多条并行后端任务同时改动路由/契约存在写冲突时（或在途既有同步批次如 `API-SYNC-3`），才按 `TECH_PLAN.md` §6.2.1 预先规划独立 `API-SYNC` 批次，不再等到检验阻塞后临时插单。
 - 负责人将某任务某轮的检验指令直接发给某 AI，即指定该接收会话为本轮核验者，覆盖任务表和临时规则中的推荐对象，接收者无需因模型名称不同再次询问。同一轮可并行发给多名核验者，具体落盘与输出纪律见铁律 2。
 - 负责人提出“生成任务供派发”时，主控台直接准备独立 worktree、在 `TASKS.csv` 登记为开发中并输出正式模板 1，无需再等逐项预览确认；仅当负责人询问“有哪些可做/可派发”时，按 `dispatch` 输出只读预览。
 - 进度与路径看 master 任务表及负责人明确的补充授权。实际分工先看负责人对本任务的指定，再看有效临时规则，最后看长期建议列。历史交接文件仅作快照，不恢复旧限制。
