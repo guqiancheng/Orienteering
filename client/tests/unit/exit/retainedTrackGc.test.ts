@@ -58,6 +58,7 @@ function confirmedDir(
     name,
     mtime: archivedAt,
     archivedAt,
+    timestampSource: 'archive',
     sizeBytes: 10,
     timestampState: 'confirmed',
     ...overrides,
@@ -184,6 +185,7 @@ describe('retained track directory GC helpers', () => {
         name: 'tracks-retained-new',
         mtime: NOW - 200,
         archivedAt: NOW - 1000,
+        timestampSource: 'archive',
         sizeBytes: 1152,
         timestampState: 'confirmed',
       },
@@ -321,7 +323,7 @@ describe('retained track directory GC helpers', () => {
       expect(events[0]).toBe(`write:tracks/${RETAINED_TRACK_META_FILE}`);
       expect(events[1]).toBe('rename:tracks->tracks-retained-just-quarantined');
       expect(metaStore.get(`tracks-retained-just-quarantined/${RETAINED_TRACK_META_FILE}`)).toBe(
-        JSON.stringify({ archivedAt: NOW }),
+        JSON.stringify({ archivedAt: NOW, source: 'archive' }),
       );
 
       const listed = await listRetainedTrackDirectories();
@@ -330,6 +332,7 @@ describe('retained track directory GC helpers', () => {
           name: 'tracks-retained-just-quarantined',
           mtime: NOW - 30 * DAY_MS,
           archivedAt: NOW,
+          timestampSource: 'archive',
           sizeBytes: 256,
           timestampState: 'confirmed',
         },
@@ -461,12 +464,13 @@ describe('retained track directory GC helpers', () => {
         name: 'tracks-retained-legacy',
         mtime: NOW - 30 * DAY_MS,
         archivedAt: NOW,
+        timestampSource: 'first-seen',
         sizeBytes: 100,
         timestampState: 'confirmed',
       },
     ]);
     expect(metaStore.get(`tracks-retained-legacy/${RETAINED_TRACK_META_FILE}`)).toBe(
-      JSON.stringify({ archivedAt: NOW }),
+      JSON.stringify({ archivedAt: NOW, source: 'first-seen' }),
     );
 
     const withinRetention = await gcRetainedTrackDirectories({ nowMs: NOW + 6 * DAY_MS });
@@ -527,15 +531,175 @@ describe('retained track directory GC helpers', () => {
       const first = await gcRetainedTrackDirectories({ nowMs: gcNow });
       expect(first.deleted).toEqual([]);
       expect(metaStore.get(`tracks-retained-recover/${RETAINED_TRACK_META_FILE}`)).toBe(
-        JSON.stringify({ archivedAt: gcNow }),
+        JSON.stringify({ archivedAt: gcNow, source: 'first-seen' }),
       );
-      expect(first.remaining[0]).toMatchObject({ archivedAt: gcNow, timestampState: 'confirmed' });
+      expect(first.remaining[0]).toMatchObject({
+        archivedAt: gcNow,
+        timestampSource: 'first-seen',
+        timestampState: 'confirmed',
+      });
 
       const later = await gcRetainedTrackDirectories({ nowMs: gcNow + 7 * DAY_MS + 1 });
       expect(later.deleted).toEqual(['tracks-retained-recover']);
     } finally {
       nowSpy.mockRestore();
     }
+  });
+
+  it('backfills multiple legacy dirs together without same-pass or count eviction', async () => {
+    const initialNames = ['a', 'b', 'c', 'd', 'e', 'f'].map((s) => `tracks-retained-${s}`);
+    const current = new Set(initialNames);
+    const metaStore = new Map<string, string>();
+    fsMocks.readdir.mockImplementation(async ({ path }: { path: string }) => {
+      if (path === '') {
+        return {
+          files: [...current].map((name) => ({
+            name,
+            type: 'directory',
+            mtime: NOW - 30 * DAY_MS,
+            size: 0,
+          })),
+        };
+      }
+      const files = [{ name: 'old.ndjson', type: 'file', mtime: NOW - 30 * DAY_MS, size: 100 }];
+      if (metaStore.has(`${path}/${RETAINED_TRACK_META_FILE}`)) {
+        files.push({ name: RETAINED_TRACK_META_FILE, type: 'file', mtime: NOW, size: 20 });
+      }
+      return { files };
+    });
+    fsMocks.writeFile.mockImplementation(async ({ path, data }: { path: string; data: string }) => {
+      metaStore.set(path, data);
+    });
+    fsMocks.readFile.mockImplementation(async ({ path }: { path: string }) => {
+      const data = metaStore.get(path);
+      if (data === undefined) throw new Error('ENOENT: no such file or directory');
+      return { data };
+    });
+    fsMocks.rmdir.mockImplementation(async ({ path }: { path: string }) => {
+      current.delete(path);
+    });
+
+    const first = await gcRetainedTrackDirectories({ nowMs: NOW });
+    expect(first.deleted).toEqual([]);
+    expect(first.remaining).toHaveLength(6);
+    expect(
+      first.remaining.every((d) => d.timestampSource === 'first-seen' && d.archivedAt === NOW),
+    ).toBe(true);
+    for (const name of initialNames) {
+      expect(metaStore.get(`${name}/${RETAINED_TRACK_META_FILE}`)).toBe(
+        JSON.stringify({ archivedAt: NOW, source: 'first-seen' }),
+      );
+    }
+
+    // Simulated restart: persisted baselines are not re-stamped and no quota eviction occurs.
+    const restarted = await gcRetainedTrackDirectories({ nowMs: NOW + 3 * DAY_MS });
+    expect(restarted.deleted).toEqual([]);
+    expect(restarted.remaining).toHaveLength(6);
+    expect(restarted.remaining.every((d) => d.archivedAt === NOW)).toBe(true);
+
+    const expired = await gcRetainedTrackDirectories({ nowMs: NOW + 7 * DAY_MS + 1 });
+    expect(expired.deleted.sort()).toEqual([...initialNames].sort());
+    expect(current.size).toBe(0);
+  });
+
+  it('applies the count quota only to archive timestamps and keeps first-seen backfills protected', async () => {
+    const dirs = new Map<string, { archivedAt?: number; source?: string }>();
+    for (let i = 1; i <= 5; i += 1) {
+      dirs.set(`tracks-retained-arch-${i}`, { archivedAt: NOW - i * DAY_MS, source: 'archive' });
+    }
+    dirs.set('tracks-retained-legacy-1', {});
+    dirs.set('tracks-retained-legacy-2', {});
+    const metaStore = new Map<string, string>();
+    for (const [name, meta] of dirs) {
+      if (meta.archivedAt !== undefined) {
+        metaStore.set(`${name}/${RETAINED_TRACK_META_FILE}`, JSON.stringify(meta));
+      }
+    }
+    fsMocks.readdir.mockImplementation(async ({ path }: { path: string }) => {
+      if (path === '') {
+        return {
+          files: [...dirs.keys()].map((name) => ({
+            name,
+            type: 'directory',
+            mtime: NOW - 30 * DAY_MS,
+            size: 0,
+          })),
+        };
+      }
+      const files = [{ name: 'x.ndjson', type: 'file', mtime: NOW - 30 * DAY_MS, size: 100 }];
+      if (metaStore.has(`${path}/${RETAINED_TRACK_META_FILE}`)) {
+        files.push({ name: RETAINED_TRACK_META_FILE, type: 'file', mtime: NOW, size: 20 });
+      }
+      return { files };
+    });
+    fsMocks.writeFile.mockImplementation(async ({ path, data }: { path: string; data: string }) => {
+      metaStore.set(path, data);
+    });
+    fsMocks.readFile.mockImplementation(async ({ path }: { path: string }) => {
+      const data = metaStore.get(path);
+      if (data === undefined) throw new Error('ENOENT: no such file or directory');
+      return { data };
+    });
+    fsMocks.rmdir.mockImplementation(async ({ path }: { path: string }) => {
+      dirs.delete(path);
+      metaStore.delete(`${path}/${RETAINED_TRACK_META_FILE}`);
+    });
+
+    const first = await gcRetainedTrackDirectories({ nowMs: NOW });
+    expect(first.deleted).toEqual([]);
+    expect(dirs.size).toBe(7);
+
+    // A sixth archive dir pushes only the strictly oldest archive entry out.
+    dirs.set('tracks-retained-arch-6', { archivedAt: NOW + 1000, source: 'archive' });
+    metaStore.set(
+      `tracks-retained-arch-6/${RETAINED_TRACK_META_FILE}`,
+      JSON.stringify({ archivedAt: NOW + 1000, source: 'archive' }),
+    );
+    const second = await gcRetainedTrackDirectories({ nowMs: NOW + 2000 });
+    expect(second.deleted).toEqual(['tracks-retained-arch-5']);
+    expect(dirs.has('tracks-retained-legacy-1')).toBe(true);
+    expect(dirs.has('tracks-retained-legacy-2')).toBe(true);
+  });
+
+  it('never applies the count quota to first-seen backfill baselines', () => {
+    const firstSeen = ['a', 'b', 'c', 'd', 'e', 'f'].map((s) =>
+      confirmedDir(`tracks-retained-first-${s}`, NOW - DAY_MS, { timestampSource: 'first-seen' }),
+    );
+    const archived = ['1', '2', '3', '4', '5', '6'].map((s) =>
+      confirmedDir(`tracks-retained-arch-${s}`, NOW - Number(s) * DAY_MS),
+    );
+    expect(selectRetainedTrackDirsToGc(firstSeen, { nowMs: NOW })).toEqual([]);
+    expect(
+      selectRetainedTrackDirsToGc([...firstSeen, ...archived], { nowMs: NOW }).map((d) => d.name),
+    ).toEqual(['tracks-retained-arch-6']);
+    expect(
+      selectRetainedTrackDirsToGc(
+        firstSeen.map((d) => ({ ...d, archivedAt: NOW - 8 * DAY_MS })),
+        { nowMs: NOW },
+      )
+        .map((d) => d.name)
+        .sort(),
+    ).toEqual(firstSeen.map((d) => d.name).sort());
+  });
+
+  it('does not split same-timestamp ties at the count quota boundary', () => {
+    const identical = ['a', 'b', 'c', 'd', 'e', 'f'].map((s) =>
+      confirmedDir(`tracks-retained-${s}`, NOW - DAY_MS),
+    );
+    expect(selectRetainedTrackDirsToGc(identical, { nowMs: NOW })).toEqual([]);
+
+    const boundary = [
+      confirmedDir('tracks-retained-new', NOW - 1 * DAY_MS),
+      confirmedDir('tracks-retained-older-1', NOW - 2 * DAY_MS),
+      confirmedDir('tracks-retained-tie-a', NOW - 3 * DAY_MS),
+      confirmedDir('tracks-retained-tie-b', NOW - 3 * DAY_MS),
+      confirmedDir('tracks-retained-tie-c', NOW - 3 * DAY_MS),
+      confirmedDir('tracks-retained-tie-d', NOW - 3 * DAY_MS),
+      confirmedDir('tracks-retained-strictly-older', NOW - 4 * DAY_MS),
+    ];
+    expect(selectRetainedTrackDirsToGc(boundary, { nowMs: NOW }).map((d) => d.name)).toEqual([
+      'tracks-retained-strictly-older',
+    ]);
   });
 
   it('does not block an exit archive behind a slow background GC scan', async () => {

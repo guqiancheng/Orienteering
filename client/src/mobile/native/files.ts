@@ -268,5 +268,6 @@ export type {
   RetainedTrackDirectory,
   RetainedTrackGcOptions,
   RetainedTrackGcResult,
+  RetainedTrackTimestampSource,
   RetainedTrackTimestampState,
 } from './retainedTracks';

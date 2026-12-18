@@ -724,7 +724,7 @@ export default function SettingsPage({
           </div>
           <p className="mt-2 text-base leading-6 text-mobile-muted" data-testid="retained-tracks-summary">
             检测到 {retainedTracks.length} 份未发布或归属不明的隔离轨迹目录，共约{' '}
-            {formatRetainedSize(retainedTotalBytes)}。超过 7 天或超出最近 5 份的残留会在启动时自动清理。
+            {formatRetainedSize(retainedTotalBytes)}。超过 7 天的残留会在启动时自动清理；可确认隔离时间的残留还会按最近 5 份上限淘汰。
           </p>
           <Button
             variant="secondary"
