@@ -419,6 +419,114 @@ def test_purge_media_ended_only_scoped_idempotent_and_protects_library(
     assert storage.exists(artifact_key)
 
 
+def test_purge_media_reports_delete_failure_and_retry_completes(
+    app_client, db_session: Session, test_settings, monkeypatch
+) -> None:
+    storage = LocalDiskStorage(test_settings.data_dir)
+    event = new_event(db_session, name="清理失败重试赛")
+    run = new_run(db_session, event, "1")
+    first_key = attempt_photo_object_key(event.id, run.id, "att-1")
+    second_key = attempt_photo_object_key(event.id, run.id, "att-2")
+    storage.put_bytes_atomic(first_key, b"first-photo")
+    storage.put_bytes_atomic(second_key, b"second-photo")
+    first = new_attempt(
+        db_session,
+        run,
+        "att-1",
+        1,
+        photo_path=first_key,
+        lng_wgs84=120.1,
+        lat_wgs84=30.1,
+    )
+    second = new_attempt(db_session, run, "att-2", 2, photo_path=second_key)
+    db_session.commit()
+
+    web = web_headers(test_settings)
+    purge_url = f"{API}/admin/events/{event.id}/purge-media"
+    original_delete = LocalDiskStorage.delete
+    failing = {"active": True}
+
+    def flaky_delete(self, key):
+        if failing["active"] and key == second_key:
+            raise OSError("simulated lock on punch photo")
+        return original_delete(self, key)
+
+    monkeypatch.setattr(LocalDiskStorage, "delete", flaky_delete)
+    failed = app_client.post(purge_url, headers=web)
+    assert failed.status_code == 500
+    body = failed.json()
+    assert body["code"] == "MEDIA_PURGE_FAILED"
+    assert body["details"]["failed_photo_count"] == 1
+    assert body["details"]["failed_photo_keys"] == [second_key]
+
+    # No DB state was committed: paths and coordinates stay until the retry confirms deletion.
+    db_session.expire_all()
+    event_row = db_session.get(Event, event.id)
+    assert event_row is not None and event_row.photo_purged_at is None
+    stored_first = db_session.get(PunchAttempt, first.id)
+    stored_second = db_session.get(PunchAttempt, second.id)
+    assert stored_first is not None and stored_first.photo_path == first_key
+    assert stored_first.lng_wgs84 == 120.1 and stored_first.lat_wgs84 == 30.1
+    assert stored_second is not None and stored_second.photo_path == second_key
+    assert storage.exists(second_key)
+
+    failing["active"] = False
+    retried = app_client.post(purge_url, headers=web)
+    assert retried.status_code == 200
+    payload = retried.json()
+    assert payload["purged_photo_count"] == 2
+    assert payload["cleared_location_count"] == 1
+    assert payload["photo_purged_at"] > 0
+    db_session.expire_all()
+    refreshed = db_session.get(Event, event.id)
+    assert refreshed is not None and refreshed.photo_purged_at == payload["photo_purged_at"]
+    stored_first = db_session.get(PunchAttempt, first.id)
+    stored_second = db_session.get(PunchAttempt, second.id)
+    assert stored_first is not None and stored_first.photo_path == ""
+    assert stored_second is not None and stored_second.photo_path == ""
+    assert stored_first.lng_wgs84 is None and stored_first.lat_wgs84 is None
+    assert not storage.exists(first_key)
+    assert not storage.exists(second_key)
+
+
+def test_purge_media_recovers_after_interrupted_delete_before_commit(
+    app_client, db_session: Session, test_settings
+) -> None:
+    storage = LocalDiskStorage(test_settings.data_dir)
+    event = new_event(db_session, name="中断恢复赛")
+    run = new_run(db_session, event, "1")
+    key = attempt_photo_object_key(event.id, run.id, "att-1")
+    storage.put_bytes_atomic(key, b"photo")
+    attempt = new_attempt(
+        db_session,
+        run,
+        "att-1",
+        1,
+        photo_path=key,
+        lng_gcj02=120.2,
+        lat_gcj02=30.2,
+    )
+    db_session.commit()
+
+    # Simulate a crash after unlinking the file but before the DB commit.
+    assert storage.delete(key) is True
+    assert not storage.exists(key)
+
+    web = web_headers(test_settings)
+    response = app_client.post(f"{API}/admin/events/{event.id}/purge-media", headers=web)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["purged_photo_count"] == 1
+    assert body["cleared_location_count"] == 1
+    assert body["photo_purged_at"] > 0
+    db_session.expire_all()
+    stored = db_session.get(PunchAttempt, attempt.id)
+    assert stored is not None and stored.photo_path == ""
+    assert stored.lng_gcj02 is None and stored.lat_gcj02 is None
+    event_row = db_session.get(Event, event.id)
+    assert event_row is not None and event_row.photo_purged_at == body["photo_purged_at"]
+
+
 # ---------------------------------------------------------------------------
 # G25: history statistics purely from result_detail
 # ---------------------------------------------------------------------------

@@ -11,7 +11,7 @@ import json
 import re
 import time
 from collections import OrderedDict
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import fields
 from threading import Lock
 from typing import Annotated, Any, Iterator, NoReturn
@@ -893,12 +893,17 @@ def generate_admin_event_poster(
     summary="Purge ended event punch photos and per-punch coordinates (web admin)",
 )
 def purge_admin_event_media(id: int, request: Request, db: Db) -> PurgeMediaResponse:
-    """Delete only this event's punch photos; base images and library stay intact."""
+    """Delete only this event's punch photos; base images and library stay intact.
+
+    Files are deleted before any ORM field changes so ``photo_path`` keeps the
+    pending keys until deletion is confirmed. A deletion failure returns an
+    explicit error with the database untouched; missing files left by an
+    interrupted earlier request count as already deleted, making retries safe.
+    """
 
     _event_scope(request, db, web=True)
     settings: Settings = request.app.state.settings
     storage = LocalDiskStorage(settings.data_dir)
-    keys_to_delete: list[str] = []
     with _write_transaction(db):
         event = _get_event(db, id)
         if event.status != "ENDED":
@@ -912,7 +917,6 @@ def purge_admin_event_media(id: int, request: Request, db: Db) -> PurgeMediaResp
                 purged_photo_count=0,
                 cleared_location_count=0,
             )
-        now = utc_now_ms()
         attempts = list(
             db.scalars(
                 select(PunchAttempt)
@@ -920,11 +924,36 @@ def purge_admin_event_media(id: int, request: Request, db: Db) -> PurgeMediaResp
                 .where(Run.event_id == id)
             ).all()
         )
+        keys_to_delete: list[str] = []
+        for attempt in attempts:
+            if attempt.photo_path and attempt.photo_path not in keys_to_delete:
+                keys_to_delete.append(attempt.photo_path)
+        failed_keys: list[str] = []
+        for key in keys_to_delete:
+            try:
+                # ``False`` means the file is already gone (e.g. retry after interruption).
+                storage.delete(key)
+            except InvalidObjectKeyError:
+                # An invalid key can never map to a stored object; treat as absent.
+                continue
+            except OSError:
+                failed_keys.append(key)
+        if failed_keys:
+            raise ApiError(
+                500,
+                "MEDIA_PURGE_FAILED",
+                f"Failed to delete {len(failed_keys)} punch photo(s); no purge state was "
+                "committed, resolve the storage error and retry",
+                details={
+                    "failed_photo_count": len(failed_keys),
+                    "failed_photo_keys": failed_keys,
+                },
+            )
+        now = utc_now_ms()
         purged_photos = 0
         cleared_locations = 0
         for attempt in attempts:
             if attempt.photo_path:
-                keys_to_delete.append(attempt.photo_path)
                 attempt.photo_path = ""
                 purged_photos += 1
             location_values = (
@@ -947,9 +976,6 @@ def purge_admin_event_media(id: int, request: Request, db: Db) -> PurgeMediaResp
                 cleared_locations += 1
         event.photo_purged_at = now
         db.commit()
-    for key in keys_to_delete:
-        with suppress(InvalidObjectKeyError, OSError):
-            storage.delete(key)
     return PurgeMediaResponse(
         event_id=id,
         photo_purged_at=now,
