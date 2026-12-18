@@ -17,7 +17,11 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { apiClient, isApiClientError } from '../../shared/api';
 import { Badge, Button, Card, Dialog, Field, HoldButton } from '../../shared/ui';
-import { EXIT_LOCAL_CLEANUP_ERROR_MESSAGE, getRaceStore } from '../race';
+import {
+  EXIT_LOCAL_CLEANUP_ERROR_MESSAGE,
+  ensureMemberTrackRecording,
+  getRaceStore,
+} from '../race';
 import { startQrVideoScan, type QrScanHandle } from '../native/scanner';
 import { MOBILE_ROUTES } from '../paths';
 import { ExitRunDialog } from './ExitRunDialog';
@@ -272,6 +276,10 @@ export default function SettingsPage({
         ).catch(() => undefined);
       }
       await savePlayerSession(nextSession);
+      if (nextSession.entryMode === 'MEMBER') {
+        // Takeover of a MEMBER record resumes continuous track recording on this device.
+        await ensureMemberTrackRecording(nextSession.entryMode);
+      }
       setSession(nextSession);
       setRedeemedSession(nextSession);
       setTakeoverCode('');

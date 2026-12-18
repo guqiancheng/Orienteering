@@ -51,6 +51,7 @@ export function pickRaceData(state: RaceData): RaceData {
   return {
     deviceId: state.deviceId,
     joinRequestId: state.joinRequestId,
+    entryMode: state.entryMode,
     event: state.event,
     run: state.run,
     startSnapshot: state.startSnapshot,
@@ -60,6 +61,12 @@ export function pickRaceData(state: RaceData): RaceData {
     localStopped: state.localStopped,
     expectedAttemptIds: state.expectedAttemptIds,
     receipt: state.receipt,
+    expectedSegmentKeys: state.expectedSegmentKeys,
+    pendingTrackFiles: [...state.pendingTrackFiles],
+    trackUploadComplete: state.trackUploadComplete,
+    trackUploadStatus: state.trackUploadStatus,
+    trackUploadError: state.trackUploadError,
+    trackNextRetryAt: state.trackNextRetryAt,
     retakeReturnSeq: state.retakeReturnSeq,
     currentSeq: state.currentSeq,
     unlockedThrough: state.unlockedThrough,
@@ -104,6 +111,15 @@ function normalizePendingCapture(raw: unknown): PendingCapture | null {
 
 const VALID_VIEWS = new Set<RaceView>(['join', 'race', 'confirm', 'upload', 'result']);
 const VALID_FINISH_TYPES = new Set<FinishType>(['FINISHED', 'ABANDONED']);
+const VALID_TRACK_STATUSES = new Set<string>([
+  'idle',
+  'running',
+  'waiting',
+  'complete',
+  'window_closed',
+  'auth_failed',
+  'conflict',
+]);
 const VALID_UPLOAD_STATUSES = new Set<UploadStatus>([
   'idle',
   'running',
@@ -229,9 +245,20 @@ export function normalizeRaceData(persisted: unknown, nowMs: number = Date.now()
     view = 'upload';
   }
 
+  const entryMode = partial.entryMode === 'MEMBER' ? 'MEMBER' : 'LIGHTWEIGHT';
+  const trackStatusCandidate =
+    typeof partial.trackUploadStatus === 'string' &&
+    VALID_TRACK_STATUSES.has(partial.trackUploadStatus)
+      ? partial.trackUploadStatus
+      : 'idle';
+  const trackUploadStatus = (
+    trackStatusCandidate === 'running' ? 'idle' : trackStatusCandidate
+  ) as RaceData['trackUploadStatus'];
+
   return {
     ...base,
     ...partial,
+    entryMode,
     run,
     startSnapshot,
     finishSnapshot: localStopped ? finishSnapshot : null,
@@ -241,6 +268,22 @@ export function normalizeRaceData(persisted: unknown, nowMs: number = Date.now()
       ? partial.expectedAttemptIds.filter((id): id is string => typeof id === 'string')
       : null,
     receipt: localStopped ? (partial.receipt ?? null) : null,
+    expectedSegmentKeys: localStopped && Array.isArray(partial.expectedSegmentKeys)
+      ? partial.expectedSegmentKeys.filter((key): key is string => typeof key === 'string')
+      : null,
+    pendingTrackFiles: Array.isArray(partial.pendingTrackFiles)
+      ? partial.pendingTrackFiles.filter(
+          (file): file is string => typeof file === 'string' && file.length > 0,
+        )
+      : [],
+    trackUploadComplete:
+      typeof partial.trackUploadComplete === 'boolean' ? partial.trackUploadComplete : true,
+    trackUploadStatus,
+    trackUploadError: typeof partial.trackUploadError === 'string' ? partial.trackUploadError : null,
+    trackNextRetryAt:
+      typeof partial.trackNextRetryAt === 'number' && Number.isFinite(partial.trackNextRetryAt)
+        ? partial.trackNextRetryAt
+        : null,
     attempts,
     pendingCapture,
     unlockedThrough,

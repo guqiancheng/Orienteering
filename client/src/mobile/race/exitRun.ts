@@ -1,6 +1,10 @@
 import { Preferences } from '@capacitor/preferences';
 import { apiClient, type OrienteeringApiClient } from '../../shared/api/client';
-import { deletePersistedPhotoStrict, listPersistedPhotos } from '../native/files';
+import {
+  deletePersistedPhotoStrict,
+  listAllTrackFiles,
+  listPersistedPhotos,
+} from '../native/files';
 import {
   clearActiveRunCredentials,
   clearAllActiveRunCredentials,
@@ -24,6 +28,7 @@ import { getRaceStore, type RaceState, type RaceStoreHandle } from './raceStore'
 import { bumpSessionGeneration } from './session';
 import type { ExitIntent, PreferencesLike } from './types';
 import { stopAllUploadQueues, type UploadQueue } from './uploadQueue';
+import { stopAllTrackUploadQueues } from './trackUploadQueue';
 
 /** Independent persisted key; survives until every photo/track file was removed. */
 export const PENDING_CLEANUP_KEY = 'orienteering.player.pending_cleanup.v1';
@@ -433,6 +438,7 @@ async function runLegacyExit(options: ExitCurrentRunOptions): Promise<ExitCurren
   // 1. Freeze: stop scheduling and invalidate every in-flight async callback.
   options.queue?.stop();
   stopAllUploadQueues();
+  stopAllTrackUploadQueues();
   handle.store.getState().invalidateSession();
 
   const stateBefore = handle.store.getState();
@@ -505,7 +511,7 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
   const deletePhoto = options.deletePhoto ?? deletePersistedPhotoStrict;
   const deleteTrack = options.deleteTrack ?? deletePersistedPhotoStrict;
   const listPhotos = options.listPhotos ?? listPersistedPhotos;
-  const listTracks = options.listTracks ?? (async () => []);
+  const listTracks = options.listTracks ?? listAllTrackFiles;
   const isOnline = options.isOnline ?? isOnlineDefault;
   const timeoutMs = resolveTimeout(options);
   const navigate = options.navigate === undefined ? appExitNavigator : options.navigate;
@@ -517,6 +523,7 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
   // 1. Freeze: stop scheduling, bump generation, invalidate in-flight callbacks.
   options.queue?.stop();
   stopAllUploadQueues();
+  stopAllTrackUploadQueues();
   bumpSessionGeneration();
   handle.store.getState().invalidateSession();
 
@@ -717,6 +724,7 @@ export async function resumePendingCleanup(
   }
   options.queue?.stop();
   stopAllUploadQueues();
+  stopAllTrackUploadQueues();
   bumpSessionGeneration();
   handle.store.getState().invalidateSession();
   if (options.ready) {

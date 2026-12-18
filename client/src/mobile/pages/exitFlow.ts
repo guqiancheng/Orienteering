@@ -250,6 +250,7 @@ export function ensureSessionRunInStore(
   const state = handle.store.getState();
   const current = state.run;
   const same =
+    state.entryMode === session.entryMode &&
     current?.runId === session.runId &&
     current?.runToken === session.runToken &&
     current?.playerName === session.playerName &&
@@ -262,6 +263,7 @@ export function ensureSessionRunInStore(
     return;
   }
   state.applyJoinResult({
+    entryMode: session.entryMode,
     event: {
       ruleVersion: session.ruleVersion,
       eventId: session.eventId,

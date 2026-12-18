@@ -39,7 +39,7 @@ from app.config import Settings
 from app.db import get_db, utc_now_ms
 from app.domain.geo import distance_wgs84_to_gcj02_m, wgs84_to_gcj02
 from app.domain.state import ABANDONED, RunState, apply_exit, can_appeal, can_confirm
-from app.models import Event, PunchAttempt, Run
+from app.models import Event, PunchAttempt, Run, RunTrack
 from app.schemas import (
     AttemptId,
     ControlResultItem,
@@ -72,6 +72,7 @@ from app.services.run_helpers import (
     uploaded_ids as _uploaded_ids,
 )
 from app.services.run_tokens import derive_run_token, token_digest
+from app.services.tracks import evaluate_track_status, expected_lists_match
 from app.services.storage import (
     InvalidObjectKeyError,
     LocalDiskStorage,
@@ -165,10 +166,25 @@ def _receipt_matches(run: Run, payload: FinishIntentRequest) -> bool:
         payload.expected_attempt_ids
     ):
         return False
+    if run.entry_mode == "MEMBER" and not expected_lists_match(
+        run.expected_track_segments, payload.expected_segment_keys
+    ):
+        return False
     return _start_snapshot_matches(run, payload) and _finish_snapshot_matches(run, payload)
 
 
+def _uploaded_track_keys(db: Session, run_id: int) -> set[str]:
+    return set(
+        db.scalars(
+            select(RunTrack.segment_key).where(
+                RunTrack.owner_type == "RACE", RunTrack.run_id == run_id
+            )
+        ).all()
+    )
+
+
 def _finish_response(db: Session, run: Run) -> FinishIntentResponse:
+    is_member = run.entry_mode == "MEMBER"
     return FinishIntentResponse(
         run_id=run.id,
         phase=run.phase,
@@ -177,6 +193,8 @@ def _finish_response(db: Session, run: Run) -> FinishIntentResponse:
         upload_state=run.upload_state,
         missing=_missing_ids(run, _uploaded_ids(db, run.id)),
         outcome=run.outcome if run.upload_state == "READY" else None,
+        track_status=run.track_status if is_member else "NONE",
+        expected_track_segments=run.expected_track_segments if is_member else None,
     )
 
 
@@ -393,6 +411,8 @@ def start_run(
             run.server_started_at = utc_now_ms()
             run.last_contact_at = run.server_started_at
             run.phase = "RUNNING"
+            if run.entry_mode == "MEMBER" and run.track_status == "NONE":
+                run.track_status = "RECORDING"
             _bump_state_version(db, run.event_id)
             db.commit()
             return StartRunResponse(
@@ -483,6 +503,26 @@ def submit_finish_intent(
         run.expected_attempt_ids = list(payload.expected_attempt_ids)
         run.finish_received_at = now
         run.last_contact_at = now
+        if run.entry_mode == "MEMBER":
+            # Lightweight runs never store a track manifest or leave NONE.
+            if payload.expected_segment_keys:
+                if run.expected_track_segments is None:
+                    run.expected_track_segments = list(payload.expected_segment_keys)
+                elif not expected_lists_match(
+                    run.expected_track_segments, payload.expected_segment_keys
+                ):
+                    raise ApiError(
+                        409,
+                        "FINISH_INTENT_CONFLICT",
+                        "Expected segment keys differ from the sealed list",
+                    )
+            if run.track_status == "NONE":
+                run.track_status = "RECORDING"
+            next_track_status = evaluate_track_status(
+                run.expected_track_segments, _uploaded_track_keys(db, run.id)
+            )
+            if next_track_status is not None:
+                run.track_status = next_track_status
 
         if payload.type == FinishType.ABANDONED and not payload.expected_attempt_ids:
             # Zero-photo abandonment scores synchronously in the receipt transaction.

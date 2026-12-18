@@ -24,10 +24,12 @@ import {
   cancelPendingCapture,
   canFinishRun,
   confirmPendingCapture,
+  ensureMemberTrackRecording,
   getRaceStore,
   latestAttempt,
   pickRaceData,
   RaceStoreError,
+  stopAndSealMemberTrackRecording,
   type AttemptGps,
   type FinishType,
   type RaceStoreHandle,
@@ -201,6 +203,15 @@ export default function RacePage({
     };
   }, [previewFile, resolvePhotoUrl]);
 
+  // Resume/ensure the continuous track for MEMBER runs (start, takeover, cold restore).
+  // Lightweight runs never touch the native TrackRecorderService (G04).
+  useEffect(() => {
+    if (race.entryMode !== 'MEMBER' || runId === null || !started || race.localStopped) {
+      return;
+    }
+    void ensureMemberTrackRecording('MEMBER', store.store);
+  }, [store, race.entryMode, runId, started, race.localStopped]);
+
   // Hold the foreground location listener for the whole active check-in flow:
   // ask on first use, then start once; release on leaving the page or stopping the run.
   useEffect(() => {
@@ -325,6 +336,9 @@ export default function RacePage({
         const before = pickRaceData(store.store.getState());
         // The clock snapshot is read only after the full 3-second hold completes.
         const snapshot = await readClock();
+        if (store.store.getState().entryMode === 'MEMBER') {
+          await stopAndSealMemberTrackRecording(store.store);
+        }
         store.store.getState().markFinished(type, snapshot);
         try {
           await store.flush();

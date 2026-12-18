@@ -691,6 +691,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{id}/track": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Upload one gzip-compressed track segment for a member run */
+        put: operations["uploadRunTrack"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{id}/attempts/{attempt_id}/photo": {
         parameters: {
             query?: never;
@@ -3297,6 +3314,71 @@ export interface components {
          */
         TrackStatus: "NONE" | "RECORDING" | "PARTIAL" | "UPLOADED" | "FAILED";
         /**
+         * TrackUploadRequest
+         * @description One segment upload for ``PUT /runs/{id}/track`` and the training twin.
+         *
+         *     ``segment_key`` follows ``<device_id>:<boot_seq>:<seg_index>``.
+         *     ``points_gzip_base64`` is standard base64(gzip(NDJSON)) where every NDJSON
+         *     line is a :class:`TrackPoint`. The server enforces compressed <= 2 MiB
+         *     (2*1024*1024 bytes), decompressed <= 10 MiB and <= 30,000 points (413
+         *     ``TRACK_TOO_LARGE``), rejects NaN / out-of-range values (422), then cleans
+         *     points and computes ``content_sha256`` (lowercase SHA-256 of the decompressed
+         *     NDJSON bytes), point counts and ``total_distance_m`` (haversine over cleaned
+         *     WGS84 points) outside the short write transaction.
+         *     Re-uploading the same ``segment_key`` with identical content is idempotent
+         *     (``deduplicated=true``); different content answers 409 ``TRACK_CONFLICT``.
+         *     The server assigns ``segment_seq`` as the current max + 1; ``client_segment_seq``
+         *     is only a client hint and is never persisted as the server sequence.
+         */
+        TrackUploadRequest: {
+            /** Segment Key */
+            segment_key: string;
+            /** Client Segment Seq */
+            client_segment_seq?: number | null;
+            /** Start Boot Id */
+            start_boot_id: string;
+            /** Start Elapsed Ms */
+            start_elapsed_ms: number;
+            /** Points Gzip Base64 */
+            points_gzip_base64: string;
+            /** Expected Segment Keys */
+            expected_segment_keys?: string[] | null;
+        };
+        /** TrackUploadResponse */
+        TrackUploadResponse: {
+            owner_type: components["schemas"]["TrackOwnerType"];
+            /** Owner Id */
+            owner_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Segment Id */
+            segment_id: number;
+            /** Segment Key */
+            segment_key: string;
+            /** Segment Seq */
+            segment_seq: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Point Count */
+            point_count: number;
+            /** Cleaned Point Count */
+            cleaned_point_count: number;
+            /** Total Distance M */
+            total_distance_m: number;
+            track_status: components["schemas"]["TrackStatus"];
+            /** Expected Track Segments */
+            expected_track_segments?: string[] | null;
+            /** Missing Segment Keys */
+            missing_segment_keys?: string[];
+            /** Uploaded At */
+            uploaded_at: number;
+            /**
+             * Deduplicated
+             * @default false
+             */
+            deduplicated: boolean;
+        };
+        /**
          * TrainingOutcome
          * @description Scoring outcome of a submitted training run (``None`` while in progress).
          * @enum {string}
@@ -3748,71 +3830,6 @@ export interface components {
             max_uploaded_at?: number | null;
             /** Segments */
             segments?: components["schemas"]["TrackSegmentDetail"][];
-        };
-        /**
-         * TrackUploadRequest
-         * @description One segment upload for ``PUT /runs/{id}/track`` and the training twin.
-         *
-         *     ``segment_key`` follows ``<device_id>:<boot_seq>:<seg_index>``.
-         *     ``points_gzip_base64`` is standard base64(gzip(NDJSON)) where every NDJSON
-         *     line is a :class:`TrackPoint`. The server enforces compressed <= 2 MiB
-         *     (2*1024*1024 bytes), decompressed <= 10 MiB and <= 30,000 points (413
-         *     ``TRACK_TOO_LARGE``), rejects NaN / out-of-range values (422), then cleans
-         *     points and computes ``content_sha256`` (lowercase SHA-256 of the decompressed
-         *     NDJSON bytes), point counts and ``total_distance_m`` (haversine over cleaned
-         *     WGS84 points) outside the short write transaction.
-         *     Re-uploading the same ``segment_key`` with identical content is idempotent
-         *     (``deduplicated=true``); different content answers 409 ``TRACK_CONFLICT``.
-         *     The server assigns ``segment_seq`` as the current max + 1; ``client_segment_seq``
-         *     is only a client hint and is never persisted as the server sequence.
-         */
-        TrackUploadRequest: {
-            /** Segment Key */
-            segment_key: string;
-            /** Client Segment Seq */
-            client_segment_seq?: number | null;
-            /** Start Boot Id */
-            start_boot_id: string;
-            /** Start Elapsed Ms */
-            start_elapsed_ms: number;
-            /** Points Gzip Base64 */
-            points_gzip_base64: string;
-            /** Expected Segment Keys */
-            expected_segment_keys?: string[] | null;
-        };
-        /** TrackUploadResponse */
-        TrackUploadResponse: {
-            owner_type: components["schemas"]["TrackOwnerType"];
-            /** Owner Id */
-            owner_id: number;
-            /** Event Id */
-            event_id: number;
-            /** Segment Id */
-            segment_id: number;
-            /** Segment Key */
-            segment_key: string;
-            /** Segment Seq */
-            segment_seq: number;
-            /** Content Sha256 */
-            content_sha256: string;
-            /** Point Count */
-            point_count: number;
-            /** Cleaned Point Count */
-            cleaned_point_count: number;
-            /** Total Distance M */
-            total_distance_m: number;
-            track_status: components["schemas"]["TrackStatus"];
-            /** Expected Track Segments */
-            expected_track_segments?: string[] | null;
-            /** Missing Segment Keys */
-            missing_segment_keys?: string[];
-            /** Uploaded At */
-            uploaded_at: number;
-            /**
-             * Deduplicated
-             * @default false
-             */
-            deduplicated: boolean;
         };
         /**
          * TrainingCourseItem
@@ -7436,6 +7453,95 @@ export interface operations {
             };
             /** @description Event ended or short-lived code expired */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    uploadRunTrack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackUploadResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Compressed, decompressed or point-count track segment limit exceeded */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

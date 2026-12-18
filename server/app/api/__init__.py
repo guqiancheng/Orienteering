@@ -16,6 +16,7 @@ from app.api import (
     event_admin,
     media,
     player,
+    tracks,
 )
 
 api_v1_router = APIRouter(prefix="/api/v1")
@@ -27,6 +28,7 @@ api_v1_router.include_router(admin_artifacts.router)
 api_v1_router.include_router(admin_map_library.router)
 api_v1_router.include_router(admin_image_course.router)
 api_v1_router.include_router(player.router)
+api_v1_router.include_router(tracks.router)
 api_v1_router.include_router(media.router)
 api_v1_router.include_router(event_admin.router)
 

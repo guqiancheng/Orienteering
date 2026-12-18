@@ -6,6 +6,7 @@ import {
 } from '../../shared/api/client';
 import type { components } from '../../shared/api/schema';
 import { readPhotoAsBlob } from '../native/files';
+import type { TrackUploadRequest, TrackUploadResponse } from './trackSegments';
 import {
   conflictingUploadAttempts,
   pendingUploadAttempts,
@@ -39,8 +40,16 @@ export interface RaceApi {
   ): Promise<Pick<UploadAttemptResponse, 'upload_state' | 'missing'>>;
 }
 
+export interface TrackUploadApi {
+  uploadTrack(
+    runId: number,
+    token: string,
+    body: TrackUploadRequest,
+  ): Promise<TrackUploadResponse>;
+}
+
 /** HTTP implementation against the shared typed client (M1-1 contract). */
-export function createRaceApi(client: OrienteeringApiClient): RaceApi {
+export function createRaceApi(client: OrienteeringApiClient): RaceApi & TrackUploadApi {
   return {
     start(runId, token, body) {
       return client.request('post', '/api/v1/runs/{id}/start', {
@@ -64,6 +73,13 @@ export function createRaceApi(client: OrienteeringApiClient): RaceApi {
         { pathParams: { id: runId, client_attempt_id: attemptId }, token },
       );
     },
+    uploadTrack(runId, token, body) {
+      return client.request('put', '/api/v1/runs/{id}/track', {
+        pathParams: { id: runId },
+        token,
+        body,
+      });
+    },
   };
 }
 
@@ -79,7 +95,7 @@ export function buildFinishIntentBody(state: RaceData): FinishIntentRequest | nu
   if (!startSnapshot) {
     return null;
   }
-  return {
+  const body: FinishIntentRequest = {
     type: state.finishType,
     started_at_device: startSnapshot.wallClockMs,
     started_boot_id: startSnapshot.bootId,
@@ -89,6 +105,10 @@ export function buildFinishIntentBody(state: RaceData): FinishIntentRequest | nu
     finished_elapsed_ms: state.finishSnapshot.elapsedMs,
     expected_attempt_ids: [...(state.expectedAttemptIds ?? [])],
   };
+  if (state.entryMode === 'MEMBER') {
+    body.expected_segment_keys = [...(state.expectedSegmentKeys ?? [])];
+  }
+  return body;
 }
 
 /**
@@ -125,13 +145,20 @@ function toFinishReceipt(
   response: FinishIntentResponse,
   nowMs: number,
 ): FinishReceipt {
-  return {
+  const receipt: FinishReceipt = {
     finishReceivedAt: response.finish_received_at,
     uploadState: response.upload_state,
     missing: response.missing ?? [],
     outcome: response.outcome ?? null,
     receivedAtDevice: nowMs,
   };
+  if (response.track_status !== undefined) {
+    receipt.trackStatus = response.track_status;
+  }
+  if (response.expected_track_segments !== undefined) {
+    receipt.expectedTrackSegments = response.expected_track_segments ?? null;
+  }
+  return receipt;
 }
 
 // ---------------------------------------------------------------------------
