@@ -1,5 +1,6 @@
 import { Preferences } from '@capacitor/preferences';
 import { apiClient } from '../../shared/api';
+import { resetPendingExitNotifyBackoff } from '../race/exitNotifyQueue';
 
 /** 本机参赛会话、设备标识与服务器地址的持久化访问层。 */
 export interface PlayerSession {
@@ -13,6 +14,12 @@ export interface PlayerSession {
   n: number;
   started: boolean;
   joinedAt: number;
+  /** V2 P3: LIGHTWEIGHT unless joined with a valid Athlete Token. */
+  entryMode?: 'LIGHTWEIGHT' | 'MEMBER';
+  athleteId?: number | null;
+  serverInstanceId?: string;
+  /** Normalized base URL of the server where this run was joined. */
+  serverBaseUrl?: string;
 }
 
 const SESSION_KEY = 'orienteering.player.session.v1';
@@ -67,6 +74,17 @@ function parseSession(raw: string): PlayerSession | null {
       n: parsed.n,
       started: parsed.started === true,
       joinedAt: typeof parsed.joinedAt === 'number' ? parsed.joinedAt : 0,
+      entryMode: parsed.entryMode === 'MEMBER' ? 'MEMBER' : 'LIGHTWEIGHT',
+      athleteId:
+        typeof parsed.athleteId === 'number' && Number.isSafeInteger(parsed.athleteId) && parsed.athleteId > 0
+          ? parsed.athleteId
+          : null,
+      ...(typeof parsed.serverInstanceId === 'string' && parsed.serverInstanceId
+        ? { serverInstanceId: parsed.serverInstanceId }
+        : {}),
+      ...(typeof parsed.serverBaseUrl === 'string' && normalizeServerUrl(parsed.serverBaseUrl)
+        ? { serverBaseUrl: normalizeServerUrl(parsed.serverBaseUrl) }
+        : {}),
     };
   } catch {
     return null;
@@ -159,6 +177,11 @@ export async function saveServerUrl(raw: string): Promise<string> {
     await Preferences.remove({ key: SERVER_URL_KEY });
   }
   apiClient.setBaseUrl(normalized || DEFAULT_BASE_URL);
+  try {
+    await resetPendingExitNotifyBackoff();
+  } catch {
+    // A damaged queue or storage failure must not block saving the server address.
+  }
   return normalized;
 }
 

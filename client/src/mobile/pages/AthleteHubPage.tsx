@@ -18,17 +18,21 @@ import { apiClient, isApiClientError } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import { MOBILE_ROUTES } from '../paths';
+import { getRaceStore } from '../race';
 import {
-  clearAthleteSession,
   invalidateAthleteSessionIfCurrent,
   isSameAthleteSession,
   loadActiveAthleteSession,
+  loadActiveRunCredentials,
   loadAthleteHistoryCache,
   saveAthleteHistoryCache,
+  type ActiveRunCredentials,
   type AthleteHistoryCache,
   type AthleteRunSummary,
   type AthleteSession,
 } from '../session/athleteSession';
+import { savePlayerSession } from '../session/playerSession';
+import { logoutMemberMode } from './exitFlow';
 
 type AthleteRunDetail = components['schemas']['AthleteRunDetailResponse'];
 type ControlResultItem = components['schemas']['ControlResultItem'];
@@ -117,15 +121,20 @@ function formatControlStatus(control: ControlResultItem): string {
 export interface AthleteHubPageProps {
   initialSession?: AthleteSession | null;
   initialCache?: AthleteHistoryCache | null;
+  initialActiveCredentials?: ActiveRunCredentials | null;
 }
 
 export default function AthleteHubPage({
   initialSession,
   initialCache,
+  initialActiveCredentials,
 }: AthleteHubPageProps = {}) {
   const navigate = useNavigate();
   const [session, setSession] = useState<AthleteSession | null>(initialSession ?? null);
   const [sessionLoaded, setSessionLoaded] = useState(initialSession !== undefined);
+  const [activeCredentials, setActiveCredentials] = useState<ActiveRunCredentials | null>(
+    initialActiveCredentials ?? null,
+  );
   const [items, setItems] = useState<AthleteRunSummary[]>(initialCache?.items ?? []);
   const [syncedAt, setSyncedAt] = useState<number | null>(initialCache?.syncedAt ?? null);
   const [syncState, setSyncState] = useState<'idle' | 'syncing' | 'synced' | 'offline' | 'auth-error'>(
@@ -231,6 +240,35 @@ export default function AthleteHubPage({
   useEffect(() => {
     if (initialSession !== undefined) {
       sessionIdentityRef.current = initialSession;
+      if (initialSession && initialActiveCredentials === undefined) {
+        let credsCancelled = false;
+        void loadActiveRunCredentials(
+          initialSession.serverInstanceId,
+          initialSession.athlete.id,
+        )
+          .then((creds) => {
+            if (!credsCancelled) setActiveCredentials(creds);
+          })
+          .catch(() => undefined);
+        if (initialCache === undefined) {
+          let cancelled = false;
+          void loadAthleteHistoryCache(initialSession.serverInstanceId, initialSession.athlete.id)
+            .then((cached) => {
+              if (!cancelled && cached) {
+                setItems(cached.items);
+                setSyncedAt(cached.syncedAt);
+              }
+            })
+            .catch(() => undefined);
+          return () => {
+            cancelled = true;
+            credsCancelled = true;
+          };
+        }
+        return () => {
+          credsCancelled = true;
+        };
+      }
       if (initialSession && initialCache === undefined) {
         let cancelled = false;
         void loadAthleteHistoryCache(initialSession.serverInstanceId, initialSession.athlete.id)
@@ -260,22 +298,23 @@ export default function AthleteHubPage({
       }
       sessionIdentityRef.current = active;
       setSession(active);
-      const cached = await loadAthleteHistoryCache(
-        active.serverInstanceId,
-        active.athlete.id,
-      ).catch(() => null);
+      const [cached, creds] = await Promise.all([
+        loadAthleteHistoryCache(active.serverInstanceId, active.athlete.id).catch(() => null),
+        loadActiveRunCredentials(active.serverInstanceId, active.athlete.id).catch(() => null),
+      ]);
       if (cancelled) return;
       if (cached) {
         setItems(cached.items);
         setSyncedAt(cached.syncedAt);
       }
+      setActiveCredentials(creds);
       setSessionLoaded(true);
       void syncHistory(active);
     })();
     return () => {
       cancelled = true;
     };
-  }, [initialCache, initialSession, syncHistory]);
+  }, [initialActiveCredentials, initialCache, initialSession, syncHistory]);
 
   const openRaceDetail = async (item: AthleteRunSummary) => {
     if (!session) return;
@@ -330,15 +369,30 @@ export default function AthleteHubPage({
     syncAbortRef.current?.abort();
     syncAbortRef.current = null;
     try {
-      await clearAthleteSession();
+      await logoutMemberMode({
+        memberSession: session,
+        handle: getRaceStore(),
+        navigate: (to, options) => navigate(to, options),
+      });
       sessionIdentityRef.current = null;
+      setActiveCredentials(null);
       setLogoutOpen(false);
-      navigate(MOBILE_ROUTES.JOIN, { replace: true });
     } catch {
       setLogoutError('退出失败：无法清除本机队员会话，请重试。');
     } finally {
       setLogoutBusy(false);
     }
+  };
+
+  const resumeActiveRun = async () => {
+    if (!activeCredentials) return;
+    await savePlayerSession({
+      ...activeCredentials.session,
+      entryMode: 'MEMBER',
+      athleteId: activeCredentials.athleteId,
+      serverInstanceId: activeCredentials.serverInstanceId,
+    });
+    navigate(MOBILE_ROUTES.LOBBY);
   };
 
   if (!sessionLoaded) {
@@ -437,6 +491,30 @@ export default function AthleteHubPage({
         </div>
       </Card>
 
+      {activeCredentials ? (
+        <Card className="p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold tracking-wide text-mobile-muted">
+                进行中的参赛记录
+              </p>
+              <p className="mt-1 text-lg font-bold">
+                {activeCredentials.session.eventName}
+              </p>
+              <p className="mt-1 text-sm text-mobile-muted">
+                {activeCredentials.session.playerName || '未命名选手'} · 参赛号{' '}
+                {activeCredentials.session.bib || '—'}
+              </p>
+            </div>
+            <Badge tone="success">队员模式</Badge>
+          </div>
+          <Button className="mt-3 w-full" onClick={() => void resumeActiveRun()}>
+            <Timer size={18} aria-hidden="true" />
+            返回候赛继续参赛记录
+          </Button>
+        </Card>
+      ) : null}
+
       <Card className="p-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -525,7 +603,7 @@ export default function AthleteHubPage({
           if (!logoutBusy) setLogoutOpen(next);
         }}
         title="退出队员模式"
-        description="退出后将清除本机队员登录会话，但保留已同步的个人历史摘要缓存；需重新登录同一队员账号后才能再次查看。"
+        description="退出后将立即清除本机队员登录会话与未闭环参赛凭证，但保留已同步的个人历史摘要缓存与待发退出通知；需重新登录同一队员账号后才能再次查看。"
         cancelLabel="留在队员主页"
         actions={
           <Button variant="danger" onClick={() => void confirmLogout()} disabled={logoutBusy}>

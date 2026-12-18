@@ -4,5 +4,6 @@ export * from './raceStore';
 export * from './capture';
 export * from './uploadQueue';
 export * from './session';
+export * from './exitNotifyQueue';
 export * from './exitRun';
 export * from './previewUrls';

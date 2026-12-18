@@ -16,9 +16,16 @@ import { apiClient, isApiClientError } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
 import { Badge, Button, Card, Dialog, HoldButton } from '../../shared/ui';
 import { MOBILE_ROUTES } from '../paths';
+import { EXIT_LOCAL_CLEANUP_ERROR_MESSAGE, getRaceStore } from '../race';
+import {
+  clearActiveRunCredentials,
+  loadActiveAthleteSession,
+  type AthleteSession,
+} from '../session/athleteSession';
 import { fetchPhotoBlob } from '../session/media';
 import { loadPlayerSession, type PlayerSession } from '../session/playerSession';
 import { ExitRunDialog } from './ExitRunDialog';
+import { returnToMemberHub } from './exitFlow';
 import { useExitFlow } from './useExitFlow';
 
 type RunResult = components['schemas']['RunResultResponse'];
@@ -261,8 +268,23 @@ export default function ResultPage({
   const [submitting, setSubmitting] = useState(false);
   const [photo, setPhoto] = useState<{ url: string; title: string } | null>(null);
   const [photoLoading, setPhotoLoading] = useState<string | null>(null);
+  const [memberSession, setMemberSession] = useState<AthleteSession | null>(null);
+  const [returningHome, setReturningHome] = useState(false);
+  const [returnHomeError, setReturnHomeError] = useState<string | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const exitFlow = useExitFlow({ session, scene: 'result' });
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadActiveAthleteSession()
+      .then((stored) => {
+        if (!cancelled) setMemberSession(stored);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (initialSession !== undefined) return;
@@ -277,6 +299,40 @@ export default function ResultPage({
     };
   }, [initialSession]);
 
+  const clearMemberCredentialsIfAny = useCallback(() => {
+    const serverInstanceId = session?.serverInstanceId ?? memberSession?.serverInstanceId;
+    const athleteId = session?.athleteId ?? memberSession?.athlete.id;
+    if (serverInstanceId && athleteId) {
+      void clearActiveRunCredentials(serverInstanceId, athleteId).catch(() => undefined);
+    }
+  }, [memberSession, session]);
+
+  const isMemberRun = Boolean(memberSession || session?.entryMode === 'MEMBER');
+
+  const handleReturnToMemberHub = async () => {
+    if (!session) return;
+    setReturningHome(true);
+    setReturnHomeError(null);
+    try {
+      const closed =
+        result?.phase === 'CLOSED' ||
+        result?.appeal_state === 'CONFIRMED' ||
+        result?.appeal_state === 'AUTO_LOCKED';
+      await returnToMemberHub({
+        session,
+        memberSession,
+        handle: getRaceStore(),
+        runClosed: closed,
+        navigate: (to, options) => navigate(to, options),
+      });
+      setSession(null);
+    } catch {
+      setReturnHomeError(EXIT_LOCAL_CLEANUP_ERROR_MESSAGE);
+    } finally {
+      setReturningHome(false);
+    }
+  };
+
   const loadResult = useCallback(
     async (mode: 'initial' | 'refresh' = 'refresh') => {
       if (!session) return;
@@ -289,14 +345,27 @@ export default function ResultPage({
           token: session.runToken,
         });
         setResult(data);
+        if (
+          data.phase === 'CLOSED' ||
+          data.appeal_state === 'CONFIRMED' ||
+          data.appeal_state === 'AUTO_LOCKED'
+        ) {
+          clearMemberCredentialsIfAny();
+        }
       } catch (loadError) {
+        if (
+          isApiClientError(loadError) &&
+          (loadError.status === 410 || loadError.code === 'EVENT_ENDED')
+        ) {
+          clearMemberCredentialsIfAny();
+        }
         setError(describeResultError(loadError));
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [session],
+    [clearMemberCredentialsIfAny, session],
   );
 
   useEffect(() => {
@@ -364,6 +433,9 @@ export default function ResultPage({
         token: session.runToken,
       });
       setConfirmOpen(false);
+      if (response.phase === 'CLOSED' || response.appeal_state === 'CONFIRMED') {
+        clearMemberCredentialsIfAny();
+      }
       setResult((previous) =>
         previous
           ? {
@@ -484,6 +556,11 @@ export default function ResultPage({
           </p>
           <div className="mt-4 grid gap-2">
             <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>去报名</Button>
+            {memberSession ? (
+              <Button variant="secondary" onClick={() => navigate(MOBILE_ROUTES.HUB)}>
+                返回队员主页
+              </Button>
+            ) : null}
             <Button variant="secondary" onClick={() => navigate(MOBILE_ROUTES.SETTINGS)}>
               打开设置
             </Button>
@@ -794,6 +871,32 @@ export default function ResultPage({
               ) : null}
             </div>
           </Card>
+
+          {isMemberRun ? (
+            <Card className="p-4">
+              <h2 className="text-lg font-bold">返回队员主页</h2>
+              <p className="mt-2 text-base leading-6 text-mobile-muted">
+                {result.phase === 'CLOSED' ||
+                result.appeal_state === 'CONFIRMED' ||
+                result.appeal_state === 'AUTO_LOCKED'
+                  ? '本场记录已关闭或确认锁定，返回队员主页时会同时清理本机凭证。'
+                  : '赛事关赛前返回队员主页不会退赛，本机将保留本场参赛凭证，可随时回到结果页确认成绩或提交申诉。'}
+              </p>
+              {returnHomeError ? (
+                <p role="alert" className="mt-3 text-sm font-bold text-mobile-danger">
+                  {returnHomeError}
+                </p>
+              ) : null}
+              <Button
+                variant="secondary"
+                className="mt-3 w-full"
+                onClick={() => void handleReturnToMemberHub()}
+                disabled={returningHome || exitFlow.busy}
+              >
+                {returningHome ? '正在返回队员主页…' : '返回队员主页'}
+              </Button>
+            </Card>
+          ) : null}
 
           <Card className="p-4">
             <h2 className="text-lg font-bold">重跑或退出比赛</h2>

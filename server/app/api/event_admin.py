@@ -1019,7 +1019,7 @@ def redeem_takeover_code(payload: RedeemTakeoverRequest, request: Request, db: D
         response = RedeemTakeoverResponse(
             rule_version=_get_event(db, run.event_id).rule_version,
             event_id=event.id, run_id=run.id, run_token=token, n=_control_count(db, event.id),
-            player_name=run.player_name, bib=run.bib,
+            player_name=run.player_name, bib=run.bib, entry_mode=run.entry_mode,
         )
         db.commit()
         return response

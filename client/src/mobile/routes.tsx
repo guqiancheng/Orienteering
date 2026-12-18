@@ -2,7 +2,13 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { useStore } from 'zustand';
 import { apiClient } from '../shared/api';
-import { resumePendingCleanup, setExitNavigator } from './race/exitRun';
+import {
+  PendingCleanupBlockedError,
+  resumePendingCleanup,
+  setExitNavigator,
+} from './race/exitRun';
+import { startPendingExitNotifyScheduler } from './race/exitNotifyScheduler';
+import { loadPlayerSession } from './session/playerSession';
 import { readClockSnapshot } from './native/clock';
 import AthleteHubPage from './pages/AthleteHubPage';
 import AthleteLoginPage from './pages/AthleteLoginPage';
@@ -88,6 +94,8 @@ interface PlayerRuntime {
   queue: UploadQueue | null;
   /** Hydration or bootstrap failure; the app stays read-only and shows the reason. */
   startupError: unknown | null;
+  /** Fail-closed gate: pending_cleanup could not finish; old session must not revive. */
+  cleanupError: unknown | null;
 }
 
 let runtimePromise: Promise<PlayerRuntime> | null = null;
@@ -96,12 +104,14 @@ async function createPlayerRuntime(): Promise<PlayerRuntime> {
   const store = getRaceStore();
   await applyStoredServerUrl();
 
-  // Crash-recovery: finish an interrupted exit before anything else reads the old session.
+  // Crash-recovery (fail-closed): never swallow a cleanup failure; the router
+  // keeps the retry screen mounted and the old session cannot be revived.
   try {
     await resumePendingCleanup({ handle: store });
-  } catch {
-    // The pending_cleanup record is kept for the next start; continue booting.
+  } catch (error) {
+    throw new PendingCleanupBlockedError(error);
   }
+  startPendingExitNotifyScheduler();
 
   let startupError: unknown = null;
   try {
@@ -110,7 +120,7 @@ async function createPlayerRuntime(): Promise<PlayerRuntime> {
     startupError = error ?? new Error('RACE_STORE_HYDRATION_FAILED');
   }
   if (startupError !== null) {
-    return { store, queue: null, startupError };
+    return { store, queue: null, startupError, cleanupError: null };
   }
 
   const api = createRaceApi(apiClient);
@@ -127,7 +137,7 @@ async function createPlayerRuntime(): Promise<PlayerRuntime> {
     void queue.start().catch(() => undefined);
   }
 
-  return { store, queue, startupError: null };
+  return { store, queue, startupError: null, cleanupError: null };
 }
 
 function getPlayerRuntime(): Promise<PlayerRuntime> {
@@ -137,8 +147,14 @@ function getPlayerRuntime(): Promise<PlayerRuntime> {
   return runtimePromise;
 }
 
-function usePlayerRuntime(): PlayerRuntime | null {
+export function retryPlayerRuntimeCleanup(): Promise<PlayerRuntime> {
+  runtimePromise = null;
+  return getPlayerRuntime();
+}
+
+function usePlayerRuntime(): [PlayerRuntime | null, () => void] {
   const [runtime, setRuntime] = useState<PlayerRuntime | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -147,16 +163,35 @@ function usePlayerRuntime(): PlayerRuntime | null {
         if (!cancelled) setRuntime(value);
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
-          setRuntime({ store: getRaceStore(), queue: null, startupError: error });
+        if (cancelled) return;
+        if (error instanceof PendingCleanupBlockedError) {
+          setRuntime({
+            store: getRaceStore(),
+            queue: null,
+            startupError: null,
+            cleanupError: error,
+          });
+          return;
         }
+        setRuntime({
+          store: getRaceStore(),
+          queue: null,
+          startupError: error,
+          cleanupError: null,
+        });
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
 
-  return runtime;
+  const retry = () => {
+    setRuntime(null);
+    retryPlayerRuntimeCleanup();
+    setAttempt((value) => value + 1);
+  };
+
+  return [runtime, retry];
 }
 
 /**
@@ -192,58 +227,99 @@ async function startRunWithRuntime(runtime: PlayerRuntime, session: PlayerSessio
 }
 
 /**
- * 启动/回主页的恢复目标：
+ * 启动/回主页的恢复目标（全槽位互斥）：
  * 1. 活动场次（race/confirm/upload/result）优先，保持既有单槽位恢复；
- * 2. 无活动场次且存在有效队员会话时进入队员主页 /hub；
- * 3. 否则回到轻量模式初始页 /join。
+ * 2. 存在未清空的本地 PlayerSession（候赛槽位）进入 /lobby；
+ * 3. 无活动场次且存在有效队员会话时进入队员主页 /hub；
+ * 4. 否则回到轻量模式初始页 /join。
  */
 export function resolvePlayerHomeTarget(
   view: RaceView,
   hasActiveAthleteSession: boolean,
+  hasActivePlayerSession: boolean = false,
 ): string {
   if (view === 'race' || view === 'confirm') return MOBILE_ROUTES.RACE;
   if (view === 'upload') return MOBILE_ROUTES.UPLOAD;
   if (view === 'result') return MOBILE_ROUTES.RESULT;
+  if (hasActivePlayerSession) return MOBILE_ROUTES.LOBBY;
   return hasActiveAthleteSession ? MOBILE_ROUTES.HUB : MOBILE_ROUTES.JOIN;
 }
 
 function PlayerHomeRedirect({ runtime }: { runtime: PlayerRuntime }) {
   const view = useStore(runtime.store.store, (state) => state.view);
-  const needsAthleteCheck = view === 'join';
-  const [athleteCheckDone, setAthleteCheckDone] = useState(!needsAthleteCheck);
+  const needsSessionCheck = view === 'join';
+  const [sessionCheckDone, setSessionCheckDone] = useState(!needsSessionCheck);
   const [hasActiveAthleteSession, setHasActiveAthleteSession] = useState(false);
+  const [hasActivePlayerSession, setHasActivePlayerSession] = useState(false);
 
   useEffect(() => {
-    if (!needsAthleteCheck) {
-      setAthleteCheckDone(true);
+    if (!needsSessionCheck) {
+      setSessionCheckDone(true);
       return undefined;
     }
     let cancelled = false;
-    setAthleteCheckDone(false);
-    void loadActiveAthleteSession()
-      .then((session) => {
+    setSessionCheckDone(false);
+    void Promise.all([loadActiveAthleteSession(), loadPlayerSession()])
+      .then(([athleteSession, playerSession]) => {
         if (cancelled) return;
-        setHasActiveAthleteSession(Boolean(session));
-        setAthleteCheckDone(true);
+        setHasActiveAthleteSession(Boolean(athleteSession));
+        setHasActivePlayerSession(Boolean(playerSession));
+        setSessionCheckDone(true);
       })
       .catch(() => {
         if (cancelled) return;
         setHasActiveAthleteSession(false);
-        setAthleteCheckDone(true);
+        setHasActivePlayerSession(false);
+        setSessionCheckDone(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [needsAthleteCheck]);
+  }, [needsSessionCheck]);
 
-  if (!athleteCheckDone) {
+  if (!sessionCheckDone) {
     return <MobileBootScreen tone="info" message="正在检查队员登录状态…" />;
   }
   return (
     <Navigate
-      to={resolvePlayerHomeTarget(view, hasActiveAthleteSession)}
+      to={resolvePlayerHomeTarget(view, hasActiveAthleteSession, hasActivePlayerSession)}
       replace
     />
+  );
+}
+
+export function PendingCleanupRetryScreen({
+  onRetry,
+  error,
+}: {
+  onRetry: () => void;
+  error?: unknown;
+}) {
+  return (
+    <main
+      data-route="pending-cleanup-retry"
+      className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 px-5 py-10"
+    >
+      <p className="text-xs font-semibold uppercase tracking-widest text-slate-500">校园定向</p>
+      <h1 role="alert" className="text-lg font-bold text-[#A22D25]">
+        本机参赛记录清理未完成
+      </h1>
+      <p className="text-sm text-slate-600">
+        为避免旧场次记录重新出现，请重试清理。清理完成前不会进入任何比赛页面或展示旧成绩。
+      </p>
+      {error ? (
+        <p className="text-xs text-slate-500" data-cleanup-error="true">
+          清理仍未完成，请检查本机存储空间后重试。
+        </p>
+      ) : null}
+      <button
+        type="button"
+        onClick={onRetry}
+        className="rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white"
+      >
+        重试清理
+      </button>
+    </main>
   );
 }
 
@@ -264,10 +340,13 @@ function MobileBootScreen({ message, tone }: { message: string; tone: 'info' | '
 }
 
 function MobileRoutes({ elements = {} }: { elements?: MobileRouteElements }) {
-  const runtime = usePlayerRuntime();
+  const [runtime, retryCleanup] = usePlayerRuntime();
 
   if (!runtime) {
     return <MobileBootScreen tone="info" message="正在读取本机参赛记录…" />;
+  }
+  if (runtime.cleanupError) {
+    return <PendingCleanupRetryScreen onRetry={retryCleanup} error={runtime.cleanupError} />;
   }
   if (runtime.startupError) {
     return (

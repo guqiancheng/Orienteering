@@ -2,6 +2,18 @@ import type { ClockSnapshot } from '../native/clock';
 
 export type RaceView = 'join' | 'race' | 'confirm' | 'upload' | 'result';
 
+export type ExitIntent = 'CANCEL_REGISTRATION' | 'ABANDON';
+
+export type EntryMode = 'LIGHTWEIGHT' | 'MEMBER';
+
+/** Minimal Capacitor Preferences surface used by exit/cleanup helpers. */
+export interface PreferencesLike {
+  get(options: { key: string }): Promise<{ value: string | null }>;
+  set(options: { key: string; value: string }): Promise<void>;
+  remove(options: { key: string }): Promise<void>;
+  keys?(): Promise<{ keys: string[] }>;
+}
+
 export type FinishType = 'FINISHED' | 'ABANDONED';
 
 type UploadStateName =

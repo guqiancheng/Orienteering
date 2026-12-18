@@ -1,6 +1,8 @@
 import { Preferences } from '@capacitor/preferences';
 import { apiClient } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
+import type { PreferencesLike } from '../race/types';
+import type { PlayerSession } from './playerSession';
 
 /**
  * 队员模式会话与个人历史摘要缓存。
@@ -18,6 +20,19 @@ export type AthleteRunSummary = components['schemas']['AthleteRunSummary'];
 
 export const ATHLETE_SESSION_KEY = 'orienteering.athlete.session.v1';
 export const ATHLETE_HISTORY_KEY_PREFIX = 'athlete_history_';
+/** Unfinished member run credentials: `activeRunCredentials_<serverInstanceId>_<athleteId>`. */
+export const ACTIVE_RUN_CREDENTIALS_PREFIX = 'activeRunCredentials_';
+
+export interface ActiveRunCredentials {
+  serverInstanceId: string;
+  athleteId: number;
+  savedAt: number;
+  session: PlayerSession;
+}
+
+export function activeRunCredentialsKey(serverInstanceId: string, athleteId: number): string {
+  return `${ACTIVE_RUN_CREDENTIALS_PREFIX}${serverInstanceId}_${athleteId}`;
+}
 
 export interface AthleteSession {
   token: string;
@@ -125,8 +140,15 @@ export function buildAthleteSession(
   };
 }
 
-export async function loadAthleteSession(): Promise<AthleteSession | null> {
-  const raw = await readPreference(ATHLETE_SESSION_KEY);
+export async function loadAthleteSession(
+  preferences: Pick<PreferencesLike, 'get'> = Preferences,
+): Promise<AthleteSession | null> {
+  let raw: string | null = null;
+  try {
+    raw = (await preferences.get({ key: ATHLETE_SESSION_KEY })).value ?? null;
+  } catch {
+    return null;
+  }
   return raw ? parseAthleteSession(raw) : null;
 }
 
@@ -135,8 +157,94 @@ export async function saveAthleteSession(session: AthleteSession): Promise<void>
 }
 
 /** 手动退出队员模式：只清除当前队员会话，保留按槽位隔离的历史摘要缓存。 */
-export async function clearAthleteSession(): Promise<void> {
-  await Preferences.remove({ key: ATHLETE_SESSION_KEY });
+export async function clearAthleteSession(preferences: Pick<PreferencesLike, 'remove'> = Preferences): Promise<void> {
+  await preferences.remove({ key: ATHLETE_SESSION_KEY });
+}
+
+export async function saveActiveRunCredentials(
+  serverInstanceId: string,
+  athleteId: number,
+  session: PlayerSession,
+  savedAt: number = Date.now(),
+  preferences: Pick<PreferencesLike, 'set'> = Preferences,
+): Promise<void> {
+  if (!serverInstanceId || !Number.isSafeInteger(athleteId) || athleteId < 1) return;
+  const record: ActiveRunCredentials = { serverInstanceId, athleteId, savedAt, session };
+  await preferences.set({
+    key: activeRunCredentialsKey(serverInstanceId, athleteId),
+    value: JSON.stringify(record),
+  });
+}
+
+export async function loadActiveRunCredentials(
+  serverInstanceId: string,
+  athleteId: number,
+  preferences: Pick<PreferencesLike, 'get'> = Preferences,
+): Promise<ActiveRunCredentials | null> {
+  if (!serverInstanceId || !Number.isSafeInteger(athleteId) || athleteId < 1) return null;
+  let raw: string | null = null;
+  try {
+    raw = (await preferences.get({ key: activeRunCredentialsKey(serverInstanceId, athleteId) }))
+      .value;
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<ActiveRunCredentials>;
+    if (
+      !parsed ||
+      parsed.serverInstanceId !== serverInstanceId ||
+      parsed.athleteId !== athleteId ||
+      !parsed.session ||
+      typeof parsed.session.runId !== 'number' ||
+      typeof parsed.session.runToken !== 'string' ||
+      !parsed.session.runToken
+    ) {
+      return null;
+    }
+    return {
+      serverInstanceId,
+      athleteId,
+      savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : 0,
+      session: parsed.session as PlayerSession,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function clearActiveRunCredentials(
+  serverInstanceId: string,
+  athleteId: number,
+  preferences: Pick<PreferencesLike, 'remove'> = Preferences,
+): Promise<void> {
+  if (!serverInstanceId || !Number.isSafeInteger(athleteId) || athleteId < 1) return;
+  await preferences.remove({ key: activeRunCredentialsKey(serverInstanceId, athleteId) });
+}
+
+/** 清除指定队员槽位及其历史缓存之外的未闭环凭证（手动退出队员模式用）。 */
+export async function clearAllActiveRunCredentials(
+  preferences: PreferencesLike = Preferences,
+  known?: { serverInstanceId?: string | null; athleteId?: number | null },
+): Promise<void> {
+  if (
+    known?.serverInstanceId &&
+    typeof known.athleteId === 'number' &&
+    Number.isSafeInteger(known.athleteId) &&
+    known.athleteId > 0
+  ) {
+    await preferences.remove({
+      key: activeRunCredentialsKey(known.serverInstanceId, known.athleteId),
+    });
+  }
+  if (typeof preferences.keys !== 'function') return;
+  const { keys } = await preferences.keys();
+  for (const key of keys) {
+    if (key.startsWith(ACTIVE_RUN_CREDENTIALS_PREFIX)) {
+      await preferences.remove({ key });
+    }
+  }
 }
 
 export function isAthleteSessionUsable(

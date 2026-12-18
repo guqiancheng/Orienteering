@@ -16,7 +16,14 @@ import { apiClient, isApiClientError } from '../../shared/api';
 import { Button, Card, Dialog } from '../../shared/ui';
 import { LobbyCompassCard } from '../compass';
 import { MOBILE_ROUTES } from '../paths';
+import { EXIT_LOCAL_CLEANUP_ERROR_MESSAGE, getRaceStore } from '../race';
+import {
+  clearActiveRunCredentials,
+  loadActiveAthleteSession,
+  type AthleteSession,
+} from '../session/athleteSession';
 import { ExitRunDialog } from './ExitRunDialog';
+import { returnToMemberHub } from './exitFlow';
 import { loadPlayerSession, savePlayerSession, type PlayerSession } from './JoinPage';
 import { useExitFlow } from './useExitFlow';
 
@@ -63,7 +70,22 @@ export default function LobbyPage({
   const [startError, setStartError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [eventEnded, setEventEnded] = useState(false);
+  const [memberSession, setMemberSession] = useState<AthleteSession | null>(null);
+  const [returningHome, setReturningHome] = useState(false);
+  const [returnHomeError, setReturnHomeError] = useState<string | null>(null);
   const exitFlow = useExitFlow({ session, scene: 'lobby' });
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadActiveAthleteSession()
+      .then((stored) => {
+        if (!cancelled) setMemberSession(stored);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (initialSession !== undefined) return;
@@ -75,6 +97,35 @@ export default function LobbyPage({
       cancelled = true;
     };
   }, [initialSession]);
+
+  const isMemberRun = Boolean(memberSession || session?.entryMode === 'MEMBER');
+
+  const clearMemberCredentialsIfAny = () => {
+    const serverInstanceId = session?.serverInstanceId ?? memberSession?.serverInstanceId;
+    const athleteId = session?.athleteId ?? memberSession?.athlete.id;
+    if (serverInstanceId && athleteId) {
+      void clearActiveRunCredentials(serverInstanceId, athleteId).catch(() => undefined);
+    }
+  };
+
+  const handleReturnToMemberHub = async () => {
+    if (!session) return;
+    setReturningHome(true);
+    setReturnHomeError(null);
+    try {
+      await returnToMemberHub({
+        session,
+        memberSession,
+        handle: getRaceStore(),
+        navigate: (to, options) => navigate(to, options),
+      });
+      setSession(null);
+    } catch {
+      setReturnHomeError(EXIT_LOCAL_CLEANUP_ERROR_MESSAGE);
+    } finally {
+      setReturningHome(false);
+    }
+  };
 
   const navigateToRace = (nextSession: PlayerSession) => {
     setSession(nextSession);
@@ -113,6 +164,7 @@ export default function LobbyPage({
     } catch (error) {
       if (isApiClientError(error) && (error.status === 410 || error.code === 'EVENT_ENDED')) {
         setEventEnded(true);
+        clearMemberCredentialsIfAny();
       }
       setStartError(describeStartError(error));
     } finally {
@@ -141,6 +193,7 @@ export default function LobbyPage({
       setStartOpen(false);
       if (isApiClientError(error) && (error.status === 410 || error.code === 'EVENT_ENDED')) {
         setEventEnded(true);
+        clearMemberCredentialsIfAny();
       }
       setStartError(describeStartError(error));
       setConflict(isApiClientError(error) && error.status === 409);
@@ -192,6 +245,11 @@ export default function LobbyPage({
           </p>
           <div className="mt-4 grid gap-2">
             <Button onClick={() => navigate(MOBILE_ROUTES.JOIN)}>去报名</Button>
+            {memberSession ? (
+              <Button variant="secondary" onClick={() => navigate(MOBILE_ROUTES.HUB)}>
+                返回队员主页
+              </Button>
+            ) : null}
             <Button variant="secondary" onClick={() => navigate(MOBILE_ROUTES.SETTINGS)}>
               打开设置
             </Button>
@@ -357,6 +415,27 @@ export default function LobbyPage({
               >
                 {exitFlow.busy ? '正在清理本机…' : '重试清理'}
               </Button>
+            </div>
+          ) : null}
+
+          {isMemberRun && !session.started ? (
+            <div className="mt-3 grid gap-2">
+              {returnHomeError ? (
+                <p role="alert" className="text-sm font-bold text-mobile-danger">
+                  {returnHomeError}
+                </p>
+              ) : null}
+              <Button
+                variant="secondary"
+                className="w-full"
+                onClick={() => void handleReturnToMemberHub()}
+                disabled={returningHome || exitFlow.busy}
+              >
+                {returningHome ? '正在返回队员主页…' : '返回队员主页'}
+              </Button>
+              <p className="text-xs leading-5 text-mobile-muted">
+                返回队员主页不会退赛，本机将保留本场参赛凭证，可随时返回候赛继续参赛。
+              </p>
             </div>
           ) : null}
 

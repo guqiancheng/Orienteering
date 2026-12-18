@@ -19,11 +19,16 @@ import {
 } from '../native/scanner';
 import { MOBILE_ROUTES } from '../paths';
 import {
+  loadActiveAthleteSession,
+  type AthleteSession,
+} from '../session/athleteSession';
+import {
   applyStoredServerUrl,
   clearJoinRequest,
   getOrCreateDeviceId,
   getOrCreateJoinRequestId,
   loadPlayerSession,
+  normalizeServerUrl,
   savePlayerSession,
   saveServerUrl,
   type PlayerSession,
@@ -76,8 +81,14 @@ function describeJoinError(error: unknown): string {
     if (error.code === 'TOKEN_REISSUED') {
       return '参赛记录已由其他手机接管。如需换回本机，请向管理员申请取回码，在“设置”中领用。';
     }
+    if (error.code === 'JOIN_CONFLICT') {
+      return '无法报名：该报名记录已存在，但队员模式或队员身份与本次不一致，请联系现场管理员处理。';
+    }
     if (error.status === 410 || error.code === 'EVENT_ENDED') {
       return '赛事已结束，无法报名。';
+    }
+    if (error.status === 401 || error.status === 403) {
+      return '队员登录状态已失效，请重新登录队员，或在设置中退出队员模式后重试。';
     }
     if (error.status === 409) {
       return '无法报名：名额可能已满或赛事状态已变化，请稍后重试或联系现场管理员。';
@@ -104,6 +115,7 @@ function statusLabel(status: EventByCode['status']): {
 
 export interface JoinPageProps {
   initialSession?: PlayerSession | null;
+  initialAthleteSession?: AthleteSession | null;
   initialEvent?: EventByCode | null;
   initialCode?: string;
   initialName?: string;
@@ -111,6 +123,7 @@ export interface JoinPageProps {
 
 export default function JoinPage({
   initialSession,
+  initialAthleteSession,
   initialEvent,
   initialCode,
   initialName,
@@ -122,11 +135,16 @@ export default function JoinPage({
   const bootstrapped = useRef(false);
 
   const [session, setSession] = useState<PlayerSession | null>(initialSession ?? null);
+  const [athleteSession, setAthleteSession] = useState<AthleteSession | null>(
+    initialAthleteSession ?? null,
+  );
   const [code, setCode] = useState(initialCode ?? '');
   const [lookup, setLookup] = useState<LookupState>(
     initialEvent ? { status: 'ready', event: initialEvent } : { status: 'idle' },
   );
-  const [name, setName] = useState(initialName ?? '');
+  const [name, setName] = useState(
+    initialAthleteSession?.athlete.name ?? initialName ?? '',
+  );
   const [nameError, setNameError] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
@@ -158,6 +176,14 @@ export default function JoinPage({
     void (async () => {
       await applyStoredServerUrl();
       if (cancelled) return;
+      if (initialAthleteSession === undefined) {
+        const activeAthlete = await loadActiveAthleteSession();
+        if (cancelled) return;
+        setAthleteSession(activeAthlete);
+        if (activeAthlete) {
+          setName(activeAthlete.athlete.name);
+        }
+      }
       if (!sessionLoadSkipped) {
         const stored = await loadPlayerSession();
         if (!cancelled) setSession(stored);
@@ -174,7 +200,7 @@ export default function JoinPage({
     return () => {
       cancelled = true;
     };
-  }, [initialEvent, lookupEvent, queryCode, sessionLoadSkipped]);
+  }, [initialAthleteSession, initialEvent, lookupEvent, queryCode, sessionLoadSkipped]);
 
   useEffect(() => {
     if (!scanOpen || !scanVideo) return;
@@ -201,6 +227,11 @@ export default function JoinPage({
               await saveServerUrl(parsed.serverUrl);
             } catch {
               apiClient.setBaseUrl(parsed.serverUrl);
+            }
+            const nextAthlete = await loadActiveAthleteSession();
+            if (!cancelled) {
+              setAthleteSession(nextAthlete);
+              if (nextAthlete) setName(nextAthlete.athlete.name);
             }
           }
           await lookupEvent(parsed.joinCode);
@@ -241,7 +272,8 @@ export default function JoinPage({
     const current = lookup.status === 'ready' ? lookup.event : null;
     if (!current || current.status !== 'PUBLISHED') return;
 
-    const playerName = name.trim();
+    const memberLocked = Boolean(athleteSession);
+    const playerName = memberLocked ? athleteSession!.athlete.name : name.trim();
     if (!playerName) {
       setNameError('请填写姓名。');
       return;
@@ -254,6 +286,7 @@ export default function JoinPage({
       const joinRequestId = await getOrCreateJoinRequestId(playerName);
       const response = await apiClient.request('post', '/api/v1/events/{id}/runs', {
         pathParams: { id: current.event_id },
+        ...(athleteSession ? { token: athleteSession.token } : {}),
         body: {
           player_name: playerName,
           device_id: deviceId,
@@ -271,6 +304,10 @@ export default function JoinPage({
         n: response.n,
         started: false,
         joinedAt: Date.now(),
+        entryMode: athleteSession ? 'MEMBER' : 'LIGHTWEIGHT',
+        athleteId: athleteSession ? athleteSession.athlete.id : null,
+        ...(athleteSession ? { serverInstanceId: athleteSession.serverInstanceId } : {}),
+        serverBaseUrl: normalizeServerUrl(apiClient.getBaseUrl()),
       };
       try {
         await savePlayerSession(nextSession);
@@ -336,6 +373,7 @@ export default function JoinPage({
               <p className="mt-1 text-sm text-mobile-muted">
                 {session.playerName || '未命名选手'} · 参赛号 {session.bib || '—'} ·{' '}
                 {session.n} 个打卡点
+                {session.entryMode === 'MEMBER' ? ' · 队员模式' : ''}
               </p>
             </div>
             <Badge tone={session.started ? 'success' : 'neutral'}>
@@ -433,22 +471,42 @@ export default function JoinPage({
 
           {lookup.event.status === 'PUBLISHED' ? (
             <form className="mt-4 grid gap-3" onSubmit={handleJoin}>
+              {athleteSession ? (
+                <p
+                  role="status"
+                  className="rounded-lg bg-mobile-surface p-3 text-sm font-semibold text-mobile-primary"
+                >
+                  队员模式：{athleteSession.athlete.name}（{athleteSession.athlete.member_code}）
+                  {athleteSession.athlete.group_name ? ` · ${athleteSession.athlete.group_name}` : ''}
+                  ，姓名已由队员档案锁定。
+                </p>
+              ) : null}
               <Field
                 id="player-name"
                 label="姓名"
-                value={name}
+                value={athleteSession ? athleteSession.athlete.name : name}
+                readOnly={Boolean(athleteSession)}
                 onChange={(event) => {
+                  if (athleteSession) return;
                   setName(event.target.value);
                   setNameError('');
                 }}
-                hint="报名后系统将自动分配 3 位顺序参赛号；重名不会拦截，排行榜会通过开始时间区分。"
+                hint={
+                  athleteSession
+                    ? '队员模式下姓名由队员档案锁定，不可修改；报名记录将标记为 MEMBER 并保留分组快照。'
+                    : '报名后系统将自动分配 3 位顺序参赛号；重名不会拦截，排行榜会通过开始时间区分。'
+                }
                 error={nameError}
                 autoComplete="name"
                 maxLength={40}
                 placeholder="例如：李明"
               />
               <Button type="submit" className="w-full" disabled={joining}>
-                {joining ? '报名中…' : '报名并进入候赛'}
+                {joining
+                  ? '报名中…'
+                  : athleteSession
+                    ? '以队员模式报名并进入候赛'
+                    : '报名并进入候赛'}
               </Button>
               {joinError ? (
                 <p role="alert" className="text-sm font-bold text-mobile-danger">

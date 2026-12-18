@@ -1,3 +1,4 @@
+import { MOBILE_ROUTES } from '../paths';
 import {
   exitCurrentRun,
   getRaceStore,
@@ -7,6 +8,7 @@ import {
   type RaceData,
   type RaceStoreHandle,
 } from '../race';
+import type { AthleteSession } from '../session/athleteSession';
 import type { PlayerSession } from './JoinPage';
 
 export type ExitWarningLevel = 'normal' | 'strong';
@@ -15,15 +17,24 @@ export type ExitScene = 'lobby' | 'upload' | 'result' | 'settings';
 /** Design §4.2 neutral copy, shared by every exit confirmation dialog. */
 const EXIT_STRONG_WARNING_TEXT =
   '本机仍有未上传的比赛记录或照片。继续退出后，本机未上传资料将被永久删除且无法找回；服务器已收到的记录将按实际状态保留。';
+const EXIT_TRACKS_PENDING_WARNING_TEXT =
+  '轨迹尚未传完，继续离开将丢弃未传轨迹但不影响已上传成绩。';
 const EXIT_AFTERMATH_TEXT =
   '退出后本机将无法再查看本次结果或发起新申诉；已提交的申诉与待核时仍由管理员继续处理。';
 const EXIT_PRIVACY_TEXT = '本机当前无其他选手的个人参赛记录与照片。';
 const EXIT_OFFLINE_NOTICE_TEXT = '当前无网络，退出后仅清空本机记录，不阻塞退出。';
 
+/** Optional V2 P4 track facts keep P3 compile-compatible before tracks land. */
+export type ExitTrackFacts = {
+  pendingTrackFiles?: string[] | null;
+  trackUploadComplete?: boolean;
+};
+
 export type ExitStateFacts = Pick<
   RaceData,
   'startSnapshot' | 'localStopped' | 'receipt' | 'upload' | 'attempts' | 'pendingCapture'
->;
+> &
+  ExitTrackFacts;
 
 export function isOnlineNow(): boolean {
   if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
@@ -48,12 +59,31 @@ export function isExitUploadComplete(
 }
 
 /**
- * Design §4.2: the only criterion for the regular confirmation is that the device
- * holds nothing unsynced. `eventEnded` never exempts the strong warning.
+ * G07: independent payload-complete predicate — local clock stopped, finish-intent
+ * receipt received and every expected photo uploaded. When true, leaving must
+ * NEVER call `/exit` (the server keeps the VERIFYING record untouched).
+ */
+export function isRacePayloadComplete(
+  state: Pick<RaceData, 'localStopped' | 'receipt' | 'upload'>,
+): boolean {
+  return isExitUploadComplete(state);
+}
+
+export function hasPendingTracks(state: ExitTrackFacts): boolean {
+  return (
+    (Array.isArray(state.pendingTrackFiles) && state.pendingTrackFiles.length > 0) ||
+    state.trackUploadComplete === false
+  );
+}
+
+/**
+ * Design §4.2 + G07: the only criterion for the regular confirmation is that the
+ * device holds nothing unsynced. `eventEnded` never exempts the strong warning;
+ * payload-complete runs with pending tracks still get a strong track-only warning.
  */
 function isExitLocallyClean(state: ExitStateFacts): boolean {
   const waitingRoomClean = !state.startSnapshot && !hasLocalPhotos(state);
-  return waitingRoomClean || isExitUploadComplete(state);
+  return waitingRoomClean || (isRacePayloadComplete(state) && !hasPendingTracks(state));
 }
 
 export function getExitWarningLevel(state: ExitStateFacts): ExitWarningLevel {
@@ -73,11 +103,13 @@ export function getExitIntent(
 /**
  * When the server already has the receipt and every photo, exiting only clears
  * the device and keeps the server result untouched. Otherwise notify best-effort.
+ * Pending tracks never trigger `/exit` once the race payload is complete.
  */
 export function shouldNotifyServerForExit(
-  state: Pick<RaceData, 'startSnapshot' | 'localStopped' | 'receipt' | 'upload' | 'attempts' | 'pendingCapture'>,
+  state: Pick<RaceData, 'startSnapshot' | 'localStopped' | 'receipt' | 'upload' | 'attempts' | 'pendingCapture'> &
+    ExitTrackFacts,
 ): boolean {
-  return !isExitUploadComplete(state);
+  return !isRacePayloadComplete(state);
 }
 
 export interface ExitPlayerIdentity {
@@ -113,6 +145,22 @@ export function buildExitConfirmCopy(
   const online = options.online ?? true;
   const who = identityText(options.identity);
   const offlineNotice = online ? null : EXIT_OFFLINE_NOTICE_TEXT;
+  const payloadComplete = isRacePayloadComplete(state);
+  const tracksPending = hasPendingTracks(state);
+
+  if (strong && payloadComplete && tracksPending) {
+    return {
+      level,
+      title: '警告：轨迹尚未传完',
+      description: `继续离开将清空本机${who}的未上传轨迹；已上传的照片与成绩不受影响。`,
+      warning: EXIT_TRACKS_PENDING_WARNING_TEXT,
+      confirmLabel: '放弃轨迹并离开',
+      openButtonLabel: scene === 'settings' ? '离开并丢弃未传轨迹' : '放弃轨迹并离开',
+      offlineNotice,
+      aftermath: EXIT_AFTERMATH_TEXT,
+      privacy: EXIT_PRIVACY_TEXT,
+    };
+  }
 
   const openButtonLabel =
     scene === 'lobby'
@@ -234,24 +282,113 @@ export function ensureSessionRunInStore(
 export interface PageExitOptions extends Omit<ExitCurrentRunOptions, 'intent' | 'notifyServer'> {
   session?: PlayerSession | null;
   notifyServer?: boolean;
+  memberSession?: AthleteSession | null;
 }
 
 /**
  * Single entry for every page exit: syncs the session into raceStore if needed,
- * derives intent/warning from local state and delegates the strict cleanup order
- * to task 2's `exitCurrentRun`.
+ * derives intent/warning from local state and delegates the strict v2 cleanup
+ * protocol to `exitCurrentRun` (always with an explicit scope).
  */
 export async function exitCurrentRunFromPage(
   options: PageExitOptions,
 ): Promise<ExitCurrentRunResult> {
   const handle = options.handle ?? getRaceStore();
+  const scope = options.scope ?? 'RACE_LEAVE';
   ensureSessionRunInStore(handle, options.session);
   const state = handle.store.getState();
-  const { session: _session, notifyServer, ...rest } = options;
+  const { session, notifyServer, memberSession, ...rest } = options;
+  const trackingActive =
+    Boolean(session?.started) || state.startSnapshot !== null || state.localStopped;
+  // Lightweight runs never start the native TrackRecorderService (G04).
+  const memberContext = session
+    ? session.entryMode === 'MEMBER'
+    : Boolean(memberSession) || scope === 'MEMBER_LOGOUT' || options.preserveCredentials === true;
+  const needStopService = options.needStopService ?? (trackingActive && memberContext);
   return exitCurrentRun({
     ...rest,
     handle,
+    scope,
     intent: getExitIntent(state),
     notifyServer: notifyServer ?? shouldNotifyServerForExit(state),
+    needStopService,
+    memberSession,
+    playerSession: options.playerSession ?? session ?? null,
+  } as ExitCurrentRunOptions);
+}
+
+export interface ReturnToMemberHubOptions
+  extends Omit<PageExitOptions, 'scope' | 'redirectTo' | 'preserveCredentials'> {
+  session?: PlayerSession | null;
+  memberSession?: AthleteSession | null;
+  /** Confirmed/locked/ended runs must not be retained as active credentials. */
+  runClosed?: boolean;
+}
+
+/**
+ * Member-mode "返回队员主页":
+ * - payload complete (finished + receipt + all photos): never call `/exit`,
+ *   keep `activeRunCredentials_<serverInstanceId>_<athleteId>` for later
+ *   confirmation/appeal inside the team area, clear local run files, route /hub;
+ * - otherwise it is a mid-race exit: notify ABANDON through pending_exit_notifies,
+ *   clear local credentials and route /hub while keeping the member session.
+ */
+export async function returnToMemberHub(
+  options: ReturnToMemberHubOptions,
+): Promise<ExitCurrentRunResult> {
+  const handle = options.handle ?? getRaceStore();
+  ensureSessionRunInStore(handle, options.session);
+  const state = handle.store.getState();
+  const waitingRoom = !state.startSnapshot && !hasLocalPhotos(state);
+  const payloadComplete = isRacePayloadComplete(state);
+  const keepCredentials = (payloadComplete || waitingRoom) && options.runClosed !== true;
+  const trackingActive =
+    Boolean(options.session?.started) || state.startSnapshot !== null || state.localStopped;
+  const needStopService =
+    options.needStopService ??
+    (trackingActive && options.session?.entryMode !== 'LIGHTWEIGHT');
+  return exitCurrentRunFromPage({
+    ...options,
+    handle,
+    scope: 'RACE_LEAVE',
+    redirectTo: MOBILE_ROUTES.HUB,
+    notifyServer: keepCredentials ? false : shouldNotifyServerForExit(state),
+    preserveCredentials: keepCredentials,
+    needStopService,
+  });
+}
+
+export interface MemberLogoutOptions
+  extends Omit<PageExitOptions, 'scope' | 'redirectTo' | 'preserveCredentials' | 'intent'> {
+  session?: PlayerSession | null;
+  memberSession?: AthleteSession | null;
+}
+
+/**
+ * Manual "退出队员模式": MEMBER_LOGOUT through the same atomic cleanup —
+ * immediately clears memberSession + activeRunCredentials while preserving
+ * `athlete_history_*` and device-level `pending_exit_notifies`.
+ */
+export async function logoutMemberMode(
+  options: MemberLogoutOptions = {},
+): Promise<ExitCurrentRunResult> {
+  const handle = options.handle ?? getRaceStore();
+  if (options.session) ensureSessionRunInStore(handle, options.session);
+  const state = handle.store.getState();
+  const hasLocalRun = state.run !== null;
+  const trackingActive = Boolean(
+    state.startSnapshot || state.localStopped || options.session?.started,
+  );
+  const memberContext = options.session
+    ? options.session.entryMode === 'MEMBER'
+    : Boolean(options.memberSession) || hasLocalRun;
+  return exitCurrentRunFromPage({
+    ...options,
+    handle,
+    scope: 'MEMBER_LOGOUT',
+    notifyServer: hasLocalRun ? shouldNotifyServerForExit(state) : false,
+    redirectTo: MOBILE_ROUTES.JOIN,
+    needStopService: options.needStopService ?? (trackingActive && memberContext),
+    preserveCredentials: false,
   });
 }

@@ -1,4 +1,5 @@
 import type { components } from '../../shared/api/schema';
+import type { AthleteSession } from '../session/athleteSession';
 import type { PlayerSession } from './JoinPage';
 
 type RedeemTakeoverResponse = components['schemas']['RedeemTakeoverResponse'];
@@ -20,9 +21,19 @@ export function buildRedeemedSession(
   response: RedeemTakeoverResponse,
   existingSession: PlayerSession | null | undefined,
   nowMs: number = Date.now(),
+  athleteSession?: AthleteSession | null,
 ): PlayerSession {
   const sameEvent = Boolean(existingSession && existingSession.eventId === response.event_id);
   const sameRun = Boolean(existingSession && existingSession.runId === response.run_id);
+  const entryMode = response.entry_mode === 'MEMBER' ? 'MEMBER' : 'LIGHTWEIGHT';
+  const athleteId =
+    entryMode === 'MEMBER'
+      ? (athleteSession?.athlete.id ?? existingSession?.athleteId ?? null)
+      : null;
+  const serverInstanceId =
+    entryMode === 'MEMBER'
+      ? (athleteSession?.serverInstanceId ?? existingSession?.serverInstanceId)
+      : undefined;
   return {
     ruleVersion: response.rule_version,
     eventId: response.event_id,
@@ -34,5 +45,8 @@ export function buildRedeemedSession(
     n: response.n,
     started: sameRun && existingSession ? existingSession.started : false,
     joinedAt: nowMs,
+    entryMode,
+    athleteId,
+    ...(serverInstanceId ? { serverInstanceId } : {}),
   };
 }
