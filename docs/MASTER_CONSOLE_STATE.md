@@ -4,7 +4,7 @@
 
 ## 当前持有人与项目现状
 
-- **当前持有人**：2026-12-18（UTC+8）负责人指定 Trae Dot 会话（本会话）接手主控台，接替前持有人（登记至 `40fd2aa` 的 Trae Dot 主控台会话）；当前持有人最后主控写入为整批合入 V2-HISTORY-BACKEND R2 与 API-SYNC-3 R1。标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
+- **当前持有人**：2026-12-18（UTC+8）负责人指定 Antigravity（Gemini 4 Hydrogen）会话（本会话）接手主控台，接替前持有人（登记至 `47a879b` 的 Trae Dot 主控台会话，最后主控写入为整批合入 `V2-HISTORY-BACKEND` R2 与 `API-SYNC-3` R1）；接管时主目录位于 `master`、工作区 clean、`git branch --no-merged master` 为空、`docs/relay/STATE.md` 无在途任务。标题「主控台｜调度与验收」。此前持有人写入前须核对本记录。
 - **当前进度**：`V2-CONTRACTS-DB` R1→R2 已合入 master（R2 `6e6a7cc`，merge `43b326c`，待清理）；`V2-ANDROID-FGS-SPIKE` R1→R3 已合入 master（R3 `819a8f5`，merge `918b8b1`，待清理）；`V2-HISTORY-WEB` R1→R2 已合入 master（R1 `d8e8caa` NEEDS_FIX、R2 `43fe695`，采纳报告 `V2-HISTORY-WEB-R2-Codex-191602.md` PASS，merge `83c8213`，待清理）；`V2-HISTORY-BACKEND` R1→R2 已合入 master（R1 `1f3bd0d`、R2 `cd9a3fa`，采纳报告 `V2-HISTORY-BACKEND-R2-Codex-195258.md` PASS，merge `ac63971`，待清理）；`API-SYNC-3` R1 已合入 master（`d0bc21d`，采纳报告 `API-SYNC-3-R1-Codex-194217.md` PASS，merge `6aaac0d`，固定组合 master `b4a08b2` + `cd9a3fa` + `d0bc21d` 业务在前、同步在后整批合入，契约同步闭环，待清理）。v1.8.1 及更早发布与合入明细见 Git 历史、`docs/TASKS.csv` 与 `docs/releases/`。当前无待人工验收闸门；活跃开发在途 0/10（另有 5 个已合入待清理工作树）。
 
 ## 当前活跃运行现场与常用环境
