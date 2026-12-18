@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.api import (
+    admin_analysis,
     admin_artifacts,
     admin_athletes,
     admin_auth,
@@ -35,5 +36,6 @@ api_v1_router.include_router(media.router)
 api_v1_router.include_router(event_admin.router)
 
 api_v1_router.include_router(admin_telemetry.router)
+api_v1_router.include_router(admin_analysis.router)
 
 __all__ = ["api_v1_router"]

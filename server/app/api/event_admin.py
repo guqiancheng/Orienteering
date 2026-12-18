@@ -82,9 +82,10 @@ from app.schemas import (
     SurveyPointResponse,
 )
 from app.services.admin_pin import verify_admin_pin as _verify_pin
+from app.services.analysis import build_event_race_heatmap
 from app.services.db_locking import write_transaction as _write_transaction
 from app.services.event_helpers import ordered_checkpoints as _ordered_checkpoints
-from app.services.poster import PosterRow, render_event_poster
+from app.services.poster import PosterHeatmap, PosterRow, render_event_poster
 from app.services.run_helpers import (
     ACTIVE_PHASES as _ACTIVE_PHASES,
     control_count as _control_count,
@@ -862,15 +863,24 @@ def generate_admin_event_poster(
     db: Db,
     payload: EventPosterRequest | None = None,
 ) -> Response:
-    """P1 renders the summary + leaderboard; P6 adds the optional heat thumbnail."""
+    """Render the summary + leaderboard and optional RACE-only heat thumbnail."""
 
     _event_scope(request, db, web=True)
-    # ``payload.include_track_heatmap`` is accepted now and wired in P6.
-    del payload
+    include_heatmap = bool(payload is not None and payload.include_track_heatmap)
     with _read_snapshot(db):
         event = _get_event(db, id)
         runs = _event_runs(db, id)
         entries = _leaderboard(runs)
+        track_heatmap: PosterHeatmap | None = None
+        if include_heatmap:
+            heat_grid = build_event_race_heatmap(db, id)
+            if heat_grid is not None:
+                track_heatmap = PosterHeatmap(
+                    cols=heat_grid.cols,
+                    rows=heat_grid.rows,
+                    values=heat_grid.values,
+                    max_value=heat_grid.max_value,
+                )
         png = render_event_poster(
             event_name=event.name,
             status=event.status,
@@ -882,6 +892,7 @@ def generate_admin_event_poster(
             finished_count=sum(run.finish_type == "FINISHED" for run in runs),
             valid_count=sum(run.outcome == "VALID" for run in runs),
             rows=_poster_rows(entries),
+            track_heatmap=track_heatmap,
         )
     return Response(content=png, media_type="image/png")
 
