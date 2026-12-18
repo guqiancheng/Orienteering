@@ -1,7 +1,12 @@
 import { flushPendingExitNotifies, onPendingExitQueueChanged, readPendingExitNotifies } from './exitNotifyQueue';
 
-/** Keeps the device queue progressing while the app is running. */
+let activeStop: (() => void) | null = null;
+
+/** Keeps the device queue progressing while the app is running (single instance). */
 export function startPendingExitNotifyScheduler(): () => void {
+  if (activeStop) {
+    return activeStop;
+  }
   let stopped = false;
   let running = false;
   let rerun = false;
@@ -36,11 +41,16 @@ export function startPendingExitNotifyScheduler(): () => void {
   };
   const unsubscribe = onPendingExitQueueChanged(wake);
   if (typeof window !== 'undefined') window.addEventListener('online', wake);
-  wake();
-  return () => {
+  const stop = () => {
+    if (activeStop !== stop) return;
+    activeStop = null;
     stopped = true;
     if (timer) clearTimeout(timer);
+    timer = undefined;
     unsubscribe();
     if (typeof window !== 'undefined') window.removeEventListener('online', wake);
   };
+  activeStop = stop;
+  wake();
+  return stop;
 }

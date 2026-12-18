@@ -32,4 +32,34 @@ describe('exit notification scheduling', () => {
     expect(mocks.flush).toHaveBeenCalledTimes(3);
     stop();
   });
+
+  it('reuses a single scheduler instance when started repeatedly', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10000);
+    const events = new EventTarget();
+    const addListener = vi.spyOn(events, 'addEventListener');
+    const removeListener = vi.spyOn(events, 'removeEventListener');
+    vi.stubGlobal('window', events);
+    vi.stubGlobal('navigator', { onLine: true });
+    mocks.subscribe.mockReturnValue(() => undefined);
+    mocks.flush.mockResolvedValue({ sent: 0, dequeued: 0, kept: 0 });
+    mocks.read.mockResolvedValue([]);
+    const stopA = startPendingExitNotifyScheduler();
+    try {
+      const stopB = startPendingExitNotifyScheduler();
+      expect(stopB).toBe(stopA);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.flush).toHaveBeenCalledTimes(1);
+      expect(addListener).toHaveBeenCalledTimes(1);
+      expect(mocks.subscribe).toHaveBeenCalledTimes(1);
+      stopA();
+      expect(removeListener).toHaveBeenCalledTimes(1);
+      const stopC = startPendingExitNotifyScheduler();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.flush).toHaveBeenCalledTimes(2);
+      stopC();
+    } finally {
+      stopA();
+    }
+  });
 });

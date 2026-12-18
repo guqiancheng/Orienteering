@@ -34,6 +34,7 @@ import {
   shouldNotifyServerForExit,
 } from '../../../src/mobile/pages/exitFlow';
 import type { ClockSnapshot } from '../../../src/mobile/native/clock';
+import { apiClient } from '../../../src/shared/api';
 
 const T0 = 1_700_000_000_000;
 const SERVER_URL_KEY = 'orienteering.server_url.v1';
@@ -857,7 +858,249 @@ describe('member return-home, logout and lightweight isolation (G04/G05/G10)', (
 });
 
 
+describe('exit notify target binding against stale member sessions', () => {
+  function lightweightPlayerSession(overrides: Partial<PlayerSession> = {}): PlayerSession {
+    return {
+      ruleVersion: 'RETAKE_V2',
+      eventId: 7,
+      eventName: '校园定向正式赛',
+      playerName: '轻量选手',
+      bib: '002',
+      runId: 44,
+      runToken: 'light-token-B',
+      n: 1,
+      started: true,
+      joinedAt: T0,
+      entryMode: 'LIGHTWEIGHT',
+      athleteId: null,
+      ...overrides,
+    };
+  }
+
+  function lightweightHandle(prefs: TestPrefs, runId: number, runToken: string): Promise<RaceStoreHandle> {
+    return createStoreHandle(prefs).then((handle) => {
+      handle.store.getState().applyJoinResult({
+        event: { ruleVersion: 'RETAKE_V2', eventId: 7, name: '校园定向正式赛', controlCount: 1 },
+        run: { runId, runToken, playerName: '轻量选手', bib: '002', n: 1 },
+        joinRequestId: `session-${runId}`,
+      });
+      handle.store.getState().startRun(clock(0));
+      return handle;
+    });
+  }
+
+  it('binds a lightweight exit to the current server despite a stale other-server member session', async () => {
+    const prefs = memoryPreferences({
+      [ATHLETE_SESSION_KEY]: JSON.stringify(
+        memberSessionFixture({
+          serverInstanceId: 'srv-a',
+          serverBaseUrl: 'http://server-a.example',
+        }),
+      ),
+      [PLAYER_SESSION_KEY]: JSON.stringify(
+        lightweightPlayerSession({ serverBaseUrl: 'http://server-b.example' }),
+      ),
+    });
+    const handle = await lightweightHandle(prefs, 44, 'light-token-B');
+    const previousBaseUrl = apiClient.getBaseUrl();
+    apiClient.setBaseUrl('http://server-b.example');
+    const requestUnchecked = vi
+      .spyOn(apiClient, 'requestUnchecked')
+      .mockResolvedValue(undefined as never);
+    const capturedCleanup: { payload?: { pendingNotify?: Record<string, unknown> } } = {};
+    const origSet = prefs.set.bind(prefs);
+    prefs.set = async (options) => {
+      if (options.key === PENDING_CLEANUP_KEY) capturedCleanup.payload = JSON.parse(options.value);
+      await origSet(options);
+    };
+    try {
+      const result = await exitCurrentRun({
+        handle,
+        preferences: prefs,
+        scope: 'RACE_LEAVE',
+        intent: 'ABANDON',
+        listPhotos: async () => [],
+        listTracks: async () => [],
+        deletePhoto: async () => undefined,
+        deleteTrack: async () => undefined,
+        stopService: vi.fn(async () => undefined),
+        navigate: vi.fn(),
+        isOnline: () => true,
+        now: () => T0,
+        timeoutMs: 2500,
+      });
+      expect(result.notifyAttempted).toBe(true);
+      expect(requestUnchecked).toHaveBeenCalledTimes(1);
+      expect(requestUnchecked).toHaveBeenCalledWith(
+        'post',
+        '/api/v1/runs/{id}/exit',
+        expect.objectContaining({
+          pathParams: { id: 44 },
+          token: 'light-token-B',
+          body: { intent: 'ABANDON' },
+        }),
+      );
+      expect(capturedCleanup.payload?.pendingNotify).toMatchObject({
+        serverInstanceId: 'local',
+        serverBaseUrl: 'http://server-b.example',
+        runId: 44,
+        runToken: 'light-token-B',
+        intent: 'ABANDON',
+      });
+      expect(await readPendingExitNotifies(prefs, T0)).toEqual([]);
+    } finally {
+      requestUnchecked.mockRestore();
+      apiClient.setBaseUrl(previousBaseUrl);
+    }
+  });
+
+  it('falls back to the active target when a legacy lightweight session has no serverBaseUrl', async () => {
+    const prefs = memoryPreferences({
+      [ATHLETE_SESSION_KEY]: JSON.stringify(
+        memberSessionFixture({
+          serverBaseUrl: 'http://server-a.example',
+          expiresAt: T0 - 1,
+        }),
+      ),
+      [PLAYER_SESSION_KEY]: JSON.stringify(lightweightPlayerSession({ runId: 45, runToken: 'light-token-C' })),
+    });
+    const handle = await lightweightHandle(prefs, 45, 'light-token-C');
+    const previousBaseUrl = apiClient.getBaseUrl();
+    apiClient.setBaseUrl('http://server-b.example');
+    const requestUnchecked = vi
+      .spyOn(apiClient, 'requestUnchecked')
+      .mockResolvedValue(undefined as never);
+    try {
+      await exitCurrentRun({
+        handle,
+        preferences: prefs,
+        scope: 'RACE_LEAVE',
+        intent: 'ABANDON',
+        listPhotos: async () => [],
+        listTracks: async () => [],
+        deletePhoto: async () => undefined,
+        deleteTrack: async () => undefined,
+        stopService: vi.fn(async () => undefined),
+        navigate: vi.fn(),
+        isOnline: () => true,
+        now: () => T0,
+        timeoutMs: 2500,
+      });
+      expect(requestUnchecked).toHaveBeenCalledTimes(1);
+      expect(requestUnchecked).toHaveBeenCalledWith(
+        'post',
+        '/api/v1/runs/{id}/exit',
+        expect.objectContaining({
+          pathParams: { id: 45 },
+          token: 'light-token-C',
+        }),
+      );
+      expect(await readPendingExitNotifies(prefs, T0)).toEqual([]);
+    } finally {
+      requestUnchecked.mockRestore();
+      apiClient.setBaseUrl(previousBaseUrl);
+    }
+  });
+
+  it('keeps a member run bound to its joined server instance and target', async () => {
+    const prefs = memoryPreferences({
+      [ATHLETE_SESSION_KEY]: JSON.stringify(
+        memberSessionFixture({
+          serverInstanceId: 'srv-b',
+          serverBaseUrl: 'http://server-b.example',
+        }),
+      ),
+      [PLAYER_SESSION_KEY]: JSON.stringify(
+        memberPlayerSession({
+          runId: 46,
+          runToken: 'member-token-B',
+          serverInstanceId: 'srv-b',
+          serverBaseUrl: 'http://server-b.example',
+        }),
+      ),
+    });
+    const handle = await joinedHandle(prefs, 'racing');
+    handle.store.getState().applyJoinResult({
+      event: { ruleVersion: 'RETAKE_V2', eventId: 7, name: '校园定向正式赛', controlCount: 1 },
+      run: { runId: 46, runToken: 'member-token-B', playerName: '张三', bib: '001', n: 1 },
+      joinRequestId: 'session-46',
+    });
+    const previousBaseUrl = apiClient.getBaseUrl();
+    apiClient.setBaseUrl('http://server-b.example');
+    const requestUnchecked = vi
+      .spyOn(apiClient, 'requestUnchecked')
+      .mockResolvedValue(undefined as never);
+    const capturedCleanup: { payload?: { pendingNotify?: Record<string, unknown> } } = {};
+    const origSet = prefs.set.bind(prefs);
+    prefs.set = async (options) => {
+      if (options.key === PENDING_CLEANUP_KEY) capturedCleanup.payload = JSON.parse(options.value);
+      await origSet(options);
+    };
+    try {
+      await exitCurrentRun({
+        handle,
+        preferences: prefs,
+        scope: 'RACE_LEAVE',
+        intent: 'ABANDON',
+        memberSession: memberSessionFixture({
+          serverInstanceId: 'srv-b',
+          serverBaseUrl: 'http://server-b.example',
+        }),
+        playerSession: memberPlayerSession({
+          runId: 46,
+          runToken: 'member-token-B',
+          serverInstanceId: 'srv-b',
+          serverBaseUrl: 'http://server-b.example',
+        }),
+        listPhotos: async () => [],
+        listTracks: async () => [],
+        deletePhoto: async () => undefined,
+        deleteTrack: async () => undefined,
+        stopService: vi.fn(async () => undefined),
+        navigate: vi.fn(),
+        isOnline: () => true,
+        now: () => T0,
+        timeoutMs: 2500,
+      });
+      expect(requestUnchecked).toHaveBeenCalledTimes(1);
+      expect(capturedCleanup.payload?.pendingNotify).toMatchObject({
+        serverInstanceId: 'srv-b',
+        serverBaseUrl: 'http://server-b.example',
+        runId: 46,
+        runToken: 'member-token-B',
+      });
+    } finally {
+      requestUnchecked.mockRestore();
+      apiClient.setBaseUrl(previousBaseUrl);
+    }
+  });
+});
+
 describe('pending cleanup failure boundaries', () => {
+  it('wraps a damaged cleanup journal read error as ExitCleanupError before any destructive step', async () => {
+    const prefs = memoryPreferences({ [PENDING_CLEANUP_KEY]: '{' });
+    const handle = await createStoreHandle(prefs);
+    const stopService = vi.fn(async () => undefined);
+    const deletePhoto = vi.fn(async () => undefined);
+    const navigate = vi.fn();
+    await expect(
+      exitCurrentRun({
+        handle,
+        preferences: prefs,
+        scope: 'RACE_LEAVE',
+        intent: 'ABANDON',
+        listPhotos: async () => [],
+        deletePhoto,
+        stopService,
+        notifyExit: vi.fn(async () => undefined),
+        navigate,
+        isOnline: () => false,
+      }),
+    ).rejects.toBeInstanceOf(ExitCleanupError);
+    expect(stopService).not.toHaveBeenCalled();
+    expect(deletePhoto).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
   it('does not treat storage failures or damaged journals as absent cleanup', async () => {
     const prefs = memoryPreferences({ [PENDING_CLEANUP_KEY]: '{' });
     await expect(resumePendingCleanup({ preferences: prefs })).rejects.toThrow();

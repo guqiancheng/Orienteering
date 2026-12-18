@@ -2,17 +2,19 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   MAX_PENDING_EXIT_NOTIFIES,
   PENDING_EXIT_NOTIFIES_KEY,
+  PENDING_EXIT_NOTIFY_BACKOFF_MAX_MS,
   PENDING_EXIT_NOTIFY_TTL_MS,
   attemptPendingExitNotify,
   enqueuePendingExitNotify,
   flushPendingExitNotifies,
   pendingExitNotifyBackoffMs,
   readPendingExitNotifies,
+  resetPendingExitNotifyBackoff,
   shouldRetryPendingExitNotify,
   type PendingExitNotify,
 } from '../../../src/mobile/race/exitNotifyQueue';
 import type { PreferencesLike } from '../../../src/mobile/race/types';
-import { ApiClientError } from '../../../src/shared/api';
+import { ApiClientError, apiClient } from '../../../src/shared/api';
 
 const NOW = 1_700_000_000_000;
 
@@ -208,12 +210,43 @@ describe('device-level pending_exit_notifies queue', () => {
     await expect(readPendingExitNotifies(prefs, NOW)).rejects.toThrow();
   });
 
-  it('retains a notification when its saved server differs from the active target', async () => {
+  it('retains a notification without consuming retry budget when its saved server differs, and retries after switching back', async () => {
     const prefs = memoryPreferences();
-    const item = notify({ serverBaseUrl: 'https://server-a.invalid' });
-    await enqueuePendingExitNotify(prefs, item, NOW);
-    await expect(attemptPendingExitNotify({ preferences: prefs, item, now: () => NOW })).resolves.toBe('retry');
-    expect(await readPendingExitNotifies(prefs, NOW)).toHaveLength(1);
+    const previousBaseUrl = apiClient.getBaseUrl();
+    apiClient.setBaseUrl('https://server-b.example');
+    const requestUnchecked = vi
+      .spyOn(apiClient, 'requestUnchecked')
+      .mockResolvedValue(undefined as never);
+    try {
+      const item = notify({ serverBaseUrl: 'https://server-a.example' });
+      await enqueuePendingExitNotify(prefs, item, NOW);
+      await expect(
+        attemptPendingExitNotify({ preferences: prefs, item, now: () => NOW }),
+      ).resolves.toBe('retry');
+      const retained = await readPendingExitNotifies(prefs, NOW);
+      expect(retained).toHaveLength(1);
+      expect(retained[0].retryCount).toBe(0);
+      expect(retained[0].nextRetryAt).toBe(NOW + PENDING_EXIT_NOTIFY_BACKOFF_MAX_MS);
+      expect(requestUnchecked).not.toHaveBeenCalled();
+
+      // Switching back to the target server resets backoff and retries immediately.
+      apiClient.setBaseUrl('https://server-a.example/');
+      await resetPendingExitNotifyBackoff(prefs, NOW);
+      const reset = await readPendingExitNotifies(prefs, NOW);
+      expect(reset[0].nextRetryAt).toBeUndefined();
+      const flushed = await flushPendingExitNotifies({
+        preferences: prefs,
+        isOnline: () => true,
+        now: () => NOW,
+        timeoutMs: 2500,
+      });
+      expect(flushed).toEqual({ sent: 1, dequeued: 1, kept: 0 });
+      expect(requestUnchecked).toHaveBeenCalledTimes(1);
+      expect(await readPendingExitNotifies(prefs, NOW)).toEqual([]);
+    } finally {
+      requestUnchecked.mockRestore();
+      apiClient.setBaseUrl(previousBaseUrl);
+    }
   });
 
 });

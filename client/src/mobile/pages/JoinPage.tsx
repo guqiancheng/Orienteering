@@ -28,6 +28,7 @@ import {
   getOrCreateDeviceId,
   getOrCreateJoinRequestId,
   loadPlayerSession,
+  normalizeServerUrl,
   savePlayerSession,
   saveServerUrl,
   type PlayerSession,
@@ -306,6 +307,7 @@ export default function JoinPage({
         entryMode: athleteSession ? 'MEMBER' : 'LIGHTWEIGHT',
         athleteId: athleteSession ? athleteSession.athlete.id : null,
         ...(athleteSession ? { serverInstanceId: athleteSession.serverInstanceId } : {}),
+        serverBaseUrl: normalizeServerUrl(apiClient.getBaseUrl()),
       };
       try {
         await savePlayerSession(nextSession);

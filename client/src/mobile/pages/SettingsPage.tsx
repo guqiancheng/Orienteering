@@ -260,12 +260,10 @@ export default function SettingsPage({
       const response = await apiClient.request('post', '/api/v1/takeover/redeem', {
         body: { code, device_id: deviceId },
       });
-      const nextSession = buildRedeemedSession(
-        response,
-        existingSession,
-        Date.now(),
-        athleteSession,
-      );
+      const nextSession: PlayerSession = {
+        ...buildRedeemedSession(response, existingSession, Date.now(), athleteSession),
+        serverBaseUrl: normalizeServerUrl(apiClient.getBaseUrl()),
+      };
       // A takeover invalidates the old device's unfinished member credentials.
       if (existingSession?.serverInstanceId && existingSession.athleteId) {
         await clearActiveRunCredentials(

@@ -5,6 +5,7 @@ import {
   clearActiveRunCredentials,
   clearAllActiveRunCredentials,
   clearAthleteSession,
+  isAthleteSessionUsable,
   loadActiveRunCredentials,
   loadAthleteSession,
   saveActiveRunCredentials,
@@ -312,6 +313,76 @@ async function readStoredPlayerSession(
   }
 }
 
+function normalizeBaseUrl(raw: string | undefined): string {
+  let normalized = (raw ?? '').trim();
+  while (normalized.endsWith('/')) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized;
+}
+
+/**
+ * Resolves which server a run exit notification belongs to.
+ * Lightweight runs never inherit a stored member session; member runs only use
+ * a member session that is currently valid and matches this participant.
+ */
+function resolveExitNotifyTarget(
+  options: Pick<ExitCurrentRunOptions, 'serverInstanceId'>,
+  playerSession: PlayerSession | null,
+  memberSession: AthleteSession | null,
+  nowMs: number,
+): { serverInstanceId: string; serverBaseUrl: string } {
+  const currentBaseUrl = normalizeBaseUrl(apiClient.getBaseUrl());
+  const memberRun = playerSession?.entryMode === 'MEMBER';
+  const memberSessionBaseUrl =
+    memberRun && memberSession && isAthleteSessionUsable(memberSession, nowMs)
+      ? normalizeBaseUrl(memberSession.serverBaseUrl)
+      : '';
+  const memberSessionMatches =
+    Boolean(memberSessionBaseUrl) &&
+    memberSession !== null &&
+    memberSessionBaseUrl === currentBaseUrl &&
+    (playerSession?.athleteId == null || memberSession.athlete.id === playerSession.athleteId);
+  const playerBaseUrl = normalizeBaseUrl(playerSession?.serverBaseUrl);
+
+  if (options.serverInstanceId) {
+    const sessionBaseUrl =
+      playerSession &&
+      (playerSession.serverInstanceId === options.serverInstanceId ||
+        (playerSession.serverInstanceId === undefined && options.serverInstanceId === 'local'))
+        ? playerBaseUrl
+        : '';
+    const sessionMemberBaseUrl =
+      memberSessionMatches && memberSession?.serverInstanceId === options.serverInstanceId
+        ? memberSessionBaseUrl
+        : '';
+    return {
+      serverInstanceId: options.serverInstanceId,
+      serverBaseUrl: sessionBaseUrl || sessionMemberBaseUrl || currentBaseUrl,
+    };
+  }
+
+  if (memberRun && playerSession) {
+    const serverInstanceId =
+      playerSession.serverInstanceId ??
+      (memberSessionMatches && memberSession ? memberSession.serverInstanceId : undefined) ??
+      'local';
+    const sessionMemberBaseUrl =
+      memberSessionMatches && memberSession?.serverInstanceId === serverInstanceId
+        ? memberSessionBaseUrl
+        : '';
+    return {
+      serverInstanceId,
+      serverBaseUrl: playerBaseUrl || sessionMemberBaseUrl || currentBaseUrl,
+    };
+  }
+
+  return {
+    serverInstanceId: 'local',
+    serverBaseUrl: playerBaseUrl || currentBaseUrl,
+  };
+}
+
 function resolveNotifySender(options: ExitCleanupDeps): PendingExitNotifySend {
   if (options.notifyExit) {
     const legacy = options.notifyExit;
@@ -458,7 +529,12 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
 
   const stateBefore = handle.store.getState();
   const run = stateBefore.run;
-  const previous = await readPendingCleanup(preferences);
+  let previous: PendingCleanup | null;
+  try {
+    previous = await readPendingCleanup(preferences);
+  } catch (error) {
+    throw new ExitCleanupError(error);
+  }
   const scope: CleanupScope = previous?.scope ?? options.scope ?? 'RACE_LEAVE';
   const runId = run?.runId ?? previous?.runId ?? options.playerSession?.runId ?? null;
   const memberSession =
@@ -494,20 +570,15 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
   let pendingNotify: PendingNotifyRecord | null = previous?.pendingNotify ?? null;
   const shouldNotify = options.notifyServer !== false && run !== null && Boolean(run.runToken);
   if (!pendingNotify && shouldNotify && run) {
-    const serverInstanceId =
-      options.serverInstanceId ??
-      memberSession?.serverInstanceId ??
-      playerSession?.serverInstanceId ??
-      'local';
+    const createdAt = now();
+    const target = resolveExitNotifyTarget(options, playerSession, memberSession, createdAt);
     pendingNotify = {
-      serverInstanceId,
-      serverBaseUrl: memberSession
-        ? (memberSession.serverInstanceId === serverInstanceId ? memberSession.serverBaseUrl : undefined)
-        : (serverInstanceId === 'local' ? apiClient.getBaseUrl() : undefined),
+      serverInstanceId: target.serverInstanceId,
+      serverBaseUrl: target.serverBaseUrl,
       runId: run.runId,
       runToken: run.runToken,
       intent: options.intent,
-      createdAt: now(),
+      createdAt,
     };
   }
   const needStopService = options.needStopService ?? previous?.needStopService ?? false;

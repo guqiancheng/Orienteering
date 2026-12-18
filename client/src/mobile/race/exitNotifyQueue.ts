@@ -60,6 +60,33 @@ interface RunActionResponse {
   appeal_state: string | null;
 }
 
+export const PENDING_EXIT_TARGET_MISMATCH_CODE = 'PENDING_EXIT_TARGET_MISMATCH';
+
+/** The queued notification belongs to a different server than the active target. */
+export class PendingExitTargetMismatchError extends Error {
+  readonly code = PENDING_EXIT_TARGET_MISMATCH_CODE;
+  constructor() {
+    super(PENDING_EXIT_TARGET_MISMATCH_CODE);
+    this.name = 'PendingExitTargetMismatchError';
+  }
+}
+
+export function isPendingExitTargetMismatchError(error: unknown): boolean {
+  return Boolean(
+    error &&
+      typeof error === 'object' &&
+      (error as { code?: unknown }).code === PENDING_EXIT_TARGET_MISMATCH_CODE,
+  );
+}
+
+function normalizeTargetUrl(raw: string | undefined): string {
+  let normalized = (raw ?? '').trim();
+  while (normalized.endsWith('/')) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized;
+}
+
 export function pendingExitNotifyKey(item: Pick<PendingExitNotify, 'serverInstanceId' | 'runId'>): string {
   return `${item.serverInstanceId}|${item.runId}`;
 }
@@ -226,8 +253,9 @@ export async function notifyServerExitStrict(
   timeoutMs: number,
   client: Pick<typeof apiClient, 'requestUnchecked'> = apiClient,
 ): Promise<void> {
-  if (item.serverBaseUrl === undefined || item.serverBaseUrl !== apiClient.getBaseUrl()) {
-    throw new Error('PENDING_EXIT_TARGET_MISMATCH');
+  const targetUrl = normalizeTargetUrl(item.serverBaseUrl);
+  if (!targetUrl || targetUrl !== normalizeTargetUrl(apiClient.getBaseUrl())) {
+    throw new PendingExitTargetMismatchError();
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
@@ -262,10 +290,12 @@ export async function attemptPendingExitNotify(
   const queued = items.find((item) => pendingExitNotifyKey(item) === key);
   if (!queued) return 'delivered';
   let outcome: 'delivered' | 'retry';
+  let targetMismatch = false;
   try {
     await send(queued, timeoutMs);
     outcome = 'delivered';
   } catch (error) {
+    targetMismatch = isPendingExitTargetMismatchError(error);
     outcome = shouldRetryPendingExitNotify(error) ? 'retry' : 'delivered';
   }
   if (outcome === 'delivered') {
@@ -273,17 +303,40 @@ export async function attemptPendingExitNotify(
     await writePendingExitNotifies(preferences, remaining);
     return 'delivered';
   }
-  const retryCount = queued.retryCount + 1;
+  const retryCount = targetMismatch ? queued.retryCount : queued.retryCount + 1;
   const updated: PendingExitNotify = {
     ...queued,
     retryCount,
-    nextRetryAt: now + pendingExitNotifyBackoffMs(retryCount),
+    // Target mismatch is not a transport failure: keep the item without
+    // consuming retry budget and wait at max backoff until the active server
+    // switches back (resetting the backoff wakes it immediately).
+    nextRetryAt: targetMismatch
+      ? now + PENDING_EXIT_NOTIFY_BACKOFF_MAX_MS
+      : now + pendingExitNotifyBackoffMs(retryCount),
   };
   const next = items.some((item) => pendingExitNotifyKey(item) === key)
     ? items.map((item) => (pendingExitNotifyKey(item) === key ? updated : item))
     : [...items, updated];
   await writePendingExitNotifies(preferences, sanitizePendingExitNotifies(next, now));
   return 'retry';
+  });
+}
+
+/** Makes every queued item immediately due again (e.g. after a server switch). */
+export async function resetPendingExitNotifyBackoff(
+  preferences: PreferencesLike = Preferences,
+  now: number = Date.now(),
+): Promise<void> {
+  return serializeQueue(async () => {
+    const items = await readPendingExitNotifies(preferences, now);
+    if (!items.some((item) => item.nextRetryAt !== undefined)) return;
+    const reset = items.map((item) => {
+      const copy: PendingExitNotify = { ...item };
+      delete copy.nextRetryAt;
+      return copy;
+    });
+    await writePendingExitNotifies(preferences, reset);
+    signalQueueChanged();
   });
 }
 
