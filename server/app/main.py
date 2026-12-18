@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic.json_schema import models_json_schema
 
+from app import schemas as app_schemas
 from app.api import api_v1_router, player
 from app.api.errors import ApiError
 from app.config import Settings, get_settings
@@ -26,6 +27,7 @@ from app.schemas import (
     SurveyCollectionUploadRequest,
     SurveyCollectionUploadResponse,
 )
+from app.services.server_identity import get_server_instance_id
 
 logger = logging.getLogger(__name__)
 
@@ -40,25 +42,94 @@ _SHARED_SURVEY_SCHEMAS = (
     SurveyCollectionDetailResponse,
 )
 
+#: DTOs of the v2.3 contract (P1–P6) whose routes arrive in later tasks. They
+#: are registered explicitly so ``/openapi.json`` and the generated
+#: ``schema.d.ts`` freeze the shared contract before those endpoints exist.
+_SHARED_V2_SCHEMAS = (
+    # P1: history, media purge, poster and training setting
+    app_schemas.HistoryRunItem,
+    app_schemas.ControlStatItem,
+    app_schemas.LegStatItem,
+    app_schemas.PurgeMediaResponse,
+    app_schemas.UpdateTrainingSettingRequest,
+    app_schemas.TrainingSettingResponse,
+    app_schemas.EventPosterRequest,
+    # P2: member accounts, login, CSV import and personal history
+    app_schemas.AthleteLoginRequest,
+    app_schemas.AthleteLoginResponse,
+    app_schemas.AthleteResponse,
+    app_schemas.AthleteAdminResponse,
+    app_schemas.AthleteListResponse,
+    app_schemas.CreateAthleteRequest,
+    app_schemas.UpdateAthleteRequest,
+    app_schemas.AthleteImportRow,
+    app_schemas.AthleteImportResponse,
+    app_schemas.DeleteAthleteTracksResponse,
+    app_schemas.AthleteRunSummary,
+    app_schemas.AthleteRunListResponse,
+    app_schemas.AthleteRunDetailResponse,
+    app_schemas.AthleteHistoryResponse,
+    # P4/P5: training courses, prepare/finish and segment uploads
+    app_schemas.TrainingCourseItem,
+    app_schemas.TrainingCourseListResponse,
+    app_schemas.PrepareTrainingRunRequest,
+    app_schemas.PrepareTrainingRunResponse,
+    app_schemas.TrainingPunchInput,
+    app_schemas.TrainingFinishRequest,
+    app_schemas.TrainingPunchAttemptResult,
+    app_schemas.TrainingPunchResultItem,
+    app_schemas.TrainingRunResponse,
+    app_schemas.TrainingFinishResponse,
+    app_schemas.TrackPoint,
+    app_schemas.TrackUploadRequest,
+    app_schemas.TrackUploadResponse,
+    app_schemas.TrackSegmentSummary,
+    app_schemas.TrackSegmentDetail,
+    app_schemas.TrackSegmentsResponse,
+    # P6: coach analysis and arbitration track reference
+    app_schemas.HeatmapGrid,
+    app_schemas.ImageRegistrationResult,
+    app_schemas.LegDetourStat,
+    app_schemas.StopHotspot,
+    app_schemas.TrackPreview,
+    app_schemas.EventAnalysisResponse,
+    app_schemas.TrackReferenceResponse,
+)
 
-def _register_shared_survey_components(app: FastAPI) -> None:
+
+def _register_shared_components(app: FastAPI) -> None:
     base_openapi = app.openapi
 
-    def openapi_with_shared_survey_schemas() -> dict[str, Any]:
+    def openapi_with_shared_v2_schemas() -> dict[str, Any]:
         if app.openapi_schema:
             return app.openapi_schema
         schema = base_openapi()
+        # Survey DTOs keep the original validation-mode registration; the v2
+        # DTOs are registered in serialization mode so nullable fields stay
+        # optional in the generated TypeScript (no default:null forcing them
+        # to be required when constructing request bodies or mocks).
+        shared_models = [
+            *((model, "validation") for model in _SHARED_SURVEY_SCHEMAS),
+            *((model, "serialization") for model in _SHARED_V2_SCHEMAS),
+        ]
         _, definitions = models_json_schema(
-            [(model, "validation") for model in _SHARED_SURVEY_SCHEMAS],
+            shared_models,
             ref_template="#/components/schemas/{model}",
         )
         components = schema.setdefault("components", {}).setdefault("schemas", {})
         for name, definition in definitions.get("$defs", {}).items():
+            # FastAPI's route-generated schemas omit ``default: null``; mirror
+            # that for explicitly registered DTOs so nullable fields stay
+            # optional in the generated TypeScript instead of being forced on
+            # every request body / mock object.
+            for prop in definition.get("properties", {}).values():
+                if isinstance(prop, dict) and "default" in prop and prop["default"] is None:
+                    prop.pop("default")
             components.setdefault(name, definition)
         app.openapi_schema = schema
         return schema
 
-    app.openapi = openapi_with_shared_survey_schemas
+    app.openapi = openapi_with_shared_v2_schemas
 
 
 def _http_status_to_error_code(status_code: int) -> str:
@@ -146,11 +217,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=422, content=body.model_dump())
 
     app.include_router(api_v1_router)
-    _register_shared_survey_components(app)
+    _register_shared_components(app)
+
+    def _health_response() -> HealthResponse:
+        return HealthResponse(
+            status="ok",
+            server_instance_id=get_server_instance_id(cfg.data_dir),
+        )
 
     @app.get("/health", response_model=HealthResponse, tags=["system"], operation_id="healthCheck")
     def health_check() -> HealthResponse:
-        return HealthResponse(status="ok")
+        return _health_response()
+
+    @app.get(
+        "/api/v1/health",
+        response_model=HealthResponse,
+        tags=["system"],
+        operation_id="healthCheckV1",
+        summary="Get server health and the stable server_instance_id",
+    )
+    def health_check_v1() -> HealthResponse:
+        return _health_response()
 
     @app.get("/join", response_class=HTMLResponse, include_in_schema=False)
     def join_qr_landing(code: str = Query(default="")) -> HTMLResponse:

@@ -5,11 +5,13 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
 
 ATTEMPT_ID_PATTERN = r"^[a-z0-9][a-z0-9._-]{0,127}$"
 HEX_COLOR_PATTERN = r"^#[0-9A-Fa-f]{6}$"
+MEMBER_CODE_PATTERN = r"^[A-Z0-9_-]+$"
+SHA256_PATTERN = r"^[0-9a-fA-F]{64}$"
 
 
 AttemptId = Annotated[
@@ -28,6 +30,23 @@ SurveyPointId = Annotated[
 SurveyBatchId = Annotated[
     str,
     Field(strict=True, min_length=8, max_length=128, pattern=ATTEMPT_ID_PATTERN),
+]
+
+#: Member number: normalised with ``strip().upper()`` before the ASCII pattern check.
+def _normalise_member_code(value: Any) -> Any:
+    return value.strip().upper() if isinstance(value, str) else value
+
+
+MemberCode = Annotated[
+    str,
+    Field(min_length=1, max_length=64, pattern=MEMBER_CODE_PATTERN),
+    BeforeValidator(_normalise_member_code),
+]
+
+#: Lowercase/uppercase 64-char hex digest (SHA-256).
+Sha256Hex = Annotated[
+    str,
+    Field(strict=True, min_length=64, max_length=64, pattern=SHA256_PATTERN),
 ]
 
 
@@ -170,6 +189,71 @@ class DistanceBackdrop(StrEnum):
     DARK = "DARK"
 
 
+class EntryMode(StrEnum):
+    """How a race run was registered: anonymous lightweight or logged-in member."""
+
+    LIGHTWEIGHT = "LIGHTWEIGHT"
+    MEMBER = "MEMBER"
+
+
+class TrackStatus(StrEnum):
+    """Lifecycle of the continuous track attached to a race or training run."""
+
+    NONE = "NONE"
+    RECORDING = "RECORDING"
+    PARTIAL = "PARTIAL"
+    UPLOADED = "UPLOADED"
+    FAILED = "FAILED"
+
+
+class TrackOwnerType(StrEnum):
+    """Whether a track segment belongs to a race ``runs`` row or a training run."""
+
+    RACE = "RACE"
+    TRAINING = "TRAINING"
+
+
+class TrainingRunStatus(StrEnum):
+    """Lifecycle of one post-event reuse training run."""
+
+    IN_PROGRESS = "IN_PROGRESS"
+    SUBMITTED = "SUBMITTED"
+    ABANDONED = "ABANDONED"
+
+
+class TrainingOutcome(StrEnum):
+    """Scoring outcome of a submitted training run (``None`` while in progress)."""
+
+    VALID = "VALID"
+    INVALID = "INVALID"
+    ABANDONED = "ABANDONED"
+
+
+class AthleteImportRowStatus(StrEnum):
+    """Per-row disposition of one CSV import line."""
+
+    CREATED = "CREATED"
+    UPDATED = "UPDATED"
+    SKIPPED = "SKIPPED"
+    ERROR = "ERROR"
+
+
+class V2ErrorCode(StrEnum):
+    """Business error codes frozen by the v2.3 contract (returned in ``ErrorResponse.code``)."""
+
+    INVALID_CREDENTIALS = "INVALID_CREDENTIALS"
+    ATHLETE_LOCKED = "ATHLETE_LOCKED"
+    ATHLETE_INACTIVE = "ATHLETE_INACTIVE"
+    JOIN_CONFLICT = "JOIN_CONFLICT"
+    TRACK_NOT_ALLOWED = "TRACK_NOT_ALLOWED"
+    TRACK_WINDOW_CLOSED = "TRACK_WINDOW_CLOSED"
+    TRACK_TOO_LARGE = "TRACK_TOO_LARGE"
+    TRACK_CONFLICT = "TRACK_CONFLICT"
+    TRAINING_CONFLICT = "TRAINING_CONFLICT"
+    TRAINING_DISABLED = "TRAINING_DISABLED"
+    TRAINING_WINDOW_CLOSED = "TRAINING_WINDOW_CLOSED"
+
+
 class ErrorResponse(BaseModel):
     """Unified error envelope matching TECH_PLAN.md section 5."""
 
@@ -185,6 +269,8 @@ class ErrorResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str = "ok"
+    #: Stable UUID4 persisted in DATA_DIR; clients isolate local history by it.
+    server_instance_id: str = Field(..., min_length=1)
 
 
 # ---------------------------------------------------------------------------
@@ -429,6 +515,95 @@ class LeaderboardEntry(BaseModel):
     #: Device start time (UTC ms); ``NULL`` for runs recorded before this field.
     started_at_device: int | None = None
     server_started_at: int | None = None
+    #: v2 mode badge data; legacy runs are lightweight and keep NULL group snapshots.
+    entry_mode: EntryMode = Field(default_factory=lambda: EntryMode.LIGHTWEIGHT)
+    group_name_snapshot: str | None = None
+
+
+class HistoryRunItem(BaseModel):
+    """One row of the full participation table (every outcome, not only valid runs).
+
+    Covers valid / invalid / abandoned / DNF / incomplete-upload / waiting-list
+    cancelled runs so the Web history page can show every registered runner.
+    """
+
+    run_id: int
+    event_id: int
+    bib: str
+    player_name: str
+    athlete_id: int | None = None
+    entry_mode: EntryMode = EntryMode.LIGHTWEIGHT
+    group_name_snapshot: str | None = None
+    phase: RunPhase
+    outcome: RunOutcome | None = None
+    finish_type: FinishType | None = None
+    appeal_state: AppealState
+    upload_state: UploadState
+    clock_review_state: ClockReviewState
+    clock_anomaly: bool = False
+    duration_ms: int | None = None
+    approved_duration_ms: int | None = None
+    effective_duration_ms: int | None = None
+    #: Same rank as ``leaderboard`` for ranked runs; ``None`` for unranked rows.
+    rank: int | None = None
+    tied: bool = False
+    started_at_device: int | None = None
+    server_started_at: int | None = None
+    finished_at_device: int | None = None
+    finish_received_at: int | None = None
+    result_ready_at: int | None = None
+    registration_cancelled_at: int | None = None
+    uploaded_count: int = 0
+    expected_count: int = 0
+    missing: list[str] = Field(default_factory=list)
+    track_status: TrackStatus = Field(default_factory=lambda: TrackStatus.NONE)
+
+
+class ControlStatItem(BaseModel):
+    """Per-control pass statistics aggregated strictly from ``runs.result_detail``.
+
+    One item per control seq present in any run's ``result_detail.controls``.
+    ``total`` counts runs whose result_detail lists that seq, ``passed`` counts
+    ``passed == True`` (LEGACY first-attempt and RETAKE_V2 adopted decisions are
+    both already materialised in result_detail), ``failed = total - passed`` and
+    ``missing`` is the subset whose ``failure_reason == "MISSING"``. Runs without
+    result_detail (not yet finished) are excluded from every denominator.
+    """
+
+    seq: int
+    expected_code: str | None = None
+    #: Runs whose result_detail lists this control seq.
+    total: int = 0
+    passed: int = 0
+    failed: int = 0
+    #: Subset of ``failed`` whose failure_reason is ``MISSING``.
+    missing: int = 0
+    #: ``passed / total`` in 0..1 (0.0 when ``total`` is zero).
+    pass_rate: float = 0.0
+
+
+class LegStatItem(BaseModel):
+    """Per-leg duration statistics aggregated from run result details.
+
+    ``leg_index`` is 1-based; leg 1 runs from START (``from_seq=0``) to control
+    1, the last leg runs from the final control to FINISH (``to_seq=n+1``).
+    Samples come from result_detail's adopted attempts: neighbour split
+    duration = ``captured_elapsed_ms`` difference (first leg measured from the
+    run's ``started_elapsed_ms``, last leg up to ``finished_elapsed_ms``);
+    runs with ``clock_anomaly`` or a boot change inside the leg are skipped.
+    ``avg_pace_sec_per_km`` / ``distance_m`` stay optional so a legacy course
+    without distance data still exposes duration statistics.
+    """
+
+    leg_index: int
+    from_seq: int
+    to_seq: int
+    sample_count: int = 0
+    avg_duration_ms: float | None = None
+    min_duration_ms: int | None = None
+    max_duration_ms: int | None = None
+    avg_pace_sec_per_km: float | None = None
+    distance_m: float | None = None
 
 
 class EventHistoryResponse(BaseModel):
@@ -445,6 +620,12 @@ class EventHistoryResponse(BaseModel):
     finished_count: int
     valid_count: int
     leaderboard: list[LeaderboardEntry] = Field(default_factory=list)
+    #: v2 additions: media/training policy plus full-table and aggregate views.
+    photo_purged_at: int | None = None
+    allow_post_event_training: bool = Field(default_factory=lambda: True)
+    all_runs: list[HistoryRunItem] = Field(default_factory=list)
+    control_stats: list[ControlStatItem] = Field(default_factory=list)
+    leg_stats: list[LegStatItem] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -500,6 +681,12 @@ class FinishIntentRequest(BaseModel):
     finished_boot_id: str = Field(..., min_length=1, max_length=128)
     finished_elapsed_ms: int = Field(..., ge=0)
     expected_attempt_ids: list[AttemptId] = Field(...)
+    #: v2: client-sealed list of track segment keys expected for this run.
+    #: Stored in ``runs.expected_track_segments``; ignored by lightweight runs.
+    #: Replaying finish-intent with a different non-null list is a conflict; a
+    #: later track upload may only confirm the same list (different -> 409
+    #: ``TRACK_CONFLICT``).
+    expected_segment_keys: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _validate_expected_attempt_ids(self) -> FinishIntentRequest:
@@ -524,6 +711,9 @@ class FinishIntentResponse(BaseModel):
     upload_state: UploadState
     missing: list[str] = Field(default_factory=list)
     outcome: RunOutcome | None = None
+    #: v2 additive: sealed track list / current track status (lightweight stays NONE).
+    track_status: TrackStatus = Field(default_factory=lambda: TrackStatus.NONE)
+    expected_track_segments: list[str] | None = None
 
 
 class UploadAttemptResponse(BaseModel):
@@ -615,6 +805,8 @@ class RedeemTakeoverResponse(BaseModel):
     n: int
     player_name: str
     bib: str
+    #: v2: a takeover inherits the mode recorded on the original run.
+    entry_mode: EntryMode = Field(default_factory=lambda: EntryMode.LIGHTWEIGHT)
 
 
 # ---------------------------------------------------------------------------
@@ -1093,3 +1285,609 @@ class TelemetrySummary(BaseModel):
 
 # EventMonitorResponse references TelemetrySummary declared above; resolve the forward ref once.
 EventMonitorResponse.model_rebuild()
+
+
+# ---------------------------------------------------------------------------
+# 5.7 V2 Member accounts (P2)
+# ---------------------------------------------------------------------------
+
+
+class AthleteLoginRequest(BaseModel):
+    """Member login body; normalisation happens server-side before rate limiting.
+
+    The service applies ``strip().upper()``, checks the per-account and per-IP
+    limits *before* scrypt, and answers 401 ``INVALID_CREDENTIALS`` for a malformed
+    code, unknown account, wrong PIN or inactive account alike (no enumeration).
+    """
+
+    member_code: str = Field(..., min_length=1, max_length=64)
+    pin: str = Field(..., min_length=1, max_length=128)
+
+
+class AthleteResponse(BaseModel):
+    """Public athlete profile returned to the App (never includes the PIN hash)."""
+
+    id: int
+    member_code: str
+    name: str
+    group_name: str | None = None
+    is_active: bool = True
+    created_at: int
+    updated_at: int
+
+
+class AthleteAdminResponse(AthleteResponse):
+    """Web-admin athlete row; exposes the token version so resets can bump it."""
+
+    token_version: int = 1
+
+
+class AthleteLoginResponse(BaseModel):
+    token: str
+    expires_at: int
+    server_instance_id: str
+    athlete: AthleteResponse
+
+
+class AthleteListResponse(BaseModel):
+    items: list[AthleteAdminResponse] = Field(default_factory=list)
+
+
+class CreateAthleteRequest(BaseModel):
+    member_code: MemberCode
+    name: str = Field(..., min_length=1, max_length=100)
+    group_name: str | None = Field(default=None, max_length=64)
+    pin: str = Field(..., min_length=4, max_length=32)
+
+
+class UpdateAthleteRequest(BaseModel):
+    """Partial update; only fields present in the request body are applied.
+
+    An explicit ``"group_name": null`` clears the group. Setting ``pin`` or
+    ``is_active`` increments ``token_version`` and invalidates old athlete tokens.
+    """
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    group_name: str | None = Field(default=None, max_length=64)
+    is_active: bool | None = None
+    pin: str | None = Field(default=None, min_length=4, max_length=32)
+
+
+class AthleteImportRow(BaseModel):
+    """Per-row result of a CSV athlete import (``row`` is the 1-based data row)."""
+
+    row: int
+    member_code: str | None = None
+    name: str | None = None
+    group_name: str | None = None
+    status: AthleteImportRowStatus
+    message: str | None = None
+
+
+class AthleteImportResponse(BaseModel):
+    """Result of a per-row validated CSV import.
+
+    CSV columns: ``member_code,name,group_name,pin`` (header required; order
+    insensitive). Each data row is validated independently: a valid new code is
+    ``CREATED``, an existing code is ``SKIPPED`` (message explains), and an
+    invalid/duplicate row is ``ERROR`` with its ``message``. Valid rows are still
+    imported when other rows fail (partial import); counts always match
+    ``rows``. ``row`` is the 1-based data row (header excluded).
+    """
+
+    total_rows: int
+    created_count: int = 0
+    updated_count: int = 0
+    skipped_count: int = 0
+    error_count: int = 0
+    rows: list[AthleteImportRow] = Field(default_factory=list)
+
+
+class DeleteAthleteTracksResponse(BaseModel):
+    """Deletes every ``run_tracks`` row owned by the athlete's races and trainings.
+
+    Run/training rows, punch photos and results stay untouched; the affected
+    runs' ``track_status`` is reset to ``NONE`` and ``expected_track_segments``
+    cleared. Repeated calls are idempotent (200, ``deleted_segments=0``).
+    """
+
+    athlete_id: int
+    deleted: bool = True
+    #: Number of run_tracks segments removed for this athlete's races and trainings.
+    deleted_segments: int = 0
+
+
+# ---------------------------------------------------------------------------
+# 5.8 V2 Personal history (P2)
+# ---------------------------------------------------------------------------
+
+
+class AthleteRunSummary(BaseModel):
+    """One entry of the athlete's combined race + training history.
+
+    ``kind=RACE`` fills ``phase``/``finish_type``/``outcome`` from ``runs``;
+    ``kind=TRAINING`` fills ``training_status``/``outcome`` from ``training_runs``.
+    ``provisional`` marks an unclosed race whose result may still change;
+    ``expired`` marks a training run still ``IN_PROGRESS`` after ``expires_at``
+    (kept for audit, excluded from valid training statistics).
+    """
+
+    kind: TrackOwnerType
+    id: int
+    event_id: int
+    event_name: str
+    event_status: EventStatus
+    rule_version: RuleVersion
+    entry_mode: EntryMode = EntryMode.MEMBER
+    group_name_snapshot: str | None = None
+    outcome: RunOutcome | TrainingOutcome | None = None
+    phase: RunPhase | None = None
+    finish_type: FinishType | None = None
+    training_status: TrainingRunStatus | None = None
+    duration_ms: int | None = None
+    effective_duration_ms: int | None = None
+    track_status: TrackStatus = TrackStatus.NONE
+    provisional: bool = False
+    expired: bool = Field(default_factory=lambda: False)
+    #: Race bib (RACE only; ``None`` for training entries).
+    bib: str | None = None
+    #: Rank among the event's ranked race entries when available.
+    rank: int | None = None
+    started_at_device: int | None = None
+    finished_at_device: int | None = None
+    result_ready_at: int | None = None
+    prepared_at: int | None = None
+    expires_at: int | None = None
+
+
+class AthleteRunListResponse(BaseModel):
+    items: list[AthleteRunSummary] = Field(default_factory=list)
+
+
+class AthleteRunDetailResponse(RunResultResponse):
+    """Personal race detail; only returned when ``run.athlete_id`` matches the token."""
+
+    event_name: str
+    event_status: EventStatus | None = None
+    event_ended_at: int | None = None
+    entry_mode: EntryMode = EntryMode.MEMBER
+    group_name_snapshot: str | None = None
+    athlete_id: int | None = None
+    track_status: TrackStatus = TrackStatus.NONE
+
+
+class AthleteHistoryResponse(BaseModel):
+    """Web-admin view of one athlete's race + training history."""
+
+    athlete_id: int
+    member_code: str
+    name: str
+    group_name: str | None = None
+    is_active: bool = Field(default_factory=lambda: True)
+    items: list[AthleteRunSummary] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# 5.9 V2 Post-event training and track segments (P4/P5)
+# ---------------------------------------------------------------------------
+
+
+class TrainingCourseItem(BaseModel):
+    """One reusable ENDED event. Deliberately carries no map image URL."""
+
+    event_id: int
+    name: str
+    status: EventStatus
+    rule_version: RuleVersion
+    control_count: int
+    total_distance_m: float | None = None
+    ended_at: int | None = None
+    allow_post_event_training: bool = True
+
+
+class TrainingCourseListResponse(BaseModel):
+    items: list[TrainingCourseItem] = Field(default_factory=list)
+
+
+class PrepareTrainingRunRequest(BaseModel):
+    event_id: int = Field(..., ge=1)
+    #: App-generated idempotency key, unique per athlete.
+    client_training_id: str = Field(..., min_length=1, max_length=128)
+
+
+class PrepareTrainingRunResponse(BaseModel):
+    training_run_id: int
+    event_id: int
+    event_name: str | None = None
+    athlete_id: int
+    status: TrainingRunStatus = TrainingRunStatus.IN_PROGRESS
+    rule_version: RuleVersion
+    control_count: int = Field(default_factory=lambda: 0)
+    total_distance_m: float | None = None
+    group_name_snapshot: str | None = None
+    #: Frozen by the first successful prepare; replays never extend the 72h window.
+    prepared_at: int
+    expires_at: int
+    #: Credential bound to (athlete_id, training_run_id) until ``expires_at``;
+    #: sent as ``Authorization: Bearer <training_upload_token>``.
+    training_upload_token: str
+    #: True when this response is an idempotent replay of an existing run.
+    replayed: bool = False
+
+
+class TrainingPunchInput(BaseModel):
+    """One GPS punch attempt inside the training finish payload (no photos/OCR)."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    seq: int = Field(..., ge=1, le=30)
+    attempt_seq: int = Field(..., ge=1)
+    captured_at_device: int = Field(..., ge=0)
+    captured_boot_id: str = Field(..., min_length=1, max_length=128)
+    captured_elapsed_ms: int = Field(..., ge=0)
+    lng_wgs84: float | None = Field(default=None, ge=-180.0, le=180.0)
+    lat_wgs84: float | None = Field(default=None, ge=-90.0, le=90.0)
+    accuracy_m: float | None = Field(default=None, ge=0.0, le=1000.0)
+    gps_fix_age_ms: int | None = Field(default=None, ge=0)
+    gps_provider: str | None = Field(default=None, max_length=32)
+    #: Emulator / mocked provider. Any True value forces gps_pass=False.
+    is_mock_location: bool = Field(default_factory=lambda: False)
+
+    @model_validator(mode="after")
+    def _validate_coordinate_pair(self) -> TrainingPunchInput:
+        if (self.lng_wgs84 is None) != (self.lat_wgs84 is None):
+            raise PydanticCustomError(
+                "incomplete_coordinates",
+                "lng_wgs84 and lat_wgs84 must both be present or both be null",
+            )
+        return self
+
+
+class TrainingFinishRequest(BaseModel):
+    """Step 1 of training submission: payload hash, clocks, GPS punches and track seal.
+
+    ``payload_sha256`` is the client's lowercase hex SHA-256 of the canonical
+    UTF-8 JSON of this body with ``payload_sha256`` omitted, keys sorted and
+    separators ``(",", ":")`` (``ensure_ascii=False``). Replaying the same hash
+    is idempotent (200); the same run with a different hash answers 409
+    ``TRAINING_CONFLICT``.
+    """
+
+    payload_sha256: Sha256Hex
+    started_at_device: int = Field(..., ge=0)
+    started_boot_id: str = Field(..., min_length=1, max_length=128)
+    started_elapsed_ms: int = Field(..., ge=0)
+    finished_at_device: int = Field(..., ge=0)
+    finished_boot_id: str = Field(..., min_length=1, max_length=128)
+    finished_elapsed_ms: int = Field(..., ge=0)
+    #: Client-sealed list of expected track segment keys for this training run.
+    #: It seeds ``training_runs.expected_track_segments``; a later track upload
+    #: may only confirm the same list (different non-null list -> 409
+    #: ``TRACK_CONFLICT``).
+    expected_segment_keys: list[str] = Field(default_factory=list)
+    punches: list[TrainingPunchInput] = Field(default_factory=list)
+
+
+class TrainingPunchAttemptResult(BaseModel):
+    """Server-scored view of one training punch attempt."""
+
+    attempt_seq: int
+    captured_at_device: int
+    captured_boot_id: str
+    captured_elapsed_ms: int
+    lng_wgs84: float | None = None
+    lat_wgs84: float | None = None
+    accuracy_m: float | None = None
+    gps_fix_age_ms: int | None = None
+    gps_provider: str | None = None
+    is_mock_location: bool = False
+    gps_pass: bool = False
+
+
+class TrainingPunchResultItem(BaseModel):
+    """Per-control scoring detail persisted in ``training_runs.punch_detail``."""
+
+    seq: int
+    expected_code: str | None = None
+    passed: bool = False
+    failure_reason: ControlFailureReason | None = None
+    adopted_attempt_seq: int | None = None
+    attempts: list[TrainingPunchAttemptResult] = Field(default_factory=list)
+
+
+class TrainingRunResponse(BaseModel):
+    """Detailed state of one training run for ``GET /athlete/training-runs/{id}``."""
+
+    training_run_id: int
+    event_id: int
+    event_name: str | None = None
+    control_count: int = Field(default_factory=lambda: 0)
+    athlete_id: int
+    client_training_id: str
+    status: TrainingRunStatus
+    rule_version: RuleVersion
+    group_name_snapshot: str | None = None
+    payload_sha256: str | None = None
+    started_at_device: int | None = None
+    started_boot_id: str | None = None
+    started_elapsed_ms: int | None = None
+    server_started_at: int | None = None
+    finished_at_device: int | None = None
+    finished_boot_id: str | None = None
+    finished_elapsed_ms: int | None = None
+    duration_ms: int | None = None
+    clock_anomaly: bool = False
+    outcome: TrainingOutcome | None = None
+    track_status: TrackStatus = TrackStatus.NONE
+    expected_track_segments: list[str] | None = None
+    #: True when the run is still IN_PROGRESS after its frozen 72h window.
+    expired: bool = Field(default_factory=lambda: False)
+    prepared_at: int
+    expires_at: int
+    finished_received_at: int | None = None
+    punch_detail: list[TrainingPunchResultItem] | None = None
+
+
+class TrainingFinishResponse(TrainingRunResponse):
+    """Result of ``POST /athlete/training-runs/{id}/finish`` (idempotent replay included)."""
+
+    deduplicated: bool = False
+
+
+class TrackPoint(BaseModel):
+    """One normalised WGS84 track point; each NDJSON line of the gzip payload."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    lng_wgs84: float = Field(..., ge=-180.0, le=180.0)
+    lat_wgs84: float = Field(..., ge=-90.0, le=90.0)
+    accuracy_m: float | None = Field(default=None, ge=0.0, le=1000.0)
+    elapsed_ms: int = Field(..., ge=0)
+    captured_at_device: int | None = Field(default=None, ge=0)
+
+
+class TrackUploadRequest(BaseModel):
+    """One segment upload for ``PUT /runs/{id}/track`` and the training twin.
+
+    ``segment_key`` follows ``<device_id>:<boot_seq>:<seg_index>``.
+    ``points_gzip_base64`` is standard base64(gzip(NDJSON)) where every NDJSON
+    line is a :class:`TrackPoint`. The server enforces compressed <= 2 MiB
+    (2*1024*1024 bytes), decompressed <= 10 MiB and <= 30,000 points (413
+    ``TRACK_TOO_LARGE``), rejects NaN / out-of-range values (422), then cleans
+    points and computes ``content_sha256`` (lowercase SHA-256 of the decompressed
+    NDJSON bytes), point counts and ``total_distance_m`` (haversine over cleaned
+    WGS84 points) outside the short write transaction.
+    Re-uploading the same ``segment_key`` with identical content is idempotent
+    (``deduplicated=true``); different content answers 409 ``TRACK_CONFLICT``.
+    The server assigns ``segment_seq`` as the current max + 1; ``client_segment_seq``
+    is only a client hint and is never persisted as the server sequence.
+    """
+
+    segment_key: str = Field(..., min_length=1, max_length=255)
+    client_segment_seq: int | None = Field(default=None, ge=0)
+    start_boot_id: str = Field(..., min_length=1, max_length=128)
+    start_elapsed_ms: int = Field(..., ge=0)
+    points_gzip_base64: str = Field(..., min_length=1)
+    #: Client-sealed list of expected segment keys; when non-null it is stored
+    #: in runs.expected_track_segments / training_runs.expected_track_segments.
+    #: It must equal the list already sealed by finish-intent / finish; the first
+    #: non-null list wins and a conflicting non-null list is 409 ``TRACK_CONFLICT``.
+    expected_segment_keys: list[str] | None = None
+
+
+class TrackUploadResponse(BaseModel):
+    owner_type: TrackOwnerType
+    owner_id: int
+    event_id: int
+    segment_id: int
+    segment_key: str
+    segment_seq: int
+    content_sha256: str
+    point_count: int
+    cleaned_point_count: int
+    total_distance_m: float
+    track_status: TrackStatus
+    expected_track_segments: list[str] | None = None
+    #: Expected keys not yet received; empty once track_status is UPLOADED.
+    missing_segment_keys: list[str] = Field(default_factory=list)
+    uploaded_at: int
+    deduplicated: bool = False
+
+
+class TrackSegmentSummary(BaseModel):
+    id: int
+    owner_type: TrackOwnerType
+    owner_id: int
+    event_id: int
+    segment_key: str
+    segment_seq: int
+    start_boot_id: str
+    start_elapsed_ms: int
+    content_sha256: str
+    point_count: int
+    cleaned_point_count: int
+    total_distance_m: float
+    uploaded_at: int
+    #: True when stitching sees a new boot/device gap right before this segment.
+    break_before: bool = Field(default_factory=lambda: False)
+    #: Optional reason for the gap (e.g. ``BOOT_CHANGE``, ``DEVICE_CHANGE``).
+    break_reason: str | None = None
+
+
+class TrackSegmentDetail(TrackSegmentSummary):
+    points: list[TrackPoint] = Field(default_factory=list)
+
+
+class TrackSegmentsResponse(BaseModel):
+    """Segments for one owner, ordered by ``(start_boot_id, start_elapsed_ms,
+    segment_seq)`` for stitching; ``break_before`` marks each boot/device gap.
+    """
+
+    owner_type: TrackOwnerType
+    owner_id: int
+    event_id: int
+    track_status: TrackStatus = TrackStatus.NONE
+    expected_track_segments: list[str] | None = None
+    #: Cache key basis for analysis: max(uploaded_at) across the segments.
+    max_uploaded_at: int | None = None
+    segments: list[TrackSegmentDetail] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# 5.10 V2 Admin history, media purge, poster and training setting (P1)
+# ---------------------------------------------------------------------------
+
+
+class PurgeMediaResponse(BaseModel):
+    """Result of the ENDED-only punch-photo purge.
+
+    Only this event's ``PunchAttempt.photo_path`` files and per-punch
+    coordinates are removed; ``BaseImage``/``MapLibraryAsset``/``run_tracks``
+    stay untouched and the 72h track grace window is not blocked. Repeating
+    the call is idempotent: it returns the first ``photo_purged_at`` with zero
+    counts.
+    """
+
+    event_id: int
+    photo_purged_at: int
+    #: Number of PunchAttempt photos deleted from disk / detached from their rows.
+    purged_photo_count: int = 0
+    #: Number of PunchAttempt rows whose per-punch coordinates were cleared.
+    cleared_location_count: int = 0
+
+
+class UpdateTrainingSettingRequest(BaseModel):
+    allow_post_event_training: bool
+
+
+class TrainingSettingResponse(BaseModel):
+    """Result of PATCH ``.../training-setting``; only PUBLISHED/ENDED events may
+    be changed (DRAFT answers 409). The switch does not bump ``state_version``.
+    """
+
+    event_id: int
+    status: EventStatus
+    allow_post_event_training: bool
+
+
+class EventPosterRequest(BaseModel):
+    """Optional body for the poster endpoint; P6 may add the heat thumbnail."""
+
+    include_track_heatmap: bool = Field(default_factory=lambda: False)
+
+
+# ---------------------------------------------------------------------------
+# 5.11 V2 Coach analysis and arbitration track reference (P6)
+# ---------------------------------------------------------------------------
+
+
+class RegistrationMode(StrEnum):
+    """IMAGE pixel-plane registration branch chosen for the point set."""
+
+    SIMILARITY = "SIMILARITY"
+    AFFINE = "AFFINE"
+    DEGRADED = "DEGRADED"
+
+
+class AnalysisScope(StrEnum):
+    """Which track owners an analysis request aggregates."""
+
+    RACE = "RACE"
+    TRAINING = "TRAINING"
+    COMPARE = "COMPARE"
+
+
+class HeatmapGrid(BaseModel):
+    """Server-side aggregated heat grid; ``values`` is row-major ``rows x cols``."""
+
+    cols: int = Field(..., ge=1)
+    rows: int = Field(..., ge=1)
+    max_value: float = 0.0
+    values: list[float] = Field(default_factory=list)
+    #: [min_lng_gcj02, min_lat_gcj02, max_lng_gcj02, max_lat_gcj02]
+    bbox_gcj02: list[float] | None = None
+
+
+class ImageRegistrationResult(BaseModel):
+    """IMAGE-mode pixel-plane registration summary for track overlays."""
+
+    mode: RegistrationMode
+    point_count: int = 0
+    #: 2x3 pixel-plane matrix rows; empty when ``mode == DEGRADED``.
+    matrix: list[list[float]] = Field(default_factory=list)
+    rms_m: float | None = None
+    condition_number: float | None = None
+    rank: int | None = None
+    coverage_ratio: float | None = None
+    degraded_reason: str | None = None
+
+
+class LegDetourStat(BaseModel):
+    """Per-leg detour coefficient (track distance / direct distance)."""
+
+    leg_index: int
+    from_seq: int
+    to_seq: int
+    sample_count: int = 0
+    direct_distance_m: float | None = None
+    avg_track_distance_m: float | None = None
+    max_track_distance_m: float | None = None
+    detour_ratio: float | None = None
+
+
+class StopHotspot(BaseModel):
+    lng_gcj02: float
+    lat_gcj02: float
+    count: int = 1
+    avg_pause_ms: int | None = None
+
+
+class TrackPreview(BaseModel):
+    """Decimated track preview for the analysis view."""
+
+    owner_type: TrackOwnerType
+    owner_id: int
+    segment_count: int = 0
+    point_count: int = 0
+    decimation_step: int = 1
+    points: list[TrackPoint] = Field(default_factory=list)
+
+
+class EventAnalysisResponse(BaseModel):
+    """Aggregated coach analysis for one event.
+
+    ``scope`` mirrors the request filter: ``RACE`` aggregates only race runs,
+    ``TRAINING`` only training runs, and ``COMPARE`` both (the per-owner
+    ``previews``/``leg_detours`` carry both kinds while ``entry_modes`` lists
+    every included mode). ``cache_key`` is bound to ``max(uploaded_at)`` so a
+    new/updated segment invalidates it.
+    """
+
+    event_id: int
+    scope: AnalysisScope = AnalysisScope.RACE
+    generated_at: int
+    #: Server cache key bound to max(run_tracks.uploaded_at).
+    cache_key: str
+    entry_modes: list[EntryMode] = Field(default_factory=list)
+    track_count: int = 0
+    segment_count: int = 0
+    point_count: int = 0
+    max_uploaded_at: int | None = None
+    heatmap: HeatmapGrid | None = None
+    registration: ImageRegistrationResult | None = None
+    leg_detours: list[LegDetourStat] = Field(default_factory=list)
+    stop_hotspots: list[StopHotspot] = Field(default_factory=list)
+    previews: list[TrackPreview] = Field(default_factory=list)
+
+
+class TrackReferenceResponse(BaseModel):
+    """Arbitration-only track reference for one race run (single-event access)."""
+
+    run_id: int
+    event_id: int
+    athlete_id: int | None = None
+    entry_mode: EntryMode = EntryMode.LIGHTWEIGHT
+    track_status: TrackStatus = TrackStatus.NONE
+    expected_track_segments: list[str] | None = None
+    segments: list[TrackSegmentDetail] = Field(default_factory=list)
+    registration: ImageRegistrationResult | None = None
