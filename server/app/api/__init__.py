@@ -17,12 +17,14 @@ from app.api import (
     media,
     player,
     tracks,
+    training,
 )
 
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(admin_auth.router)
 api_v1_router.include_router(admin_athletes.router)
 api_v1_router.include_router(athlete.router)
+api_v1_router.include_router(training.router)
 api_v1_router.include_router(admin_events.router)
 api_v1_router.include_router(admin_artifacts.router)
 api_v1_router.include_router(admin_map_library.router)

@@ -192,6 +192,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/athlete/training-courses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List ENDED events open for post-event training (no map image URL) */
+        get: operations["listTrainingCourses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/athlete/training-runs/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Prepare (or idempotently replay) a post-event training run with a fixed 72h window */
+        post: operations["prepareTrainingRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/athlete/training-runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one owned post-event training run detail */
+        get: operations["getTrainingRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/athlete/training-runs/{id}/poster.png": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Render one owned training run as a personal poster PNG on demand */
+        get: operations["generateTrainingRunPoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/athlete/training-runs/{id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Step 1 of training submission: idempotent payload hash and GPS scoring */
+        post: operations["finishTrainingRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/athlete/training-runs/{id}/track": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Step 2 of training submission: upload one gzip-compressed track segment */
+        put: operations["uploadTrainingTrack"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/events": {
         parameters: {
             query?: never;
@@ -2793,6 +2895,44 @@ export interface components {
          * @enum {string}
          */
         OcrStatus: "SKIPPED_GPS_PASS" | "PENDING" | "DONE" | "FAILED";
+        /** PrepareTrainingRunRequest */
+        PrepareTrainingRunRequest: {
+            /** Event Id */
+            event_id: number;
+            /** Client Training Id */
+            client_training_id: string;
+        };
+        /** PrepareTrainingRunResponse */
+        PrepareTrainingRunResponse: {
+            /** Training Run Id */
+            training_run_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Event Name */
+            event_name?: string | null;
+            /** Athlete Id */
+            athlete_id: number;
+            /** @default IN_PROGRESS */
+            status: components["schemas"]["TrainingRunStatus"];
+            rule_version: components["schemas"]["RuleVersion"];
+            /** Control Count */
+            control_count?: number;
+            /** Total Distance M */
+            total_distance_m?: number | null;
+            /** Group Name Snapshot */
+            group_name_snapshot?: string | null;
+            /** Prepared At */
+            prepared_at: number;
+            /** Expires At */
+            expires_at: number;
+            /** Training Upload Token */
+            training_upload_token: string;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+        };
         /** PublishEventResponse */
         PublishEventResponse: {
             /** Event Id */
@@ -3379,11 +3519,276 @@ export interface components {
             deduplicated: boolean;
         };
         /**
+         * TrainingCourseItem
+         * @description One reusable ENDED event. Deliberately carries no map image URL.
+         */
+        TrainingCourseItem: {
+            /** Event Id */
+            event_id: number;
+            /** Name */
+            name: string;
+            status: components["schemas"]["EventStatus"];
+            rule_version: components["schemas"]["RuleVersion"];
+            /** Control Count */
+            control_count: number;
+            /** Total Distance M */
+            total_distance_m?: number | null;
+            /** Ended At */
+            ended_at?: number | null;
+            /**
+             * Allow Post Event Training
+             * @default true
+             */
+            allow_post_event_training: boolean;
+        };
+        /** TrainingCourseListResponse */
+        TrainingCourseListResponse: {
+            /** Items */
+            items?: components["schemas"]["TrainingCourseItem"][];
+        };
+        /**
+         * TrainingFinishRequest
+         * @description Step 1 of training submission: payload hash, clocks, GPS punches and track seal.
+         *
+         *     ``payload_sha256`` is the client's lowercase hex SHA-256 of the canonical
+         *     UTF-8 JSON of this body with ``payload_sha256`` omitted, keys sorted and
+         *     separators ``(",", ":")`` (``ensure_ascii=False``). Replaying the same hash
+         *     is idempotent (200); the same run with a different hash answers 409
+         *     ``TRAINING_CONFLICT``.
+         */
+        TrainingFinishRequest: {
+            /** Payload Sha256 */
+            payload_sha256: string;
+            /** Started At Device */
+            started_at_device: number;
+            /** Started Boot Id */
+            started_boot_id: string;
+            /** Started Elapsed Ms */
+            started_elapsed_ms: number;
+            /** Finished At Device */
+            finished_at_device: number;
+            /** Finished Boot Id */
+            finished_boot_id: string;
+            /** Finished Elapsed Ms */
+            finished_elapsed_ms: number;
+            /** Expected Segment Keys */
+            expected_segment_keys?: string[];
+            /** Punches */
+            punches?: components["schemas"]["TrainingPunchInput"][];
+        };
+        /**
+         * TrainingFinishResponse
+         * @description Result of ``POST /athlete/training-runs/{id}/finish`` (idempotent replay included).
+         */
+        TrainingFinishResponse: {
+            /** Training Run Id */
+            training_run_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Event Name */
+            event_name?: string | null;
+            /** Control Count */
+            control_count?: number;
+            /** Athlete Id */
+            athlete_id: number;
+            /** Client Training Id */
+            client_training_id: string;
+            status: components["schemas"]["TrainingRunStatus"];
+            rule_version: components["schemas"]["RuleVersion"];
+            /** Group Name Snapshot */
+            group_name_snapshot?: string | null;
+            /** Payload Sha256 */
+            payload_sha256?: string | null;
+            /** Started At Device */
+            started_at_device?: number | null;
+            /** Started Boot Id */
+            started_boot_id?: string | null;
+            /** Started Elapsed Ms */
+            started_elapsed_ms?: number | null;
+            /** Server Started At */
+            server_started_at?: number | null;
+            /** Finished At Device */
+            finished_at_device?: number | null;
+            /** Finished Boot Id */
+            finished_boot_id?: string | null;
+            /** Finished Elapsed Ms */
+            finished_elapsed_ms?: number | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /**
+             * Clock Anomaly
+             * @default false
+             */
+            clock_anomaly: boolean;
+            outcome?: components["schemas"]["TrainingOutcome"] | null;
+            /** @default NONE */
+            track_status: components["schemas"]["TrackStatus"];
+            /** Expected Track Segments */
+            expected_track_segments?: string[] | null;
+            /** Expired */
+            expired?: boolean;
+            /** Prepared At */
+            prepared_at: number;
+            /** Expires At */
+            expires_at: number;
+            /** Finished Received At */
+            finished_received_at?: number | null;
+            /** Punch Detail */
+            punch_detail?: components["schemas"]["TrainingPunchResultItem"][] | null;
+            /**
+             * Deduplicated
+             * @default false
+             */
+            deduplicated: boolean;
+        };
+        /**
          * TrainingOutcome
          * @description Scoring outcome of a submitted training run (``None`` while in progress).
          * @enum {string}
          */
         TrainingOutcome: "VALID" | "INVALID" | "ABANDONED";
+        /**
+         * TrainingPunchAttemptResult
+         * @description Server-scored view of one training punch attempt.
+         */
+        TrainingPunchAttemptResult: {
+            /** Attempt Seq */
+            attempt_seq: number;
+            /** Captured At Device */
+            captured_at_device: number;
+            /** Captured Boot Id */
+            captured_boot_id: string;
+            /** Captured Elapsed Ms */
+            captured_elapsed_ms: number;
+            /** Lng Wgs84 */
+            lng_wgs84?: number | null;
+            /** Lat Wgs84 */
+            lat_wgs84?: number | null;
+            /** Accuracy M */
+            accuracy_m?: number | null;
+            /** Gps Fix Age Ms */
+            gps_fix_age_ms?: number | null;
+            /** Gps Provider */
+            gps_provider?: string | null;
+            /**
+             * Is Mock Location
+             * @default false
+             */
+            is_mock_location: boolean;
+            /**
+             * Gps Pass
+             * @default false
+             */
+            gps_pass: boolean;
+        };
+        /**
+         * TrainingPunchInput
+         * @description One GPS punch attempt inside the training finish payload (no photos/OCR).
+         */
+        TrainingPunchInput: {
+            /** Seq */
+            seq: number;
+            /** Attempt Seq */
+            attempt_seq: number;
+            /** Captured At Device */
+            captured_at_device: number;
+            /** Captured Boot Id */
+            captured_boot_id: string;
+            /** Captured Elapsed Ms */
+            captured_elapsed_ms: number;
+            /** Lng Wgs84 */
+            lng_wgs84?: number | null;
+            /** Lat Wgs84 */
+            lat_wgs84?: number | null;
+            /** Accuracy M */
+            accuracy_m?: number | null;
+            /** Gps Fix Age Ms */
+            gps_fix_age_ms?: number | null;
+            /** Gps Provider */
+            gps_provider?: string | null;
+            /** Is Mock Location */
+            is_mock_location?: boolean;
+        };
+        /**
+         * TrainingPunchResultItem
+         * @description Per-control scoring detail persisted in ``training_runs.punch_detail``.
+         */
+        TrainingPunchResultItem: {
+            /** Seq */
+            seq: number;
+            /** Expected Code */
+            expected_code?: string | null;
+            /**
+             * Passed
+             * @default false
+             */
+            passed: boolean;
+            failure_reason?: components["schemas"]["ControlFailureReason"] | null;
+            /** Adopted Attempt Seq */
+            adopted_attempt_seq?: number | null;
+            /** Attempts */
+            attempts?: components["schemas"]["TrainingPunchAttemptResult"][];
+        };
+        /**
+         * TrainingRunResponse
+         * @description Detailed state of one training run for ``GET /athlete/training-runs/{id}``.
+         */
+        TrainingRunResponse: {
+            /** Training Run Id */
+            training_run_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Event Name */
+            event_name?: string | null;
+            /** Control Count */
+            control_count?: number;
+            /** Athlete Id */
+            athlete_id: number;
+            /** Client Training Id */
+            client_training_id: string;
+            status: components["schemas"]["TrainingRunStatus"];
+            rule_version: components["schemas"]["RuleVersion"];
+            /** Group Name Snapshot */
+            group_name_snapshot?: string | null;
+            /** Payload Sha256 */
+            payload_sha256?: string | null;
+            /** Started At Device */
+            started_at_device?: number | null;
+            /** Started Boot Id */
+            started_boot_id?: string | null;
+            /** Started Elapsed Ms */
+            started_elapsed_ms?: number | null;
+            /** Server Started At */
+            server_started_at?: number | null;
+            /** Finished At Device */
+            finished_at_device?: number | null;
+            /** Finished Boot Id */
+            finished_boot_id?: string | null;
+            /** Finished Elapsed Ms */
+            finished_elapsed_ms?: number | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /**
+             * Clock Anomaly
+             * @default false
+             */
+            clock_anomaly: boolean;
+            outcome?: components["schemas"]["TrainingOutcome"] | null;
+            /** @default NONE */
+            track_status: components["schemas"]["TrackStatus"];
+            /** Expected Track Segments */
+            expected_track_segments?: string[] | null;
+            /** Expired */
+            expired?: boolean;
+            /** Prepared At */
+            prepared_at: number;
+            /** Expires At */
+            expires_at: number;
+            /** Finished Received At */
+            finished_received_at?: number | null;
+            /** Punch Detail */
+            punch_detail?: components["schemas"]["TrainingPunchResultItem"][] | null;
+        };
         /**
          * TrainingRunStatus
          * @description Lifecycle of one post-event reuse training run.
@@ -3624,44 +4029,6 @@ export interface components {
             /** Detour Ratio */
             detour_ratio?: number | null;
         };
-        /** PrepareTrainingRunRequest */
-        PrepareTrainingRunRequest: {
-            /** Event Id */
-            event_id: number;
-            /** Client Training Id */
-            client_training_id: string;
-        };
-        /** PrepareTrainingRunResponse */
-        PrepareTrainingRunResponse: {
-            /** Training Run Id */
-            training_run_id: number;
-            /** Event Id */
-            event_id: number;
-            /** Event Name */
-            event_name?: string | null;
-            /** Athlete Id */
-            athlete_id: number;
-            /** @default IN_PROGRESS */
-            status: components["schemas"]["TrainingRunStatus"];
-            rule_version: components["schemas"]["RuleVersion"];
-            /** Control Count */
-            control_count?: number;
-            /** Total Distance M */
-            total_distance_m?: number | null;
-            /** Group Name Snapshot */
-            group_name_snapshot?: string | null;
-            /** Prepared At */
-            prepared_at: number;
-            /** Expires At */
-            expires_at: number;
-            /** Training Upload Token */
-            training_upload_token: string;
-            /**
-             * Replayed
-             * @default false
-             */
-            replayed: boolean;
-        };
         /**
          * RegistrationMode
          * @description IMAGE pixel-plane registration branch chosen for the point set.
@@ -3830,271 +4197,6 @@ export interface components {
             max_uploaded_at?: number | null;
             /** Segments */
             segments?: components["schemas"]["TrackSegmentDetail"][];
-        };
-        /**
-         * TrainingCourseItem
-         * @description One reusable ENDED event. Deliberately carries no map image URL.
-         */
-        TrainingCourseItem: {
-            /** Event Id */
-            event_id: number;
-            /** Name */
-            name: string;
-            status: components["schemas"]["EventStatus"];
-            rule_version: components["schemas"]["RuleVersion"];
-            /** Control Count */
-            control_count: number;
-            /** Total Distance M */
-            total_distance_m?: number | null;
-            /** Ended At */
-            ended_at?: number | null;
-            /**
-             * Allow Post Event Training
-             * @default true
-             */
-            allow_post_event_training: boolean;
-        };
-        /** TrainingCourseListResponse */
-        TrainingCourseListResponse: {
-            /** Items */
-            items?: components["schemas"]["TrainingCourseItem"][];
-        };
-        /**
-         * TrainingFinishRequest
-         * @description Step 1 of training submission: payload hash, clocks, GPS punches and track seal.
-         *
-         *     ``payload_sha256`` is the client's lowercase hex SHA-256 of the canonical
-         *     UTF-8 JSON of this body with ``payload_sha256`` omitted, keys sorted and
-         *     separators ``(",", ":")`` (``ensure_ascii=False``). Replaying the same hash
-         *     is idempotent (200); the same run with a different hash answers 409
-         *     ``TRAINING_CONFLICT``.
-         */
-        TrainingFinishRequest: {
-            /** Payload Sha256 */
-            payload_sha256: string;
-            /** Started At Device */
-            started_at_device: number;
-            /** Started Boot Id */
-            started_boot_id: string;
-            /** Started Elapsed Ms */
-            started_elapsed_ms: number;
-            /** Finished At Device */
-            finished_at_device: number;
-            /** Finished Boot Id */
-            finished_boot_id: string;
-            /** Finished Elapsed Ms */
-            finished_elapsed_ms: number;
-            /** Expected Segment Keys */
-            expected_segment_keys?: string[];
-            /** Punches */
-            punches?: components["schemas"]["TrainingPunchInput"][];
-        };
-        /**
-         * TrainingFinishResponse
-         * @description Result of ``POST /athlete/training-runs/{id}/finish`` (idempotent replay included).
-         */
-        TrainingFinishResponse: {
-            /** Training Run Id */
-            training_run_id: number;
-            /** Event Id */
-            event_id: number;
-            /** Event Name */
-            event_name?: string | null;
-            /** Control Count */
-            control_count?: number;
-            /** Athlete Id */
-            athlete_id: number;
-            /** Client Training Id */
-            client_training_id: string;
-            status: components["schemas"]["TrainingRunStatus"];
-            rule_version: components["schemas"]["RuleVersion"];
-            /** Group Name Snapshot */
-            group_name_snapshot?: string | null;
-            /** Payload Sha256 */
-            payload_sha256?: string | null;
-            /** Started At Device */
-            started_at_device?: number | null;
-            /** Started Boot Id */
-            started_boot_id?: string | null;
-            /** Started Elapsed Ms */
-            started_elapsed_ms?: number | null;
-            /** Server Started At */
-            server_started_at?: number | null;
-            /** Finished At Device */
-            finished_at_device?: number | null;
-            /** Finished Boot Id */
-            finished_boot_id?: string | null;
-            /** Finished Elapsed Ms */
-            finished_elapsed_ms?: number | null;
-            /** Duration Ms */
-            duration_ms?: number | null;
-            /**
-             * Clock Anomaly
-             * @default false
-             */
-            clock_anomaly: boolean;
-            outcome?: components["schemas"]["TrainingOutcome"] | null;
-            /** @default NONE */
-            track_status: components["schemas"]["TrackStatus"];
-            /** Expected Track Segments */
-            expected_track_segments?: string[] | null;
-            /** Expired */
-            expired?: boolean;
-            /** Prepared At */
-            prepared_at: number;
-            /** Expires At */
-            expires_at: number;
-            /** Finished Received At */
-            finished_received_at?: number | null;
-            /** Punch Detail */
-            punch_detail?: components["schemas"]["TrainingPunchResultItem"][] | null;
-            /**
-             * Deduplicated
-             * @default false
-             */
-            deduplicated: boolean;
-        };
-        /**
-         * TrainingPunchAttemptResult
-         * @description Server-scored view of one training punch attempt.
-         */
-        TrainingPunchAttemptResult: {
-            /** Attempt Seq */
-            attempt_seq: number;
-            /** Captured At Device */
-            captured_at_device: number;
-            /** Captured Boot Id */
-            captured_boot_id: string;
-            /** Captured Elapsed Ms */
-            captured_elapsed_ms: number;
-            /** Lng Wgs84 */
-            lng_wgs84?: number | null;
-            /** Lat Wgs84 */
-            lat_wgs84?: number | null;
-            /** Accuracy M */
-            accuracy_m?: number | null;
-            /** Gps Fix Age Ms */
-            gps_fix_age_ms?: number | null;
-            /** Gps Provider */
-            gps_provider?: string | null;
-            /**
-             * Is Mock Location
-             * @default false
-             */
-            is_mock_location: boolean;
-            /**
-             * Gps Pass
-             * @default false
-             */
-            gps_pass: boolean;
-        };
-        /**
-         * TrainingPunchInput
-         * @description One GPS punch attempt inside the training finish payload (no photos/OCR).
-         */
-        TrainingPunchInput: {
-            /** Seq */
-            seq: number;
-            /** Attempt Seq */
-            attempt_seq: number;
-            /** Captured At Device */
-            captured_at_device: number;
-            /** Captured Boot Id */
-            captured_boot_id: string;
-            /** Captured Elapsed Ms */
-            captured_elapsed_ms: number;
-            /** Lng Wgs84 */
-            lng_wgs84?: number | null;
-            /** Lat Wgs84 */
-            lat_wgs84?: number | null;
-            /** Accuracy M */
-            accuracy_m?: number | null;
-            /** Gps Fix Age Ms */
-            gps_fix_age_ms?: number | null;
-            /** Gps Provider */
-            gps_provider?: string | null;
-            /** Is Mock Location */
-            is_mock_location?: boolean;
-        };
-        /**
-         * TrainingPunchResultItem
-         * @description Per-control scoring detail persisted in ``training_runs.punch_detail``.
-         */
-        TrainingPunchResultItem: {
-            /** Seq */
-            seq: number;
-            /** Expected Code */
-            expected_code?: string | null;
-            /**
-             * Passed
-             * @default false
-             */
-            passed: boolean;
-            failure_reason?: components["schemas"]["ControlFailureReason"] | null;
-            /** Adopted Attempt Seq */
-            adopted_attempt_seq?: number | null;
-            /** Attempts */
-            attempts?: components["schemas"]["TrainingPunchAttemptResult"][];
-        };
-        /**
-         * TrainingRunResponse
-         * @description Detailed state of one training run for ``GET /athlete/training-runs/{id}``.
-         */
-        TrainingRunResponse: {
-            /** Training Run Id */
-            training_run_id: number;
-            /** Event Id */
-            event_id: number;
-            /** Event Name */
-            event_name?: string | null;
-            /** Control Count */
-            control_count?: number;
-            /** Athlete Id */
-            athlete_id: number;
-            /** Client Training Id */
-            client_training_id: string;
-            status: components["schemas"]["TrainingRunStatus"];
-            rule_version: components["schemas"]["RuleVersion"];
-            /** Group Name Snapshot */
-            group_name_snapshot?: string | null;
-            /** Payload Sha256 */
-            payload_sha256?: string | null;
-            /** Started At Device */
-            started_at_device?: number | null;
-            /** Started Boot Id */
-            started_boot_id?: string | null;
-            /** Started Elapsed Ms */
-            started_elapsed_ms?: number | null;
-            /** Server Started At */
-            server_started_at?: number | null;
-            /** Finished At Device */
-            finished_at_device?: number | null;
-            /** Finished Boot Id */
-            finished_boot_id?: string | null;
-            /** Finished Elapsed Ms */
-            finished_elapsed_ms?: number | null;
-            /** Duration Ms */
-            duration_ms?: number | null;
-            /**
-             * Clock Anomaly
-             * @default false
-             */
-            clock_anomaly: boolean;
-            outcome?: components["schemas"]["TrainingOutcome"] | null;
-            /** @default NONE */
-            track_status: components["schemas"]["TrackStatus"];
-            /** Expected Track Segments */
-            expected_track_segments?: string[] | null;
-            /** Expired */
-            expired?: boolean;
-            /** Prepared At */
-            prepared_at: number;
-            /** Expires At */
-            expires_at: number;
-            /** Finished Received At */
-            finished_received_at?: number | null;
-            /** Punch Detail */
-            punch_detail?: components["schemas"]["TrainingPunchResultItem"][] | null;
         };
     };
     responses: never;
@@ -5015,6 +5117,525 @@ export interface operations {
             };
             /** @description Event ended or short-lived code expired */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listTrainingCourses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrainingCourseListResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Compressed, decompressed or point-count track segment limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    prepareTrainingRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrepareTrainingRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrepareTrainingRunResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Compressed, decompressed or point-count track segment limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getTrainingRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrainingRunResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Compressed, decompressed or point-count track segment limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    generateTrainingRunPoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rendered training poster PNG (never stored under media/) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "image/png": string;
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Compressed, decompressed or point-count track segment limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    finishTrainingRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrainingFinishRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrainingFinishResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Compressed, decompressed or point-count track segment limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    uploadTrainingTrack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackUploadResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Compressed, decompressed or point-count track segment limit exceeded */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

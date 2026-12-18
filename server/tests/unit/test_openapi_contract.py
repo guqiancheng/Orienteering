@@ -106,6 +106,13 @@ EXPECTED_V1_OPERATIONS: set[tuple[str, str]] = TELEMETRY_OPERATIONS | {
     ("GET", "/api/v1/athlete/runs"),
     ("GET", "/api/v1/athlete/runs/{run_id}"),
     ("GET", "/api/v1/athlete/runs/{run_id}/poster.png"),
+    # V2-TRAINING-BACKEND App: post-event reuse training (P5).
+    ("GET", "/api/v1/athlete/training-courses"),
+    ("POST", "/api/v1/athlete/training-runs/prepare"),
+    ("GET", "/api/v1/athlete/training-runs/{id}"),
+    ("GET", "/api/v1/athlete/training-runs/{id}/poster.png"),
+    ("POST", "/api/v1/athlete/training-runs/{id}/finish"),
+    ("PUT", "/api/v1/athlete/training-runs/{id}/track"),
     # IMG-2 Web Admin: IMAGE-mode materials, centres, style and survey loading.
     ("POST", "/api/v1/admin/events/{id}/base-image"),
     ("PUT", "/api/v1/admin/events/{id}/course/image-markers"),
@@ -258,6 +265,16 @@ V2_TRACK_UPLOAD_OPERATIONS: set[tuple[str, str]] = {
     ("PUT", "/api/v1/runs/{id}/track"),
 }
 
+#: V2-TRAINING-BACKEND mounts the six P5 post-event training routes.
+V2_TRAINING_BACKEND_OPERATIONS: set[tuple[str, str]] = {
+    ("GET", "/api/v1/athlete/training-courses"),
+    ("POST", "/api/v1/athlete/training-runs/prepare"),
+    ("GET", "/api/v1/athlete/training-runs/{id}"),
+    ("GET", "/api/v1/athlete/training-runs/{id}/poster.png"),
+    ("POST", "/api/v1/athlete/training-runs/{id}/finish"),
+    ("PUT", "/api/v1/athlete/training-runs/{id}/track"),
+}
+
 IMPLEMENTED_OPERATIONS = (
     M2_1_IMPLEMENTED_OPERATIONS
     | M3_1A_IMPLEMENTED_OPERATIONS
@@ -268,6 +285,7 @@ IMPLEMENTED_OPERATIONS = (
     | V2_HISTORY_BACKEND_OPERATIONS
     | V2_ATHLETE_BACKEND_OPERATIONS
     | V2_TRACK_UPLOAD_OPERATIONS
+    | V2_TRAINING_BACKEND_OPERATIONS
     | TELEMETRY_OPERATIONS
     | {("GET", "/api/v1/health")}
 )
