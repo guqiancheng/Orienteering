@@ -4,7 +4,7 @@ import {
   deletePersistedPhotoStrict,
   listAllTrackFiles,
   listPersistedPhotos,
-  TRACK_ACTIVE_SUFFIX,
+  archiveStoppedTrackDirectory,
 } from '../native/files';
 import {
   clearActiveRunCredentials,
@@ -30,8 +30,10 @@ import { bumpSessionGeneration } from './session';
 import type { ExitIntent, PreferencesLike } from './types';
 import { stopAllUploadQueues, type UploadQueue } from './uploadQueue';
 import { stopAllTrackUploadQueues } from './trackUploadQueue';
+import { defaultIdFactory } from './raceData';
+import { TRACK_DIRECTORY_OWNER_KEY, setTrackExitInProgress, stopMemberTrackRecording } from './trackRecorder';
 
-/** Independent persisted key; survives until every photo/track file was removed. */
+/** Independent persisted key; survives until the track archive and photo cleanup finish. */
 export const PENDING_CLEANUP_KEY = 'orienteering.player.pending_cleanup.v1';
 /** Mirrors JoinPage's key names without importing the page module. */
 export const PLAYER_SESSION_KEY = 'orienteering.player.session.v1';
@@ -72,6 +74,7 @@ export interface PendingCleanup {
   runId: number | null;
   photoFiles: string[];
   trackFiles: string[];
+  trackArchiveId?: string | null;
   needStopService: boolean;
   pendingNotify: PendingNotifyRecord | null;
   preservedCredentials?: { serverInstanceId: string; athleteId: number; session: PlayerSession; savedAt: number } | null;
@@ -92,6 +95,7 @@ export interface ExitCleanupDeps {
   deleteTrack?: (trackFile: string) => Promise<void>;
   listPhotos?: () => Promise<string[]>;
   listTracks?: () => Promise<string[]>;
+  archiveTracks?: (archiveId: string) => Promise<void>;
   releaseObjectUrls?: () => void;
   notifyExit?: ExitNotify;
   stopService?: (reason: string) => Promise<void>;
@@ -201,8 +205,7 @@ export async function notifyServerExit(
 }
 
 async function defaultStopTrackingService(reason: string): Promise<void> {
-  const { stopTrackProbe } = await import('../native/location');
-  await stopTrackProbe(reason);
+  await stopMemberTrackRecording(reason);
 }
 
 function normalizePhotoFiles(files: unknown[]): string[] {
@@ -272,6 +275,8 @@ export async function readPendingCleanup(
       (parsed.scope !== undefined && !['RACE_LEAVE', 'TRAINING_LEAVE', 'MEMBER_LOGOUT'].includes(parsed.scope)) ||
       !Array.isArray(parsed.photoFiles) ||
       (parsed.trackFiles !== undefined && !Array.isArray(parsed.trackFiles)) ||
+      (parsed.trackArchiveId != null &&
+        (typeof parsed.trackArchiveId !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(parsed.trackArchiveId))) ||
       (parsed.pendingNotify != null && !parsePendingNotify(parsed.pendingNotify)) ||
       (parsed.preservedCredentials != null &&
        (!parsed.preservedCredentials.serverInstanceId || !Number.isSafeInteger(parsed.preservedCredentials.athleteId) ||
@@ -284,6 +289,7 @@ export async function readPendingCleanup(
     runId: typeof parsed.runId === 'number' ? parsed.runId : null,
     photoFiles: normalizePhotoFiles(parsed.photoFiles),
     trackFiles: normalizePhotoFiles(parsed.trackFiles ?? []),
+    trackArchiveId: parsed.trackArchiveId,
     needStopService: parsed.needStopService === true,
     pendingNotify: parsePendingNotify(parsed.pendingNotify),
     preservedCredentials: parsed.preservedCredentials ?? null,
@@ -404,9 +410,9 @@ function resolveTimeout(options: ExitCleanupDeps & { timeoutMs?: number }): numb
  * 2. persist one atomic `pending_cleanup` (including `pendingNotify`);
  * 3. idempotently enqueue `pending_exit_notifies`, then best-effort send once
  *    when online (retryable failures stay queued with backoff);
- * 4. stop native TrackRecorderService when required;
+ * 4. stop native TrackRecorderService and archive its directory when required;
  * 5. clear scope state (MEMBER_LOGOUT also clears member session + credentials);
- * 6. delete photo/track files, then drop `pending_cleanup`;
+ * 6. delete photo files, then drop `pending_cleanup`;
  * 7. replace-route to the target page.
  * Any failure keeps `pending_cleanup` and throws `ExitCleanupError` for retry.
  *
@@ -510,7 +516,6 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
   const handle = options.handle ?? getRaceStore();
   const preferences = options.preferences ?? Preferences;
   const deletePhoto = options.deletePhoto ?? deletePersistedPhotoStrict;
-  const deleteTrack = options.deleteTrack ?? deletePersistedPhotoStrict;
   const listPhotos = options.listPhotos ?? listPersistedPhotos;
   const listTracks = options.listTracks ?? listAllTrackFiles;
   const isOnline = options.isOnline ?? isOnlineDefault;
@@ -522,6 +527,7 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
   const now = options.now ?? (() => Date.now());
 
   // 1. Freeze: stop scheduling, bump generation, invalidate in-flight callbacks.
+  setTrackExitInProgress(true);
   options.queue?.stop();
   stopAllUploadQueues();
   stopAllTrackUploadQueues();
@@ -562,12 +568,11 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
     ...(previous?.photoFiles ?? []),
     ...listed,
   ]);
-  // Conservative retention: never delete unpublished .ndjson.active residues.
   const trackFiles = normalizePhotoFiles([
     ...tracksFromState(stateBefore),
     ...(previous?.trackFiles ?? []),
     ...listedTracks,
-  ]).filter((file) => !file.endsWith(TRACK_ACTIVE_SUFFIX));
+  ]);
 
   let pendingNotify: PendingNotifyRecord | null = previous?.pendingNotify ?? null;
   const shouldNotify = options.notifyServer !== false && run !== null && Boolean(run.runToken);
@@ -583,7 +588,15 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
       createdAt,
     };
   }
-  const needStopService = options.needStopService ?? previous?.needStopService ?? false;
+  const entryMode = playerSession?.entryMode ?? (stateBefore.run ? stateBefore.entryMode : null);
+  const memberTracks = entryMode === 'MEMBER';
+  const lightweight = entryMode === 'LIGHTWEIGHT';
+  const archiveTracks = !lightweight && (
+    memberTracks || trackFiles.length > 0 || options.needStopService === true ||
+    previous?.needStopService === true || previous?.trackArchiveId != null
+  );
+  const needStopService = options.needStopService === true || previous?.needStopService === true ||
+    (archiveTracks && (trackFiles.length > 0 || memberTracks));
 
   const preservedCredentials = previous?.preservedCredentials ?? (
     options.preserveCredentials && memberSession && playerSession
@@ -603,6 +616,9 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
     runId,
     photoFiles,
     trackFiles,
+    // The whole directory is moved after stop, including files published
+    // during stop or omitted by a failed initial enumeration.
+    trackArchiveId: previous?.trackArchiveId ?? (archiveTracks ? defaultIdFactory() : null),
     needStopService,
     pendingNotify,
     preservedCredentials,
@@ -646,6 +662,16 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
     }
   }
 
+  // Archive before clearing credentials so a failed move is recoverable.
+  try {
+    if (record.trackArchiveId) {
+      await (options.archiveTracks ?? archiveStoppedTrackDirectory)(record.trackArchiveId);
+      await preferences.remove({ key: TRACK_DIRECTORY_OWNER_KEY });
+    }
+  } catch (error) {
+    throw new ExitCleanupError(error);
+  }
+
   // 5. Clear scope state; never Preferences.clear() / Directory.Data wholesale.
   try {
     if (scope === 'MEMBER_LOGOUT') {
@@ -687,15 +713,13 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
     for (const file of photoFiles) {
       await deletePhoto(file);
     }
-    for (const file of trackFiles) {
-      await deleteTrack(file);
-    }
     await removePendingCleanup(preferences);
   } catch (error) {
     throw new ExitCleanupError(error);
   }
 
   // 7. Navigate to the caller-defined destination.
+  setTrackExitInProgress(false);
   navigate?.(options.redirectTo ?? '/join', { replace: true });
 
   return { runId, photoFiles, notifyAttempted };
@@ -703,8 +727,8 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
 
 /**
  * Startup recovery: finish the single-atomic exit journal. Enqueues
- * `pendingNotify` first (idempotent), stops the native service, clears the
- * scope state, deletes files and only then drops `pending_cleanup`.
+ * `pendingNotify` first (idempotent), stops the native service, archives tracks,
+ * clears scope state, deletes photos and only then drops `pending_cleanup`.
  * On failure the journal stays and startup must block (fail-closed).
  */
 export async function resumePendingCleanup(
@@ -713,7 +737,6 @@ export async function resumePendingCleanup(
   const handle = options.handle ?? getRaceStore();
   const preferences = options.preferences ?? Preferences;
   const deletePhoto = options.deletePhoto ?? deletePersistedPhotoStrict;
-  const deleteTrack = options.deleteTrack ?? deletePersistedPhotoStrict;
   const stopService = options.stopService ?? defaultStopTrackingService;
   const isOnline = options.isOnline ?? isOnlineDefault;
   const timeoutMs = resolveTimeout(options);
@@ -722,8 +745,10 @@ export async function resumePendingCleanup(
 
   const record = await readPendingCleanup(preferences);
   if (!record) {
+    setTrackExitInProgress(false);
     return null;
   }
+  setTrackExitInProgress(true);
   options.queue?.stop();
   stopAllUploadQueues();
   stopAllTrackUploadQueues();
@@ -756,7 +781,7 @@ export async function resumePendingCleanup(
     }
   }
 
-  if (record.needStopService) {
+  if (record.needStopService || (record.trackArchiveId === undefined && record.trackFiles.length > 0)) {
     try {
       await stopService('CRASH_RECOVERY');
     } catch (error) {
@@ -765,6 +790,17 @@ export async function resumePendingCleanup(
   }
 
   try {
+    // Upgrade a pre-R6 journal before moving any data. The directory move
+    // is idempotent even if the process died immediately after the rename.
+    if (record.trackArchiveId === undefined) {
+      record.trackArchiveId = record.needStopService || record.trackFiles.length > 0
+        ? defaultIdFactory() : null;
+      await writePendingCleanup(record, preferences);
+    }
+    if (record.trackArchiveId) {
+      await (options.archiveTracks ?? archiveStoppedTrackDirectory)(record.trackArchiveId);
+      await preferences.remove({ key: TRACK_DIRECTORY_OWNER_KEY });
+    }
     if (record.preservedCredentials && record.scope !== 'MEMBER_LOGOUT') {
       const saved = record.preservedCredentials;
       await saveActiveRunCredentials(saved.serverInstanceId, saved.athleteId, saved.session, saved.savedAt, preferences);
@@ -789,15 +825,10 @@ export async function resumePendingCleanup(
       await deletePhoto(file);
       deleted += 1;
     }
-    for (const file of record.trackFiles) {
-      if (file.endsWith(TRACK_ACTIVE_SUFFIX)) {
-        continue;
-      }
-      await deleteTrack(file);
-    }
     await removePendingCleanup(preferences);
   } catch (error) {
     throw new ExitCleanupError(error);
   }
+  setTrackExitInProgress(false);
   return { resumed: true, runId: record.runId, deleted };
 }

@@ -613,12 +613,14 @@ export class TrackUploadQueue {
       return { outcome: 'idle', uploaded };
     }
     if (isWindowClosedError(error)) {
-      await this.cleanupLocalTracks();
+      await this.cleanupLocalTracks(session);
+      if (!isSessionCurrent(this.store, session)) return { outcome: 'idle', uploaded };
       this.store.getState().abortTrackUpload('window_closed');
       return { outcome: 'window_closed', uploaded, error };
     }
     if (isAuthError(error)) {
-      await this.cleanupLocalTracks();
+      await this.cleanupLocalTracks(session);
+      if (!isSessionCurrent(this.store, session)) return { outcome: 'idle', uploaded };
       this.store.getState().abortTrackUpload('auth_failed');
       return { outcome: 'auth_failed', uploaded, error };
     }
@@ -656,7 +658,7 @@ export class TrackUploadQueue {
     return { outcome: 'complete', uploaded };
   }
 
-  private async cleanupLocalTracks(): Promise<void> {
+  private async cleanupLocalTracks(session: SessionTicket): Promise<void> {
     const pending = [
       ...this.store.getState().pendingTrackFiles,
       ...this.store.getState().pendingTrackCleanupFiles,
@@ -671,6 +673,7 @@ export class TrackUploadQueue {
       (file) => !file.endsWith(TRACK_ACTIVE_SUFFIX),
     );
     for (const file of all) {
+      if (!isSessionCurrent(this.store, session)) return;
       await this.deleteFile(file).catch(() => undefined);
     }
   }

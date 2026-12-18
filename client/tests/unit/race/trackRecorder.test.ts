@@ -322,4 +322,56 @@ describe('TrackRecorder recoverable sealing failures', () => {
     expect(sealed).toEqual({ files: [], keys: [] });
     expect(listUnpublishedFiles).not.toHaveBeenCalled();
   });
+  it('seals a legacy empty active file only after a successful stop', async () => {
+    const handle = await createStore('MEMBER');
+    const deleteFile = vi.fn(async () => undefined);
+    const stopProbe = vi.fn(async () => ({ stopped: true }));
+    await stopAndSealMemberTrackRecording(handle.store, {
+      stopProbe,
+      listFiles: async () => [],
+      listUnpublishedFiles: async () => ['tracks/legacy-empty.ndjson.active'],
+      readText: async () => '',
+      readLastStop: async () => null,
+      deleteFile,
+    });
+    expect(deleteFile).toHaveBeenCalledWith('tracks/legacy-empty.ndjson.active');
+    expect(deleteFile.mock.invocationCallOrder[0]).toBeGreaterThan(stopProbe.mock.invocationCallOrder[0]);
+    expect(handle.store.getState().trackUploadComplete).toBe(true);
+  });
+
+  it('retains an empty active file if cleanup fails', async () => {
+    const handle = await createStore('MEMBER');
+    await stopAndSealMemberTrackRecording(handle.store, {
+      stopProbe: async () => ({ stopped: true }),
+      listFiles: async () => [],
+      listUnpublishedFiles: async () => ['tracks/empty.ndjson.active'],
+      readText: async () => '',
+      readLastStop: async () => null,
+      deleteFile: async () => { throw new Error('storage unavailable'); },
+    });
+    expect(handle.store.getState().trackSealPending).toBe(true);
+    expect(handle.store.getState().trackUploadComplete).toBe(false);
+  });
+
+  it('serializes a stop behind an in-flight native start', async () => {
+    const handle = await createStore('MEMBER');
+    let completeStart!: () => void;
+    const startProbe = vi.fn(() => new Promise<void>(resolve => { completeStart = resolve; }));
+    const stopProbe = vi.fn(async () => ({ stopped: true }));
+    const starting = ensureMemberTrackRecording('MEMBER', handle.store, { startProbe });
+    await Promise.resolve();
+    const sealing = stopAndSealMemberTrackRecording(handle.store, {
+      stopProbe,
+      listFiles: async () => [],
+      listUnpublishedFiles: async () => [],
+      readLastStop: async () => null,
+    });
+    expect(stopProbe).not.toHaveBeenCalled();
+    completeStart();
+    await starting;
+    await sealing;
+    expect(stopProbe).toHaveBeenCalledTimes(1);
+    expect(handle.store.getState().trackUploadComplete).toBe(true);
+  });
+
 });

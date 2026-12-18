@@ -218,6 +218,7 @@ export async function listUnpublishedTrackFiles(): Promise<string[]> {
 
 /** Lists every file under `tracks/` for exit cleanup (segments + last-stop.json). */
 export async function listAllTrackFiles(): Promise<string[]> {
+  if (!Capacitor.isNativePlatform()) return [];
   return listTrackDirectoryNames();
 }
 
@@ -248,4 +249,34 @@ export async function readLastStopRecordText(): Promise<string | null> {
 
 export function deleteTrackFileStrict(trackFile: string): Promise<void> {
   return deletePersistedPhotoStrict(trackFile);
+}
+
+/**
+ * Move the entire stopped recording directory outside the active namespace.
+ * The caller persists the archive id before exit and retries the same rename.
+ * Never overwrite a destination or silently discard a directory on failure.
+ */
+export async function archiveStoppedTrackDirectory(archiveId: string): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  if (!/^[a-zA-Z0-9_-]+$/.test(archiveId)) {
+    throw new Error('INVALID_TRACK_ARCHIVE_ID');
+  }
+  const to = `tracks-retained-${archiveId}`;
+  const exists = async (path: string): Promise<boolean> => {
+    try {
+      await Filesystem.stat({ path, directory: Directory.Data });
+      return true;
+    } catch (error) {
+      if (isFileNotFoundError(error)) return false;
+      throw error;
+    }
+  };
+  if (!(await exists(TRACK_STORAGE_DIR))) return;
+  if (await exists(to)) throw new Error('TRACK_ARCHIVE_ALREADY_EXISTS');
+  await Filesystem.rename({
+    from: TRACK_STORAGE_DIR,
+    to,
+    directory: Directory.Data,
+    toDirectory: Directory.Data,
+  });
 }

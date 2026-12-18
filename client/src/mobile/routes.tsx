@@ -10,6 +10,8 @@ import {
 import { startPendingExitNotifyScheduler } from './race/exitNotifyScheduler';
 import { loadPlayerSession } from './session/playerSession';
 import { readClockSnapshot } from './native/clock';
+import { prepareNewMemberTrackRecording, trackDirectoryOwner } from './race/trackRecorder';
+import { getSessionGeneration } from './race/session';
 import AthleteHubPage from './pages/AthleteHubPage';
 import AthleteLoginPage from './pages/AthleteLoginPage';
 import JoinPage, { applyStoredServerUrl, type PlayerSession } from './pages/JoinPage';
@@ -233,6 +235,12 @@ function usePlayerRuntime(): [PlayerRuntime | null, () => void] {
  */
 async function startRunWithRuntime(runtime: PlayerRuntime, session: PlayerSession): Promise<void> {
   const { store } = runtime;
+  if (session.entryMode === 'MEMBER' && !session.started &&
+      store.store.getState().run?.runId !== session.runId) {
+    const generation = getSessionGeneration();
+    await prepareNewMemberTrackRecording(trackDirectoryOwner(session));
+    if (generation !== getSessionGeneration()) throw new Error('TRACK_EXIT_PENDING');
+  }
   store.store.getState().applyJoinResult({
     entryMode: session.entryMode,
     event: {

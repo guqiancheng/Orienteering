@@ -162,6 +162,11 @@ final class TrackSegmentWriter {
             throw new IOException("Cannot publish an open track segment");
         }
         if (pointCount <= 0) {
+            // A closed writer with no accepted points must not leave an active
+            // file behind. Never remove unexpectedly non-empty content.
+            if (file.exists() && (file.length() != 0L || !file.delete())) {
+                throw new IOException("Unable to remove empty track segment: " + relativePath);
+            }
             return false;
         }
         if (publishedFile.exists()) {

@@ -273,8 +273,8 @@ describe('single-atomic exit cleanup (G08)', () => {
     const deletePhoto = vi.fn(async (file: string) => {
       order.push(`deletePhoto:${file}`);
     });
-    const deleteTrack = vi.fn(async (file: string) => {
-      order.push(`deleteTrack:${file}`);
+    const archiveTracks = vi.fn(async () => {
+      order.push('archiveTracks');
     });
     const navigate = vi.fn(() => order.push('navigate'));
 
@@ -290,7 +290,7 @@ describe('single-atomic exit cleanup (G08)', () => {
       listPhotos: async () => [],
       listTracks: async () => ['tracks/t1.ndjson'],
       deletePhoto,
-      deleteTrack,
+      archiveTracks,
       stopService,
       notifyExit,
       navigate,
@@ -320,16 +320,16 @@ describe('single-atomic exit cleanup (G08)', () => {
     const stopIndex = order.indexOf('stopService');
     const clearIndex = order.indexOf('clear:state');
     const deleteIndex = order.indexOf('deletePhoto:photos/a1.jpg');
-    const trackDeleteIndex = order.indexOf('deleteTrack:tracks/t1.ndjson');
+    const archiveIndex = order.indexOf('archiveTracks');
     const dropIndex = order.indexOf(`remove:${PENDING_CLEANUP_KEY}`);
     expect(pendingSet).toBeGreaterThanOrEqual(0);
     expect(queueSet).toBeGreaterThan(pendingSet);
     expect(notifyIndex).toBeGreaterThan(queueSet);
     expect(stopIndex).toBeGreaterThan(notifyIndex);
-    expect(clearIndex).toBeGreaterThan(stopIndex);
+    expect(archiveIndex).toBeGreaterThan(stopIndex);
+    expect(clearIndex).toBeGreaterThan(archiveIndex);
     expect(deleteIndex).toBeGreaterThan(clearIndex);
-    expect(trackDeleteIndex).toBeGreaterThan(deleteIndex);
-    expect(dropIndex).toBeGreaterThan(trackDeleteIndex);
+    expect(dropIndex).toBeGreaterThan(deleteIndex);
     expect(order[order.length - 1]).toBe('navigate');
     expect(navigate).toHaveBeenCalledWith('/join', { replace: true });
 

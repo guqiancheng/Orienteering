@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { components } from '../../../src/shared/api/schema';
 import { buildRedeemedSession } from '../../../src/mobile/pages/settingsFlow';
-import { ensureMemberTrackRecording } from '../../../src/mobile/race/trackRecorder';
+import { ensureMemberTrackRecording, prepareNewMemberTrackRecording } from '../../../src/mobile/race/trackRecorder';
 import type { PlayerSession } from '../../../src/mobile/session/playerSession';
 
 type RedeemTakeoverResponse = components['schemas']['RedeemTakeoverResponse'];
@@ -72,4 +72,26 @@ describe('takeover track recording wiring (G18)', () => {
     );
     expect(startProbe).not.toHaveBeenCalled();
   });
+  it('isolates old disk data before a new owner starts and retains the same run on retry', async () => {
+    let owner: string | null = 'old-event';
+    let files = ['tracks/old.ndjson.active'];
+    const stopProbe = vi.fn(async () => ({ stopped: true }));
+    const archiveTracks = vi.fn(async () => { files = []; });
+    const deps = {
+      getOwner: async () => owner,
+      setOwner: async (value: string) => { owner = value; },
+      listAllFiles: async () => files,
+      stopProbe,
+      archiveTracks,
+    };
+    await prepareNewMemberTrackRecording('new-event', deps);
+    expect(stopProbe).toHaveBeenCalledTimes(1);
+    expect(archiveTracks).toHaveBeenCalledTimes(1);
+    files = ['tracks/new-event.ndjson.active'];
+    await prepareNewMemberTrackRecording('new-event', deps);
+    expect(archiveTracks).toHaveBeenCalledTimes(1);
+    expect(files).toEqual(['tracks/new-event.ndjson.active']);
+    expect(owner).toBe('new-event');
+  });
+
 });

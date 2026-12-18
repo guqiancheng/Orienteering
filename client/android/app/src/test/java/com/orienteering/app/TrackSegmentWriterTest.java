@@ -79,6 +79,18 @@ public class TrackSegmentWriterTest {
     }
 
     @Test
+    public void closedEmptySegmentLeavesNoActiveFile() throws Exception {
+        File dataDir = temporaryFolder.newFolder("zero-points");
+        TrackSegmentWriter writer = TrackSegmentWriter.open(dataDir, "boot", 123L, 456L);
+        assertTrue(writer.getFile().exists());
+        writer.flush();
+        writer.close();
+        assertFalse(writer.publish());
+        assertFalse(writer.getFile().exists());
+        assertFalse(writer.publish());
+    }
+
+    @Test
     public void crossBootIdOpensNewSegmentAndPreservesTheOldOne() throws Exception {
         File dataDir = temporaryFolder.newFolder("data");
         TrackSegmentWriter first = TrackSegmentWriter.open(dataDir, "bc-7", 111L, 1_000L);

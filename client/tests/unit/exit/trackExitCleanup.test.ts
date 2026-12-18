@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   ]),
   deletePersistedPhotoStrict: vi.fn(async (_file: string) => undefined),
   listPersistedPhotos: vi.fn(async () => [] as string[]),
+  archiveStoppedTrackDirectory: vi.fn(async (_id: string) => undefined),
 }));
 
 vi.mock('../../../src/mobile/native/files', () => ({
@@ -16,6 +17,7 @@ vi.mock('../../../src/mobile/native/files', () => ({
   deletePersistedPhotoStrict: mocks.deletePersistedPhotoStrict,
   deleteTrackFileStrict: vi.fn(async () => undefined),
   listAllTrackFiles: mocks.listAllTrackFiles,
+  archiveStoppedTrackDirectory: mocks.archiveStoppedTrackDirectory,
   listPersistedPhotos: mocks.listPersistedPhotos,
   listTrackSegmentFiles: vi.fn(async () => []),
   listUnpublishedTrackFiles: vi.fn(async () => []),
@@ -53,7 +55,7 @@ describe('exitRun default tracks/ cleanup (G18)', () => {
     mocks.listAllTrackFiles.mockResolvedValue(['tracks/t2.ndjson', 'tracks/last-stop.json']);
   });
 
-  it('lists and deletes Directory.Data/tracks files by default on exit', async () => {
+  it('archives remaining Directory.Data/tracks files by default on exit', async () => {
     const prefs = memoryPreferences();
     const handle = createRaceStore({
       storage: {
@@ -105,8 +107,9 @@ describe('exitRun default tracks/ cleanup (G18)', () => {
       trackFiles: ['tracks/t1.ndjson', 'tracks/t2.ndjson', 'tracks/last-stop.json'],
     });
     const deleted = mocks.deletePersistedPhotoStrict.mock.calls.map((call) => call[0]);
-    expect(deleted).toEqual(
-      expect.arrayContaining(['tracks/t1.ndjson', 'tracks/t2.ndjson', 'tracks/last-stop.json']),
+    expect(deleted).toEqual([]);
+    expect(mocks.archiveStoppedTrackDirectory).toHaveBeenCalledWith(
+      capturedRecord!.trackArchiveId,
     );
     expect(handle.store.getState().pendingTrackFiles).toEqual([]);
     expect(navigate).toHaveBeenCalledWith('/join', { replace: true });
@@ -160,7 +163,7 @@ describe('exitRun default tracks/ cleanup (G18)', () => {
     });
 
     expect(capturedRecord).toMatchObject({
-      trackFiles: ['tracks/published.ndjson', 'tracks/last-stop.json'],
+      trackFiles: ['tracks/published.ndjson', 'tracks/orphan.ndjson.active', 'tracks/last-stop.json'],
     });
     const deletedOnExit = mocks.deletePersistedPhotoStrict.mock.calls.map((call) => call[0]);
     expect(deletedOnExit).not.toContain('tracks/orphan.ndjson.active');
@@ -185,6 +188,50 @@ describe('exitRun default tracks/ cleanup (G18)', () => {
       now: () => 1_700_000_000_000,
     });
     const deletedOnResume = mocks.deletePersistedPhotoStrict.mock.calls.map((call) => call[0]);
-    expect(deletedOnResume).toEqual(['tracks/published.ndjson']);
+    expect(deletedOnResume).toEqual([]);
+    expect(mocks.archiveStoppedTrackDirectory).toHaveBeenCalledTimes(2);
   });
+  it('retries the same archive after interruption before clearing credentials', async () => {
+    const prefs = memoryPreferences();
+    const handle = createRaceStore({
+      storage: {
+        async getItem(name: string) { return prefs.data.get(name) ?? null; },
+        async setItem(name: string, value: string) { prefs.data.set(name, value); },
+        async removeItem(name: string) { prefs.data.delete(name); },
+      },
+      storageKey: 'orienteering.race.v1',
+    });
+    await handle.ready;
+    const moved = new Map<string, string[]>();
+    let liveFiles = ['tracks/interrupted.ndjson.active'];
+    const stopService = vi.fn(async () => {
+      if (liveFiles.length) liveFiles.push('tracks/final.ndjson');
+    });
+    const archiveTracks = vi.fn(async (id: string) => {
+      if (moved.has(id)) return;
+      moved.set(id, liveFiles);
+      liveFiles = [];
+      throw new Error('interrupted after rename');
+    });
+    const deps = {
+      handle, preferences: prefs, stopService, archiveTracks,
+      listTracks: async () => [...liveFiles],
+      listPhotos: async () => [],
+      isOnline: () => false,
+    };
+    await expect(exitCurrentRun({
+      ...deps, scope: 'RACE_LEAVE', intent: 'ABANDON', notifyServer: false,
+      needStopService: true, playerSession: null, memberSession: null,
+      navigate: vi.fn(),
+    })).rejects.toThrow();
+    const journal = JSON.parse(prefs.data.get(PENDING_CLEANUP_KEY)!);
+    expect(moved.get(journal.trackArchiveId)).toEqual([
+      'tracks/interrupted.ndjson.active', 'tracks/final.ndjson',
+    ]);
+    await resumePendingCleanup(deps);
+    expect(archiveTracks.mock.calls).toEqual([[journal.trackArchiveId], [journal.trackArchiveId]]);
+    expect(prefs.data.has(PENDING_CLEANUP_KEY)).toBe(false);
+    expect(liveFiles).toEqual([]);
+  });
+
 });

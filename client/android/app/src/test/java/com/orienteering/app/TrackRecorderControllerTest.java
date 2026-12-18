@@ -281,6 +281,21 @@ public class TrackRecorderControllerTest {
     }
 
     @Test
+    public void normalStopWithoutPointsLeavesNoActiveSegment() throws Exception {
+        File dataDir = temporaryFolder.newFolder("empty-stop");
+        TrackRecorderController controller = new TrackRecorderController(
+            new RecordingPlatform(), new FakeScheduler(), dataDir
+        );
+        assertTrue(controller.start("bc-empty", 1_000L, 1_700_000_000_000L));
+        File active = new File(dataDir, controller.snapshot().segmentFile);
+        assertTrue(active.exists());
+        assertTrue(controller.stop(TrackRecorderController.REASON_USER_STOP, null));
+        assertFalse(active.exists());
+        assertEquals(0, TrackSegmentWriter.readStopRecord(dataDir).pointCount);
+        assertNotNull(TrackSegmentWriter.readStopRecord(dataDir));
+    }
+
+    @Test
     public void restartAfterStopOpensNewSegmentAndKeepsPreviousSegmentIntact() throws Exception {
         File dataDir = temporaryFolder.newFolder("data");
         FakeScheduler scheduler = new FakeScheduler();

@@ -1,13 +1,19 @@
+import { Preferences } from '@capacitor/preferences';
 import {
   LAST_STOP_RECORD_FILE,
+  archiveStoppedTrackDirectory,
+  deleteTrackFileStrict,
+  listAllTrackFiles,
   listTrackSegmentFiles,
   listUnpublishedTrackFiles,
   readLastStopRecordText,
   readTrackFileText,
 } from '../native/files';
 import type { RaceStore } from './raceStore';
+import { defaultIdFactory } from './raceData';
 import { collectTrackSegmentsDetailed } from './trackSegments';
 import type { EntryMode } from './types';
+import { captureSession, isSessionCurrent, getSessionGeneration } from './session';
 
 export interface TrackRecorderDeps {
   startProbe?: () => Promise<unknown>;
@@ -16,6 +22,11 @@ export interface TrackRecorderDeps {
   listUnpublishedFiles?: () => Promise<string[]>;
   readText?: (file: string) => Promise<string>;
   readLastStop?: () => Promise<string | null>;
+  deleteFile?: (file: string) => Promise<void>;
+  listAllFiles?: () => Promise<string[]>;
+  archiveTracks?: (archiveId: string) => Promise<void>;
+  getOwner?: () => Promise<string | null>;
+  setOwner?: (owner: string) => Promise<void>;
 }
 
 async function defaultStartProbe(): Promise<unknown> {
@@ -26,6 +37,23 @@ async function defaultStartProbe(): Promise<unknown> {
 async function defaultStopProbe(reason: string): Promise<unknown> {
   const { stopTrackProbe } = await import('../native/location');
   return stopTrackProbe(reason);
+}
+
+let recordingOperation: Promise<void> = Promise.resolve();
+let exitInProgress = false;
+
+function serializeRecording<T>(operation: () => Promise<T>): Promise<T> {
+  const task = recordingOperation.then(operation);
+  recordingOperation = task.then(() => undefined, () => undefined);
+  return task;
+}
+
+export function setTrackExitInProgress(value: boolean): void {
+  exitInProgress = value;
+}
+
+export function stopMemberTrackRecording(reason: string): Promise<unknown> {
+  return serializeRecording(() => defaultStopProbe(reason));
 }
 
 /**
@@ -40,15 +68,62 @@ export async function ensureMemberTrackRecording(
   if (entryMode !== 'MEMBER') {
     return false;
   }
-  try {
-    await (deps.startProbe ?? defaultStartProbe)();
-  } catch {
-    return false;
-  }
-  if (store && store.getState().entryMode === 'MEMBER') {
-    store.getState().markTrackRecordingStarted();
-  }
-  return true;
+  const generation = getSessionGeneration();
+  return serializeRecording(async () => {
+    if (exitInProgress || generation !== getSessionGeneration()) return false;
+    try {
+      await (deps.startProbe ?? defaultStartProbe)();
+    } catch {
+      return false;
+    }
+    if (exitInProgress || generation !== getSessionGeneration()) return false;
+    if (store && store.getState().entryMode === 'MEMBER') {
+      store.getState().markTrackRecordingStarted();
+    }
+    return true;
+  });
+}
+
+/**
+ * Before admitting a fresh MEMBER run, preserve any pre-R6 orphan directory.
+ * Call only at the new-run boundary, never while restoring the same run.
+ * A failed stop or move leaves the old files in place and blocks admission.
+ */
+export const TRACK_DIRECTORY_OWNER_KEY = 'orienteering.track-directory-owner.v1';
+
+export function prepareNewMemberTrackRecording(
+  owner: string,
+  deps: TrackRecorderDeps = {},
+): Promise<void> {
+  const generation = getSessionGeneration();
+  return serializeRecording(async () => {
+    const stale = () => exitInProgress || generation !== getSessionGeneration();
+    if (stale()) throw new Error('TRACK_EXIT_PENDING');
+    const getOwner = deps.getOwner ?? (async () =>
+      (await Preferences.get({ key: TRACK_DIRECTORY_OWNER_KEY })).value);
+    const setOwner = deps.setOwner ?? (async (value: string) =>
+      Preferences.set({ key: TRACK_DIRECTORY_OWNER_KEY, value }));
+    const previousOwner = await getOwner();
+    if (stale()) throw new Error('TRACK_EXIT_PENDING');
+    if (previousOwner === owner) return;
+    const files = await (deps.listAllFiles ?? listAllTrackFiles)();
+    if (stale()) throw new Error('TRACK_EXIT_PENDING');
+    if (files.length > 0) {
+      await (deps.stopProbe ?? defaultStopProbe)('USER_STOP');
+      await (deps.archiveTracks ?? archiveStoppedTrackDirectory)(defaultIdFactory());
+    }
+    if (stale()) throw new Error('TRACK_EXIT_PENDING');
+    await setOwner(owner);
+    if (stale()) throw new Error('TRACK_EXIT_PENDING');
+  });
+}
+
+export function trackDirectoryOwner(session: {
+  runId: number;
+  serverInstanceId?: string;
+  serverBaseUrl?: string;
+}): string {
+  return JSON.stringify([session.serverInstanceId ?? session.serverBaseUrl ?? '', session.runId]);
 }
 
 export interface SealTrackSegmentsResult {
@@ -78,87 +153,111 @@ export async function stopAndSealMemberTrackRecording(
   if (store.getState().entryMode !== 'MEMBER') {
     return { files: [], keys: [] };
   }
-  let stopError: unknown = null;
-  try {
-    await (deps.stopProbe ?? defaultStopProbe)('USER_STOP');
-  } catch (error) {
-    stopError = error;
-  }
-  let listed: string[] = [];
-  let listError: unknown | null = null;
-  try {
-    listed = await (deps.listFiles ?? listTrackSegmentFiles)();
-  } catch (error) {
-    listError = error;
-  }
-  let unpublishedFiles: string[] = [];
-  let unpublishedError: unknown | null = null;
-  if (stopError === null) {
+  const ticket = captureSession(store);
+  return serializeRecording(async () => {
+    const stale = () => exitInProgress || !isSessionCurrent(store, ticket);
+    if (stale()) return { files: [], keys: [] };
+    let stopError: unknown = null;
     try {
-      unpublishedFiles = await (deps.listUnpublishedFiles ?? listUnpublishedTrackFiles)();
+      await (deps.stopProbe ?? defaultStopProbe)('USER_STOP');
     } catch (error) {
-      unpublishedError = error;
+      stopError = error;
     }
-  }
-  if (stopError !== null || listError !== null || unpublishedError !== null) {
-    const knownFiles = listError === null ? listed : store.getState().pendingTrackFiles;
-    const prefix =
-      stopError === null && listError === null && unpublishedError !== null
-        ? 'TRACK_UNPUBLISHED_ENUM_FAILED'
-        : 'TRACK_SEAL_FAILED';
-    const reason = [stopError, listError, unpublishedError]
-      .filter((item) => item !== null)
-      .map(errorText)
-      .join('; ');
-    store.getState().markTrackSealPending(knownFiles, null, `${prefix}: ${reason}`);
-    return { files: knownFiles, keys: [] };
-  }
+    let listed: string[] = [];
+    let listError: unknown | null = null;
+    try {
+      listed = await (deps.listFiles ?? listTrackSegmentFiles)();
+    } catch (error) {
+      listError = error;
+    }
+    let unpublishedFiles: string[] = [];
+    let unpublishedError: unknown | null = null;
+    if (stopError === null) {
+      try {
+        const candidates = await (deps.listUnpublishedFiles ?? listUnpublishedTrackFiles)();
+        for (const file of candidates) {
+          if (stale()) return { files: [], keys: [] };
+          // Older writers could leave a zero-byte active file after normal
+          // stop. Once stopped, only delete a file proven completely empty.
+          try {
+            const text = await (deps.readText ?? readTrackFileText)(file);
+            if (stale()) return { files: [], keys: [] };
+            if (text.length === 0) {
+              await (deps.deleteFile ?? deleteTrackFileStrict)(file);
+              continue;
+            }
+          } catch {
+            // An unreadable file or failed deletion remains pending.
+          }
+          unpublishedFiles.push(file);
+        }
+      } catch (error) {
+        unpublishedError = error;
+      }
+    }
+    if (stale()) return { files: [], keys: [] };
+    if (stopError !== null || listError !== null || unpublishedError !== null) {
+      const knownFiles = listError === null ? listed : store.getState().pendingTrackFiles;
+      const prefix =
+        stopError === null && listError === null && unpublishedError !== null
+          ? 'TRACK_UNPUBLISHED_ENUM_FAILED'
+          : 'TRACK_SEAL_FAILED';
+      const reason = [stopError, listError, unpublishedError]
+        .filter((item) => item !== null)
+        .map(errorText)
+        .join('; ');
+      store.getState().markTrackSealPending(knownFiles, null, `${prefix}: ${reason}`);
+      return { files: knownFiles, keys: [] };
+    }
 
-  let collected: Awaited<ReturnType<typeof collectTrackSegmentsDetailed>>;
-  try {
-    collected = await collectTrackSegmentsDetailed({
-      deviceId: store.getState().deviceId,
-      files: listed,
-      readText: deps.readText ?? readTrackFileText,
-      readLastStop: deps.readLastStop ?? readLastStopRecordText,
-    });
-  } catch (error) {
-    store
-      .getState()
-      .markTrackSealPending(listed, null, `TRACK_SEAL_FAILED: ${errorText(error)}`);
-    return { files: listed, keys: [] };
-  }
-  const sealedFiles = collected.segments.map((segment) => segment.file);
-  const keys = collected.segments.map((segment) => segment.segmentKey);
-  if (collected.failedFiles.length > 0 || collected.lastStopError !== null) {
-    const reasons = [
-      ...collected.failedFiles.map((failure) => `${failure.file}: ${errorText(failure.error)}`),
-      ...(collected.lastStopError !== null
-        ? [`${LAST_STOP_RECORD_FILE}: ${errorText(collected.lastStopError)}`]
-        : []),
-      ...(unpublishedFiles.length > 0
-        ? [`TRACK_UNPUBLISHED_PENDING: ${unpublishedFiles.join(', ')}`]
-        : []),
-    ];
-    const pendingFiles = [...new Set([...listed, ...sealedFiles])];
-    store
-      .getState()
-      .markTrackSealPending(pendingFiles, keys, `TRACK_SEAL_INCOMPLETE: ${reasons.join('; ')}`);
-    return { files: pendingFiles, keys };
-  }
-  if (unpublishedFiles.length > 0) {
-    // Keep unpublished `.ndjson.active` residues out of `pendingTrackFiles` so
-    // the upload queue never auto-uploads or deletes them; stay pending so
-    // completion and exit UI surface a warning without blocking score stop.
-    store
-      .getState()
-      .markTrackSealPending(
-        sealedFiles,
-        keys,
-        `TRACK_UNPUBLISHED_PENDING: ${unpublishedFiles.join(', ')}`,
-      );
+    let collected: Awaited<ReturnType<typeof collectTrackSegmentsDetailed>>;
+    try {
+      collected = await collectTrackSegmentsDetailed({
+        deviceId: store.getState().deviceId,
+        files: listed,
+        readText: deps.readText ?? readTrackFileText,
+        readLastStop: deps.readLastStop ?? readLastStopRecordText,
+      });
+    } catch (error) {
+      if (stale()) return { files: [], keys: [] };
+      store
+        .getState()
+        .markTrackSealPending(listed, null, `TRACK_SEAL_FAILED: ${errorText(error)}`);
+      return { files: listed, keys: [] };
+    }
+    if (stale()) return { files: [], keys: [] };
+    const sealedFiles = collected.segments.map((segment) => segment.file);
+    const keys = collected.segments.map((segment) => segment.segmentKey);
+    if (collected.failedFiles.length > 0 || collected.lastStopError !== null) {
+      const reasons = [
+        ...collected.failedFiles.map((failure) => `${failure.file}: ${errorText(failure.error)}`),
+        ...(collected.lastStopError !== null
+          ? [`${LAST_STOP_RECORD_FILE}: ${errorText(collected.lastStopError)}`]
+          : []),
+        ...(unpublishedFiles.length > 0
+          ? [`TRACK_UNPUBLISHED_PENDING: ${unpublishedFiles.join(', ')}`]
+          : []),
+      ];
+      const pendingFiles = [...new Set([...listed, ...sealedFiles])];
+      store
+        .getState()
+        .markTrackSealPending(pendingFiles, keys, `TRACK_SEAL_INCOMPLETE: ${reasons.join('; ')}`);
+      return { files: pendingFiles, keys };
+    }
+    if (unpublishedFiles.length > 0) {
+      // Keep unpublished `.ndjson.active` residues out of `pendingTrackFiles` so
+      // the upload queue never auto-uploads or deletes them; stay pending so
+      // completion and exit UI surface a warning without blocking score stop.
+      store
+        .getState()
+        .markTrackSealPending(
+          sealedFiles,
+          keys,
+          `TRACK_UNPUBLISHED_PENDING: ${unpublishedFiles.join(', ')}`,
+        );
+      return { files: sealedFiles, keys };
+    }
+    store.getState().sealTrackSegments(sealedFiles, keys);
     return { files: sealedFiles, keys };
-  }
-  store.getState().sealTrackSegments(sealedFiles, keys);
-  return { files: sealedFiles, keys };
+  });
 }
