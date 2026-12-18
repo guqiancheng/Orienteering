@@ -1,0 +1,482 @@
+package com.orienteering.app;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+public class TrackRecorderControllerTest {
+    @Rule
+    public TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+    private static class FakeScheduler implements TrackRecorderController.Scheduler {
+        Runnable task;
+        long delayMs = -1L;
+        boolean cancelled;
+        int scheduleCount;
+
+        @Override
+        public Cancelable schedule(Runnable task, long delayMs) {
+            this.task = task;
+            this.delayMs = delayMs;
+            this.scheduleCount++;
+            return new Cancelable() {
+                @Override
+                public void cancel() {
+                    cancelled = true;
+                }
+            };
+        }
+
+        void fire() {
+            if (task != null && !cancelled) {
+                task.run();
+            }
+        }
+    }
+
+    private static final class RecordingPlatform implements TrackRecorderController.Platform {
+        final List<String> calls = new ArrayList<>();
+        Runnable onUnregister;
+        boolean failUnregister;
+        boolean failRemoveNotification;
+
+        @Override
+        public void unregisterLocationListener() {
+            calls.add("unregisterLocationListener");
+            if (onUnregister != null) {
+                onUnregister.run();
+            }
+            if (failUnregister) {
+                throw new IllegalStateException("unregister failed");
+            }
+        }
+
+        @Override
+        public void removeForegroundNotification() {
+            calls.add("removeForegroundNotification");
+            if (failRemoveNotification) {
+                throw new IllegalStateException("remove notification failed");
+            }
+        }
+
+        @Override
+        public void stopSelf() {
+            calls.add("stopSelf");
+        }
+    }
+
+    private static TrackSegmentWriter.TrackPoint point(long elapsedRealtimeNanos) {
+        return new TrackSegmentWriter.TrackPoint(
+            39.9087,
+            116.3975,
+            6.0,
+            1_700_000_000_000L + elapsedRealtimeNanos / 1_000_000L,
+            elapsedRealtimeNanos,
+            "gps"
+        );
+    }
+
+    @Test
+    public void startsRunningAndSchedulesSixHourAutoStop() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir
+        );
+
+        assertTrue(controller.start("bc-7", 1_000L, 1_700_000_000_000L));
+        assertEquals(TrackRecorderController.State.RUNNING, controller.getState());
+        assertEquals(1, scheduler.scheduleCount);
+        assertEquals(
+            6L * 60L * 60L * 1000L,
+            TrackRecorderController.AUTO_STOP_TIMEOUT_MS
+        );
+        assertEquals(TrackRecorderController.AUTO_STOP_TIMEOUT_MS, scheduler.delayMs);
+        assertTrue(controller.append(point(1_000_000_000L)));
+        assertEquals(1, controller.snapshot().pointCount);
+        assertTrue(controller.snapshot().recording);
+        assertEquals("RUNNING", controller.snapshot().state.name());
+
+        // A second start while running must not open another segment or timer.
+        assertFalse(controller.start("bc-8", 2_000L, 1_700_000_001_000L));
+        assertEquals(1, scheduler.scheduleCount);
+        assertEquals("bc-7", controller.snapshot().bootId);
+    }
+
+    @Test
+    public void sixHourAutoStopPersistsReasonFlushesClosesAndRemovesNotification() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir
+        );
+        assertTrue(controller.start("bc-7", 1_000L, 1_700_000_000_000L));
+        assertTrue(controller.append(point(1_000_000_000L)));
+        assertTrue(controller.append(point(2_000_000_000L)));
+        String segmentFile = controller.snapshot().segmentFile;
+        assertNotNull(segmentFile);
+
+        // Simulate the 6h Handler callback firing.
+        scheduler.fire();
+
+        assertEquals(TrackRecorderController.State.STOPPED, controller.getState());
+        assertFalse(controller.snapshot().recording);
+        assertEquals(TrackRecorderController.REASON_AUTO_STOP_6H, controller.snapshot().stopReason);
+        assertEquals(2, controller.snapshot().pointCount);
+        assertTrue(scheduler.cancelled);
+
+        TrackSegmentWriter.StopRecord record = TrackSegmentWriter.readStopRecord(dataDir);
+        assertNotNull(record);
+        assertEquals(TrackRecorderController.REASON_AUTO_STOP_6H, record.reason);
+        assertEquals("bc-7", record.bootId);
+        assertEquals(segmentFile, record.segmentFile);
+        assertEquals(2, record.pointCount);
+        TrackRecorderController.StopResult inactive = TrackRecorderController.inactiveStopResult(
+            dataDir
+        );
+        assertFalse(inactive.stopped);
+        assertEquals(TrackRecorderController.State.STOPPED, inactive.state);
+        assertEquals(TrackRecorderController.REASON_NOT_RUNNING, inactive.reason);
+        assertEquals(2, inactive.pointCount);
+
+        List<String> lines = Files.readAllLines(
+            new File(dataDir, segmentFile).toPath(),
+            StandardCharsets.UTF_8
+        );
+        assertEquals(2, lines.size());
+        assertTrue(lines.get(0).contains("\"bootId\":\"bc-7\""));
+        assertTrue(lines.get(0).contains("\"elapsedRealtimeNanos\":1000000000"));
+        assertTrue(lines.get(1).contains("\"elapsedRealtimeNanos\":2000000000"));
+
+        assertEquals(
+            Arrays.asList("unregisterLocationListener", "removeForegroundNotification", "stopSelf"),
+            platform.calls
+        );
+        // The timer is cancelled and the writer is closed.
+        assertFalse(controller.append(point(3_000_000_000L)));
+        assertEquals(2, controller.snapshot().pointCount);
+    }
+
+    @Test
+    public void manualStopCallbackRunsOnlyAfterCleanupPersistenceAndNotificationRemoval() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir
+        );
+        assertTrue(controller.start("bc-7", 1_000L, 1_700_000_000_000L));
+        assertTrue(controller.append(point(1_000_000_000L)));
+        final String segmentFile = controller.snapshot().segmentFile;
+        assertNotNull(segmentFile);
+
+        final AtomicReference<TrackRecorderController.StopResult> callbackResult = new AtomicReference<>();
+        final AtomicReference<List<String>> platformAtCallback = new AtomicReference<>();
+        final AtomicReference<TrackSegmentWriter.StopRecord> recordAtCallback = new AtomicReference<>();
+        final AtomicReference<Throwable> deleteAtCallbackError = new AtomicReference<>();
+        final AtomicReference<Boolean> segmentDeletedAtCallback = new AtomicReference<>(false);
+
+        boolean accepted = controller.stop(
+            TrackRecorderController.REASON_USER_STOP,
+            result -> {
+                callbackResult.set(result);
+                platformAtCallback.set(new ArrayList<>(platform.calls));
+                recordAtCallback.set(TrackSegmentWriter.readStopRecord(dataDir));
+                try {
+                    Files.delete(new File(dataDir, segmentFile).toPath());
+                    segmentDeletedAtCallback.set(true);
+                } catch (Throwable error) {
+                    deleteAtCallbackError.set(error);
+                }
+            }
+        );
+
+        assertTrue(accepted);
+        assertTrue(scheduler.cancelled);
+        assertNull(deleteAtCallbackError.get());
+        assertTrue(segmentDeletedAtCallback.get());
+
+        // stopSelf has already been requested and the notification removed.
+        assertEquals(
+            Arrays.asList("unregisterLocationListener", "removeForegroundNotification", "stopSelf"),
+            platformAtCallback.get()
+        );
+        TrackSegmentWriter.StopRecord record = recordAtCallback.get();
+        assertNotNull(record);
+        assertEquals(TrackRecorderController.REASON_USER_STOP, record.reason);
+        assertEquals(1, record.pointCount);
+        assertEquals("bc-7", record.bootId);
+        assertEquals(segmentFile, record.segmentFile);
+
+        TrackRecorderController.StopResult result = callbackResult.get();
+        assertNotNull(result);
+        assertTrue(result.stopped);
+        assertEquals(TrackRecorderController.State.STOPPED, result.state);
+        assertEquals(TrackRecorderController.REASON_USER_STOP, result.reason);
+        assertEquals(1, result.pointCount);
+        assertEquals("tracks/last-stop.json", result.stopRecordFile);
+        assertNull(result.error);
+        assertEquals(TrackRecorderController.State.STOPPED, controller.getState());
+    }
+
+    @Test
+    public void stopWhenIdleDoesNotRunCleanupOrClaimAStop() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir
+        );
+        final AtomicReference<TrackRecorderController.StopResult> callbackResult = new AtomicReference<>();
+
+        assertFalse(controller.stop(TrackRecorderController.REASON_USER_STOP, callbackResult::set));
+
+        assertNotNull(callbackResult.get());
+        assertFalse(callbackResult.get().stopped);
+        assertEquals(TrackRecorderController.State.IDLE, callbackResult.get().state);
+        assertEquals(TrackRecorderController.REASON_NOT_RUNNING, callbackResult.get().reason);
+        assertTrue(platform.calls.isEmpty());
+        assertNull(TrackSegmentWriter.readStopRecord(dataDir));
+    }
+
+    @Test
+    public void restartAfterStopOpensNewSegmentAndKeepsPreviousSegmentIntact() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir
+        );
+
+        assertTrue(controller.start("bc-7", 1_000L, 1_700_000_000_000L));
+        assertTrue(controller.append(point(1_000_000_000L)));
+        String firstSegment = controller.snapshot().segmentFile;
+        assertTrue(controller.stop(TrackRecorderController.REASON_USER_STOP, null));
+        String firstContent = new String(
+            Files.readAllBytes(new File(dataDir, firstSegment).toPath()),
+            StandardCharsets.UTF_8
+        );
+
+        assertTrue(controller.start("bc-7", 2_000L, 1_700_000_001_000L));
+        assertTrue(controller.append(point(2_000_000_000L)));
+        String secondSegment = controller.snapshot().segmentFile;
+        assertNotNull(secondSegment);
+        assertNotEquals(firstSegment, secondSegment);
+        assertTrue(controller.stop(TrackRecorderController.REASON_USER_STOP, null));
+
+        assertTrue(new File(dataDir, firstSegment).isFile());
+        assertTrue(new File(dataDir, secondSegment).isFile());
+        assertEquals(
+            firstContent,
+            new String(
+                Files.readAllBytes(new File(dataDir, firstSegment).toPath()),
+                StandardCharsets.UTF_8
+            )
+        );
+        assertEquals(
+            1,
+            Files.readAllLines(new File(dataDir, secondSegment).toPath()).size()
+        );
+        TrackSegmentWriter.StopRecord record = TrackSegmentWriter.readStopRecord(dataDir);
+        assertNotNull(record);
+        assertEquals(secondSegment, record.segmentFile);
+        assertEquals(1, record.pointCount);
+    }
+
+    @Test
+    public void failedStartDoesNotLeaveAnActiveSession() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        TrackRecorderController controller = new TrackRecorderController(
+            new RecordingPlatform(),
+            new FakeScheduler() {
+                @Override
+                public Cancelable schedule(Runnable task, long delayMs) {
+                    throw new IllegalStateException("scheduler unavailable");
+                }
+            },
+            dataDir
+        );
+
+        try {
+            controller.start("bc-7", 1_000L, 1_700_000_000_000L);
+            throw new AssertionError("scheduler failure should surface");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("scheduler unavailable"));
+        }
+        assertFalse(controller.isActive());
+        assertEquals(TrackRecorderController.State.IDLE, controller.getState());
+    }
+
+    @Test
+    public void reentrantStopWhileStoppingStillReceivesTheCompletedResult() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir
+        );
+        assertTrue(controller.start("bc-7", 1_000L, 1_700_000_000_000L));
+        assertTrue(controller.append(point(1_000_000_000L)));
+
+        final AtomicReference<TrackRecorderController.StopResult> firstResult = new AtomicReference<>();
+        final AtomicReference<TrackRecorderController.StopResult> nestedResult = new AtomicReference<>();
+        platform.onUnregister = () -> {
+            // Re-enter stop() from inside the first stop's unregister step;
+            // this callback must not be dropped while state == STOPPING.
+            assertTrue(
+                controller.stop(
+                    TrackRecorderController.REASON_SERVICE_DESTROYED,
+                    nestedResult::set
+                )
+            );
+        };
+
+        assertTrue(controller.stop(TrackRecorderController.REASON_USER_STOP, firstResult::set));
+        assertNotNull(firstResult.get());
+        assertNotNull(nestedResult.get());
+        assertTrue(firstResult.get().stopped);
+        assertTrue(nestedResult.get().stopped);
+        assertEquals(TrackRecorderController.REASON_USER_STOP, firstResult.get().reason);
+        assertEquals(TrackRecorderController.REASON_USER_STOP, nestedResult.get().reason);
+        assertEquals(
+            Arrays.asList("unregisterLocationListener", "removeForegroundNotification", "stopSelf"),
+            platform.calls
+        );
+        TrackSegmentWriter.StopRecord record = TrackSegmentWriter.readStopRecord(dataDir);
+        assertNotNull(record);
+        assertEquals(TrackRecorderController.REASON_USER_STOP, record.reason);
+    }
+
+    @Test
+    public void cleanupFailuresAreReportedButDoNotSkipRemainingStopSteps() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        platform.failUnregister = true;
+        platform.failRemoveNotification = true;
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir
+        );
+        assertTrue(controller.start("bc-7", 1_000L, 1_700_000_000_000L));
+        assertTrue(controller.append(point(1_000_000_000L)));
+        final AtomicReference<TrackRecorderController.StopResult> callbackResult = new AtomicReference<>();
+
+        assertTrue(controller.stop(TrackRecorderController.REASON_USER_STOP, callbackResult::set));
+
+        assertNotNull(callbackResult.get());
+        assertTrue(callbackResult.get().stopped);
+        assertNotNull(callbackResult.get().error);
+        assertTrue(callbackResult.get().error.contains("unregister failed"));
+        assertEquals(
+            Arrays.asList("unregisterLocationListener", "removeForegroundNotification", "stopSelf"),
+            platform.calls
+        );
+        TrackSegmentWriter.StopRecord record = TrackSegmentWriter.readStopRecord(dataDir);
+        assertNotNull(record);
+        assertEquals(TrackRecorderController.REASON_USER_STOP, record.reason);
+        assertEquals(1, record.pointCount);
+    }
+
+    @Test
+    public void newSessionClearsPreviousStopRecordSoHardKillDoesNotReportStaleReason() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        TrackRecorderController firstController = new TrackRecorderController(
+            new RecordingPlatform(),
+            new FakeScheduler(),
+            dataDir
+        );
+        assertTrue(firstController.start("bc-7", 1_000L, 1_700_000_000_000L));
+        assertTrue(firstController.stop(TrackRecorderController.REASON_USER_STOP, null));
+        assertNotNull(TrackSegmentWriter.readStopRecord(dataDir));
+
+        // Simulate a new process/session starting while the old stop record is
+        // still on disk. It must not inherit the old session's stop reason.
+        TrackRecorderController restarted = new TrackRecorderController(
+            new RecordingPlatform(),
+            new FakeScheduler(),
+            dataDir
+        );
+        assertTrue(restarted.start("bc-8", 2_000L, 1_700_000_001_000L));
+        assertNull(TrackSegmentWriter.readStopRecord(dataDir));
+        assertTrue(restarted.append(point(2_000_000_000L)));
+
+        // Drop restarted without stop (hard process death). A fresh reader sees
+        // IDLE, not the previous session's STOPPED/USER_STOP record.
+        TrackRecorderController afterHardKill = new TrackRecorderController(
+            new RecordingPlatform(),
+            new FakeScheduler(),
+            dataDir
+        );
+        assertEquals(TrackRecorderController.State.IDLE, afterHardKill.snapshot().state);
+        assertNull(afterHardKill.snapshot().stopReason);
+        assertFalse(afterHardKill.stop(TrackRecorderController.REASON_USER_STOP, null));
+        // Let the abandoned writer close before TemporaryFolder cleanup.
+        restarted.stop(TrackRecorderController.REASON_SERVICE_DESTROYED, null);
+    }
+
+    @Test
+    public void fixAtSixHourMonotonicDeadlineAutoStopsWithoutAppendingOrWaitingForHandler() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir
+        );
+        long startedNanos = 1_000_000L;
+        assertTrue(controller.start("bc-7", startedNanos, 1_700_000_000_000L));
+        assertTrue(controller.append(point(startedNanos + 1_000_000_000L)));
+
+        long deadlineNanos = startedNanos + TrackRecorderController.AUTO_STOP_TIMEOUT_MS * 1_000_000L;
+        assertFalse(controller.append(point(deadlineNanos)));
+
+        assertEquals(TrackRecorderController.State.STOPPED, controller.getState());
+        assertTrue(scheduler.cancelled);
+        assertTrue(scheduler.task != null);
+        TrackSegmentWriter.StopRecord record = TrackSegmentWriter.readStopRecord(dataDir);
+        assertNotNull(record);
+        assertEquals(TrackRecorderController.REASON_AUTO_STOP_6H, record.reason);
+        assertEquals(1, record.pointCount);
+        assertEquals(
+            Arrays.asList("unregisterLocationListener", "removeForegroundNotification", "stopSelf"),
+            platform.calls
+        );
+        List<String> lines = Files.readAllLines(
+            new File(dataDir, record.segmentFile).toPath(),
+            StandardCharsets.UTF_8
+        );
+        assertEquals(1, lines.size());
+    }
+}

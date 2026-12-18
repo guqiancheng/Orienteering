@@ -16,18 +16,83 @@ interface ProviderStatus {
   hasFinePermission: boolean;
   hasCoarsePermission: boolean;
   hasPermission: boolean;
+  hasNotificationPermission?: boolean;
   gpsEnabled: boolean;
   networkEnabled: boolean;
   watching: boolean;
 }
 
+type NativeGpsPermissionState = 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied';
+
 interface NativeGpsPermissionStatus {
-  location: 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied';
+  location: NativeGpsPermissionState;
+  notifications?: NativeGpsPermissionState;
+}
+
+export type TrackProbeState = 'IDLE' | 'RUNNING' | 'STOPPING' | 'STOPPED' | 'UNAVAILABLE';
+
+export type FineLocationTrackingStatus = NativeGpsPermissionState | 'coarse-only' | 'unavailable';
+
+export interface FineLocationForTrackingOutcome {
+  granted: boolean;
+  hasFinePermission: boolean;
+  status: FineLocationTrackingStatus;
+}
+
+export interface NotificationPermissionOutcome {
+  granted: boolean;
+  status: 'granted' | 'denied' | 'unavailable';
+}
+
+export type TrackProbeBlockReason =
+  | 'FINE_LOCATION_REQUIRED'
+  | 'COARSE_ONLY_REJECTED'
+  | 'NOTIFICATION_PERMISSION_REQUIRED'
+  | 'UNAVAILABLE';
+
+export interface TrackProbePermissionOutcome {
+  ready: boolean;
+  fineLocation: FineLocationForTrackingOutcome;
+  notifications: NotificationPermissionOutcome;
+  reason?: TrackProbeBlockReason;
+}
+
+export interface TrackProbeStartOptions {
+  minTimeMs?: number;
+  minDistanceM?: number;
+}
+
+export interface TrackProbeStartResult {
+  started: boolean;
+  alreadyRunning?: boolean;
+  reason?: TrackProbeBlockReason;
+}
+
+export interface TrackProbeStopResult {
+  stopped: boolean;
+  state: TrackProbeState;
+  reason: string;
+  bootId: string | null;
+  segmentFile: string | null;
+  pointCount: number;
+  stopRecordFile: string | null;
+}
+
+export interface TrackProbeStatus {
+  state: TrackProbeState;
+  recording: boolean;
+  bootId: string | null;
+  segmentFile: string | null;
+  pointCount: number;
+  stopReason: string | null;
+  stopRecordFile: string | null;
 }
 
 interface NativeGpsPlugin {
   checkPermissions(): Promise<NativeGpsPermissionStatus>;
-  requestPermissions(): Promise<NativeGpsPermissionStatus>;
+  requestPermissions(options?: {
+    permissions?: ('location' | 'notifications')[];
+  }): Promise<NativeGpsPermissionStatus>;
   getProviderStatus(): Promise<ProviderStatus>;
   startWatch(options?: { minTimeMs?: number; minDistanceM?: number }): Promise<{
     watching: boolean;
@@ -45,6 +110,9 @@ interface NativeGpsPlugin {
     fix: GeoFix | null;
     reason?: string;
   }>;
+  startTrackProbe(options?: TrackProbeStartOptions): Promise<TrackProbeStartResult>;
+  stopTrackProbe(options?: { reason?: string }): Promise<TrackProbeStopResult>;
+  getTrackProbeStatus(): Promise<TrackProbeStatus>;
   addListener(
     eventName: 'locationUpdate',
     listenerFunc: (fix: GeoFix) => void,
@@ -335,7 +403,10 @@ async function readLocationPermission(): Promise<LocationPermissionOutcome> {
     }
 
     permissionRequestedThisSession = true;
-    const requested = await NativeGps.requestPermissions();
+    // Explicitly request only the location alias: the plugin also declares
+    // POST_NOTIFICATIONS for the track probe, which must not prompt during
+    // ordinary check-in flows.
+    const requested = await NativeGps.requestPermissions({ permissions: ['location'] });
     if (requested.location === 'granted') {
       return { granted: true, status: 'granted' };
     }
@@ -347,6 +418,163 @@ async function readLocationPermission(): Promise<LocationPermissionOutcome> {
   } catch {
     return { granted: false, status: 'denied' };
   }
+}
+
+/**
+ * Strict fine-location permission check for the team-mode track probe.
+ *
+ * Unlike the check-in flow, COARSE-only is never accepted: every success path
+ * is gated on `getProviderStatus().hasFinePermission === true`. The system
+ * prompt is only opened while the location alias is still in a prompt state.
+ */
+export async function ensureFineLocationForTracking(): Promise<FineLocationForTrackingOutcome> {
+  if (!Capacitor.isNativePlatform()) {
+    return { granted: false, hasFinePermission: false, status: 'unavailable' };
+  }
+  try {
+    const initial = await NativeGps.getProviderStatus();
+    if (initial.hasFinePermission === true) {
+      return { granted: true, hasFinePermission: true, status: 'granted' };
+    }
+
+    let permission = await NativeGps.checkPermissions();
+    if (permission.location === 'prompt' || permission.location === 'prompt-with-rationale') {
+      permission = await NativeGps.requestPermissions({ permissions: ['location'] });
+    }
+
+    const after = await NativeGps.getProviderStatus();
+    if (after.hasFinePermission === true) {
+      return { granted: true, hasFinePermission: true, status: 'granted' };
+    }
+    if (after.hasCoarsePermission === true || permission.location === 'granted') {
+      return { granted: false, hasFinePermission: false, status: 'coarse-only' };
+    }
+    return {
+      granted: false,
+      hasFinePermission: false,
+      status: permission.location === 'denied' ? 'denied' : permission.location,
+    };
+  } catch {
+    return { granted: false, hasFinePermission: false, status: 'denied' };
+  }
+}
+
+/**
+ * Requests POST_NOTIFICATIONS at runtime for the foreground track probe.
+ * Older Android versions where the permission is install-time are reported as
+ * granted by the native provider status and never open a prompt here.
+ */
+export async function ensureNotificationPermissionForTracking(): Promise<NotificationPermissionOutcome> {
+  if (!Capacitor.isNativePlatform()) {
+    return { granted: false, status: 'unavailable' };
+  }
+  try {
+    const provider = await NativeGps.getProviderStatus();
+    if (provider.hasNotificationPermission === true) {
+      return { granted: true, status: 'granted' };
+    }
+
+    let status = (await NativeGps.checkPermissions()).notifications;
+    if (status === 'granted') {
+      return { granted: true, status: 'granted' };
+    }
+    if (status !== 'prompt' && status !== 'prompt-with-rationale') {
+      return { granted: false, status: 'denied' };
+    }
+
+    const requested = await NativeGps.requestPermissions({ permissions: ['notifications'] });
+    status = requested.notifications;
+    return status === 'granted'
+      ? { granted: true, status: 'granted' }
+      : { granted: false, status: 'denied' };
+  } catch {
+    return { granted: false, status: 'denied' };
+  }
+}
+
+export async function ensureTrackProbePermissions(): Promise<TrackProbePermissionOutcome> {
+  const fineLocation = await ensureFineLocationForTracking();
+  if (!fineLocation.granted) {
+    let reason: TrackProbeBlockReason = 'FINE_LOCATION_REQUIRED';
+    if (fineLocation.status === 'coarse-only') {
+      reason = 'COARSE_ONLY_REJECTED';
+    } else if (fineLocation.status === 'unavailable') {
+      reason = 'UNAVAILABLE';
+    }
+    return {
+      ready: false,
+      fineLocation,
+      notifications: { granted: false, status: 'unavailable' },
+      reason,
+    };
+  }
+
+  const notifications = await ensureNotificationPermissionForTracking();
+  if (!notifications.granted) {
+    return {
+      ready: false,
+      fineLocation,
+      notifications,
+      reason: 'NOTIFICATION_PERMISSION_REQUIRED',
+    };
+  }
+  return { ready: true, fineLocation, notifications };
+}
+
+/**
+ * Probe bridge: requests the strict fine-location + notification permissions
+ * before asking the native plugin to start the foreground service from the
+ * visible Activity. No business page calls this in the R1 spike.
+ */
+export async function startTrackProbe(
+  options?: TrackProbeStartOptions,
+): Promise<TrackProbeStartResult> {
+  const permissions = await ensureTrackProbePermissions();
+  if (!permissions.ready) {
+    return { started: false, reason: permissions.reason ?? 'FINE_LOCATION_REQUIRED' };
+  }
+  const result = await NativeGps.startTrackProbe(options);
+  return {
+    started: result.started === true,
+    alreadyRunning: result.alreadyRunning === true,
+  };
+}
+
+/**
+ * Stops the probe. The promise resolves only when the native side has finished
+ * unregistering, flushing, closing the segment handle, persisting the reason
+ * and removing the foreground notification. `stopped` is false when no
+ * recording was active (state IDLE/STOPPED, reason NOT_RUNNING), which keeps a
+ * repeated stop idempotent without claiming it terminated a session.
+ */
+export async function stopTrackProbe(reason: string = 'USER_STOP'): Promise<TrackProbeStopResult> {
+  if (!Capacitor.isNativePlatform()) {
+    return {
+      stopped: false,
+      state: 'UNAVAILABLE',
+      reason: 'UNAVAILABLE',
+      bootId: null,
+      segmentFile: null,
+      pointCount: 0,
+      stopRecordFile: null,
+    };
+  }
+  return NativeGps.stopTrackProbe({ reason });
+}
+
+export async function getTrackProbeStatus(): Promise<TrackProbeStatus> {
+  if (!Capacitor.isNativePlatform()) {
+    return {
+      state: 'UNAVAILABLE',
+      recording: false,
+      bootId: null,
+      segmentFile: null,
+      pointCount: 0,
+      stopReason: null,
+      stopRecordFile: null,
+    };
+  }
+  return NativeGps.getTrackProbeStatus();
 }
 
 type WatchSubscriber = (fix: GeoFix) => void;

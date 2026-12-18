@@ -34,6 +34,11 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
+
+        <service
+            android:name=".TrackRecorderService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
     </application>
 
     <!-- Network permissions -->
@@ -43,6 +48,11 @@
     <!-- Native LocationManager permissions (zero GMS dependency) -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <!-- Android 14 foreground location service + runtime notification permission -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Camera permission for checkpoint photo capture & JS QR scanning -->
     <uses-permission android:name="android.permission.CAMERA" />
