@@ -7,7 +7,7 @@ import {
   resumePendingCleanup,
   setExitNavigator,
 } from './race/exitRun';
-import { flushPendingExitNotifies } from './race/exitNotifyQueue';
+import { startPendingExitNotifyScheduler } from './race/exitNotifyScheduler';
 import { loadPlayerSession } from './session/playerSession';
 import { readClockSnapshot } from './native/clock';
 import AthleteHubPage from './pages/AthleteHubPage';
@@ -111,7 +111,7 @@ async function createPlayerRuntime(): Promise<PlayerRuntime> {
   } catch (error) {
     throw new PendingCleanupBlockedError(error);
   }
-  void flushPendingExitNotifies().catch(() => undefined);
+  startPendingExitNotifyScheduler();
 
   let startupError: unknown = null;
   try {

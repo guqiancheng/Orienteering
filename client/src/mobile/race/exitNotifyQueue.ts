@@ -20,6 +20,7 @@ export const PENDING_EXIT_NOTIFY_BACKOFF_MAX_MS = 5 * 60 * 1000;
 
 export interface PendingExitNotify {
   serverInstanceId: string;
+  serverBaseUrl?: string;
   runId: number;
   runToken: string;
   intent: ExitIntent;
@@ -90,6 +91,7 @@ function parsePendingExitNotify(raw: unknown): PendingExitNotify | null {
   }
   return {
     serverInstanceId: item.serverInstanceId,
+    ...(typeof item.serverBaseUrl === 'string' ? { serverBaseUrl: item.serverBaseUrl } : {}),
     runId: item.runId,
     runToken: item.runToken,
     intent: item.intent,
@@ -125,20 +127,13 @@ export async function readPendingExitNotifies(
   preferences: Pick<PreferencesLike, 'get'> = Preferences,
   now: number = Date.now(),
 ): Promise<PendingExitNotify[]> {
-  try {
-    const { value } = await preferences.get({ key: PENDING_EXIT_NOTIFIES_KEY });
-    if (!value) return [];
-    const parsed = JSON.parse(value) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const items: PendingExitNotify[] = [];
-    for (const raw of parsed) {
-      const item = parsePendingExitNotify(raw);
-      if (item) items.push(item);
-    }
-    return sanitizePendingExitNotifies(items, now);
-  } catch {
-    return [];
-  }
+  const { value } = await preferences.get({ key: PENDING_EXIT_NOTIFIES_KEY });
+  if (value === null) return [];
+  const parsed = JSON.parse(value) as unknown;
+  if (!Array.isArray(parsed)) throw new Error('INVALID_PENDING_EXIT_NOTIFIES');
+  const items = parsed.map(parsePendingExitNotify);
+  if (items.some((item) => item === null)) throw new Error('INVALID_PENDING_EXIT_NOTIFIES');
+  return sanitizePendingExitNotifies(items as PendingExitNotify[], now);
 }
 
 async function writePendingExitNotifies(
@@ -152,20 +147,39 @@ async function writePendingExitNotifies(
   await preferences.set({ key: PENDING_EXIT_NOTIFIES_KEY, value: JSON.stringify(items) });
 }
 
+let queueOperation: Promise<unknown> = Promise.resolve();
+function serializeQueue<T>(operation: () => Promise<T>): Promise<T> {
+  const result = queueOperation.then(operation, operation);
+  queueOperation = result.catch(() => undefined);
+  return result;
+}
+
+const queueListeners = new Set<() => void>();
+export function onPendingExitQueueChanged(listener: () => void): () => void {
+  queueListeners.add(listener);
+  return () => { queueListeners.delete(listener); };
+}
+function signalQueueChanged(): void {
+  queueListeners.forEach((listener) => listener());
+}
+
 export async function enqueuePendingExitNotify(
   preferences: PreferencesLike,
   notify: Omit<PendingExitNotify, 'retryCount'> & { retryCount?: number },
   now: number = Date.now(),
 ): Promise<PendingExitNotify[]> {
+  return serializeQueue(async () => {
   const items = await readPendingExitNotifies(preferences, now);
   const key = pendingExitNotifyKey(notify);
   const existing = items.find((item) => pendingExitNotifyKey(item) === key);
   if (existing) {
     existing.runToken = notify.runToken;
     existing.intent = notify.intent;
+    existing.serverBaseUrl = notify.serverBaseUrl;
   } else {
     items.push({
       serverInstanceId: notify.serverInstanceId,
+      serverBaseUrl: notify.serverBaseUrl,
       runId: notify.runId,
       runToken: notify.runToken,
       intent: notify.intent,
@@ -175,7 +189,9 @@ export async function enqueuePendingExitNotify(
   }
   const next = sanitizePendingExitNotifies(items, now);
   await writePendingExitNotifies(preferences, next);
+  signalQueueChanged();
   return next;
+  });
 }
 
 function extractStatus(error: unknown): number | null {
@@ -210,6 +226,9 @@ export async function notifyServerExitStrict(
   timeoutMs: number,
   client: Pick<typeof apiClient, 'requestUnchecked'> = apiClient,
 ): Promise<void> {
+  if (item.serverBaseUrl === undefined || item.serverBaseUrl !== apiClient.getBaseUrl()) {
+    throw new Error('PENDING_EXIT_TARGET_MISMATCH');
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
   try {
@@ -232,6 +251,7 @@ export async function notifyServerExitStrict(
 export async function attemptPendingExitNotify(
   options: PendingExitFlushDeps & { item: PendingExitNotify },
 ): Promise<'delivered' | 'retry'> {
+  return serializeQueue(async () => {
   const preferences = options.preferences ?? Preferences;
   const send: PendingExitNotifySend =
     options.send ?? ((item, timeoutMs) => notifyServerExitStrict(item, timeoutMs));
@@ -239,7 +259,8 @@ export async function attemptPendingExitNotify(
   const now = (options.now ?? Date.now)();
   const items = await readPendingExitNotifies(preferences, now);
   const key = pendingExitNotifyKey(options.item);
-  const queued = items.find((item) => pendingExitNotifyKey(item) === key) ?? options.item;
+  const queued = items.find((item) => pendingExitNotifyKey(item) === key);
+  if (!queued) return 'delivered';
   let outcome: 'delivered' | 'retry';
   try {
     await send(queued, timeoutMs);
@@ -263,6 +284,7 @@ export async function attemptPendingExitNotify(
     : [...items, updated];
   await writePendingExitNotifies(preferences, sanitizePendingExitNotifies(next, now));
   return 'retry';
+  });
 }
 
 export async function flushPendingExitNotifies(

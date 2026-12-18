@@ -188,4 +188,32 @@ describe('device-level pending_exit_notifies queue', () => {
     expect(online).toEqual({ sent: 2, dequeued: 2, kept: 0 });
     expect(send).toHaveBeenCalledTimes(2);
   });
+  it('serializes enqueue while a send is in flight and propagates read errors', async () => {
+    const prefs = memoryPreferences();
+    await enqueuePendingExitNotify(prefs, notify(), NOW);
+    let release!: () => void;
+    let started!: () => void;
+    const begun = new Promise<void>((resolve) => { started = resolve; });
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const attempt = attemptPendingExitNotify({ preferences: prefs, item: notify(), now: () => NOW,
+      send: async () => { started(); await blocked; } });
+    await begun;
+    const enqueue = enqueuePendingExitNotify(prefs, notify({ runId: 43 }), NOW);
+    release();
+    await Promise.all([attempt, enqueue]);
+    expect((await readPendingExitNotifies(prefs, NOW)).map((item) => item.runId)).toEqual([43]);
+    const broken = { ...prefs, get: async () => { throw new Error('read failed'); } };
+    await expect(enqueuePendingExitNotify(broken, notify(), NOW)).rejects.toThrow('read failed');
+    prefs.data.set(PENDING_EXIT_NOTIFIES_KEY, '{');
+    await expect(readPendingExitNotifies(prefs, NOW)).rejects.toThrow();
+  });
+
+  it('retains a notification when its saved server differs from the active target', async () => {
+    const prefs = memoryPreferences();
+    const item = notify({ serverBaseUrl: 'https://server-a.invalid' });
+    await enqueuePendingExitNotify(prefs, item, NOW);
+    await expect(attemptPendingExitNotify({ preferences: prefs, item, now: () => NOW })).resolves.toBe('retry');
+    expect(await readPendingExitNotifies(prefs, NOW)).toHaveLength(1);
+  });
+
 });

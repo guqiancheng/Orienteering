@@ -702,6 +702,22 @@ describe('member return-home, logout and lightweight isolation (G04/G05/G10)', (
     expect(creds?.athleteId).toBe(1);
   });
 
+  it('recovers return-home credentials after a storage failure immediately after journal persistence', async () => {
+    const prefs = memoryPreferences(baseInitialPreferences());
+    const handle = await joinedHandle(prefs, 'payload-complete');
+    const key = activeRunCredentialsKey('srv-a', 1);
+    prefs.failSetKeys.add(key);
+    await expect(returnToMemberHub({
+      session: memberPlayerSession(), memberSession: memberSessionFixture(), handle, preferences: prefs,
+      listPhotos: async () => [], listTracks: async () => [], deletePhoto: async () => undefined,
+      stopService: async () => undefined, isOnline: () => false, now: () => T0,
+    })).rejects.toThrow();
+    expect(JSON.parse(prefs.data.get(PENDING_CLEANUP_KEY) ?? '{}').preservedCredentials.session.runToken).toBe('run-token-1');
+    prefs.failSetKeys.delete(key);
+    await resumePendingCleanup({ preferences: prefs, handle, deletePhoto: async () => undefined });
+    expect((await loadActiveRunCredentials('srv-a', 1, prefs))?.session.runToken).toBe('run-token-1');
+  });
+
   it('mid-run return to hub notifies ABANDON and does not keep active credentials', async () => {
     const prefs = memoryPreferences(baseInitialPreferences());
     const handle = await joinedHandle(prefs, 'racing');
@@ -838,4 +854,26 @@ describe('member return-home, logout and lightweight isolation (G04/G05/G10)', (
     expect([...prefs.data.keys()].some((key) => key.startsWith('athlete_history_'))).toBe(false);
     expect(prefs.data.has(ATHLETE_SESSION_KEY)).toBe(false);
   });
+});
+
+
+describe('pending cleanup failure boundaries', () => {
+  it('does not treat storage failures or damaged journals as absent cleanup', async () => {
+    const prefs = memoryPreferences({ [PENDING_CLEANUP_KEY]: '{' });
+    await expect(resumePendingCleanup({ preferences: prefs })).rejects.toThrow();
+    await expect(readPendingCleanup({ get: async () => { throw new Error('read failed'); } })).rejects.toThrow('read failed');
+  });
+  it('restores journaled member credentials before clearing the old session', async () => {
+    const session = memberPlayerSession();
+    const prefs = memoryPreferences({ [PENDING_CLEANUP_KEY]: JSON.stringify({
+      scope: 'RACE_LEAVE', runId: session.runId, photoFiles: [], trackFiles: [],
+      needStopService: false, pendingNotify: null,
+      preservedCredentials: { serverInstanceId: 'srv-a', athleteId: 1, session, savedAt: T0 },
+    }) });
+    const handle = await createStoreHandle(prefs);
+    await resumePendingCleanup({ preferences: prefs, handle });
+    expect((await loadActiveRunCredentials('srv-a', 1, prefs))?.session.runToken).toBe(session.runToken);
+    expect(prefs.data.has(PENDING_CLEANUP_KEY)).toBe(false);
+  });
+
 });

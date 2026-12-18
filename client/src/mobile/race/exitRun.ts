@@ -48,6 +48,7 @@ export type CleanupScope = 'RACE_LEAVE' | 'TRAINING_LEAVE' | 'MEMBER_LOGOUT';
 
 export interface PendingNotifyRecord {
   serverInstanceId: string;
+  serverBaseUrl?: string;
   runId: number;
   runToken: string;
   intent: ExitIntent;
@@ -65,6 +66,7 @@ export interface PendingCleanup {
   trackFiles: string[];
   needStopService: boolean;
   pendingNotify: PendingNotifyRecord | null;
+  preservedCredentials?: { serverInstanceId: string; athleteId: number; session: PlayerSession; savedAt: number } | null;
 }
 
 export type ExitNavigator = (to: string, options: { replace: boolean }) => void;
@@ -244,6 +246,7 @@ function parsePendingNotify(raw: unknown): PendingNotifyRecord | null {
   }
   return {
     serverInstanceId: item.serverInstanceId,
+    ...(typeof item.serverBaseUrl === 'string' ? { serverBaseUrl: item.serverBaseUrl } : {}),
     runId: item.runId,
     runToken: item.runToken,
     intent: item.intent,
@@ -254,30 +257,29 @@ function parsePendingNotify(raw: unknown): PendingNotifyRecord | null {
 export async function readPendingCleanup(
   preferences: Pick<PreferencesLike, 'get'> = Preferences,
 ): Promise<PendingCleanup | null> {
-  try {
-    const { value } = await preferences.get({ key: PENDING_CLEANUP_KEY });
-    if (!value) {
-      return null;
-    }
-    const parsed = JSON.parse(value) as Partial<PendingCleanup>;
-    if (!parsed || typeof parsed !== 'object') {
-      return null;
-    }
-    const scope: CleanupScope =
-      parsed.scope === 'TRAINING_LEAVE' || parsed.scope === 'MEMBER_LOGOUT'
-        ? parsed.scope
-        : 'RACE_LEAVE';
-    return {
-      scope,
-      runId: typeof parsed.runId === 'number' ? parsed.runId : null,
-      photoFiles: normalizePhotoFiles(Array.isArray(parsed.photoFiles) ? parsed.photoFiles : []),
-      trackFiles: normalizePhotoFiles(Array.isArray(parsed.trackFiles) ? parsed.trackFiles : []),
-      needStopService: parsed.needStopService === true,
-      pendingNotify: parsePendingNotify(parsed.pendingNotify),
-    };
-  } catch {
-    return null;
+  const { value } = await preferences.get({ key: PENDING_CLEANUP_KEY });
+  if (value === null) return null;
+  const parsed = JSON.parse(value) as Partial<PendingCleanup>;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+      (parsed.scope !== undefined && !['RACE_LEAVE', 'TRAINING_LEAVE', 'MEMBER_LOGOUT'].includes(parsed.scope)) ||
+      !Array.isArray(parsed.photoFiles) ||
+      (parsed.trackFiles !== undefined && !Array.isArray(parsed.trackFiles)) ||
+      (parsed.pendingNotify != null && !parsePendingNotify(parsed.pendingNotify)) ||
+      (parsed.preservedCredentials != null &&
+       (!parsed.preservedCredentials.serverInstanceId || !Number.isSafeInteger(parsed.preservedCredentials.athleteId) ||
+        parsed.preservedCredentials.athleteId < 1 || !parsed.preservedCredentials.session?.runToken ||
+        !Number.isFinite(parsed.preservedCredentials.savedAt)))) {
+    throw new Error('INVALID_PENDING_CLEANUP');
   }
+  return {
+    scope: parsed.scope ?? 'RACE_LEAVE',
+    runId: typeof parsed.runId === 'number' ? parsed.runId : null,
+    photoFiles: normalizePhotoFiles(parsed.photoFiles),
+    trackFiles: normalizePhotoFiles(parsed.trackFiles ?? []),
+    needStopService: parsed.needStopService === true,
+    pendingNotify: parsePendingNotify(parsed.pendingNotify),
+    preservedCredentials: parsed.preservedCredentials ?? null,
+  };
 }
 
 async function writePendingCleanup(
@@ -499,6 +501,9 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
       'local';
     pendingNotify = {
       serverInstanceId,
+      serverBaseUrl: memberSession
+        ? (memberSession.serverInstanceId === serverInstanceId ? memberSession.serverBaseUrl : undefined)
+        : (serverInstanceId === 'local' ? apiClient.getBaseUrl() : undefined),
       runId: run.runId,
       runToken: run.runToken,
       intent: options.intent,
@@ -506,6 +511,17 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
     };
   }
   const needStopService = options.needStopService ?? previous?.needStopService ?? false;
+
+  const preservedCredentials = previous?.preservedCredentials ?? (
+    options.preserveCredentials && memberSession && playerSession
+      ? {
+          serverInstanceId: playerSession.serverInstanceId ?? memberSession.serverInstanceId,
+          athleteId: playerSession.athleteId ?? memberSession.athlete.id,
+          session: { ...playerSession, entryMode: 'MEMBER' as const, athleteId: playerSession.athleteId ?? memberSession.athlete.id },
+          savedAt: now(),
+        }
+      : null
+  );
 
   // 2. Single atomic persistence of pending_cleanup (including pendingNotify).
   releaseUrls();
@@ -516,6 +532,7 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
     trackFiles,
     needStopService,
     pendingNotify,
+    preservedCredentials,
   };
   try {
     await writePendingCleanup(record, preferences);
@@ -567,23 +584,9 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
       await handle.clearPersisted();
       await clearSessionPreferences(preferences);
     } else {
-      if (options.preserveCredentials && memberSession && playerSession) {
-        const athleteId = playerSession.athleteId ?? memberSession.athlete.id;
-        const serverInstanceId =
-          playerSession.serverInstanceId ?? memberSession.serverInstanceId;
-        if (
-          serverInstanceId &&
-          athleteId &&
-          (playerSession.entryMode === 'MEMBER' || memberSession.athlete.id === athleteId)
-        ) {
-          await saveActiveRunCredentials(
-            serverInstanceId,
-            athleteId,
-            { ...playerSession, entryMode: 'MEMBER', athleteId },
-            now(),
-            preferences,
-          );
-        }
+      if (preservedCredentials) {
+        await saveActiveRunCredentials(preservedCredentials.serverInstanceId, preservedCredentials.athleteId,
+          preservedCredentials.session, preservedCredentials.savedAt, preferences);
       } else if (memberSession && runId !== null) {
         const athleteId = options.athleteId ?? playerSession?.athleteId ?? memberSession.athlete.id;
         const stored = await loadActiveRunCredentials(
@@ -688,6 +691,10 @@ export async function resumePendingCleanup(
   }
 
   try {
+    if (record.preservedCredentials && record.scope !== 'MEMBER_LOGOUT') {
+      const saved = record.preservedCredentials;
+      await saveActiveRunCredentials(saved.serverInstanceId, saved.athleteId, saved.session, saved.savedAt, preferences);
+    }
     if (record.scope === 'MEMBER_LOGOUT') {
       const memberSession = await loadAthleteSession(preferences);
       await clearAthleteSession(preferences);
