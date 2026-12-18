@@ -70,6 +70,13 @@ TRAINING_ERROR_RESPONSES[413] = {
 router = APIRouter(tags=["athlete"], responses=TRAINING_ERROR_RESPONSES)
 Db = Annotated[Session, Depends(get_db)]
 
+
+async def _raw_request_body(request: Request) -> bytes:
+    return await request.body()
+
+
+RawBody = Annotated[bytes, Depends(_raw_request_body)]
+
 _FAILURE_REASON_LABELS = {
     "MISSING": "缺件",
     "NOT_PASSED": "未通过",
@@ -309,6 +316,7 @@ def generate_training_run_poster(id: int, request: Request, db: Db) -> Response:
 def finish_training_run(
     id: int,
     payload: TrainingFinishRequest,
+    raw_body: RawBody,
     request: Request,
     db: Db,
 ) -> TrainingFinishResponse:
@@ -319,7 +327,7 @@ def finish_training_run(
         run = require_training_upload_token(request, db, id)
         now_ms = utc_now_ms()
         ensure_training_window_open(run, now_ms)
-        if normalized_sha != canonical_training_finish_sha256(payload):
+        if normalized_sha != canonical_training_finish_sha256(raw_body):
             raise ApiError(
                 422,
                 "VALIDATION_ERROR",

@@ -805,6 +805,77 @@ def test_r2_finish_verifies_canonical_payload_sha256(tmp_path: Path) -> None:
     assert changed.json()["code"] == "TRAINING_CONFLICT"
 
 
+def test_r3_finish_accepts_javascript_canonical_digest_and_replay(tmp_path: Path) -> None:
+    holder: dict[str, int] = {}
+
+    def seed(db: Session) -> None:
+        ev = _seed_event(db, status="ENDED", allow_post_event_training=True)
+        ath = _seed_athlete(db)
+        holder.update(event=ev.id, athlete=ath.id)
+
+    client, settings, session_factory = _make_app(tmp_path, seed_fn=seed)
+    with session_factory() as db:
+        athlete = db.get(Athlete, holder["athlete"])
+        assert athlete is not None
+        athlete_token, _ = issue_athlete_token(settings, athlete)
+
+    prep = client.post(
+        "/api/v1/athlete/training-runs/prepare",
+        headers={"Authorization": f"Bearer {athlete_token}"},
+        json={"event_id": holder["event"], "client_training_id": "r3-js-digest"},
+    ).json()
+    rid = prep["training_run_id"]
+    up_headers = {
+        "Authorization": f"Bearer {prep['training_upload_token']}",
+        "Content-Type": "application/json",
+    }
+
+    # JavaScript JSON.stringify(8.0) emits 8; this fixture was generated with
+    # Node's JSON.stringify (keys sorted) + SHA-256 and must stay accepted.
+    punches = _valid_punches()
+    for punch in punches:
+        punch["accuracy_m"] = 8
+    body = _finish_body(punches=punches)
+    assert body["payload_sha256"] == (
+        "44b2749a2e0961c8bba4a2a24ec73d9c7f92b4d7b6841b55a73ace0b0aa543e6"
+    )
+    raw = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
+    first = client.post(
+        f"/api/v1/athlete/training-runs/{rid}/finish", headers=up_headers, content=raw
+    )
+    assert first.status_code == 200
+    assert first.json()["deduplicated"] is False
+    assert first.json()["outcome"] == "VALID"
+
+    replay = client.post(
+        f"/api/v1/athlete/training-runs/{rid}/finish", headers=up_headers, content=raw
+    )
+    assert replay.status_code == 200
+    assert replay.json()["deduplicated"] is True
+
+    tampered_raw = raw.replace(b'"accuracy_m":8', b'"accuracy_m":9', 1)
+    tampered = client.post(
+        f"/api/v1/athlete/training-runs/{rid}/finish", headers=up_headers, content=tampered_raw
+    )
+    assert tampered.status_code == 422
+    assert tampered.json()["code"] == "VALIDATION_ERROR"
+
+    changed_raw = raw.replace(b'"accuracy_m":8', b'"accuracy_m":9').replace(
+        body["payload_sha256"].encode("ascii"),
+        _canonical_payload_sha(
+            {**{k: v for k, v in body.items() if k != "payload_sha256"},
+             "punches": [{**punch, "accuracy_m": 9} for punch in punches]}
+        ).encode("ascii"),
+    )
+    changed = client.post(
+        f"/api/v1/athlete/training-runs/{rid}/finish", headers=up_headers, content=changed_raw
+    )
+    assert changed.status_code == 409
+    assert changed.json()["code"] == "TRAINING_CONFLICT"
+
+
 def test_r2_long_offline_submission_returns_410_window_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

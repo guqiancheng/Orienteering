@@ -180,24 +180,62 @@ def require_training_upload_token(
     return training_run
 
 
-def canonical_training_finish_sha256(payload: TrainingFinishRequest) -> str:
-    """Recompute the documented canonical SHA-256 of a finish body.
+class _RawJsonNumber(str):
+    """Keeps a received JSON number literal verbatim during canonicalization."""
 
-    Matches ``TrainingFinishRequest``'s contract: UTF-8 JSON of the fields sent
-    by the client (``payload_sha256`` omitted, unset defaults omitted), keys
-    sorted and separators ``(",", ":")`` with ``ensure_ascii=False``.
+
+def _reject_json_constant(value: str) -> Any:
+    raise ValueError(f"Non-standard JSON constant is not allowed: {value}")
+
+
+def _canonical_json_text(value: Any) -> str:
+    if isinstance(value, _RawJsonNumber):
+        return str(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if value is None:
+        return "null"
+    if isinstance(value, list):
+        return "[" + ",".join(_canonical_json_text(item) for item in value) + "]"
+    if isinstance(value, dict):
+        parts = [
+            f"{json.dumps(key, ensure_ascii=False)}:{_canonical_json_text(value[key])}"
+            for key in sorted(value)
+        ]
+        return "{" + ",".join(parts) + "}"
+    raise ApiError(
+        422, "VALIDATION_ERROR", "Finish payload contains an unsupported JSON value"
+    )
+
+
+def canonical_training_finish_sha256(raw_body: bytes) -> str:
+    """Recompute the documented canonical SHA-256 from the raw finish JSON body.
+
+    Uses the received JSON text as the source of truth so number literals stay
+    verbatim (JavaScript's ``8`` stays ``8`` instead of Pydantic's ``8.0``).
+    Keys are sorted, separators compacted and non-ASCII characters emitted as
+    UTF-8 while omitting the top-level ``payload_sha256`` field.
     """
 
-    canonical_body = payload.model_dump(
-        mode="json", exclude_unset=True, exclude={"payload_sha256"}
-    )
-    encoded = json.dumps(
-        canonical_body,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
+    try:
+        parsed = json.loads(
+            raw_body,
+            parse_float=_RawJsonNumber,
+            parse_int=_RawJsonNumber,
+            parse_constant=_reject_json_constant,
+        )
+    except (UnicodeDecodeError, ValueError, TypeError) as exc:
+        raise ApiError(
+            422, "VALIDATION_ERROR", "Finish payload is not valid JSON"
+        ) from exc
+    if not isinstance(parsed, dict):
+        raise ApiError(422, "VALIDATION_ERROR", "Finish payload must be a JSON object")
+    parsed.pop("payload_sha256", None)
+    return hashlib.sha256(_canonical_json_text(parsed).encode("utf-8")).hexdigest()
 
 
 def ordered_training_uploaded_keys(db: Session, training_run_id: int) -> list[str]:
