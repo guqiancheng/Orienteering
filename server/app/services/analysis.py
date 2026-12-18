@@ -3,8 +3,15 @@
 Everything here is read-only:
 
 * ``build_event_analysis`` aggregates race and/or training tracks of one event
-  with a constant number of queries, streaming every gzip segment so memory is
-  bounded by the heat grid, decimated previews and capped hotspot clusters.
+  with a constant number of queries. Segment metadata is loaded without the
+  payload blobs, every gzip blob is streamed row-by-row (never ``.all()``) and
+  points are folded into fixed-size structures: the heat grid (<= 64x64),
+  capped hotspot clusters, per-leg summaries and at most ``MAX_PREVIEW_OWNERS``
+  decimated previews of ``PREVIEW_MAX_POINTS`` points each. A lightweight
+  first streaming pass only computes the heat bounding box so the grid can be
+  filled in one bounded second pass.
+* ``build_event_race_heatmap`` exposes the same bounded two-pass heat grid over
+  one event's RACE tracks for the poster thumbnail.
 * ``load_owner_segments`` returns the full ordered segments of one owner for
   on-demand lazy loading (boot/device gaps are annotated).
 * ``build_track_reference`` returns a race run's ordered segments plus optional
@@ -18,7 +25,6 @@ import io
 import json
 import math
 import zlib
-from array import array
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
@@ -61,8 +67,11 @@ from app.services.training import get_training_run
 #: Heat grid bounds: at most 64x64 cells (4096 total) regardless of input size.
 HEATMAP_MAX_DIM = 64
 HEATMAP_TARGET_CELLS = 2304
-#: Per-owner decimated preview cap.
+#: Per-owner decimated preview cap and maximum owners carrying an inline preview.
 PREVIEW_MAX_POINTS = 200
+MAX_PREVIEW_OWNERS = 100
+#: Rows fetched per streaming batch while decompressing track blobs.
+TRACK_STREAM_BATCH = 1
 #: Stop detection: stay within 8 m for at least 10 s.
 STOP_RADIUS_M = 8.0
 STOP_MIN_DURATION_MS = 10_000
@@ -81,6 +90,21 @@ class _RawPoint:
     captured_at_device: int | None
 
 
+@dataclass(frozen=True)
+class _TrackMeta:
+    """Lightweight track metadata loaded without the gzip payload blob."""
+
+    id: int
+    owner_type: str
+    owner_id: int
+    segment_key: str
+    segment_seq: int
+    start_boot_id: str
+    start_elapsed_ms: int
+    point_count: int
+    uploaded_at: int
+
+
 @dataclass
 class _LegAccumulator:
     total_m: float = 0.0
@@ -88,6 +112,50 @@ class _LegAccumulator:
     last_lng: float | None = None
     last_lat: float | None = None
     last_boot: str | None = None
+
+
+@dataclass
+class _LegWindow:
+    """Per-segment leg summary merged later in annotation order."""
+
+    total_m: float = 0.0
+    point_count: int = 0
+    first_lng: float | None = None
+    first_lat: float | None = None
+    last_lng: float | None = None
+    last_lat: float | None = None
+
+
+@dataclass
+class _LegStats:
+    """Online per-leg sample statistics across owners (bounded memory)."""
+
+    sample_count: int = 0
+    sum_m: float = 0.0
+    max_m: float = 0.0
+
+    def add(self, distance_m: float) -> None:
+        self.sample_count += 1
+        self.sum_m += distance_m
+        if distance_m > self.max_m:
+            self.max_m = distance_m
+
+
+@dataclass(frozen=True)
+class _OwnerPlan:
+    owner_type: str
+    owner_id: int
+    track_ids: tuple[int, ...]
+    decimation_step: int
+    include_preview: bool
+    intervals_by_boot: dict[str, list[_LegInterval]]
+
+
+@dataclass(frozen=True)
+class _TrackPlan:
+    meta: _TrackMeta
+    owner: _OwnerPlan
+    point_offset: int
 
 
 @dataclass(frozen=True)
@@ -227,54 +295,132 @@ def _flush_stop(stop_anchor: list[float] | None, clusters: list[_StopCluster]) -
         _record_stop(clusters, stop_anchor[0], stop_anchor[1], duration_ms)
 
 
-def _build_heatmap(lngs: array, lats: array) -> HeatmapGrid:
-    min_lng = max_lng = float(lngs[0])
-    min_lat = max_lat = float(lats[0])
-    for index in range(1, len(lngs)):
-        lng = float(lngs[index])
-        lat = float(lats[index])
-        if lng < min_lng:
-            min_lng = lng
-        elif lng > max_lng:
-            max_lng = lng
-        if lat < min_lat:
-            min_lat = lat
-        elif lat > max_lat:
-            max_lat = lat
+def _heat_dimensions(
+    min_lng: float, min_lat: float, max_lng: float, max_lat: float
+) -> tuple[int, int]:
     span_lng = max_lng - min_lng
     span_lat = max_lat - min_lat
     mean_lat = (min_lat + max_lat) / 2.0
     aspect_x = span_lng * math.cos(math.radians(mean_lat))
     aspect_y = span_lat
     if aspect_x <= 0.0 and aspect_y <= 0.0:
-        cols = rows = 1
-    elif aspect_y <= 0.0:
-        cols = HEATMAP_MAX_DIM
-        rows = 1
-    elif aspect_x <= 0.0:
-        cols = 1
-        rows = HEATMAP_MAX_DIM
-    else:
-        aspect = aspect_x / aspect_y
-        cols = int(round(math.sqrt(HEATMAP_TARGET_CELLS * aspect)))
-        cols = min(HEATMAP_MAX_DIM, max(1, cols))
-        rows = int(round(cols / aspect))
-        rows = min(HEATMAP_MAX_DIM, max(1, rows))
+        return 1, 1
+    if aspect_y <= 0.0:
+        return HEATMAP_MAX_DIM, 1
+    if aspect_x <= 0.0:
+        return 1, HEATMAP_MAX_DIM
+    aspect = aspect_x / aspect_y
+    cols = int(round(math.sqrt(HEATMAP_TARGET_CELLS * aspect)))
+    cols = min(HEATMAP_MAX_DIM, max(1, cols))
+    rows = int(round(cols / aspect))
+    rows = min(HEATMAP_MAX_DIM, max(1, rows))
+    return cols, rows
+
+
+def _bump_heat_cell(
+    values: list[float],
+    lng: float,
+    lat: float,
+    *,
+    min_lng: float,
+    min_lat: float,
+    cols: int,
+    rows: int,
+    inv_lng: float,
+    inv_lat: float,
+) -> None:
+    col = int((lng - min_lng) * inv_lng) if inv_lng else 0
+    if col >= cols:
+        col = cols - 1
+    elif col < 0:
+        col = 0
+    row = int((lat - min_lat) * inv_lat) if inv_lat else 0
+    if row >= rows:
+        row = rows - 1
+    elif row < 0:
+        row = 0
+    values[row * cols + col] += 1.0
+
+
+def _iter_scope_blobs(
+    db: Session, event_id: int, scope: AnalysisScope
+) -> Iterator[tuple[int, bytes]]:
+    """Stream ``(track_id, points_blob)`` one row at a time, converting GCJ lazily."""
+
+    if scope in (AnalysisScope.RACE, AnalysisScope.COMPARE):
+        result = db.execute(
+            select(RunTrack.id, RunTrack.points_blob)
+            .where(RunTrack.owner_type == "RACE", RunTrack.event_id == event_id)
+            .order_by(RunTrack.id)
+        )
+        for track_id, blob in result.yield_per(TRACK_STREAM_BATCH):
+            yield int(track_id), blob
+    if scope in (AnalysisScope.TRAINING, AnalysisScope.COMPARE):
+        result = db.execute(
+            select(RunTrack.id, RunTrack.points_blob)
+            .join(TrainingRun, TrainingRun.id == RunTrack.training_run_id)
+            .where(RunTrack.owner_type == "TRAINING", TrainingRun.event_id == event_id)
+            .order_by(RunTrack.id)
+        )
+        for track_id, blob in result.yield_per(TRACK_STREAM_BATCH):
+            yield int(track_id), blob
+
+
+def _compute_heat_bbox(
+    db: Session, event_id: int, scope: AnalysisScope
+) -> tuple[float, float, float, float] | None:
+    """First streaming pass: GCJ-02 bounding box without retaining points."""
+
+    found = False
+    min_lng = min_lat = max_lng = max_lat = 0.0
+    for _track_id, blob in _iter_scope_blobs(db, event_id, scope):
+        for raw in iter_track_points(blob):
+            lng_gcj02, lat_gcj02 = wgs84_to_gcj02(raw.lng_wgs84, raw.lat_wgs84)
+            if not found:
+                min_lng = max_lng = lng_gcj02
+                min_lat = max_lat = lat_gcj02
+                found = True
+                continue
+            if lng_gcj02 < min_lng:
+                min_lng = lng_gcj02
+            elif lng_gcj02 > max_lng:
+                max_lng = lng_gcj02
+            if lat_gcj02 < min_lat:
+                min_lat = lat_gcj02
+            elif lat_gcj02 > max_lat:
+                max_lat = lat_gcj02
+    if not found:
+        return None
+    return (min_lng, min_lat, max_lng, max_lat)
+
+
+def build_event_race_heatmap(db: Session, event_id: int) -> HeatmapGrid | None:
+    """Bounded two-pass heat grid over one event's RACE tracks (poster thumbnail)."""
+
+    bbox = _compute_heat_bbox(db, event_id, AnalysisScope.RACE)
+    if bbox is None:
+        return None
+    min_lng, min_lat, max_lng, max_lat = bbox
+    cols, rows = _heat_dimensions(min_lng, min_lat, max_lng, max_lat)
     values = [0.0] * (cols * rows)
+    span_lng = max_lng - min_lng
+    span_lat = max_lat - min_lat
     inv_lng = cols / span_lng if span_lng > 0.0 else 0.0
     inv_lat = rows / span_lat if span_lat > 0.0 else 0.0
-    for lng_value, lat_value in zip(lngs, lats, strict=True):
-        col = int((float(lng_value) - min_lng) * inv_lng) if inv_lng else 0
-        if col >= cols:
-            col = cols - 1
-        elif col < 0:
-            col = 0
-        row = int((float(lat_value) - min_lat) * inv_lat) if inv_lat else 0
-        if row >= rows:
-            row = rows - 1
-        elif row < 0:
-            row = 0
-        values[row * cols + col] += 1.0
+    for _track_id, blob in _iter_scope_blobs(db, event_id, AnalysisScope.RACE):
+        for raw in iter_track_points(blob):
+            lng_gcj02, lat_gcj02 = wgs84_to_gcj02(raw.lng_wgs84, raw.lat_wgs84)
+            _bump_heat_cell(
+                values,
+                lng_gcj02,
+                lat_gcj02,
+                min_lng=min_lng,
+                min_lat=min_lat,
+                cols=cols,
+                rows=rows,
+                inv_lng=inv_lng,
+                inv_lat=inv_lat,
+            )
     return HeatmapGrid(
         cols=cols,
         rows=rows,
@@ -282,6 +428,90 @@ def _build_heatmap(lngs: array, lats: array) -> HeatmapGrid:
         values=values,
         bbox_gcj02=[min_lng, min_lat, max_lng, max_lat],
     )
+
+
+def _load_track_metas(
+    db: Session, event_id: int, scope: AnalysisScope
+) -> list[_TrackMeta]:
+    """Load only track metadata (no payload blobs) for the requested scope."""
+
+    metas: list[_TrackMeta] = []
+    columns = (
+        RunTrack.id,
+        RunTrack.run_id,
+        RunTrack.training_run_id,
+        RunTrack.segment_key,
+        RunTrack.segment_seq,
+        RunTrack.start_boot_id,
+        RunTrack.start_elapsed_ms,
+        RunTrack.point_count,
+        RunTrack.uploaded_at,
+    )
+    if scope in (AnalysisScope.RACE, AnalysisScope.COMPARE):
+        for (
+            track_id,
+            run_id,
+            _training_run_id,
+            segment_key,
+            segment_seq,
+            start_boot_id,
+            start_elapsed_ms,
+            point_count,
+            uploaded_at,
+        ) in db.execute(
+            select(*columns).where(
+                RunTrack.owner_type == "RACE", RunTrack.event_id == event_id
+            )
+        ):
+            if run_id is None:
+                continue
+            metas.append(
+                _TrackMeta(
+                    id=int(track_id),
+                    owner_type="RACE",
+                    owner_id=int(run_id),
+                    segment_key=str(segment_key),
+                    segment_seq=int(segment_seq),
+                    start_boot_id=str(start_boot_id),
+                    start_elapsed_ms=int(start_elapsed_ms),
+                    point_count=int(point_count),
+                    uploaded_at=int(uploaded_at),
+                )
+            )
+    if scope in (AnalysisScope.TRAINING, AnalysisScope.COMPARE):
+        for (
+            track_id,
+            _run_id,
+            training_run_id,
+            segment_key,
+            segment_seq,
+            start_boot_id,
+            start_elapsed_ms,
+            point_count,
+            uploaded_at,
+        ) in db.execute(
+            select(*columns)
+            .join(TrainingRun, TrainingRun.id == RunTrack.training_run_id)
+            .where(
+                RunTrack.owner_type == "TRAINING", TrainingRun.event_id == event_id
+            )
+        ):
+            if training_run_id is None:
+                continue
+            metas.append(
+                _TrackMeta(
+                    id=int(track_id),
+                    owner_type="TRAINING",
+                    owner_id=int(training_run_id),
+                    segment_key=str(segment_key),
+                    segment_seq=int(segment_seq),
+                    start_boot_id=str(start_boot_id),
+                    start_elapsed_ms=int(start_elapsed_ms),
+                    point_count=int(point_count),
+                    uploaded_at=int(uploaded_at),
+                )
+            )
+    return metas
 
 
 def _build_stop_hotspots(clusters: Sequence[_StopCluster]) -> list[StopHotspot]:
@@ -516,7 +746,7 @@ def registration_for_event(
 def build_event_analysis(
     db: Session, event: Event, *, scope: AnalysisScope = AnalysisScope.RACE
 ) -> EventAnalysisResponse:
-    """Aggregate one event's coach analysis with constant query count."""
+    """Aggregate one event's coach analysis with bounded streaming memory."""
 
     checkpoints = ordered_checkpoints(db, event.id)
     control_count = sum(1 for checkpoint in checkpoints if checkpoint.kind == "CONTROL")
@@ -532,41 +762,16 @@ def build_event_analysis(
         else None
     )
 
-    tracks: list[RunTrack] = []
-    if scope in (AnalysisScope.RACE, AnalysisScope.COMPARE):
-        tracks.extend(
-            db.scalars(
-                select(RunTrack).where(
-                    RunTrack.owner_type == "RACE",
-                    RunTrack.event_id == event.id,
-                )
-            ).all()
-        )
-    if scope in (AnalysisScope.TRAINING, AnalysisScope.COMPARE):
-        tracks.extend(
-            db.scalars(
-                select(RunTrack)
-                .join(TrainingRun, TrainingRun.id == RunTrack.training_run_id)
-                .where(
-                    RunTrack.owner_type == "TRAINING",
-                    TrainingRun.event_id == event.id,
-                )
-            ).all()
-        )
+    metas = _load_track_metas(db, event.id, scope)
+    owners: dict[tuple[str, int], list[_TrackMeta]] = {}
+    for meta in metas:
+        owners.setdefault((meta.owner_type, meta.owner_id), []).append(meta)
 
     race_owner_ids = sorted(
-        {
-            track.run_id
-            for track in tracks
-            if track.owner_type == "RACE" and track.run_id is not None
-        }
+        owner_id for owner_type, owner_id in owners if owner_type == "RACE"
     )
     training_owner_ids = sorted(
-        {
-            track.training_run_id
-            for track in tracks
-            if track.owner_type == "TRAINING" and track.training_run_id is not None
-        }
+        owner_id for owner_type, owner_id in owners if owner_type == "TRAINING"
     )
     runs_by_id = {
         run.id: run
@@ -579,46 +784,22 @@ def build_event_analysis(
         ).all()
     }
 
-    owners: dict[tuple[str, int], list[RunTrack]] = {}
-    for track in tracks:
-        if track.owner_type == "RACE" and track.run_id is not None:
-            key = ("RACE", track.run_id)
-        elif track.owner_type == "TRAINING" and track.training_run_id is not None:
-            key = ("TRAINING", track.training_run_id)
-        else:
-            continue
-        owners.setdefault(key, []).append(track)
-
     direct_distances = (
         _leg_direct_distances(control_count, checkpoints) if control_count >= 1 else {}
     )
-    leg_samples: dict[int, list[float]] = {
-        leg: [] for leg in range(1, control_count + 2)
-    }
-
-    heat_lngs = array("d")
-    heat_lats = array("d")
-    stop_clusters: list[_StopCluster] = []
-    previews: list[TrackPreview] = []
+    owner_plans: list[_OwnerPlan] = []
+    track_plans: dict[int, _TrackPlan] = {}
     entry_modes: set[str] = set()
-    track_count = 0
-    segment_count = 0
-    point_count = 0
     max_uploaded_at: int | None = None
-    track_extent: MetricExtent | None = None
-
-    for (owner_type, owner_id), rows in sorted(
-        owners.items(), key=lambda item: (item[0][0], item[0][1])
+    for owner_index, ((owner_type, owner_id), rows) in enumerate(
+        sorted(owners.items(), key=lambda item: (item[0][0], item[0][1]))
     ):
         annotations = annotate_track_gaps(rows)
-        track_count += 1
+        ordered = [annotation.segment for annotation in annotations]
         db_point_total = sum(int(track.point_count) for track in rows)
         decimation_step = max(
             1, math.ceil(max(1, db_point_total) / PREVIEW_MAX_POINTS)
         )
-        preview_points: list[TrackPoint] = []
-        owner_points = 0
-
         if owner_type == "RACE":
             run = runs_by_id.get(owner_id)
             entry_modes.add(run.entry_mode if run is not None else EntryMode.LIGHTWEIGHT)
@@ -632,96 +813,219 @@ def build_event_analysis(
             if markers is not None and control_count >= 1
             else {}
         )
-        leg_accumulators: dict[int, _LegAccumulator] = {}
-
-        for annotation in annotations:
-            track = annotation.segment
-            segment_count += 1
+        owner_plan = _OwnerPlan(
+            owner_type=owner_type,
+            owner_id=owner_id,
+            track_ids=tuple(track.id for track in ordered),
+            decimation_step=decimation_step,
+            include_preview=owner_index < MAX_PREVIEW_OWNERS,
+            intervals_by_boot=intervals_by_boot,
+        )
+        owner_plans.append(owner_plan)
+        offset = 0
+        for track in ordered:
+            track_plans[track.id] = _TrackPlan(
+                meta=track, owner=owner_plan, point_offset=offset
+            )
+            offset += int(track.point_count)
             if max_uploaded_at is None or track.uploaded_at > max_uploaded_at:
                 max_uploaded_at = int(track.uploaded_at)
-            segment_boot = track.start_boot_id
-            segment_start_ms = int(track.start_elapsed_ms)
-            boot_intervals = intervals_by_boot.get(segment_boot, ())
-            stop_anchor: list[float] | None = None
-            for raw in iter_track_points(track.points_blob):
-                index = owner_points
-                owner_points += 1
-                lng_gcj02, lat_gcj02 = wgs84_to_gcj02(raw.lng_wgs84, raw.lat_wgs84)
-                heat_lngs.append(lng_gcj02)
-                heat_lats.append(lat_gcj02)
-                if (
-                    index % decimation_step == 0
-                    and len(preview_points) < PREVIEW_MAX_POINTS
-                ):
-                    preview_points.append(
-                        TrackPoint(
-                            lng_wgs84=raw.lng_wgs84,
-                            lat_wgs84=raw.lat_wgs84,
-                            accuracy_m=raw.accuracy_m,
-                            elapsed_ms=raw.elapsed_ms,
-                            captured_at_device=raw.captured_at_device,
-                        )
-                    )
-                if origin is not None:
-                    east, north = gcj02_to_metric(lng_gcj02, lat_gcj02, origin)
-                    track_extent = extend_extent(track_extent, east, north)
-                absolute_ms = segment_start_ms + raw.elapsed_ms
-                if stop_anchor is None:
-                    stop_anchor = [
-                        lng_gcj02,
-                        lat_gcj02,
-                        float(absolute_ms),
-                        float(absolute_ms),
-                    ]
-                elif (
-                    _approx_distance_m(
-                        lng_gcj02, lat_gcj02, stop_anchor[0], stop_anchor[1]
-                    )
-                    <= STOP_RADIUS_M
-                ):
-                    stop_anchor[3] = float(absolute_ms)
-                else:
-                    _flush_stop(stop_anchor, stop_clusters)
-                    stop_anchor = [
-                        lng_gcj02,
-                        lat_gcj02,
-                        float(absolute_ms),
-                        float(absolute_ms),
-                    ]
-                for interval in boot_intervals:
-                    if not (interval.start_ms <= absolute_ms <= interval.end_ms):
-                        continue
-                    accumulator = leg_accumulators.get(interval.leg_index)
-                    if accumulator is None:
-                        accumulator = _LegAccumulator()
-                        leg_accumulators[interval.leg_index] = accumulator
-                    if accumulator.last_lng is not None and accumulator.last_boot == segment_boot:
-                        accumulator.total_m += haversine_m(
-                            (accumulator.last_lng, accumulator.last_lat),  # type: ignore[arg-type]
-                            (lng_gcj02, lat_gcj02),
-                        )
-                    accumulator.last_lng = lng_gcj02
-                    accumulator.last_lat = lat_gcj02
-                    accumulator.last_boot = segment_boot
-                    accumulator.point_count += 1
-            _flush_stop(stop_anchor, stop_clusters)
 
+    bbox = _compute_heat_bbox(db, event.id, scope)
+    if bbox is not None:
+        min_lng, min_lat, max_lng, max_lat = bbox
+        heat_cols, heat_rows = _heat_dimensions(min_lng, min_lat, max_lng, max_lat)
+        heat_values = [0.0] * (heat_cols * heat_rows)
+        span_lng = max_lng - min_lng
+        span_lat = max_lat - min_lat
+        inv_lng = heat_cols / span_lng if span_lng > 0.0 else 0.0
+        inv_lat = heat_rows / span_lat if span_lat > 0.0 else 0.0
+    else:
+        min_lng = min_lat = max_lng = max_lat = 0.0
+        heat_cols = heat_rows = 0
+        heat_values: list[float] = []
+        inv_lng = inv_lat = 0.0
+
+    stop_clusters: list[_StopCluster] = []
+    preview_parts: dict[int, list[TrackPoint]] = {}
+    leg_windows: dict[int, dict[int, _LegWindow]] = {}
+    parsed_counts: dict[int, int] = {}
+    track_extent: MetricExtent | None = None
+
+    for track_id, blob in _iter_scope_blobs(db, event.id, scope):
+        track_plan = track_plans.get(track_id)
+        if track_plan is None:
+            continue
+        meta = track_plan.meta
+        owner_plan = track_plan.owner
+        segment_boot = meta.start_boot_id
+        segment_start_ms = meta.start_elapsed_ms
+        boot_intervals = owner_plan.intervals_by_boot.get(segment_boot, ())
+        preview_part: list[TrackPoint] = []
+        local_legs: dict[int, _LegWindow] = {}
+        parsed = 0
+        stop_anchor: list[float] | None = None
+
+        for raw in iter_track_points(blob):
+            index = track_plan.point_offset + parsed
+            parsed += 1
+            lng_gcj02, lat_gcj02 = wgs84_to_gcj02(raw.lng_wgs84, raw.lat_wgs84)
+            if bbox is not None:
+                _bump_heat_cell(
+                    heat_values,
+                    lng_gcj02,
+                    lat_gcj02,
+                    min_lng=min_lng,
+                    min_lat=min_lat,
+                    cols=heat_cols,
+                    rows=heat_rows,
+                    inv_lng=inv_lng,
+                    inv_lat=inv_lat,
+                )
+            if (
+                owner_plan.include_preview
+                and index % owner_plan.decimation_step == 0
+                and len(preview_part) < PREVIEW_MAX_POINTS
+            ):
+                preview_part.append(
+                    TrackPoint(
+                        lng_wgs84=raw.lng_wgs84,
+                        lat_wgs84=raw.lat_wgs84,
+                        accuracy_m=raw.accuracy_m,
+                        elapsed_ms=raw.elapsed_ms,
+                        captured_at_device=raw.captured_at_device,
+                    )
+                )
+            if origin is not None:
+                east, north = gcj02_to_metric(lng_gcj02, lat_gcj02, origin)
+                track_extent = extend_extent(track_extent, east, north)
+            absolute_ms = segment_start_ms + raw.elapsed_ms
+            if stop_anchor is None:
+                stop_anchor = [
+                    lng_gcj02,
+                    lat_gcj02,
+                    float(absolute_ms),
+                    float(absolute_ms),
+                ]
+            elif (
+                _approx_distance_m(lng_gcj02, lat_gcj02, stop_anchor[0], stop_anchor[1])
+                <= STOP_RADIUS_M
+            ):
+                stop_anchor[3] = float(absolute_ms)
+            else:
+                _flush_stop(stop_anchor, stop_clusters)
+                stop_anchor = [
+                    lng_gcj02,
+                    lat_gcj02,
+                    float(absolute_ms),
+                    float(absolute_ms),
+                ]
+            for interval in boot_intervals:
+                if not (interval.start_ms <= absolute_ms <= interval.end_ms):
+                    continue
+                window = local_legs.get(interval.leg_index)
+                if window is None:
+                    window = _LegWindow()
+                    local_legs[interval.leg_index] = window
+                if window.last_lng is not None and window.last_lat is not None:
+                    window.total_m += haversine_m(
+                        (window.last_lng, window.last_lat),
+                        (lng_gcj02, lat_gcj02),
+                    )
+                else:
+                    window.first_lng = lng_gcj02
+                    window.first_lat = lat_gcj02
+                window.last_lng = lng_gcj02
+                window.last_lat = lat_gcj02
+                window.point_count += 1
+        _flush_stop(stop_anchor, stop_clusters)
+        parsed_counts[track_id] = parsed
+        if owner_plan.include_preview:
+            preview_parts[track_id] = preview_part
+        if local_legs:
+            leg_windows[track_id] = local_legs
+
+    # Merge per-segment leg summaries in annotation order, exactly reproducing
+    # cross-segment connector distances within one boot cycle.
+    leg_stats: dict[int, _LegStats] = {}
+    for owner_plan in owner_plans:
+        owner_accs: dict[int, _LegAccumulator] = {}
+        for track_id in owner_plan.track_ids:
+            meta = track_plans[track_id].meta
+            for leg_index, window in leg_windows.get(track_id, {}).items():
+                if (
+                    window.point_count <= 0
+                    or window.first_lng is None
+                    or window.first_lat is None
+                    or window.last_lng is None
+                    or window.last_lat is None
+                ):
+                    continue
+                accumulator = owner_accs.get(leg_index)
+                if accumulator is None:
+                    accumulator = _LegAccumulator()
+                    owner_accs[leg_index] = accumulator
+                if (
+                    accumulator.last_lng is not None
+                    and accumulator.last_lat is not None
+                    and accumulator.last_boot == meta.start_boot_id
+                ):
+                    accumulator.total_m += haversine_m(
+                        (accumulator.last_lng, accumulator.last_lat),
+                        (window.first_lng, window.first_lat),
+                    )
+                accumulator.total_m += window.total_m
+                accumulator.point_count += window.point_count
+                accumulator.last_lng = window.last_lng
+                accumulator.last_lat = window.last_lat
+                accumulator.last_boot = meta.start_boot_id
+        for leg_index, accumulator in owner_accs.items():
+            if accumulator.point_count >= 2:
+                stats = leg_stats.get(leg_index)
+                if stats is None:
+                    stats = _LegStats()
+                    leg_stats[leg_index] = stats
+                stats.add(accumulator.total_m)
+
+    point_count = 0
+    previews: list[TrackPreview] = []
+    for owner_plan in owner_plans:
+        owner_points = sum(
+            parsed_counts.get(track_id, 0) for track_id in owner_plan.track_ids
+        )
         point_count += owner_points
+        if not owner_plan.include_preview:
+            continue
+        preview_points: list[TrackPoint] = []
+        for track_id in owner_plan.track_ids:
+            for point in preview_parts.get(track_id, ()):
+                if len(preview_points) >= PREVIEW_MAX_POINTS:
+                    break
+                preview_points.append(point)
+            if len(preview_points) >= PREVIEW_MAX_POINTS:
+                break
         previews.append(
             TrackPreview(
-                owner_type=TrackOwnerType(owner_type),
-                owner_id=owner_id,
-                segment_count=len(rows),
+                owner_type=TrackOwnerType(owner_plan.owner_type),
+                owner_id=owner_plan.owner_id,
+                segment_count=len(owner_plan.track_ids),
                 point_count=owner_points,
-                decimation_step=decimation_step,
+                decimation_step=owner_plan.decimation_step,
                 points=preview_points,
             )
         )
-        for leg_index, accumulator in leg_accumulators.items():
-            if accumulator.point_count >= 2:
-                leg_samples.setdefault(leg_index, []).append(accumulator.total_m)
 
-    heatmap = _build_heatmap(heat_lngs, heat_lats) if point_count > 0 else None
+    heatmap: HeatmapGrid | None
+    if bbox is not None and point_count > 0:
+        heatmap = HeatmapGrid(
+            cols=heat_cols,
+            rows=heat_rows,
+            max_value=max(heat_values),
+            values=heat_values,
+            bbox_gcj02=[min_lng, min_lat, max_lng, max_lat],
+        )
+    else:
+        heatmap = None
 
     if event.map_mode != "IMAGE":
         registration: ImageRegistrationResult | None = None
@@ -743,10 +1047,17 @@ def build_event_analysis(
     leg_detours: list[LegDetourStat] = []
     if control_count >= 1:
         for leg in range(1, control_count + 2):
-            samples = leg_samples.get(leg, [])
+            stats = leg_stats.get(leg)
+            sample_count = stats.sample_count if stats is not None else 0
             direct = direct_distances.get(leg)
-            average = sum(samples) / len(samples) if samples else None
-            maximum = max(samples) if samples else None
+            average = (
+                stats.sum_m / sample_count
+                if stats is not None and sample_count > 0
+                else None
+            )
+            maximum = (
+                stats.max_m if stats is not None and sample_count > 0 else None
+            )
             ratio = (
                 average / direct
                 if average is not None and direct is not None and direct > 0.0
@@ -757,7 +1068,7 @@ def build_event_analysis(
                     leg_index=leg,
                     from_seq=leg - 1,
                     to_seq=leg,
-                    sample_count=len(samples),
+                    sample_count=sample_count,
                     direct_distance_m=round(direct, 2) if direct is not None else None,
                     avg_track_distance_m=(
                         round(average, 2) if average is not None else None
@@ -769,6 +1080,8 @@ def build_event_analysis(
                 )
             )
 
+    track_count = len(owner_plans)
+    segment_count = sum(len(plan.track_ids) for plan in owner_plans)
     cache_key = (
         f"analysis:v1:{event.id}:{scope.value}:"
         f"{max_uploaded_at if max_uploaded_at is not None else 0}:{segment_count}"

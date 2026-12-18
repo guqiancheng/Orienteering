@@ -26,9 +26,11 @@ from app.domain.geo import gcj02_to_wgs84
 from app.main import create_app
 from app.models import Athlete, BaseImage, Checkpoint, Event, Run, RunTrack, TrainingRun
 from app.schemas import AnalysisScope, RegistrationMode
+from app.services import analysis as analysis_service
 from app.services.admin_pin import hash_admin_pin
 from app.services.analysis import (
     HEATMAP_MAX_DIM,
+    MAX_PREVIEW_OWNERS,
     PREVIEW_MAX_POINTS,
     build_event_analysis,
 )
@@ -385,6 +387,7 @@ def _similarity_controls(
     theta: float = 0.3,
     tx: float = 300.0,
     ty: float = 200.0,
+    north_up: bool = True,
 ) -> tuple[list[RegistrationControl], list[list[float]]]:
     crude = [
         RegistrationControl(image_x=0.5, image_y=0.5, lng_gcj02=lng, lat_gcj02=lat)
@@ -397,8 +400,14 @@ def _similarity_controls(
     controls: list[RegistrationControl] = []
     for lng, lat in gcj_coords:
         east, north = gcj02_to_metric(lng, lat, origin)
-        px = a * east - b * north + tx
-        py = b * east + a * north + ty
+        if north_up:
+            # North-up picture: pixel y grows southward (textbook map convention).
+            px = a * east + b * north + tx
+            py = b * east - a * north + ty
+        else:
+            # Mirrored/rotated orientation-preserving plane kept for compatibility.
+            px = a * east - b * north + tx
+            py = b * east + a * north + ty
         controls.append(
             RegistrationControl(
                 image_x=px / width_px,
@@ -407,7 +416,8 @@ def _similarity_controls(
                 lat_gcj02=lat,
             )
         )
-    return controls, [[a, -b, tx], [b, a, ty]]
+    matrix = [[a, b, tx], [b, -a, ty]] if north_up else [[a, -b, tx], [b, a, ty]]
+    return controls, matrix
 
 
 def _affine_controls(
@@ -456,6 +466,18 @@ def test_g24_image_registration_similarity_affine_and_degraded() -> None:
                 expected_matrix[row_index][column_index], abs=1e-6
             )
     assert result.degraded_reason is None
+
+    direct_controls, direct_matrix = _similarity_controls(
+        gcj_three, width_px=width, height_px=height, north_up=False
+    )
+    direct = register_image_tracks(direct_controls, width_px=width, height_px=height)
+    assert direct.mode == RegistrationMode.SIMILARITY
+    assert direct.rms_m is not None and direct.rms_m < 1e-6
+    for row_index in range(2):
+        for column_index in range(3):
+            assert direct.matrix[row_index][column_index] == pytest.approx(
+                direct_matrix[row_index][column_index], abs=1e-6
+            )
 
     gcj_four = [
         (116.3990, 39.9060),
@@ -559,6 +581,48 @@ def test_g24_image_registration_similarity_affine_and_degraded() -> None:
     assert ill_conditioned.degraded_reason == "ILL_CONDITIONED"
 
 
+def test_g24_north_up_non_square_similarity_and_rms_regression() -> None:
+    width, height = 2000, 1000
+    gcj_three = [(116.4000, 39.9000), (116.4010, 39.9012), (116.3998, 39.9018)]
+    controls, expected_matrix = _similarity_controls(
+        gcj_three, width_px=width, height_px=height
+    )
+    result = register_image_tracks(controls, width_px=width, height_px=height)
+    assert result.mode == RegistrationMode.SIMILARITY
+    assert result.point_count == 3
+    assert result.rms_m is not None and result.rms_m < 1e-6
+    for row_index in range(2):
+        for column_index in range(3):
+            assert result.matrix[row_index][column_index] == pytest.approx(
+                expected_matrix[row_index][column_index], abs=1e-6
+            )
+    determinant = (
+        result.matrix[0][0] * result.matrix[1][1]
+        - result.matrix[0][1] * result.matrix[1][0]
+    )
+    assert determinant < 0.0
+
+    # Regression for the original R1 failure: north-up pixel markers on a
+    # square base image have y increasing southward and must fit the reflected
+    # similarity instead of reporting a huge metric RMS.
+    north_up = [
+        RegistrationControl(image_x=0.2, image_y=0.8, lng_gcj02=120.0, lat_gcj02=30.0),
+        RegistrationControl(image_x=0.8, image_y=0.8, lng_gcj02=120.001, lat_gcj02=30.0),
+        RegistrationControl(image_x=0.2, image_y=0.2, lng_gcj02=120.0, lat_gcj02=30.001),
+    ]
+    fitted = register_image_tracks(north_up, width_px=1000, height_px=1000)
+    assert fitted.mode == RegistrationMode.SIMILARITY
+    assert fitted.rms_m is not None and fitted.rms_m < 5.0
+    assert fitted.rms_m < 118.88
+    assert fitted.matrix[0][0] == pytest.approx(5.75, abs=0.1)
+    assert fitted.matrix[1][1] == pytest.approx(-5.75, abs=0.1)
+    determinant = (
+        fitted.matrix[0][0] * fitted.matrix[1][1]
+        - fitted.matrix[0][1] * fitted.matrix[1][0]
+    )
+    assert determinant < 0.0
+
+
 def test_g20_analysis_segments_and_arbitration_token_isolation(tmp_path: Path) -> None:
     holder: dict[str, Any] = {}
 
@@ -655,7 +719,9 @@ def test_g20_analysis_segments_and_arbitration_token_isolation(tmp_path: Path) -
     assert bad.status_code == 401
 
 
-def test_p6_analysis_scope_detours_hotspots_previews_and_cache_key(tmp_path: Path) -> None:
+def test_p6_analysis_scope_detours_hotspots_previews_and_cache_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     holder: dict[str, Any] = {}
     settings_holder: dict[str, Settings] = {}
 
@@ -812,6 +878,13 @@ def test_p6_analysis_scope_detours_hotspots_previews_and_cache_key(tmp_path: Pat
         refreshed = build_event_analysis(db, event, scope=AnalysisScope.RACE)
         assert refreshed.max_uploaded_at == 9_999
         assert refreshed.cache_key != race_only.cache_key
+
+        # Inline previews are capped by owner count while counters stay exact.
+        monkeypatch.setattr(analysis_service, "MAX_PREVIEW_OWNERS", 2)
+        capped_previews = build_event_analysis(db, event, scope=AnalysisScope.COMPARE)
+        assert capped_previews.track_count == 4
+        assert capped_previews.point_count == compare.point_count + 1
+        assert len(capped_previews.previews) == 2
 
     admin_token, _ = issue_admin_token(settings)
     client = TestClient(create_app(settings=settings))
@@ -1101,8 +1174,9 @@ def test_g28_analysis_90k_points_query_count_memory_and_grid_bounds(tmp_path: Pa
     settings_holder: dict[str, Settings] = {}
     point_count_per_owner = 30_000
     owner_count = 3
+    tiny_point_count_per_owner = 1_000
 
-    def _generate_points(owner_index: int) -> list[dict[str, Any]]:
+    def _generate_points(owner_index: int, count: int) -> list[dict[str, Any]]:
         base_lng = 116.3900 + owner_index * 0.001
         base_lat = 39.9000
         return [
@@ -1113,11 +1187,12 @@ def test_g28_analysis_90k_points_query_count_memory_and_grid_bounds(tmp_path: Pa
                 "elapsed_ms": index * 1000,
                 "captured_at_device": 1_700_000_000_000 + index * 1000,
             }
-            for index in range(point_count_per_owner)
+            for index in range(count)
         ]
 
     def seed(db: Session) -> None:
         event = _seed_event(db, name="九万点分析赛")
+        tiny_event = _seed_event(db, name="小样本三选手赛")
         small_event = _seed_event(db, name="小样本赛")
         athlete = _seed_athlete(db)
         for index in range(owner_count):
@@ -1131,7 +1206,22 @@ def test_g28_analysis_90k_points_query_count_memory_and_grid_bounds(tmp_path: Pa
             _add_race_track(
                 db,
                 run,
-                points=_generate_points(index),
+                points=_generate_points(index, point_count_per_owner),
+                segment_key=f"dev{index}:boot-{index}:0",
+                start_boot_id=f"boot-{index}",
+                uploaded_at=1_000 + index,
+            )
+            tiny_run, _ = _seed_race_run(
+                db,
+                settings_holder["settings"],
+                tiny_event,
+                athlete=athlete,
+                started_elapsed_ms=None,
+            )
+            _add_race_track(
+                db,
+                tiny_run,
+                points=_generate_points(index, tiny_point_count_per_owner),
                 segment_key=f"dev{index}:boot-{index}:0",
                 start_boot_id=f"boot-{index}",
                 uploaded_at=1_000 + index,
@@ -1145,7 +1235,7 @@ def test_g28_analysis_90k_points_query_count_memory_and_grid_bounds(tmp_path: Pa
             points=[_gcj_point(START_GCJ, 0), _gcj_point(CONTROL_1_GCJ, 1000)],
             uploaded_at=500,
         )
-        holder.update(event=event.id, small_event=small_event.id)
+        holder.update(event=event.id, tiny_event=tiny_event.id, small_event=small_event.id)
 
     db_path = tmp_path / "coach_analysis_test.db"
     data_dir = tmp_path / "data"
@@ -1186,6 +1276,15 @@ def test_g28_analysis_90k_points_query_count_memory_and_grid_bounds(tmp_path: Pa
         tracemalloc.start()
         try:
             with session_factory() as db:
+                tiny_event = db.get(Event, holder["tiny_event"])
+                assert tiny_event is not None
+                tracemalloc.reset_peak()
+                tiny_result = build_event_analysis(db, tiny_event, scope=AnalysisScope.RACE)
+                _tiny_current, tiny_peak = tracemalloc.get_traced_memory()
+                assert tiny_result.point_count == owner_count * tiny_point_count_per_owner
+            del tiny_result
+
+            with session_factory() as db:
                 event = db.get(Event, holder["event"])
                 assert event is not None
                 statement_count["count"] = 0
@@ -1203,7 +1302,11 @@ def test_g28_analysis_90k_points_query_count_memory_and_grid_bounds(tmp_path: Pa
     assert result.point_count == 90_000
     assert result.track_count == owner_count
     assert result.segment_count == owner_count
-    assert peak_bytes < 128 * 1024 * 1024
+    # Deterministic bounded-memory assertion: 90k points stay under a fixed
+    # small cap and barely exceed the 3k-point event (no growth with points).
+    assert peak_bytes < 4 * 1024 * 1024
+    assert peak_bytes - tiny_peak < 2 * 1024 * 1024
+    assert len(result.previews) <= MAX_PREVIEW_OWNERS
     assert result.heatmap is not None
     assert 1 <= result.heatmap.cols <= HEATMAP_MAX_DIM
     assert 1 <= result.heatmap.rows <= HEATMAP_MAX_DIM
@@ -1282,3 +1385,114 @@ def test_p6_poster_heat_thumbnail_is_compatible_and_bounded() -> None:
     capped_image = Image.open(io.BytesIO(capped))
     assert capped_image.width * capped_image.height <= MAX_POSTER_PIXELS
     assert capped_image.height > plain_image.height
+
+
+def test_p6_poster_api_wires_race_only_track_heatmap(tmp_path: Path) -> None:
+    holder: dict[str, Any] = {}
+    settings_holder: dict[str, Settings] = {}
+
+    def seed(db: Session) -> None:
+        settings = settings_holder["settings"]
+        race_points = [
+            _gcj_point(START_GCJ, 0),
+            _gcj_point(CONTROL_1_GCJ, 30_000),
+            _gcj_point(CONTROL_2_GCJ, 60_000),
+            _gcj_point(FINISH_GCJ, 90_000),
+        ]
+        race_event = _seed_event(db, name="战报热力接口赛")
+        training_only_event = _seed_event(db, name="仅训练轨迹赛")
+        empty_event = _seed_event(db, name="空轨迹赛")
+        athlete = _seed_athlete(db)
+        race_run, _ = _seed_race_run(
+            db, settings, race_event, athlete=athlete, started_elapsed_ms=None
+        )
+        _add_race_track(db, race_run, points=race_points)
+        race_training = _seed_training_run(
+            db, race_event, athlete, started_elapsed_ms=None
+        )
+        _add_training_track(db, race_training, points=race_points)
+        training_only = _seed_training_run(
+            db, training_only_event, athlete, started_elapsed_ms=None
+        )
+        _add_training_track(db, training_only, points=race_points)
+        holder.update(
+            race_event=race_event.id,
+            training_event=training_only_event.id,
+            empty_event=empty_event.id,
+        )
+
+    db_path = tmp_path / "coach_analysis_test.db"
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    settings = Settings(
+        amap_web_service_key="",
+        admin_password="test-admin-password",
+        app_secret_key="test-secret-coach-analysis",
+        review_window_seconds=120,
+        public_base_url="http://127.0.0.1:18540",
+        data_dir=data_dir,
+        database_url=f"sqlite:///{db_path.as_posix()}",
+        cors_origins=("*",),
+    )
+    settings_holder["settings"] = settings
+    engine = create_db_engine(settings.database_url)
+    Base.metadata.create_all(engine)
+    session_factory = create_session_factory(engine)
+    with session_factory() as db:
+        seed(db)
+        db.commit()
+
+    app = create_app(settings=settings)
+
+    def _override_get_db():
+        with session_factory() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = _override_get_db
+    client = TestClient(app)
+    admin_token, _ = issue_admin_token(settings)
+    headers = _bearer(admin_token)
+
+    def _poster(event_id: int, body: dict[str, Any] | None = None):
+        url = f"{API}/admin/events/{event_id}/poster"
+        if body is None:
+            return client.post(url, headers=headers)
+        return client.post(url, headers=headers, json=body)
+
+    plain = _poster(holder["race_event"])
+    off = _poster(holder["race_event"], {"include_track_heatmap": False})
+    heat = _poster(holder["race_event"], {"include_track_heatmap": True})
+    for response in (plain, off, heat):
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/png"
+        assert response.content.startswith(b"\x89PNG\r\n\x1a\n")
+    with Image.open(io.BytesIO(plain.content)) as image:
+        plain_height = image.height
+        assert image.width == POSTER_WIDTH
+    with Image.open(io.BytesIO(off.content)) as image:
+        assert image.height == plain_height
+    with Image.open(io.BytesIO(heat.content)) as image:
+        assert image.width == POSTER_WIDTH
+        assert image.width * image.height <= MAX_POSTER_PIXELS
+        assert image.height > plain_height
+    assert heat.content != plain.content
+
+    # Training-only and empty events never add the heat card (RACE tracks only).
+    training_plain = _poster(holder["training_event"])
+    training_heat = _poster(
+        holder["training_event"], {"include_track_heatmap": True}
+    )
+    empty_plain = _poster(holder["empty_event"])
+    empty_heat = _poster(holder["empty_event"], {"include_track_heatmap": True})
+    assert training_heat.status_code == 200
+    assert empty_heat.status_code == 200
+    with (
+        Image.open(io.BytesIO(training_plain.content)) as plain_image,
+        Image.open(io.BytesIO(training_heat.content)) as heat_image,
+    ):
+        assert heat_image.height == plain_image.height
+    with (
+        Image.open(io.BytesIO(empty_plain.content)) as plain_image,
+        Image.open(io.BytesIO(empty_heat.content)) as heat_image,
+    ):
+        assert heat_image.height == plain_image.height

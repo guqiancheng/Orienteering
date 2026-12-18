@@ -10,10 +10,15 @@ Control points are checkpoints that carry both a normalised image marker
   control origin.
 
 The fitted 2x3 matrix maps local metric ``(E, N)`` to image pixel ``(px, py)``
-so the Web/App canvases can overlay tracks directly on the picture:
+so the Web/App canvases can overlay tracks directly on the picture. Image pixel
+``y`` grows downward (south) while local metric ``N`` grows northward, so a
+north-up picture needs an orientation-reversing (reflected) similarity whose
+matrix has a negative determinant:
 
 * fewer than 3 usable non-collinear pairs -> ``DEGRADED`` (no matrix, no overlay);
-* exactly 3 non-collinear pairs -> 4-parameter similarity plus metric RMS;
+* exactly 3 non-collinear pairs -> 4-parameter similarity plus metric RMS; both
+  orientation-preserving and reflected candidates are fitted and the lower RMS
+  wins, so north-up (pixel y down) maps are registered correctly;
 * 4+ pairs -> 6-parameter affine with rank / condition-number / coverage checks.
 """
 
@@ -175,9 +180,11 @@ def _coverage_ratio(
     return (overlap_width * overlap_height) / track_area
 
 
-def _fit_similarity(
+def _fit_similarity_variant(
     metric_points: Sequence[tuple[float, float]],
     pixel_points: Sequence[tuple[float, float]],
+    *,
+    reflected: bool,
 ) -> tuple[list[list[float]], float] | None:
     count = len(metric_points)
     mean_e = sum(point[0] for point in metric_points) / count
@@ -186,22 +193,37 @@ def _fit_similarity(
     mean_y = sum(point[1] for point in pixel_points) / count
 
     denominator = 0.0
-    numerator_a = 0.0
-    numerator_b = 0.0
+    dot_ex = 0.0
+    dot_ey = 0.0
+    dot_nx = 0.0
+    dot_ny = 0.0
     for (east, north), (px, py) in zip(metric_points, pixel_points, strict=True):
         e = east - mean_e
         n = north - mean_n
         x = px - mean_x
         y = py - mean_y
         denominator += e * e + n * n
-        numerator_a += e * x + n * y
-        numerator_b += e * y - n * x
+        dot_ex += e * x
+        dot_ey += e * y
+        dot_nx += n * x
+        dot_ny += n * y
     if denominator <= 0.0:
         return None
-    a = numerator_a / denominator
-    b = numerator_b / denominator
-    tx = mean_x - (a * mean_e - b * mean_n)
-    ty = mean_y - (b * mean_e + a * mean_n)
+
+    if reflected:
+        # px = a*E + b*N + tx; py = b*E - a*N + ty (det < 0, north-up images).
+        a = (dot_ex - dot_ny) / denominator
+        b = (dot_ey + dot_nx) / denominator
+        tx = mean_x - (a * mean_e + b * mean_n)
+        ty = mean_y - (b * mean_e - a * mean_n)
+        matrix = [[a, b, tx], [b, -a, ty]]
+    else:
+        # px = a*E - b*N + tx; py = b*E + a*N + ty (det > 0, rotated images).
+        a = (dot_ex + dot_ny) / denominator
+        b = (dot_ey - dot_nx) / denominator
+        tx = mean_x - (a * mean_e - b * mean_n)
+        ty = mean_y - (b * mean_e + a * mean_n)
+        matrix = [[a, -b, tx], [b, a, ty]]
     norm_sq = a * a + b * b
     if norm_sq <= 0.0:
         return None
@@ -211,10 +233,27 @@ def _fit_similarity(
         dx = px - tx
         dy = py - ty
         predicted_e = (a * dx + b * dy) / norm_sq
-        predicted_n = (-b * dx + a * dy) / norm_sq
+        predicted_n = (
+            (b * dx - a * dy) / norm_sq
+            if reflected
+            else (-b * dx + a * dy) / norm_sq
+        )
         residual_sq += (predicted_e - east) ** 2 + (predicted_n - north) ** 2
     rms = math.sqrt(residual_sq / count)
-    return ([[a, -b, tx], [b, a, ty]], rms)
+    return (matrix, rms)
+
+
+def _fit_similarity(
+    metric_points: Sequence[tuple[float, float]],
+    pixel_points: Sequence[tuple[float, float]],
+) -> tuple[list[list[float]], float] | None:
+    direct = _fit_similarity_variant(metric_points, pixel_points, reflected=False)
+    reflected = _fit_similarity_variant(metric_points, pixel_points, reflected=True)
+    if direct is None:
+        return reflected
+    if reflected is None:
+        return direct
+    return reflected if reflected[1] < direct[1] else direct
 
 
 def _symmetric_eigenvalues_3x3(matrix: list[list[float]]) -> list[float]:
