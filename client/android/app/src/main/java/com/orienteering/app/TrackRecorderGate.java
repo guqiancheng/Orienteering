@@ -11,6 +11,7 @@ final class TrackRecorderGate {
     static final String REASON_FINE_LOCATION_REQUIRED = "FINE_LOCATION_REQUIRED";
     static final String REASON_COARSE_ONLY_REJECTED = "COARSE_ONLY_REJECTED";
     static final String REASON_NOTIFICATION_PERMISSION_REQUIRED = "NOTIFICATION_PERMISSION_REQUIRED";
+    static final String REASON_EXACT_ALARM_PERMISSION_REQUIRED = "EXACT_ALARM_PERMISSION_REQUIRED";
 
     private static final int POST_NOTIFICATIONS_RUNTIME_API = 33;
 
@@ -25,7 +26,8 @@ final class TrackRecorderGate {
         boolean activityVisible,
         boolean hasFinePermission,
         boolean hasCoarsePermission,
-        boolean notificationsGranted
+        boolean notificationsGranted,
+        boolean exactAlarmAvailable
     ) {
         if (!activityVisible) {
             return REASON_ACTIVITY_NOT_VISIBLE;
@@ -37,6 +39,9 @@ final class TrackRecorderGate {
         }
         if (!notificationsGranted) {
             return REASON_NOTIFICATION_PERMISSION_REQUIRED;
+        }
+        if (!exactAlarmAvailable) {
+            return REASON_EXACT_ALARM_PERMISSION_REQUIRED;
         }
         return null;
     }

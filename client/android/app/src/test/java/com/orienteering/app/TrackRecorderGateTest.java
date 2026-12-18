@@ -9,16 +9,16 @@ import org.junit.Test;
 
 public class TrackRecorderGateTest {
     @Test
-    public void acceptsOnlyWhenVisibleFineLocationAndNotificationsAreReady() {
-        assertNull(TrackRecorderGate.checkStart(true, true, true, true));
-        assertNull(TrackRecorderGate.checkStart(true, true, false, true));
+    public void acceptsOnlyWhenVisibleFineLocationNotificationsAndExactAlarmAreReady() {
+        assertNull(TrackRecorderGate.checkStart(true, true, true, true, true));
+        assertNull(TrackRecorderGate.checkStart(true, true, false, true, true));
     }
 
     @Test
     public void rejectsWhenActivityIsNotVisibleEvenIfPermissionsAreReady() {
         assertEquals(
             TrackRecorderGate.REASON_ACTIVITY_NOT_VISIBLE,
-            TrackRecorderGate.checkStart(false, true, true, true)
+            TrackRecorderGate.checkStart(false, true, true, true, true)
         );
     }
 
@@ -26,7 +26,7 @@ public class TrackRecorderGateTest {
     public void rejectsWhenFineLocationIsMissing() {
         assertEquals(
             TrackRecorderGate.REASON_FINE_LOCATION_REQUIRED,
-            TrackRecorderGate.checkStart(true, false, false, true)
+            TrackRecorderGate.checkStart(true, false, false, true, true)
         );
     }
 
@@ -34,7 +34,7 @@ public class TrackRecorderGateTest {
     public void rejectsCoarseOnlyEvenWhenEverythingElseIsReady() {
         assertEquals(
             TrackRecorderGate.REASON_COARSE_ONLY_REJECTED,
-            TrackRecorderGate.checkStart(true, false, true, true)
+            TrackRecorderGate.checkStart(true, false, true, true, true)
         );
     }
 
@@ -42,7 +42,15 @@ public class TrackRecorderGateTest {
     public void rejectsWhenNotificationPermissionIsMissingAfterFineGrant() {
         assertEquals(
             TrackRecorderGate.REASON_NOTIFICATION_PERMISSION_REQUIRED,
-            TrackRecorderGate.checkStart(true, true, true, false)
+            TrackRecorderGate.checkStart(true, true, true, false, true)
+        );
+    }
+
+    @Test
+    public void rejectsWhenExactAlarmAccessIsMissingAfterOtherPermissions() {
+        assertEquals(
+            TrackRecorderGate.REASON_EXACT_ALARM_PERMISSION_REQUIRED,
+            TrackRecorderGate.checkStart(true, true, true, true, false)
         );
     }
 

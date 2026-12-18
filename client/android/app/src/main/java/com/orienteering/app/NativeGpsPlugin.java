@@ -286,16 +286,12 @@ public class NativeGpsPlugin extends Plugin {
     }
 
     private void cancelTrackProbeStartOnTimeout(long requestId) {
-        if (!TrackRecorderService.clearPendingStartAck(requestId)) {
-            return;
-        }
         Context context = getContext();
         if (context == null) {
+            TrackRecorderService.clearPendingStartAck(requestId);
             return;
         }
-        try {
-            context.stopService(new Intent(context, TrackRecorderService.class));
-        } catch (RuntimeException ignored) {}
+        TrackRecorderService.cancelPendingStartOnTimeout(context, requestId);
     }
 
     @PluginMethod

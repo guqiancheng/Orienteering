@@ -52,9 +52,9 @@ public class TrackRecorderService extends Service {
     static final long START_ACK_TIMEOUT_MS = 5_000L;
 
     private static final double UNKNOWN_ACCURACY_M = 9_999.0;
+    private static final TrackProbeSessionOwnership sessionOwnership =
+        new TrackProbeSessionOwnership();
     private static volatile TrackRecorderService activeInstance;
-    private static long pendingStartRequestId;
-    private static StartAck pendingStartAck;
 
     private Handler mainHandler;
     private NotificationManager notificationManager;
@@ -62,10 +62,6 @@ public class TrackRecorderService extends Service {
     private LocationManager locationManager;
     private LocationListener locationListener;
     private TrackRecorderController.Scheduler.DeadlineCallback deadlineCallback;
-
-    interface StartAck {
-        void onStartResult(boolean started, String reason, boolean alreadyRunning);
-    }
 
     static Intent createStartIntent(
         Context context,
@@ -81,27 +77,39 @@ public class TrackRecorderService extends Service {
         return intent;
     }
 
-    static synchronized void setPendingStartAck(long requestId, StartAck ack) {
-        pendingStartRequestId = requestId;
-        pendingStartAck = ack;
+    static void setPendingStartAck(
+        long requestId,
+        TrackProbeSessionOwnership.StartAck ack
+    ) {
+        sessionOwnership.registerPendingStart(requestId, ack);
     }
 
     /**
      * Clears the pending acknowledgement only when it belongs to the given
-     * request. Returns true when this call cleared it, so an expired request
-     * can never tear down a service started by another call.
+     * request. Returns true when this call cleared it.
      */
-    static synchronized boolean clearPendingStartAck(long requestId) {
-        if (pendingStartAck != null && pendingStartRequestId == requestId) {
-            pendingStartAck = null;
-            pendingStartRequestId = 0L;
-            return true;
-        }
-        return false;
+    static boolean clearPendingStartAck(long requestId) {
+        return sessionOwnership.clearPendingStart(requestId);
     }
 
-    private static synchronized boolean hasPendingStartAck(long requestId) {
-        return pendingStartAck != null && pendingStartRequestId == requestId;
+    /**
+     * Handles an expired start-ack from the bridge. The pending launch is
+     * cancelled, but an already-running session is never stopped.
+     */
+    static void cancelPendingStartOnTimeout(Context context, long requestId) {
+        TrackRecorderService service = activeInstance;
+        boolean sessionActive = service != null
+            && service.controller != null
+            && service.controller.isActive();
+        TrackProbeSessionOwnership.TimeoutOutcome outcome =
+            sessionOwnership.onStartAckTimeout(requestId, sessionActive);
+        if (outcome != TrackProbeSessionOwnership.TimeoutOutcome.CANCEL_IDLE_SERVICE
+            || context == null) {
+            return;
+        }
+        try {
+            context.stopService(new Intent(context, TrackRecorderService.class));
+        } catch (RuntimeException ignored) {}
     }
 
     private static void notifyStartResult(
@@ -110,15 +118,7 @@ public class TrackRecorderService extends Service {
         String reason,
         boolean alreadyRunning
     ) {
-        StartAck ack;
-        synchronized (TrackRecorderService.class) {
-            if (pendingStartAck == null || pendingStartRequestId != requestId) {
-                return;
-            }
-            ack = pendingStartAck;
-            pendingStartAck = null;
-            pendingStartRequestId = 0L;
-        }
+        TrackProbeSessionOwnership.StartAck ack = sessionOwnership.takePendingAck(requestId);
         if (ack != null) {
             ack.onStartResult(started, reason, alreadyRunning);
         }
@@ -142,7 +142,25 @@ public class TrackRecorderService extends Service {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
                 == PackageManager.PERMISSION_GRANTED
         );
-        return TrackRecorderGate.checkStart(activityVisible, fine, coarse, notifications);
+        boolean exactAlarmAvailable = TrackProbeDeadlinePolicy.isExactWakeupAvailable(
+            Build.VERSION.SDK_INT,
+            canScheduleExactAlarms(context)
+        );
+        return TrackRecorderGate.checkStart(
+            activityVisible,
+            fine,
+            coarse,
+            notifications,
+            exactAlarmAvailable
+        );
+    }
+
+    private static boolean canScheduleExactAlarms(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return true;
+        }
+        AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        return alarmManager != null && alarmManager.canScheduleExactAlarms();
     }
 
     static void requestStopFromBridge(
@@ -196,6 +214,7 @@ public class TrackRecorderService extends Service {
 
                 @Override
                 public void stopSelf() {
+                    sessionOwnership.clearSession();
                     TrackRecorderService.this.stopSelf();
                 }
             },
@@ -211,17 +230,27 @@ public class TrackRecorderService extends Service {
             return START_NOT_STICKY;
         }
         if (intent == null || !ACTION_START.equals(intent.getAction())) {
-            stopSelfResult(startId);
+            if (controller == null || !controller.isActive()) {
+                stopSelfResult(startId);
+            }
             return START_NOT_STICKY;
         }
         long requestId = intent.getLongExtra(EXTRA_REQUEST_ID, 0L);
-        if (!hasPendingStartAck(requestId)) {
-            // Stale or already-timed-out launch: never let an expired request
-            // start recording or consume another call's acknowledgement.
+        TrackProbeSessionOwnership.StartDecision decision = sessionOwnership.decideStart(
+            requestId,
+            controller != null && controller.isActive()
+        );
+        if (decision == TrackProbeSessionOwnership.StartDecision.STALE_IGNORE) {
+            // Expired launch while a session is active: ignoring it must not
+            // stop or disturb the existing session.
+            return START_NOT_STICKY;
+        }
+        if (decision == TrackProbeSessionOwnership.StartDecision.STALE_STOP_IDLE) {
+            // No session exists, so cancelling this dead launch is safe.
             stopSelfResult(startId);
             return START_NOT_STICKY;
         }
-        if (controller.isActive()) {
+        if (decision == TrackProbeSessionOwnership.StartDecision.ALREADY_RUNNING) {
             // A duplicate start must not open a second segment or stop the
             // already-running recording.
             boolean recording = controller.getState() == TrackRecorderController.State.RUNNING;
@@ -269,6 +298,7 @@ public class TrackRecorderService extends Service {
                 stopSelfResult(startId);
                 return START_NOT_STICKY;
             }
+            sessionOwnership.markSessionStarted(requestId);
         } catch (IOException | RuntimeException error) {
             persistStartFailure(
                 TrackRecorderController.REASON_START_FAILED,
@@ -303,6 +333,7 @@ public class TrackRecorderService extends Service {
         cancelDeadlineAlarm();
         // Defensive cleanup in case the controller was never active.
         unregisterLocationListener();
+        sessionOwnership.clearSession();
         if (activeInstance == this) {
             activeInstance = null;
         }
@@ -586,22 +617,24 @@ public class TrackRecorderService extends Service {
         long triggerAtElapsedRealtime,
         PendingIntent pendingIntent
     ) {
+        boolean canScheduleExactAlarms = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+            || alarmManager.canScheduleExactAlarms();
+        if (!TrackProbeDeadlinePolicy.isExactWakeupAvailable(
+            Build.VERSION.SDK_INT,
+            canScheduleExactAlarms
+        )) {
+            // Inexact alarms can be delayed well past the 6h limit, so refuse
+            // to arm a degraded fallback instead of silently missing it.
+            throw new IllegalStateException(
+                "Exact alarm access is required for the probe deadline"
+            );
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()) {
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    triggerAtElapsedRealtime,
-                    pendingIntent
-                );
-            } else {
-                // Without the exact-alarm special access, setAndAllowWhileIdle
-                // still fires during Doze and wakes the device near the deadline.
-                alarmManager.setAndAllowWhileIdle(
-                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    triggerAtElapsedRealtime,
-                    pendingIntent
-                );
-            }
+            alarmManager.setExactAndAllowWhileIdle(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                triggerAtElapsedRealtime,
+                pendingIntent
+            );
             return;
         }
         alarmManager.setExact(
