@@ -19,6 +19,10 @@ import LobbyPage from './pages/LobbyPage';
 import RacePage from './pages/RacePage';
 import ResultPage from './pages/ResultPage';
 import SettingsPage from './pages/SettingsPage';
+import TrainingCoursesPage from './pages/TrainingCoursesPage';
+import TrainingResultPage from './pages/TrainingResultPage';
+import TrainingRunPage from './pages/TrainingRunPage';
+import TrainingUploadPage from './pages/TrainingUploadPage';
 import { MobileThemeProvider } from './pages/mobileTheme';
 import UploadPage from './pages/UploadPage';
 import AdminAppealsPage from './pages/admin/AdminAppealsPage';
@@ -42,6 +46,7 @@ import {
 } from './race';
 import { MOBILE_ROUTES } from './paths';
 import { loadActiveAthleteSession } from './session/athleteSession';
+import { loadResumableTrainingResumeTarget, loadResumableTrainingState } from './training';
 import type { RaceView } from './race';
 
 export { MOBILE_ROUTES } from './paths';
@@ -55,6 +60,10 @@ export interface MobileRouteElements {
   upload?: ReactNode;
   result?: ReactNode;
   settings?: ReactNode;
+  trainingCourses?: ReactNode;
+  trainingRun?: ReactNode;
+  trainingUpload?: ReactNode;
+  trainingResult?: ReactNode;
   adminLogin?: ReactNode;
   adminSurvey?: ReactNode;
   adminMonitor?: ReactNode;
@@ -237,6 +246,13 @@ async function startRunWithRuntime(runtime: PlayerRuntime, session: PlayerSessio
   const { store } = runtime;
   if (session.entryMode === 'MEMBER' && !session.started &&
       store.store.getState().run?.runId !== session.runId) {
+    const activeTraining = await loadResumableTrainingState().catch(() => null);
+    if (activeTraining) {
+      throw new Error('当前有进行中的赛后训练，请先完成或退出训练后再开始正式赛。');
+    }
+  }
+  if (session.entryMode === 'MEMBER' && !session.started &&
+      store.store.getState().run?.runId !== session.runId) {
     const generation = getSessionGeneration();
     await prepareNewMemberTrackRecording(trackDirectoryOwner(session));
     if (generation !== getSessionGeneration()) throw new Error('TRACK_EXIT_PENDING');
@@ -274,19 +290,22 @@ async function startRunWithRuntime(runtime: PlayerRuntime, session: PlayerSessio
 
 /**
  * 启动/回主页的恢复目标（全槽位互斥）：
- * 1. 活动场次（race/confirm/upload/result）优先，保持既有单槽位恢复；
- * 2. 存在未清空的本地 PlayerSession（候赛槽位）进入 /lobby；
- * 3. 无活动场次且存在有效队员会话时进入队员主页 /hub；
- * 4. 否则回到轻量模式初始页 /join。
+ * 1. 正式赛活动场次（race/confirm/upload/result）优先；
+ * 2. 在途赛后训练槽位（run/upload/result）恢复到对应训练页面；
+ * 3. 存在未清空的本地 PlayerSession（候赛槽位）进入 /lobby；
+ * 4. 无活动场次且存在有效队员会话时进入队员主页 /hub；
+ * 5. 否则回到轻量模式初始页 /join。
  */
 export function resolvePlayerHomeTarget(
   view: RaceView,
   hasActiveAthleteSession: boolean,
   hasActivePlayerSession: boolean = false,
+  activeTrainingTarget: string | null = null,
 ): string {
   if (view === 'race' || view === 'confirm') return MOBILE_ROUTES.RACE;
   if (view === 'upload') return MOBILE_ROUTES.UPLOAD;
   if (view === 'result') return MOBILE_ROUTES.RESULT;
+  if (activeTrainingTarget) return activeTrainingTarget;
   if (hasActivePlayerSession) return MOBILE_ROUTES.LOBBY;
   return hasActiveAthleteSession ? MOBILE_ROUTES.HUB : MOBILE_ROUTES.JOIN;
 }
@@ -297,6 +316,7 @@ function PlayerHomeRedirect({ runtime }: { runtime: PlayerRuntime }) {
   const [sessionCheckDone, setSessionCheckDone] = useState(!needsSessionCheck);
   const [hasActiveAthleteSession, setHasActiveAthleteSession] = useState(false);
   const [hasActivePlayerSession, setHasActivePlayerSession] = useState(false);
+  const [activeTrainingTarget, setActiveTrainingTarget] = useState<string | null>(null);
 
   useEffect(() => {
     if (!needsSessionCheck) {
@@ -306,16 +326,19 @@ function PlayerHomeRedirect({ runtime }: { runtime: PlayerRuntime }) {
     let cancelled = false;
     setSessionCheckDone(false);
     void Promise.all([loadActiveAthleteSession(), loadPlayerSession()])
-      .then(([athleteSession, playerSession]) => {
+      .then(async ([athleteSession, playerSession]) => {
+        const trainingTarget = await loadResumableTrainingResumeTarget().catch(() => null);
         if (cancelled) return;
         setHasActiveAthleteSession(Boolean(athleteSession));
         setHasActivePlayerSession(Boolean(playerSession));
+        setActiveTrainingTarget(trainingTarget);
         setSessionCheckDone(true);
       })
       .catch(() => {
         if (cancelled) return;
         setHasActiveAthleteSession(false);
         setHasActivePlayerSession(false);
+        setActiveTrainingTarget(null);
         setSessionCheckDone(true);
       });
     return () => {
@@ -328,7 +351,12 @@ function PlayerHomeRedirect({ runtime }: { runtime: PlayerRuntime }) {
   }
   return (
     <Navigate
-      to={resolvePlayerHomeTarget(view, hasActiveAthleteSession, hasActivePlayerSession)}
+      to={resolvePlayerHomeTarget(
+        view,
+        hasActiveAthleteSession,
+        hasActivePlayerSession,
+        activeTrainingTarget,
+      )}
       replace
     />
   );
@@ -420,6 +448,10 @@ function MobileRoutes({ elements = {} }: { elements?: MobileRouteElements }) {
     ),
     result: <ResultPage />,
     settings: <SettingsPage />,
+    trainingCourses: <TrainingCoursesPage />,
+    trainingRun: <TrainingRunPage />,
+    trainingUpload: <TrainingUploadPage />,
+    trainingResult: <TrainingResultPage />,
     adminLogin: <AdminLoginPage />,
     adminSurvey: <AdminSurveyPage />,
     adminMonitor: <AdminMonitorPage />,
@@ -442,6 +474,10 @@ function MobileRoutes({ elements = {} }: { elements?: MobileRouteElements }) {
       <Route path={MOBILE_ROUTES.UPLOAD} element={wired.upload} />
       <Route path={MOBILE_ROUTES.RESULT} element={wired.result} />
       <Route path={MOBILE_ROUTES.SETTINGS} element={wired.settings} />
+      <Route path={MOBILE_ROUTES.TRAINING_COURSES} element={wired.trainingCourses} />
+      <Route path={MOBILE_ROUTES.TRAINING_RUN} element={wired.trainingRun} />
+      <Route path={MOBILE_ROUTES.TRAINING_UPLOAD} element={wired.trainingUpload} />
+      <Route path={MOBILE_ROUTES.TRAINING_RESULT} element={wired.trainingResult} />
       <Route
         path={MOBILE_ROUTES.ADMIN_LOGIN}
         element={

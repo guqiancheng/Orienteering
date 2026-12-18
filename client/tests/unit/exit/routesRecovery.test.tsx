@@ -18,6 +18,27 @@ describe('PlayerHomeRedirect slot coverage (G06)', () => {
     expect(resolvePlayerHomeTarget('join', false, false)).toBe(MOBILE_ROUTES.JOIN);
   });
 
+  it('restores an in-progress training slot after formal active views but before lobby/hub', () => {
+    expect(
+      resolvePlayerHomeTarget('join', true, false, MOBILE_ROUTES.TRAINING_RUN),
+    ).toBe(MOBILE_ROUTES.TRAINING_RUN);
+    expect(
+      resolvePlayerHomeTarget('join', false, true, MOBILE_ROUTES.TRAINING_UPLOAD),
+    ).toBe(MOBILE_ROUTES.TRAINING_UPLOAD);
+    expect(
+      resolvePlayerHomeTarget('join', true, false, MOBILE_ROUTES.TRAINING_RESULT),
+    ).toBe(MOBILE_ROUTES.TRAINING_RESULT);
+    expect(
+      resolvePlayerHomeTarget('race', true, false, MOBILE_ROUTES.TRAINING_RUN),
+    ).toBe(MOBILE_ROUTES.RACE);
+    expect(
+      resolvePlayerHomeTarget('upload', true, false, MOBILE_ROUTES.TRAINING_RUN),
+    ).toBe(MOBILE_ROUTES.UPLOAD);
+    expect(
+      resolvePlayerHomeTarget('result', true, false, MOBILE_ROUTES.TRAINING_RUN),
+    ).toBe(MOBILE_ROUTES.RESULT);
+  });
+
   it('renders a fail-closed pending_cleanup retry screen', () => {
     const onRetry = vi.fn();
     const html = renderToStaticMarkup(

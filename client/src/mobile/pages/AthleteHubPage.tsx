@@ -4,6 +4,7 @@ import {
   CalendarClock,
   ChevronRight,
   Dumbbell,
+  MapPinned,
   KeyRound,
   LogOut,
   QrCode,
@@ -32,6 +33,11 @@ import {
   type AthleteSession,
 } from '../session/athleteSession';
 import { savePlayerSession } from '../session/playerSession';
+import {
+  loadActiveTrainingState,
+  trainingResumeRoute,
+  type TrainingState,
+} from '../training';
 import { logoutMemberMode } from './exitFlow';
 
 type AthleteRunDetail = components['schemas']['AthleteRunDetailResponse'];
@@ -144,7 +150,7 @@ export default function AthleteHubPage({
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
-  const [trainingLibraryOpen, setTrainingLibraryOpen] = useState(false);
+  const [activeTraining, setActiveTraining] = useState<TrainingState | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailItem, setDetailItem] = useState<AthleteRunSummary | null>(null);
   const [detail, setDetail] = useState<AthleteRunDetail | null>(null);
@@ -384,6 +390,24 @@ export default function AthleteHubPage({
     }
   };
 
+  useEffect(() => {
+    if (!session) {
+      setActiveTraining(null);
+      return undefined;
+    }
+    let cancelled = false;
+    void loadActiveTrainingState(session)
+      .then((state) => {
+        if (!cancelled) setActiveTraining(state);
+      })
+      .catch(() => {
+        if (!cancelled) setActiveTraining(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
+
   const resumeActiveRun = async () => {
     if (!activeCredentials) return;
     await savePlayerSession({
@@ -480,7 +504,10 @@ export default function AthleteHubPage({
           </p>
         ) : null}
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
-          <Button variant="secondary" onClick={() => setTrainingLibraryOpen(true)}>
+          <Button
+            variant="secondary"
+            onClick={() => navigate(MOBILE_ROUTES.TRAINING_COURSES)}
+          >
             <Dumbbell size={18} aria-hidden="true" />
             训练库
           </Button>
@@ -511,6 +538,34 @@ export default function AthleteHubPage({
           <Button className="mt-3 w-full" onClick={() => void resumeActiveRun()}>
             <Timer size={18} aria-hidden="true" />
             返回候赛继续参赛记录
+          </Button>
+        </Card>
+      ) : null}
+
+      {activeTraining ? (
+        <Card className="p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold tracking-wide text-mobile-muted">
+                进行中的赛后训练
+              </p>
+              <p className="mt-1 text-lg font-bold">{activeTraining.eventName}</p>
+              <p className="mt-1 text-sm text-mobile-muted">
+                {activeTraining.phase === 'result'
+                  ? '训练结果与个人海报'
+                  : activeTraining.phase === 'upload'
+                    ? '正在提交训练记录与轨迹'
+                    : `纸质图 GPS 打卡 · 已记录 ${activeTraining.attempts.length} 次`}
+              </p>
+            </div>
+            <Badge tone="warning">训练中</Badge>
+          </div>
+          <Button
+            className="mt-3 w-full"
+            onClick={() => navigate(trainingResumeRoute(activeTraining))}
+          >
+            <MapPinned size={18} aria-hidden="true" />
+            继续训练
           </Button>
         </Card>
       ) : null}
@@ -620,19 +675,6 @@ export default function AthleteHubPage({
             轻量模式不保留本机历史记录，退出后将回到扫码报名页。
           </p>
         )}
-      </Dialog>
-
-      <Dialog
-        open={trainingLibraryOpen}
-        onOpenChange={setTrainingLibraryOpen}
-        title="训练库"
-        description="赛后复用已结束赛事路线进行训练。"
-        cancelLabel="关闭"
-      >
-        <p className="text-sm leading-6 text-mobile-muted">
-          赛后训练课程列表与起训流程将在后续版本开放。当前可在个人历史摘要中查看已同步的训练记录（共{' '}
-          {items.filter((item) => item.kind === 'TRAINING').length} 条）。
-        </p>
       </Dialog>
 
       <Dialog

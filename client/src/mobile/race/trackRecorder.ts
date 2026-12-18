@@ -52,8 +52,16 @@ export function setTrackExitInProgress(value: boolean): void {
   exitInProgress = value;
 }
 
-export function stopMemberTrackRecording(reason: string): Promise<unknown> {
+export function stopTrackRecording(reason: string): Promise<unknown> {
   return serializeRecording(() => defaultStopProbe(reason));
+}
+
+export function stopMemberTrackRecording(reason: string): Promise<unknown> {
+  return stopTrackRecording(reason);
+}
+
+export function stopTrainingTrackRecording(reason: string = 'USER_STOP'): Promise<unknown> {
+  return stopTrackRecording(reason);
 }
 
 /**
@@ -91,7 +99,7 @@ export async function ensureMemberTrackRecording(
  */
 export const TRACK_DIRECTORY_OWNER_KEY = 'orienteering.track-directory-owner.v1';
 
-export function prepareNewMemberTrackRecording(
+export function prepareNewTrackRecordingOwner(
   owner: string,
   deps: TrackRecorderDeps = {},
 ): Promise<void> {
@@ -118,12 +126,226 @@ export function prepareNewMemberTrackRecording(
   });
 }
 
+export function prepareNewMemberTrackRecording(
+  owner: string,
+  deps: TrackRecorderDeps = {},
+): Promise<void> {
+  return prepareNewTrackRecordingOwner(owner, deps);
+}
+
+export function prepareNewTrainingTrackRecording(
+  owner: string,
+  deps: TrackRecorderDeps = {},
+): Promise<void> {
+  return prepareNewTrackRecordingOwner(owner, deps);
+}
+
 export function trackDirectoryOwner(session: {
   runId: number;
   serverInstanceId?: string;
   serverBaseUrl?: string;
 }): string {
   return JSON.stringify([session.serverInstanceId ?? session.serverBaseUrl ?? '', session.runId]);
+}
+
+/** Training runs use a separate owner namespace so run/training IDs never collide. */
+export function trainingTrackDirectoryOwner(session: {
+  trainingRunId: number;
+  serverInstanceId?: string;
+  serverBaseUrl?: string;
+}): string {
+  return JSON.stringify([
+    'TRAINING',
+    session.serverInstanceId ?? session.serverBaseUrl ?? '',
+    session.trainingRunId,
+  ]);
+}
+
+/**
+ * Starts the native probe for an active training run (fine location + notification
+ * permissions are enforced inside `startTrackProbe`). Training never borrows the
+ * formal-race store; a false return tells the page recording is unavailable.
+ */
+export async function ensureTrainingTrackRecording(deps: TrackRecorderDeps = {}): Promise<boolean> {
+  const generation = getSessionGeneration();
+  return serializeRecording(async () => {
+    if (exitInProgress || generation !== getSessionGeneration()) return false;
+    try {
+      const result = await (deps.startProbe ?? defaultStartProbe)();
+      if (result && typeof result === 'object' && 'started' in result) {
+        if ((result as { started?: unknown }).started === false) return false;
+      }
+    } catch {
+      return false;
+    }
+    if (exitInProgress || generation !== getSessionGeneration()) return false;
+    return true;
+  });
+}
+
+export interface TrainingTrackSealResult {
+  files: string[];
+  keys: string[];
+  sealPending: boolean;
+  sealError: string | null;
+  unpublishedFiles: string[];
+}
+
+/**
+ * Stops the native training recording and seals every published segment into
+ * stable upload keys. Failures stay recoverable (`sealPending`) and never throw
+ * so the runner can still finish and retry sealing from the upload page.
+ */
+export function stopAndSealTrainingTrackRecording(
+  deviceId: string | null | undefined,
+  deps: TrackRecorderDeps = {},
+): Promise<TrainingTrackSealResult> {
+  const generation = getSessionGeneration();
+  return serializeRecording(async () => {
+    const stale = () => exitInProgress || generation !== getSessionGeneration();
+    if (stale()) {
+      return {
+        files: [],
+        keys: [],
+        sealPending: true,
+        sealError: 'TRACK_EXIT_PENDING',
+        unpublishedFiles: [],
+      };
+    }
+    let stopError: unknown = null;
+    try {
+      await (deps.stopProbe ?? defaultStopProbe)('USER_STOP');
+    } catch (error) {
+      stopError = error;
+    }
+    let listed: string[] = [];
+    let listError: unknown | null = null;
+    try {
+      listed = await (deps.listFiles ?? listTrackSegmentFiles)();
+    } catch (error) {
+      listError = error;
+    }
+    let unpublishedFiles: string[] = [];
+    let unpublishedError: unknown | null = null;
+    if (stopError === null) {
+      try {
+        const candidates = await (deps.listUnpublishedFiles ?? listUnpublishedTrackFiles)();
+        for (const file of candidates) {
+          if (stale()) {
+            return {
+              files: [],
+              keys: [],
+              sealPending: true,
+              sealError: 'TRACK_EXIT_PENDING',
+              unpublishedFiles: [],
+            };
+          }
+          try {
+            const text = await (deps.readText ?? readTrackFileText)(file);
+            if (text.length === 0) {
+              await (deps.deleteFile ?? deleteTrackFileStrict)(file);
+              continue;
+            }
+          } catch {
+            // Unreadable/unremovable residue stays reported for quarantine on exit.
+          }
+          unpublishedFiles.push(file);
+        }
+      } catch (error) {
+        unpublishedError = error;
+      }
+    }
+    if (stale()) {
+      return {
+        files: [],
+        keys: [],
+        sealPending: true,
+        sealError: 'TRACK_EXIT_PENDING',
+        unpublishedFiles,
+      };
+    }
+    if (stopError !== null || listError !== null || unpublishedError !== null) {
+      const knownFiles = listError === null ? listed : [];
+      const prefix =
+        stopError === null && listError === null && unpublishedError !== null
+          ? 'TRACK_UNPUBLISHED_ENUM_FAILED'
+          : 'TRACK_SEAL_FAILED';
+      const reason = [stopError, listError, unpublishedError]
+        .filter((item) => item !== null)
+        .map(errorText)
+        .join('; ');
+      return {
+        files: knownFiles,
+        keys: [],
+        sealPending: true,
+        sealError: `${prefix}: ${reason}`,
+        unpublishedFiles,
+      };
+    }
+
+    let collected: Awaited<ReturnType<typeof collectTrackSegmentsDetailed>>;
+    try {
+      collected = await collectTrackSegmentsDetailed({
+        deviceId,
+        files: listed,
+        readText: deps.readText ?? readTrackFileText,
+        readLastStop: deps.readLastStop ?? readLastStopRecordText,
+      });
+    } catch (error) {
+      if (stale()) {
+        return {
+          files: [],
+          keys: [],
+          sealPending: true,
+          sealError: 'TRACK_EXIT_PENDING',
+          unpublishedFiles,
+        };
+      }
+      return {
+        files: listed,
+        keys: [],
+        sealPending: true,
+        sealError: `TRACK_SEAL_FAILED: ${errorText(error)}`,
+        unpublishedFiles,
+      };
+    }
+    const sealedFiles = collected.segments.map((segment) => segment.file);
+    const keys = collected.segments.map((segment) => segment.segmentKey);
+    if (collected.failedFiles.length > 0 || collected.lastStopError !== null) {
+      const reasons = [
+        ...collected.failedFiles.map((failure) => `${failure.file}: ${errorText(failure.error)}`),
+        ...(collected.lastStopError !== null
+          ? [`${LAST_STOP_RECORD_FILE}: ${errorText(collected.lastStopError)}`]
+          : []),
+        ...(unpublishedFiles.length > 0
+          ? [`TRACK_UNPUBLISHED_PENDING: ${unpublishedFiles.join(', ')}`]
+          : []),
+      ];
+      return {
+        files: [...new Set([...listed, ...sealedFiles])],
+        keys,
+        sealPending: true,
+        sealError: `TRACK_SEAL_INCOMPLETE: ${reasons.join('; ')}`,
+        unpublishedFiles,
+      };
+    }
+    if (unpublishedFiles.length > 0) {
+      return {
+        files: sealedFiles,
+        keys,
+        sealPending: true,
+        sealError: `TRACK_UNPUBLISHED_PENDING: ${unpublishedFiles.join(', ')}`,
+        unpublishedFiles,
+      };
+    }
+    return {
+      files: sealedFiles,
+      keys,
+      sealPending: false,
+      sealError: null,
+      unpublishedFiles: [],
+    };
+  });
 }
 
 export interface SealTrackSegmentsResult {

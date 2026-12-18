@@ -31,6 +31,11 @@ import {
 import { releaseAllPreviewObjectUrls } from './previewUrls';
 import { getRaceStore, type RaceState, type RaceStoreHandle } from './raceStore';
 import { bumpSessionGeneration } from './session';
+import {
+  clearTrainingPrepareDraft,
+  clearTrainingState,
+  loadTrainingState,
+} from '../training/storage';
 import type { ExitIntent, PreferencesLike } from './types';
 import { stopAllUploadQueues, type UploadQueue } from './uploadQueue';
 import { stopAllTrackUploadQueues } from './trackUploadQueue';
@@ -40,6 +45,7 @@ import {
   setTrackExitInProgress,
   stopMemberTrackRecording,
   trackDirectoryOwner,
+  trainingTrackDirectoryOwner,
 } from './trackRecorder';
 
 /** Independent persisted key; survives until the track archive and photo cleanup finish. */
@@ -632,6 +638,8 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
   } catch {
     storedTrackOwner = null;
   }
+  const trainingState = runId === null ? await loadTrainingState(preferences).catch(() => null) : null;
+  const hasTrainingSlot = trainingState !== null;
   const expectedTrackOwner =
     runId !== null
       ? trackDirectoryOwner({
@@ -642,7 +650,9 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
             options.serverInstanceId,
           serverBaseUrl: playerSession?.serverBaseUrl ?? memberSession?.serverBaseUrl,
         })
-      : null;
+      : trainingState
+        ? trainingTrackDirectoryOwner(trainingState)
+        : null;
   const ownerVerified = Boolean(
     expectedTrackOwner !== null && storedTrackOwner === expectedTrackOwner,
   );
@@ -665,7 +675,7 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
   const memberTracks = entryMode === 'MEMBER';
   const lightweight = entryMode === 'LIGHTWEIGHT';
   const hasTrackWork = !lightweight && (
-    memberTracks || trackFiles.length > 0 || options.needStopService === true ||
+    memberTracks || hasTrainingSlot || trackFiles.length > 0 || options.needStopService === true ||
     previous?.needStopService === true || previous?.trackArchiveId != null || listTracksFailed
   );
   const canDeleteOwnedTracks =
@@ -676,7 +686,7 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
     !hasUnpublishedTracks;
   const archiveTracks = hasTrackWork && !canDeleteOwnedTracks;
   const needStopService = options.needStopService === true || previous?.needStopService === true ||
-    (hasTrackWork && (trackFiles.length > 0 || memberTracks));
+    (hasTrackWork && (trackFiles.length > 0 || memberTracks || hasTrainingSlot));
 
   const preservedCredentials = previous?.preservedCredentials ?? (
     options.preserveCredentials && memberSession && playerSession
@@ -767,9 +777,15 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
         serverInstanceId: memberSession?.serverInstanceId,
         athleteId: options.athleteId ?? memberSession?.athlete.id ?? null,
       });
+      await clearTrainingState(preferences);
+      await clearTrainingPrepareDraft(preferences);
       await handle.clearPersisted();
       await clearSessionPreferences(preferences);
     } else {
+      if (scope === 'TRAINING_LEAVE') {
+        await clearTrainingState(preferences);
+        await clearTrainingPrepareDraft(preferences);
+      }
       if (preservedCredentials) {
         await saveActiveRunCredentials(preservedCredentials.serverInstanceId, preservedCredentials.athleteId,
           preservedCredentials.session, preservedCredentials.savedAt, preferences);
@@ -925,6 +941,11 @@ export async function resumePendingCleanup(
         serverInstanceId: memberSession?.serverInstanceId,
         athleteId: memberSession?.athlete.id ?? null,
       });
+      await clearTrainingState(preferences);
+      await clearTrainingPrepareDraft(preferences);
+    } else if (record.scope === 'TRAINING_LEAVE') {
+      await clearTrainingState(preferences);
+      await clearTrainingPrepareDraft(preferences);
     }
     await handle.clearPersisted();
     await clearSessionPreferences(preferences);
