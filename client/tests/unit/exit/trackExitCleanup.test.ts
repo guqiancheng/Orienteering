@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
     'tracks/last-stop.json',
   ]),
   deletePersistedPhotoStrict: vi.fn(async (_file: string) => undefined),
+  deleteTrackFileStrict: vi.fn(async (_file: string) => undefined),
   listPersistedPhotos: vi.fn(async () => [] as string[]),
   archiveStoppedTrackDirectory: vi.fn(async (_id: string) => undefined),
 }));
@@ -15,7 +16,7 @@ vi.mock('../../../src/mobile/native/files', () => ({
   TRACK_ACTIVE_SUFFIX: '.ndjson.active',
   TRACK_PUBLISHED_SUFFIX: '.ndjson',
   deletePersistedPhotoStrict: mocks.deletePersistedPhotoStrict,
-  deleteTrackFileStrict: vi.fn(async () => undefined),
+  deleteTrackFileStrict: mocks.deleteTrackFileStrict,
   listAllTrackFiles: mocks.listAllTrackFiles,
   archiveStoppedTrackDirectory: mocks.archiveStoppedTrackDirectory,
   listPersistedPhotos: mocks.listPersistedPhotos,
@@ -31,6 +32,11 @@ import {
   PENDING_CLEANUP_KEY,
   resumePendingCleanup,
 } from '../../../src/mobile/race/exitRun';
+import {
+  TRACK_DIRECTORY_OWNER_KEY,
+  trackDirectoryOwner,
+} from '../../../src/mobile/race/trackRecorder';
+import { buildExitConfirmCopy } from '../../../src/mobile/pages/exitFlow';
 import { createRaceStore } from '../../../src/mobile/race/raceStore';
 
 function memoryPreferences() {
@@ -55,7 +61,7 @@ describe('exitRun default tracks/ cleanup (G18)', () => {
     mocks.listAllTrackFiles.mockResolvedValue(['tracks/t2.ndjson', 'tracks/last-stop.json']);
   });
 
-  it('archives remaining Directory.Data/tracks files by default on exit', async () => {
+  it('archives remaining Directory.Data/tracks files when owner cannot be verified on exit', async () => {
     const prefs = memoryPreferences();
     const handle = createRaceStore({
       storage: {
@@ -108,11 +114,188 @@ describe('exitRun default tracks/ cleanup (G18)', () => {
     });
     const deleted = mocks.deletePersistedPhotoStrict.mock.calls.map((call) => call[0]);
     expect(deleted).toEqual([]);
+    expect(mocks.deleteTrackFileStrict).not.toHaveBeenCalled();
     expect(mocks.archiveStoppedTrackDirectory).toHaveBeenCalledWith(
       capturedRecord!.trackArchiveId,
     );
     expect(handle.store.getState().pendingTrackFiles).toEqual([]);
     expect(navigate).toHaveBeenCalledWith('/join', { replace: true });
+  });
+
+  it('strictly deletes verified owned published track files and retries on failure without archiving', async () => {
+    const prefs = memoryPreferences();
+    const owner = trackDirectoryOwner({ runId: 42, serverInstanceId: 'srv-a' });
+    await prefs.set({ key: TRACK_DIRECTORY_OWNER_KEY, value: owner });
+    const handle = createRaceStore({
+      storage: {
+        async getItem(name: string) { return prefs.data.get(name) ?? null; },
+        async setItem(name: string, value: string) { prefs.data.set(name, value); },
+        async removeItem(name: string) { prefs.data.delete(name); },
+      },
+      storageKey: 'orienteering.race.v1',
+      now: () => 1_700_000_000_000,
+    });
+    await handle.ready;
+    handle.store.setState({
+      pendingTrackFiles: ['tracks/t1.ndjson'],
+      trackUploadComplete: false,
+    });
+
+    let failOnce = true;
+    mocks.deleteTrackFileStrict.mockImplementation(async (file: string) => {
+      if (failOnce && file === 'tracks/t2.ndjson') {
+        failOnce = false;
+        throw new Error('disk busy');
+      }
+    });
+
+    const navigate = vi.fn();
+    const playerSession = {
+      ruleVersion: 'RETAKE_V2' as const,
+      eventId: 7,
+      eventName: '校园赛',
+      playerName: '张三',
+      bib: '001',
+      runId: 42,
+      runToken: 'tok',
+      n: 1,
+      started: true,
+      joinedAt: 1_700_000_000_000,
+      entryMode: 'MEMBER' as const,
+      athleteId: 1,
+      serverInstanceId: 'srv-a',
+    };
+
+    await expect(exitCurrentRun({
+      handle,
+      preferences: prefs,
+      scope: 'RACE_LEAVE',
+      intent: 'ABANDON',
+      notifyServer: false,
+      playerSession,
+      memberSession: null,
+      stopService: vi.fn(async () => undefined),
+      listPhotos: async () => [],
+      navigate,
+      isOnline: () => true,
+      now: () => 1_700_000_000_000,
+    })).rejects.toThrow();
+
+    expect(mocks.archiveStoppedTrackDirectory).not.toHaveBeenCalled();
+    expect(prefs.data.has(PENDING_CLEANUP_KEY)).toBe(true);
+    expect(prefs.data.get(TRACK_DIRECTORY_OWNER_KEY)).toBe(owner);
+
+    const journal = JSON.parse(prefs.data.get(PENDING_CLEANUP_KEY)!);
+    expect(journal.trackArchiveId).toBeNull();
+    expect(journal.trackOwnerVerified).toBe(true);
+
+    mocks.deleteTrackFileStrict.mockClear();
+    await resumePendingCleanup({
+      handle,
+      preferences: prefs,
+      stopService: vi.fn(async () => undefined),
+      isOnline: () => false,
+      now: () => 1_700_000_000_000,
+    });
+
+    const deletedOnResume = mocks.deleteTrackFileStrict.mock.calls.map((call) => call[0]);
+    expect(deletedOnResume).toEqual(['tracks/t1.ndjson', 'tracks/t2.ndjson', 'tracks/last-stop.json']);
+    expect(mocks.archiveStoppedTrackDirectory).not.toHaveBeenCalled();
+    expect(prefs.data.has(PENDING_CLEANUP_KEY)).toBe(false);
+    expect(prefs.data.has(TRACK_DIRECTORY_OWNER_KEY)).toBe(false);
+  });
+
+  it('quarantines verified owned directory if post-stop enumeration reveals unpublished residue', async () => {
+    const prefs = memoryPreferences();
+    await prefs.set({
+      key: TRACK_DIRECTORY_OWNER_KEY,
+      value: trackDirectoryOwner({ runId: 55, serverInstanceId: 'srv-a' }),
+    });
+    const handle = createRaceStore({
+      storage: {
+        async getItem(name: string) { return prefs.data.get(name) ?? null; },
+        async setItem(name: string, value: string) { prefs.data.set(name, value); },
+        async removeItem(name: string) { prefs.data.delete(name); },
+      },
+      storageKey: 'orienteering.race.v1',
+    });
+    await handle.ready;
+    let listedAfterStop = false;
+    const listTracks = vi.fn(async () =>
+      listedAfterStop ? ['tracks/t1.ndjson', 'tracks/orphan.ndjson.active'] : ['tracks/t1.ndjson'],
+    );
+    const stopService = vi.fn(async () => { listedAfterStop = true; });
+    const playerSession = {
+      ruleVersion: 'RETAKE_V2' as const,
+      eventId: 7,
+      eventName: '校园赛',
+      playerName: '李四',
+      bib: '002',
+      runId: 55,
+      runToken: 'tok',
+      n: 1,
+      started: true,
+      joinedAt: 1_700_000_000_000,
+      entryMode: 'MEMBER' as const,
+      athleteId: 2,
+      serverInstanceId: 'srv-a',
+    };
+
+    await exitCurrentRun({
+      handle,
+      preferences: prefs,
+      scope: 'RACE_LEAVE',
+      intent: 'ABANDON',
+      notifyServer: false,
+      playerSession,
+      memberSession: null,
+      stopService,
+      listTracks,
+      listPhotos: async () => [],
+      navigate: vi.fn(),
+      isOnline: () => false,
+    });
+
+    expect(mocks.deleteTrackFileStrict).not.toHaveBeenCalled();
+    expect(mocks.archiveStoppedTrackDirectory).toHaveBeenCalledTimes(1);
+    expect(prefs.data.has(TRACK_DIRECTORY_OWNER_KEY)).toBe(false);
+    expect(prefs.data.has(PENDING_CLEANUP_KEY)).toBe(false);
+  });
+
+  it('aligns exit warning copy with actual delete vs quarantine behavior', () => {
+    const baseState = {
+      startSnapshot: { bootId: 'b', elapsedMs: 0, wallClockMs: 1 },
+      localStopped: true,
+      receipt: {
+        finishReceivedAt: 10,
+        uploadState: 'READY' as const,
+        missing: [],
+        receivedAtDevice: 10,
+      },
+      upload: {
+        status: 'complete' as const,
+        failures: 0,
+        lastError: null,
+        nextRetryAt: null,
+        lastSyncedAt: 10,
+      },
+      attempts: [],
+      pendingCapture: null,
+      pendingTrackFiles: ['tracks/t1.ndjson'],
+      trackUploadComplete: false,
+    };
+    const normalCopy = buildExitConfirmCopy(baseState, 'upload', { online: true });
+    expect(normalCopy.title).toBe('警告：轨迹尚未传完');
+    expect(normalCopy.warning).toContain('丢弃未传轨迹');
+
+    const residueCopy = buildExitConfirmCopy(
+      { ...baseState, trackSealPending: true, trackSealError: 'TRACK_UNPUBLISHED_PENDING: tracks/a.ndjson.active' },
+      'upload',
+      { online: true },
+    );
+    expect(residueCopy.title).toBe('警告：检测到未发布轨迹残留');
+    expect(residueCopy.warning).toContain('隔离保留在本机');
+    expect(residueCopy.confirmLabel).toBe('离开并保留异常残留');
   });
 
   it('retains unpublished .ndjson.active residues on ordinary exit and resumePendingCleanup', async () => {

@@ -19,6 +19,10 @@ const EXIT_STRONG_WARNING_TEXT =
   '本机仍有未上传的比赛记录或照片。继续退出后，本机未上传资料将被永久删除且无法找回；服务器已收到的记录将按实际状态保留。';
 const EXIT_TRACKS_PENDING_WARNING_TEXT =
   '轨迹尚未传完，继续离开将丢弃未传轨迹但不影响已上传成绩。';
+const EXIT_TRACKS_RESIDUE_WARNING_TEXT =
+  '检测到异常未发布轨迹残留或目录检查失败，无法安全自动删除。继续离开将把该残留隔离保留在本机，不用于新赛事；已上传成绩与照片不受影响。';
+const EXIT_STRONG_RESIDUE_WARNING_TEXT =
+  '本机仍有未上传的比赛记录或照片，继续退出后将永久删除；异常未发布轨迹残留无法安全自动删除，将隔离保留在本机且不用于新赛事。';
 const EXIT_AFTERMATH_TEXT =
   '退出后本机将无法再查看本次结果或发起新申诉；已提交的申诉与待核时仍由管理员继续处理。';
 const EXIT_PRIVACY_TEXT = '本机当前无其他选手的个人参赛记录与照片。';
@@ -28,8 +32,17 @@ const EXIT_OFFLINE_NOTICE_TEXT = '当前无网络，退出后仅清空本机记�
 export type ExitTrackFacts = {
   pendingTrackFiles?: string[] | null;
   trackSealPending?: boolean;
+  trackSealError?: string | null;
   trackUploadComplete?: boolean;
 };
+
+function hasUnverifiedTrackResidue(state: ExitTrackFacts): boolean {
+  const err = state.trackSealError ?? '';
+  return (
+    state.trackSealPending === true &&
+    (err.includes('TRACK_UNPUBLISHED_PENDING') || err.includes('TRACK_UNPUBLISHED_ENUM_FAILED'))
+  );
+}
 
 export type ExitStateFacts = Pick<
   RaceData,
@@ -151,12 +164,15 @@ export function buildExitConfirmCopy(
   const tracksPending = hasPendingTracks(state);
 
   if (strong && payloadComplete && tracksPending) {
+    const residue = hasUnverifiedTrackResidue(state);
     return {
       level,
-      title: '警告：轨迹尚未传完',
-      description: `继续离开将清空本机${who}的未上传轨迹；已上传的照片与成绩不受影响。`,
-      warning: EXIT_TRACKS_PENDING_WARNING_TEXT,
-      confirmLabel: '放弃轨迹并离开',
+      title: residue ? '警告：检测到未发布轨迹残留' : '警告：轨迹尚未传完',
+      description: residue
+        ? `继续离开将清空本机${who}的已确认未上传轨迹，并将异常未发布残留隔离保留在本机（不用于新赛事）；已上传的照片与成绩不受影响。`
+        : `继续离开将清空本机${who}的未上传轨迹；已上传的照片与成绩不受影响。`,
+      warning: residue ? EXIT_TRACKS_RESIDUE_WARNING_TEXT : EXIT_TRACKS_PENDING_WARNING_TEXT,
+      confirmLabel: residue ? '离开并保留异常残留' : '放弃轨迹并离开',
       openButtonLabel: scene === 'settings' ? '离开并丢弃未传轨迹' : '放弃轨迹并离开',
       offlineNotice,
       aftermath: EXIT_AFTERMATH_TEXT,
@@ -176,6 +192,7 @@ export function buildExitConfirmCopy(
           : '重跑或退出比赛';
 
   if (strong) {
+    const residue = hasUnverifiedTrackResidue(state);
     const confirmLabel =
       scene === 'lobby'
         ? '放弃并退出'
@@ -186,7 +203,7 @@ export function buildExitConfirmCopy(
       level,
       title: '警告：当前记录尚未上传完成',
       description: `继续退出将清空本机${who}的比赛记录与照片。`,
-      warning: EXIT_STRONG_WARNING_TEXT,
+      warning: residue ? EXIT_STRONG_RESIDUE_WARNING_TEXT : EXIT_STRONG_WARNING_TEXT,
       confirmLabel,
       openButtonLabel,
       offlineNotice,
