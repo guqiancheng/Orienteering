@@ -466,6 +466,14 @@ export default function JoinPage({
         </Card>
       ) : null}
 
+      <Button variant="secondary" onClick={() => navigate(MOBILE_ROUTES.ATHLETE_LOGIN)}>
+        <ShieldCheck size={18} aria-hidden="true" />
+        队员登录
+      </Button>
+      <p className="-mt-2 px-1 text-xs leading-5 text-mobile-muted">
+        队员可使用编号与口令登录，查看个人历史战绩；轻量扫码报名不保留本机历史记录。
+      </p>
+
       <Button variant="secondary" onClick={() => navigate(MOBILE_ROUTES.ADMIN_LOGIN)}>
         <KeyRound size={18} aria-hidden="true" />
         现场管理员登录

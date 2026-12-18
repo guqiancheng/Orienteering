@@ -4,6 +4,8 @@
  */
 export const MOBILE_ROUTES = {
   JOIN: '/join',
+  ATHLETE_LOGIN: '/athlete/login',
+  HUB: '/hub',
   LOBBY: '/lobby',
   RACE: '/race',
   UPLOAD: '/upload',

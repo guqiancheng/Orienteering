@@ -4,6 +4,8 @@ import { useStore } from 'zustand';
 import { apiClient } from '../shared/api';
 import { resumePendingCleanup, setExitNavigator } from './race/exitRun';
 import { readClockSnapshot } from './native/clock';
+import AthleteHubPage from './pages/AthleteHubPage';
+import AthleteLoginPage from './pages/AthleteLoginPage';
 import JoinPage, { applyStoredServerUrl, type PlayerSession } from './pages/JoinPage';
 import LobbyPage from './pages/LobbyPage';
 import RacePage from './pages/RacePage';
@@ -28,11 +30,15 @@ import {
   type UploadQueue,
 } from './race';
 import { MOBILE_ROUTES } from './paths';
+import { loadActiveAthleteSession } from './session/athleteSession';
+import type { RaceView } from './race';
 
 export { MOBILE_ROUTES } from './paths';
 
 export interface MobileRouteElements {
   join?: ReactNode;
+  athleteLogin?: ReactNode;
+  hub?: ReactNode;
   lobby?: ReactNode;
   race?: ReactNode;
   upload?: ReactNode;
@@ -185,17 +191,60 @@ async function startRunWithRuntime(runtime: PlayerRuntime, session: PlayerSessio
   void runtime.queue?.start().catch(() => undefined);
 }
 
+/**
+ * 启动/回主页的恢复目标：
+ * 1. 活动场次（race/confirm/upload/result）优先，保持既有单槽位恢复；
+ * 2. 无活动场次且存在有效队员会话时进入队员主页 /hub；
+ * 3. 否则回到轻量模式初始页 /join。
+ */
+export function resolvePlayerHomeTarget(
+  view: RaceView,
+  hasActiveAthleteSession: boolean,
+): string {
+  if (view === 'race' || view === 'confirm') return MOBILE_ROUTES.RACE;
+  if (view === 'upload') return MOBILE_ROUTES.UPLOAD;
+  if (view === 'result') return MOBILE_ROUTES.RESULT;
+  return hasActiveAthleteSession ? MOBILE_ROUTES.HUB : MOBILE_ROUTES.JOIN;
+}
+
 function PlayerHomeRedirect({ runtime }: { runtime: PlayerRuntime }) {
   const view = useStore(runtime.store.store, (state) => state.view);
-  const target =
-    view === 'race' || view === 'confirm'
-      ? MOBILE_ROUTES.RACE
-      : view === 'upload'
-        ? MOBILE_ROUTES.UPLOAD
-        : view === 'result'
-          ? MOBILE_ROUTES.RESULT
-          : MOBILE_ROUTES.JOIN;
-  return <Navigate to={target} replace />;
+  const needsAthleteCheck = view === 'join';
+  const [athleteCheckDone, setAthleteCheckDone] = useState(!needsAthleteCheck);
+  const [hasActiveAthleteSession, setHasActiveAthleteSession] = useState(false);
+
+  useEffect(() => {
+    if (!needsAthleteCheck) {
+      setAthleteCheckDone(true);
+      return undefined;
+    }
+    let cancelled = false;
+    setAthleteCheckDone(false);
+    void loadActiveAthleteSession()
+      .then((session) => {
+        if (cancelled) return;
+        setHasActiveAthleteSession(Boolean(session));
+        setAthleteCheckDone(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setHasActiveAthleteSession(false);
+        setAthleteCheckDone(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsAthleteCheck]);
+
+  if (!athleteCheckDone) {
+    return <MobileBootScreen tone="info" message="正在检查队员登录状态…" />;
+  }
+  return (
+    <Navigate
+      to={resolvePlayerHomeTarget(view, hasActiveAthleteSession)}
+      replace
+    />
+  );
 }
 
 function MobileBootScreen({ message, tone }: { message: string; tone: 'info' | 'error' }) {
@@ -231,6 +280,8 @@ function MobileRoutes({ elements = {} }: { elements?: MobileRouteElements }) {
 
   const wired: MobileRouteElements = {
     join: <JoinPage />,
+    athleteLogin: <AthleteLoginPage />,
+    hub: <AthleteHubPage />,
     lobby: (
       <LobbyPage startRun={(session) => startRunWithRuntime(runtime, session)} />
     ),
@@ -253,6 +304,8 @@ function MobileRoutes({ elements = {} }: { elements?: MobileRouteElements }) {
     <Routes>
       <Route path="/" element={<PlayerHomeRedirect runtime={runtime} />} />
       <Route path={MOBILE_ROUTES.JOIN} element={wired.join} />
+      <Route path={MOBILE_ROUTES.ATHLETE_LOGIN} element={wired.athleteLogin} />
+      <Route path={MOBILE_ROUTES.HUB} element={wired.hub} />
       <Route path={MOBILE_ROUTES.LOBBY} element={wired.lobby} />
       <Route path={MOBILE_ROUTES.RACE} element={wired.race} />
       <Route path={MOBILE_ROUTES.UPLOAD} element={wired.upload} />
