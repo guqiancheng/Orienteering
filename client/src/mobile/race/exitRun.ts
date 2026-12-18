@@ -826,6 +826,12 @@ async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurren
  * clears scope state, deletes photos and only then drops `pending_cleanup`.
  * On failure the journal stays and startup must block (fail-closed).
  */
+function scheduleRetainedTrackGc(gcRetained: () => Promise<RetainedTrackGcResult>): void {
+  void Promise.resolve()
+    .then(() => gcRetained())
+    .catch(() => undefined);
+}
+
 export async function resumePendingCleanup(
   options: ResumeCleanupOptions = {},
 ): Promise<ResumeCleanupResult | null> {
@@ -845,7 +851,7 @@ export async function resumePendingCleanup(
   if (!record) {
     setTrackExitInProgress(false);
     // Best-effort idle/startup GC of expired or excess tracks-retained-* dirs.
-    await gcRetained().catch(() => undefined);
+    scheduleRetainedTrackGc(gcRetained);
     return null;
   }
   setTrackExitInProgress(true);
@@ -946,7 +952,7 @@ export async function resumePendingCleanup(
     throw new ExitCleanupError(error);
   }
   setTrackExitInProgress(false);
-  // Best-effort GC after recovery; failures never block starting a new race.
-  await gcRetained().catch(() => undefined);
+  // Best-effort GC after recovery; failures and slow scans never block starting a new race.
+  scheduleRetainedTrackGc(gcRetained);
   return { resumed: true, runId: record.runId, deleted };
 }

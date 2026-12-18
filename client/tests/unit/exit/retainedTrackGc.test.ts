@@ -4,6 +4,10 @@ const fsMocks = vi.hoisted(() => ({
   isNativePlatform: vi.fn(() => true),
   readdir: vi.fn(),
   rmdir: vi.fn(),
+  stat: vi.fn(),
+  rename: vi.fn(),
+  writeFile: vi.fn(),
+  readFile: vi.fn(),
 }));
 
 vi.mock('@capacitor/core', () => ({
@@ -19,12 +23,18 @@ vi.mock('@capacitor/filesystem', () => ({
   Filesystem: {
     readdir: fsMocks.readdir,
     rmdir: fsMocks.rmdir,
+    stat: fsMocks.stat,
+    rename: fsMocks.rename,
+    writeFile: fsMocks.writeFile,
+    readFile: fsMocks.readFile,
   },
 }));
 
 import {
   DEFAULT_RETAINED_TRACK_MAX_AGE_MS,
   DEFAULT_RETAINED_TRACK_MAX_COUNT,
+  RETAINED_TRACK_META_FILE,
+  archiveStoppedTrackDirectory,
   clearAllRetainedTrackDirectories,
   deleteRetainedTrackDirectory,
   gcRetainedTrackDirectories,
@@ -192,5 +202,146 @@ describe('retained track directory GC helpers', () => {
       remaining: [],
     });
     expect(fsMocks.readdir).not.toHaveBeenCalled();
+  });
+
+  it('persists archivedAt on archive and protects freshly quarantined old-mtime tracks from immediate GC', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    const metaStore = new Map<string, string>();
+    const dirs = new Set<string>(['tracks']);
+    fsMocks.stat.mockImplementation(async ({ path }: { path: string }) => {
+      if (!dirs.has(path)) throw new Error('ENOENT: no such file or directory');
+      return { type: 'directory' };
+    });
+    fsMocks.rename.mockImplementation(async ({ from, to }: { from: string; to: string }) => {
+      dirs.delete(from);
+      dirs.add(to);
+    });
+    fsMocks.writeFile.mockImplementation(async ({ path, data }: { path: string; data: string }) => {
+      metaStore.set(path, data);
+    });
+    fsMocks.readFile.mockImplementation(async ({ path }: { path: string }) => {
+      const data = metaStore.get(path);
+      if (data === undefined) throw new Error('ENOENT: no such file or directory');
+      return { data };
+    });
+    fsMocks.readdir.mockImplementation(async ({ path }: { path: string }) => {
+      if (path === '') {
+        return {
+          files: [...dirs]
+            .filter((name) => name !== 'tracks')
+            .map((name) => ({ name, type: 'directory', mtime: NOW - 30 * DAY_MS, size: 0 })),
+        };
+      }
+      const files = [{ name: 'old.ndjson', type: 'file', mtime: NOW - 30 * DAY_MS, size: 256 }];
+      if (metaStore.has(`${path}/${RETAINED_TRACK_META_FILE}`)) {
+        files.push({ name: RETAINED_TRACK_META_FILE, type: 'file', mtime: NOW, size: 32 });
+      }
+      return { files };
+    });
+
+    try {
+      await archiveStoppedTrackDirectory('just-quarantined');
+      expect(metaStore.get(`tracks-retained-just-quarantined/${RETAINED_TRACK_META_FILE}`)).toBe(
+        JSON.stringify({ archivedAt: NOW }),
+      );
+
+      const listed = await listRetainedTrackDirectories();
+      expect(listed).toEqual([
+        {
+          name: 'tracks-retained-just-quarantined',
+          mtime: NOW - 30 * DAY_MS,
+          archivedAt: NOW,
+          sizeBytes: 256,
+        },
+      ]);
+
+      const gcResult = await gcRetainedTrackDirectories({ nowMs: NOW });
+      expect(gcResult.deleted).toEqual([]);
+      expect(gcResult.remaining.map((d) => d.name)).toEqual(['tracks-retained-just-quarantined']);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('orders excess eviction by archivedAt instead of stale content mtime and falls back to mtime without meta', async () => {
+    const dirs: RetainedTrackDirectory[] = [
+      { name: 'tracks-retained-fresh-old-content', mtime: NOW - 30 * DAY_MS, archivedAt: NOW - 1000, sizeBytes: 10 },
+      { name: 'tracks-retained-2', mtime: NOW - 1 * DAY_MS, archivedAt: NOW - 2 * DAY_MS, sizeBytes: 10 },
+      { name: 'tracks-retained-3', mtime: NOW - 1 * DAY_MS, archivedAt: NOW - 3 * DAY_MS, sizeBytes: 10 },
+      { name: 'tracks-retained-4', mtime: NOW - 1 * DAY_MS, archivedAt: NOW - 4 * DAY_MS, sizeBytes: 10 },
+      { name: 'tracks-retained-5', mtime: NOW - 1 * DAY_MS, archivedAt: NOW - 5 * DAY_MS, sizeBytes: 10 },
+      { name: 'tracks-retained-earliest-legacy', mtime: NOW - 6 * DAY_MS, sizeBytes: 10 },
+    ];
+
+    const toEvict = selectRetainedTrackDirsToGc(dirs, { nowMs: NOW });
+    expect(toEvict.map((d) => d.name)).toEqual(['tracks-retained-earliest-legacy']);
+
+    fsMocks.readdir.mockImplementation(async ({ path }: { path: string }) => {
+      if (path === '') {
+        return {
+          files: [
+            { name: 'tracks-retained-bad-meta', type: 'directory', mtime: NOW - 10 * DAY_MS, size: 0 },
+            { name: 'tracks-retained-unknown', type: 'directory', mtime: 0, size: 0 },
+          ],
+        };
+      }
+      if (path === 'tracks-retained-bad-meta') {
+        return { files: [{ name: RETAINED_TRACK_META_FILE, type: 'file', mtime: NOW, size: 20 }] };
+      }
+      return { files: [] };
+    });
+    fsMocks.readFile.mockResolvedValueOnce({ data: '{not-json' });
+
+    const listed = await listRetainedTrackDirectories();
+    expect(listed).toEqual([
+      { name: 'tracks-retained-bad-meta', mtime: NOW - 10 * DAY_MS, sizeBytes: 0 },
+      { name: 'tracks-retained-unknown', mtime: 0, sizeBytes: 0 },
+    ]);
+    expect(selectRetainedTrackDirsToGc(listed, { nowMs: NOW }).map((d) => d.name)).toEqual([
+      'tracks-retained-bad-meta',
+    ]);
+  });
+
+  it('serializes concurrent GC, manual clear, and archive operations', async () => {
+    const events: string[] = [];
+    let releaseFirstReaddir!: () => void;
+    const firstReaddirGate = new Promise<void>((resolve) => {
+      releaseFirstReaddir = resolve;
+    });
+    let readdirCalls = 0;
+
+    fsMocks.readdir.mockImplementation(async ({ path }: { path: string }) => {
+      if (path === '') {
+        readdirCalls += 1;
+        events.push(`readdir-start-${readdirCalls}`);
+        if (readdirCalls === 1) {
+          await firstReaddirGate;
+        }
+        events.push(`readdir-end-${readdirCalls}`);
+      }
+      return { files: [] };
+    });
+    fsMocks.stat.mockImplementation(async () => {
+      events.push('archive-stat');
+      throw new Error('ENOENT: no such file or directory');
+    });
+
+    const gcPromise = gcRetainedTrackDirectories({ nowMs: NOW });
+    const clearPromise = clearAllRetainedTrackDirectories();
+    const archivePromise = archiveStoppedTrackDirectory('concurrent-id');
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(events).toEqual(['readdir-start-1']);
+
+    releaseFirstReaddir();
+    await Promise.all([gcPromise, clearPromise, archivePromise]);
+    expect(events).toEqual([
+      'readdir-start-1',
+      'readdir-end-1',
+      'readdir-start-2',
+      'readdir-end-2',
+      'archive-stat',
+    ]);
   });
 });

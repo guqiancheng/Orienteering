@@ -424,7 +424,7 @@ describe('exitRun default tracks/ cleanup (G18)', () => {
     expect(liveFiles).toEqual([]);
   });
 
-  it('runs retained track GC non-blockingly on idle startup even when GC fails', async () => {
+  it('does not block idle startup on a pending or failing retained track GC', async () => {
     const prefs = memoryPreferences();
     const handle = createRaceStore({
       storage: {
@@ -435,9 +435,7 @@ describe('exitRun default tracks/ cleanup (G18)', () => {
       storageKey: 'orienteering.race.v1',
     });
     await handle.ready;
-    const gcRetainedTracks = vi.fn(async () => {
-      throw new Error('storage temporarily unavailable');
-    });
+    const gcRetainedTracks = vi.fn(() => new Promise<never>(() => undefined));
 
     const result = await resumePendingCleanup({
       handle,
@@ -445,10 +443,18 @@ describe('exitRun default tracks/ cleanup (G18)', () => {
       gcRetainedTracks,
     });
     expect(result).toBeNull();
+    await Promise.resolve();
     expect(gcRetainedTracks).toHaveBeenCalledTimes(1);
+
+    const failingGc = vi.fn(async () => {
+      throw new Error('storage temporarily unavailable');
+    });
+    expect(await resumePendingCleanup({ handle, preferences: prefs, gcRetainedTracks: failingGc })).toBeNull();
+    await Promise.resolve();
+    expect(failingGc).toHaveBeenCalledTimes(1);
   });
 
-  it('runs retained track GC after completing pending cleanup without failing recovery', async () => {
+  it('does not block recovery completion on a pending retained track GC and triggers it after cleanup barrier', async () => {
     const prefs = memoryPreferences();
     await prefs.set({
       key: PENDING_CLEANUP_KEY,
@@ -472,8 +478,10 @@ describe('exitRun default tracks/ cleanup (G18)', () => {
       storageKey: 'orienteering.race.v1',
     });
     await handle.ready;
-    const gcRetainedTracks = vi.fn(async () => {
-      throw new Error('gc busy');
+    let sawKeyRemovedWhenGcStarted = false;
+    const gcRetainedTracks = vi.fn(() => {
+      sawKeyRemovedWhenGcStarted = !prefs.data.has(PENDING_CLEANUP_KEY);
+      return new Promise<never>(() => undefined);
     });
 
     const result = await resumePendingCleanup({
@@ -482,8 +490,10 @@ describe('exitRun default tracks/ cleanup (G18)', () => {
       gcRetainedTracks,
     });
     expect(result).toEqual({ resumed: true, runId: 99, deleted: 0 });
-    expect(gcRetainedTracks).toHaveBeenCalledTimes(1);
     expect(prefs.data.has(PENDING_CLEANUP_KEY)).toBe(false);
+    await Promise.resolve();
+    expect(gcRetainedTracks).toHaveBeenCalledTimes(1);
+    expect(sawKeyRemovedWhenGcStarted).toBe(true);
   });
 
 });

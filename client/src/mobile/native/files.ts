@@ -251,6 +251,22 @@ export function deleteTrackFileStrict(trackFile: string): Promise<void> {
   return deletePersistedPhotoStrict(trackFile);
 }
 
+export const RETAINED_TRACK_DIR_PREFIX = 'tracks-retained-';
+export const RETAINED_TRACK_META_FILE = '.retained-meta.json';
+export const DEFAULT_RETAINED_TRACK_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const DEFAULT_RETAINED_TRACK_MAX_COUNT = 5;
+
+let retainedTrackOpChain: Promise<unknown> = Promise.resolve();
+
+function runRetainedTrackOp<T>(op: () => Promise<T>): Promise<T> {
+  const next = retainedTrackOpChain.then(op, op);
+  retainedTrackOpChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
 /**
  * Move the entire stopped recording directory outside the active namespace.
  * The caller persists the archive id before exit and retries the same rename.
@@ -261,35 +277,47 @@ export async function archiveStoppedTrackDirectory(archiveId: string): Promise<v
   if (!/^[a-zA-Z0-9_-]+$/.test(archiveId)) {
     throw new Error('INVALID_TRACK_ARCHIVE_ID');
   }
-  const to = `tracks-retained-${archiveId}`;
-  const exists = async (path: string): Promise<boolean> => {
+  const to = `${RETAINED_TRACK_DIR_PREFIX}${archiveId}`;
+  return runRetainedTrackOp(async () => {
+    const exists = async (path: string): Promise<boolean> => {
+      try {
+        await Filesystem.stat({ path, directory: Directory.Data });
+        return true;
+      } catch (error) {
+        if (isFileNotFoundError(error)) return false;
+        throw error;
+      }
+    };
+    if (!(await exists(TRACK_STORAGE_DIR))) return;
+    if (await exists(to)) throw new Error('TRACK_ARCHIVE_ALREADY_EXISTS');
+    await Filesystem.rename({
+      from: TRACK_STORAGE_DIR,
+      to,
+      directory: Directory.Data,
+      toDirectory: Directory.Data,
+    });
+    // Record quarantine time separately because Android renameTo may keep old mtimes.
+    // Best-effort so metadata write failure never blocks or rolls back archiving.
     try {
-      await Filesystem.stat({ path, directory: Directory.Data });
-      return true;
-    } catch (error) {
-      if (isFileNotFoundError(error)) return false;
-      throw error;
+      await Filesystem.writeFile({
+        path: `${to}/${RETAINED_TRACK_META_FILE}`,
+        data: JSON.stringify({ archivedAt: Date.now() }),
+        directory: Directory.Data,
+        encoding: Encoding.UTF8,
+      });
+    } catch {
+      // Fall back to filesystem mtime if metadata cannot be persisted.
     }
-  };
-  if (!(await exists(TRACK_STORAGE_DIR))) return;
-  if (await exists(to)) throw new Error('TRACK_ARCHIVE_ALREADY_EXISTS');
-  await Filesystem.rename({
-    from: TRACK_STORAGE_DIR,
-    to,
-    directory: Directory.Data,
-    toDirectory: Directory.Data,
   });
 }
-
-export const RETAINED_TRACK_DIR_PREFIX = 'tracks-retained-';
-export const DEFAULT_RETAINED_TRACK_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-export const DEFAULT_RETAINED_TRACK_MAX_COUNT = 5;
 
 export interface RetainedTrackDirectory {
   /** Directory name under Directory.Data, e.g. `tracks-retained-<id>`. */
   name: string;
   /** Latest modification time (epoch ms) observed on the dir or its files, or 0 if unavailable. */
   mtime: number;
+  /** Persisted quarantine time (epoch ms) from `.retained-meta.json`, when present. */
+  archivedAt?: number;
   /** Total size in bytes of files inside the directory (recursive). */
   sizeBytes: number;
 }
@@ -317,31 +345,58 @@ function toFiniteNonNegative(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
+function getRetainedTrackTimestamp(dir: RetainedTrackDirectory): number {
+  const archivedAt = toFiniteNonNegative(dir.archivedAt);
+  return archivedAt > 0 ? archivedAt : toFiniteNonNegative(dir.mtime);
+}
+
 function compareRetainedTrackDirsNewestFirst(
   a: RetainedTrackDirectory,
   b: RetainedTrackDirectory,
 ): number {
-  if (b.mtime !== a.mtime) return b.mtime - a.mtime;
+  const diff = getRetainedTrackTimestamp(b) - getRetainedTrackTimestamp(a);
+  if (diff !== 0) return diff;
   return b.name.localeCompare(a.name);
+}
+
+async function readRetainedTrackArchivedAt(dirName: string): Promise<number> {
+  try {
+    const result = await Filesystem.readFile({
+      path: `${dirName}/${RETAINED_TRACK_META_FILE}`,
+      directory: Directory.Data,
+      encoding: Encoding.UTF8,
+    });
+    if (typeof result.data !== 'string') return 0;
+    const parsed = JSON.parse(result.data) as { archivedAt?: unknown };
+    return toFiniteNonNegative(parsed?.archivedAt);
+  } catch {
+    return 0;
+  }
 }
 
 async function measureDirectoryStats(
   dirPath: string,
   initialMtime: number,
-): Promise<{ mtime: number; sizeBytes: number }> {
+  isRoot = false,
+): Promise<{ mtime: number; sizeBytes: number; hasMeta: boolean }> {
   let mtime = initialMtime;
   let sizeBytes = 0;
+  let hasMeta = false;
   try {
     const result = await Filesystem.readdir({
       path: dirPath,
       directory: Directory.Data,
     });
     for (const entry of result.files ?? []) {
+      if (isRoot && entry.name === RETAINED_TRACK_META_FILE) {
+        hasMeta = true;
+        continue;
+      }
       const entryMtime = toFiniteNonNegative(entry.mtime);
       if (entryMtime > mtime) mtime = entryMtime;
       const childPath = entry.name.includes('/') ? entry.name : `${dirPath}/${entry.name}`;
       if (entry.type === 'directory') {
-        const sub = await measureDirectoryStats(childPath, entryMtime);
+        const sub = await measureDirectoryStats(childPath, entryMtime, false);
         if (sub.mtime > mtime) mtime = sub.mtime;
         sizeBytes += sub.sizeBytes;
       } else {
@@ -353,7 +408,7 @@ async function measureDirectoryStats(
       // Keep partial metadata if a child cannot be read; deletion still handles errors explicitly.
     }
   }
-  return { mtime, sizeBytes };
+  return { mtime, sizeBytes, hasMeta };
 }
 
 /**
@@ -378,12 +433,17 @@ export async function listRetainedTrackDirectories(): Promise<RetainedTrackDirec
   for (const entry of entries) {
     if (typeof entry.name !== 'string' || !isRetainedTrackDirName(entry.name)) continue;
     if (entry.type !== undefined && entry.type !== 'directory') continue;
-    const stats = await measureDirectoryStats(entry.name, toFiniteNonNegative(entry.mtime));
-    dirs.push({
+    const stats = await measureDirectoryStats(entry.name, toFiniteNonNegative(entry.mtime), true);
+    const archivedAt = stats.hasMeta ? await readRetainedTrackArchivedAt(entry.name) : 0;
+    const item: RetainedTrackDirectory = {
       name: entry.name,
       mtime: stats.mtime,
       sizeBytes: stats.sizeBytes,
-    });
+    };
+    if (archivedAt > 0) {
+      item.archivedAt = archivedAt;
+    }
+    dirs.push(item);
   }
   return dirs.sort(compareRetainedTrackDirsNewestFirst);
 }
@@ -426,7 +486,8 @@ export function selectRetainedTrackDirsToGc(
   const sorted = [...dirs].sort(compareRetainedTrackDirsNewestFirst);
   return sorted.filter((dir, index) => {
     if (index >= maxCount) return true;
-    return dir.mtime > 0 && nowMs - dir.mtime > maxAgeMs;
+    const timestamp = getRetainedTrackTimestamp(dir);
+    return timestamp > 0 && nowMs - timestamp > maxAgeMs;
   });
 }
 
@@ -465,24 +526,26 @@ export async function gcRetainedTrackDirectories(
   if (!Capacitor.isNativePlatform()) {
     return { total: 0, deleted: [], failed: [], remaining: [] };
   }
-  try {
-    const dirs = await listRetainedTrackDirectories();
-    if (dirs.length === 0) {
-      return { total: 0, deleted: [], failed: [], remaining: [] };
+  return runRetainedTrackOp(async () => {
+    try {
+      const dirs = await listRetainedTrackDirectories();
+      if (dirs.length === 0) {
+        return { total: 0, deleted: [], failed: [], remaining: [] };
+      }
+      const targets = selectRetainedTrackDirsToGc(dirs, options);
+      if (targets.length === 0) {
+        return { total: dirs.length, deleted: [], failed: [], remaining: dirs };
+      }
+      return await deleteRetainedTrackDirsBatch(targets, dirs);
+    } catch (error) {
+      return {
+        total: 0,
+        deleted: [],
+        failed: [{ name: RETAINED_TRACK_DIR_PREFIX, error }],
+        remaining: [],
+      };
     }
-    const targets = selectRetainedTrackDirsToGc(dirs, options);
-    if (targets.length === 0) {
-      return { total: dirs.length, deleted: [], failed: [], remaining: dirs };
-    }
-    return await deleteRetainedTrackDirsBatch(targets, dirs);
-  } catch (error) {
-    return {
-      total: 0,
-      deleted: [],
-      failed: [{ name: RETAINED_TRACK_DIR_PREFIX, error }],
-      remaining: [],
-    };
-  }
+  });
 }
 
 /**
@@ -493,9 +556,11 @@ export async function clearAllRetainedTrackDirectories(): Promise<RetainedTrackG
   if (!Capacitor.isNativePlatform()) {
     return { total: 0, deleted: [], failed: [], remaining: [] };
   }
-  const dirs = await listRetainedTrackDirectories();
-  if (dirs.length === 0) {
-    return { total: 0, deleted: [], failed: [], remaining: [] };
-  }
-  return deleteRetainedTrackDirsBatch(dirs, dirs);
+  return runRetainedTrackOp(async () => {
+    const dirs = await listRetainedTrackDirectories();
+    if (dirs.length === 0) {
+      return { total: 0, deleted: [], failed: [], remaining: [] };
+    }
+    return deleteRetainedTrackDirsBatch(dirs, dirs);
+  });
 }
