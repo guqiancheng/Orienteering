@@ -2,6 +2,8 @@ import { lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
 import { Compass } from 'lucide-react';
 import { StatusPulse, TopoBeamsBackground } from './ui';
+import { AthleteHistoryPage } from './pages/AthleteHistoryPage';
+import { AthletesPage } from './pages/AthletesPage';
 import { EventCoursePage } from './pages/EventCoursePage';
 import { EventDetailPage } from './pages/EventDetailPage';
 import { EventListPage } from './pages/EventListPage';
@@ -10,7 +12,13 @@ import { HistoryDetailPage, HistoryPage } from './pages/HistoryPage';
 import { LoginPage } from './pages/LoginPage';
 import { WEB_ROUTES } from './paths';
 
-export { WEB_ROUTES, eventCoursePath, eventDetailPath, eventMapStudioPath } from './paths';
+export {
+  WEB_ROUTES,
+  athleteHistoryPath,
+  eventCoursePath,
+  eventDetailPath,
+  eventMapStudioPath,
+} from './paths';
 
 // Web-OCAD 制图工作台（Paper.js 矢量引擎）单独成块，按需加载，不影响既有页面首屏。
 const MapStudioPage = lazy(() =>
@@ -38,6 +46,8 @@ export interface WebRouteElements {
   eventMapStudio?: ReactNode;
   history?: ReactNode;
   historyDetail?: ReactNode;
+  athletes?: ReactNode;
+  athleteHistory?: ReactNode;
   joinFallback?: ReactNode;
 }
 
@@ -113,6 +123,11 @@ function WebRoutes({ elements = {} }: { elements?: WebRouteElements }) {
       <Route
         path={WEB_ROUTES.HISTORY_DETAIL}
         element={elements.historyDetail ?? <HistoryDetailPage />}
+      />
+      <Route path={WEB_ROUTES.ATHLETES} element={elements.athletes ?? <AthletesPage />} />
+      <Route
+        path={WEB_ROUTES.ATHLETE_HISTORY}
+        element={elements.athleteHistory ?? <AthleteHistoryPage />}
       />
       <Route
         path={WEB_ROUTES.JOIN_FALLBACK}

@@ -12,6 +12,8 @@ export const WEB_ROUTES = {
   EVENT_MAP_STUDIO: '/events/:eventId/map-studio',
   HISTORY: '/history',
   HISTORY_DETAIL: '/history/:eventId',
+  ATHLETES: '/athletes',
+  ATHLETE_HISTORY: '/athletes/:athleteId/history',
   JOIN_FALLBACK: '/join',
 } as const;
 
@@ -29,4 +31,8 @@ export function eventMapStudioPath(
 ): string {
   const path = WEB_ROUTES.EVENT_MAP_STUDIO.replace(':eventId', String(eventId));
   return renderMode ? `${path}?render_mode=${renderMode}` : path;
+}
+
+export function athleteHistoryPath(athleteId: number): string {
+  return WEB_ROUTES.ATHLETE_HISTORY.replace(':athleteId', String(athleteId));
 }

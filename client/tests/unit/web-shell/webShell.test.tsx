@@ -59,6 +59,8 @@ describe('Web tactical shell', () => {
     expect(html).toContain('aria-label="主导航"');
     expect(html).toContain('href="/events"');
     expect(html).toContain('href="/history"');
+    expect(html).toContain('href="/athletes"');
+    expect(html).toContain('队员管理');
     expect(html).toContain('href="/map-studio"');
     expect(html).toContain('href="/events/new"');
     expect(html).toMatch(/<a[^>]*aria-current="page"[^>]*href="\/events"/);
@@ -91,6 +93,20 @@ describe('Web tactical shell', () => {
     expect(html).toContain('name="map-mode"');
     expect(html).toContain('value="ONLINE"');
     expect(html).toContain('value="IMAGE"');
+  });
+
+  it('keeps 队员管理 active on athlete history routes', () => {
+    const html = render(
+      <AdminLayout title="队员战绩趋势">
+        <p>战绩内容</p>
+      </AdminLayout>,
+      '/athletes/3/history',
+    );
+
+    expect(html).toContain('href="/athletes"');
+    expect(html).toContain('队员管理');
+    expect(html).toMatch(/<a[^>]*aria-current="page"[^>]*href="\/athletes"/);
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1);
   });
 
   it('maps event statuses to textual pulse tones', () => {
