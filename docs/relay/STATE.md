@@ -19,8 +19,6 @@
 
 ## 当前记录
 
-收口记录（2026-12-18 主控台接管核对）：`V2-CONTRACTS-DB` R2 已合入 master（两轮提交 `2272c3b`→`6e6a7cc`，采纳报告 `V2-CONTRACTS-DB-R2-Codex-181500.md` PASS，merge `43b326c`，快速合入；worktree、分支、收件箱与检验临时副本登记待清理清单）；更早收口记录见 Git 历史。
+收口记录（2026-12-18）：`V2-CONTRACTS-DB` R2 已合入 master（两轮提交 `2272c3b`→`6e6a7cc`，采纳报告 `V2-CONTRACTS-DB-R2-Codex-181500.md` PASS，merge `43b326c`，快速合入，待清理）；`V2-ANDROID-FGS-SPIKE` R3 已合入 master（三轮提交 `e83e3aa`→`6b96ef8`→`819a8f5`，采纳报告 `V2-ANDROID-FGS-SPIKE-R3-Codex-183541.md` PASS，merge `918b8b1`，快速合入，待清理）。更早收口记录见 Git 历史。
 
-| 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| V2-ANDROID-FGS-SPIKE | feat/v2-android-fgs-spike | C:/Users/Administrator/.codex/worktrees/v2-android-fgs-spike/Orienteering | bb71a41 | R3 | 已交回主控台合入 | 819a8f537bd5eeef1f92ba66e668a3902c03ee1c | docs/reviews/inbox/V2-ANDROID-FGS-SPIKE-R3-Codex-183541.md | 等待负责人批准合入 | 2026-12-18 |
+当前无在途任务记录。
