@@ -21,6 +21,177 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/athletes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all archived member-mode athletes (web admin) */
+        get: operations["listAdminAthletes"];
+        put?: never;
+        /** Create one member-mode athlete account (web admin) */
+        post: operations["createAdminAthlete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/athletes/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import athletes from CSV with per-row validation (web admin) */
+        post: operations["importAdminAthletes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/athletes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update group, name, active flag or reset PIN; bumps token_version (web admin) */
+        patch: operations["updateAdminAthlete"];
+        trace?: never;
+    };
+    "/api/v1/admin/athletes/{id}/tracks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete every track segment owned by an athlete (web admin) */
+        delete: operations["deleteAdminAthleteTracks"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/athletes/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** View one athlete's formal race and training history (web admin) */
+        get: operations["getAdminAthleteHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/athlete/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Log in as a member-mode athlete with member code and PIN */
+        post: operations["athleteLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/athlete/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the logged-in athlete's profile */
+        get: operations["getAthleteMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/athlete/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the athlete's formal race and training history summaries */
+        get: operations["listAthleteRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/athlete/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one owned formal race run detail for the athlete */
+        get: operations["getAthleteRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/athlete/runs/{run_id}/poster.png": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Render one owned race run as a personal poster PNG on demand */
+        get: operations["generateAthleteRunPoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/events": {
         parameters: {
             query?: never;
@@ -1109,6 +1280,293 @@ export interface components {
          * @enum {string}
          */
         ArtifactName: "map_player.png" | "map_player.pdf" | "map_staff.png" | "map_staff.pdf" | "cards.pdf" | "join_qr.png";
+        /**
+         * AthleteAdminResponse
+         * @description Web-admin athlete row; exposes the token version so resets can bump it.
+         */
+        AthleteAdminResponse: {
+            /** Id */
+            id: number;
+            /** Member Code */
+            member_code: string;
+            /** Name */
+            name: string;
+            /** Group Name */
+            group_name?: string | null;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
+            /** Created At */
+            created_at: number;
+            /** Updated At */
+            updated_at: number;
+            /**
+             * Token Version
+             * @default 1
+             */
+            token_version: number;
+        };
+        /**
+         * AthleteHistoryResponse
+         * @description Web-admin view of one athlete's race + training history.
+         */
+        AthleteHistoryResponse: {
+            /** Athlete Id */
+            athlete_id: number;
+            /** Member Code */
+            member_code: string;
+            /** Name */
+            name: string;
+            /** Group Name */
+            group_name?: string | null;
+            /** Is Active */
+            is_active?: boolean;
+            /** Items */
+            items?: components["schemas"]["AthleteRunSummary"][];
+        };
+        /**
+         * AthleteImportResponse
+         * @description Result of a per-row validated CSV import.
+         *
+         *     CSV columns: ``member_code,name,group_name,pin`` (header required; order
+         *     insensitive). Each data row is validated independently: a valid new code is
+         *     ``CREATED``, an existing code is ``SKIPPED`` (message explains), and an
+         *     invalid/duplicate row is ``ERROR`` with its ``message``. Valid rows are still
+         *     imported when other rows fail (partial import); counts always match
+         *     ``rows``. ``row`` is the 1-based data row (header excluded).
+         */
+        AthleteImportResponse: {
+            /** Total Rows */
+            total_rows: number;
+            /**
+             * Created Count
+             * @default 0
+             */
+            created_count: number;
+            /**
+             * Updated Count
+             * @default 0
+             */
+            updated_count: number;
+            /**
+             * Skipped Count
+             * @default 0
+             */
+            skipped_count: number;
+            /**
+             * Error Count
+             * @default 0
+             */
+            error_count: number;
+            /** Rows */
+            rows?: components["schemas"]["AthleteImportRow"][];
+        };
+        /**
+         * AthleteImportRow
+         * @description Per-row result of a CSV athlete import (``row`` is the 1-based data row).
+         */
+        AthleteImportRow: {
+            /** Row */
+            row: number;
+            /** Member Code */
+            member_code?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Group Name */
+            group_name?: string | null;
+            status: components["schemas"]["AthleteImportRowStatus"];
+            /** Message */
+            message?: string | null;
+        };
+        /**
+         * AthleteImportRowStatus
+         * @description Per-row disposition of one CSV import line.
+         * @enum {string}
+         */
+        AthleteImportRowStatus: "CREATED" | "UPDATED" | "SKIPPED" | "ERROR";
+        /** AthleteListResponse */
+        AthleteListResponse: {
+            /** Items */
+            items?: components["schemas"]["AthleteAdminResponse"][];
+        };
+        /**
+         * AthleteLoginRequest
+         * @description Member login body; normalisation happens server-side before rate limiting.
+         *
+         *     The service applies ``strip().upper()``, checks the per-account and per-IP
+         *     limits *before* scrypt, and answers 401 ``INVALID_CREDENTIALS`` for a malformed
+         *     code, unknown account, wrong PIN or inactive account alike (no enumeration).
+         */
+        AthleteLoginRequest: {
+            /** Member Code */
+            member_code: string;
+            /** Pin */
+            pin: string;
+        };
+        /** AthleteLoginResponse */
+        AthleteLoginResponse: {
+            /** Token */
+            token: string;
+            /** Expires At */
+            expires_at: number;
+            /** Server Instance Id */
+            server_instance_id: string;
+            athlete: components["schemas"]["AthleteResponse"];
+        };
+        /**
+         * AthleteResponse
+         * @description Public athlete profile returned to the App (never includes the PIN hash).
+         */
+        AthleteResponse: {
+            /** Id */
+            id: number;
+            /** Member Code */
+            member_code: string;
+            /** Name */
+            name: string;
+            /** Group Name */
+            group_name?: string | null;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
+            /** Created At */
+            created_at: number;
+            /** Updated At */
+            updated_at: number;
+        };
+        /**
+         * AthleteRunDetailResponse
+         * @description Personal race detail; only returned when ``run.athlete_id`` matches the token.
+         */
+        AthleteRunDetailResponse: {
+            rule_version?: components["schemas"]["RuleVersion"];
+            /** Run Id */
+            run_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Player Name */
+            player_name: string;
+            /** Bib */
+            bib: string;
+            phase: components["schemas"]["RunPhase"];
+            upload_state: components["schemas"]["UploadState"];
+            finish_type?: components["schemas"]["FinishType"] | null;
+            outcome?: components["schemas"]["RunOutcome"] | null;
+            appeal_state: components["schemas"]["AppealState"];
+            /** Appeal Reason */
+            appeal_reason?: string | null;
+            /** Resolve Note */
+            resolve_note?: string | null;
+            /**
+             * Clock Anomaly
+             * @default false
+             */
+            clock_anomaly: boolean;
+            clock_review_state: components["schemas"]["ClockReviewState"];
+            /** Clock Review Note */
+            clock_review_note?: string | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Approved Duration Ms */
+            approved_duration_ms?: number | null;
+            /** Result Ready At */
+            result_ready_at?: number | null;
+            /** Incomplete Upload Reason */
+            incomplete_upload_reason?: string | null;
+            /** Missing */
+            missing?: string[];
+            /**
+             * Uploaded Count
+             * @default 0
+             */
+            uploaded_count: number;
+            /**
+             * Expected Count
+             * @default 0
+             */
+            expected_count: number;
+            /** Controls */
+            controls?: components["schemas"]["ControlResultItem"][];
+            /** Event Name */
+            event_name: string;
+            event_status?: components["schemas"]["EventStatus"] | null;
+            /** Event Ended At */
+            event_ended_at?: number | null;
+            /** @default MEMBER */
+            entry_mode: components["schemas"]["EntryMode"];
+            /** Group Name Snapshot */
+            group_name_snapshot?: string | null;
+            /** Athlete Id */
+            athlete_id?: number | null;
+            /** @default NONE */
+            track_status: components["schemas"]["TrackStatus"];
+        };
+        /** AthleteRunListResponse */
+        AthleteRunListResponse: {
+            /** Items */
+            items?: components["schemas"]["AthleteRunSummary"][];
+        };
+        /**
+         * AthleteRunSummary
+         * @description One entry of the athlete's combined race + training history.
+         *
+         *     ``kind=RACE`` fills ``phase``/``finish_type``/``outcome`` from ``runs``;
+         *     ``kind=TRAINING`` fills ``training_status``/``outcome`` from ``training_runs``.
+         *     ``provisional`` marks an unclosed race whose result may still change;
+         *     ``expired`` marks a training run still ``IN_PROGRESS`` after ``expires_at``
+         *     (kept for audit, excluded from valid training statistics).
+         */
+        AthleteRunSummary: {
+            kind: components["schemas"]["TrackOwnerType"];
+            /** Id */
+            id: number;
+            /** Event Id */
+            event_id: number;
+            /** Event Name */
+            event_name: string;
+            event_status: components["schemas"]["EventStatus"];
+            rule_version: components["schemas"]["RuleVersion"];
+            /** @default MEMBER */
+            entry_mode: components["schemas"]["EntryMode"];
+            /** Group Name Snapshot */
+            group_name_snapshot?: string | null;
+            /** Outcome */
+            outcome?: components["schemas"]["RunOutcome"] | components["schemas"]["TrainingOutcome"] | null;
+            phase?: components["schemas"]["RunPhase"] | null;
+            finish_type?: components["schemas"]["FinishType"] | null;
+            training_status?: components["schemas"]["TrainingRunStatus"] | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Effective Duration Ms */
+            effective_duration_ms?: number | null;
+            /** @default NONE */
+            track_status: components["schemas"]["TrackStatus"];
+            /**
+             * Provisional
+             * @default false
+             */
+            provisional: boolean;
+            /** Expired */
+            expired?: boolean;
+            /** Bib */
+            bib?: string | null;
+            /** Rank */
+            rank?: number | null;
+            /** Started At Device */
+            started_at_device?: number | null;
+            /** Finished At Device */
+            finished_at_device?: number | null;
+            /** Result Ready At */
+            result_ready_at?: number | null;
+            /** Prepared At */
+            prepared_at?: number | null;
+            /** Expires At */
+            expires_at?: number | null;
+        };
         /** AttemptSummary */
         AttemptSummary: {
             /** Attempt Id */
@@ -1174,6 +1632,15 @@ export interface components {
             scale_denominator: number;
         } & {
             [key: string]: unknown;
+        };
+        /** Body_importAdminAthletes */
+        Body_importAdminAthletes: {
+            /**
+             * File
+             * Format: binary
+             * @description CSV with member_code,name,group_name,pin
+             */
+            file: string;
         };
         /** Body_saveMapLibraryAsset */
         Body_saveMapLibraryAsset: {
@@ -1405,6 +1872,17 @@ export interface components {
             /** Lat */
             lat: number;
         };
+        /** CreateAthleteRequest */
+        CreateAthleteRequest: {
+            /** Member Code */
+            member_code: string;
+            /** Name */
+            name: string;
+            /** Group Name */
+            group_name?: string | null;
+            /** Pin */
+            pin: string;
+        };
         /** CreateEventRequest */
         CreateEventRequest: {
             /** Name */
@@ -1423,6 +1901,28 @@ export interface components {
             max_runners: number;
             /** @default ONLINE */
             map_mode: components["schemas"]["MapMode"];
+        };
+        /**
+         * DeleteAthleteTracksResponse
+         * @description Deletes every ``run_tracks`` row owned by the athlete's races and trainings.
+         *
+         *     Run/training rows, punch photos and results stay untouched; the affected
+         *     runs' ``track_status`` is reset to ``NONE`` and ``expected_track_segments``
+         *     cleared. Repeated calls are idempotent (200, ``deleted_segments=0``).
+         */
+        DeleteAthleteTracksResponse: {
+            /** Athlete Id */
+            athlete_id: number;
+            /**
+             * Deleted
+             * @default true
+             */
+            deleted: boolean;
+            /**
+             * Deleted Segments
+             * @default 0
+             */
+            deleted_segments: number;
         };
         /** DeleteEventResponse */
         DeleteEventResponse: {
@@ -2785,11 +3285,29 @@ export interface components {
             pending_clock_reviews_count: number;
         };
         /**
+         * TrackOwnerType
+         * @description Whether a track segment belongs to a race ``runs`` row or a training run.
+         * @enum {string}
+         */
+        TrackOwnerType: "RACE" | "TRAINING";
+        /**
          * TrackStatus
          * @description Lifecycle of the continuous track attached to a race or training run.
          * @enum {string}
          */
         TrackStatus: "NONE" | "RECORDING" | "PARTIAL" | "UPLOADED" | "FAILED";
+        /**
+         * TrainingOutcome
+         * @description Scoring outcome of a submitted training run (``None`` while in progress).
+         * @enum {string}
+         */
+        TrainingOutcome: "VALID" | "INVALID" | "ABANDONED";
+        /**
+         * TrainingRunStatus
+         * @description Lifecycle of one post-event reuse training run.
+         * @enum {string}
+         */
+        TrainingRunStatus: "IN_PROGRESS" | "SUBMITTED" | "ABANDONED";
         /**
          * TrainingSettingResponse
          * @description Result of PATCH ``.../training-setting``; only PUBLISHED/ENDED events may
@@ -2807,6 +3325,23 @@ export interface components {
             /** Event Id */
             event_id: number;
             status: components["schemas"]["EventStatus"];
+        };
+        /**
+         * UpdateAthleteRequest
+         * @description Partial update; only fields present in the request body are applied.
+         *
+         *     An explicit ``"group_name": null`` clears the group. Setting ``pin`` or
+         *     ``is_active`` increments ``token_version`` and invalidates old athlete tokens.
+         */
+        UpdateAthleteRequest: {
+            /** Name */
+            name?: string | null;
+            /** Group Name */
+            group_name?: string | null;
+            /** Is Active */
+            is_active?: boolean | null;
+            /** Pin */
+            pin?: string | null;
         };
         /** UpdateCourseRequest */
         UpdateCourseRequest: {
@@ -2892,326 +3427,6 @@ export interface components {
          * @enum {string}
          */
         AnalysisScope: "RACE" | "TRAINING" | "COMPARE";
-        /**
-         * AthleteAdminResponse
-         * @description Web-admin athlete row; exposes the token version so resets can bump it.
-         */
-        AthleteAdminResponse: {
-            /** Id */
-            id: number;
-            /** Member Code */
-            member_code: string;
-            /** Name */
-            name: string;
-            /** Group Name */
-            group_name?: string | null;
-            /**
-             * Is Active
-             * @default true
-             */
-            is_active: boolean;
-            /** Created At */
-            created_at: number;
-            /** Updated At */
-            updated_at: number;
-            /**
-             * Token Version
-             * @default 1
-             */
-            token_version: number;
-        };
-        /**
-         * AthleteHistoryResponse
-         * @description Web-admin view of one athlete's race + training history.
-         */
-        AthleteHistoryResponse: {
-            /** Athlete Id */
-            athlete_id: number;
-            /** Member Code */
-            member_code: string;
-            /** Name */
-            name: string;
-            /** Group Name */
-            group_name?: string | null;
-            /** Is Active */
-            is_active?: boolean;
-            /** Items */
-            items?: components["schemas"]["AthleteRunSummary"][];
-        };
-        /**
-         * AthleteImportResponse
-         * @description Result of a per-row validated CSV import.
-         *
-         *     CSV columns: ``member_code,name,group_name,pin`` (header required; order
-         *     insensitive). Each data row is validated independently: a valid new code is
-         *     ``CREATED``, an existing code is ``SKIPPED`` (message explains), and an
-         *     invalid/duplicate row is ``ERROR`` with its ``message``. Valid rows are still
-         *     imported when other rows fail (partial import); counts always match
-         *     ``rows``. ``row`` is the 1-based data row (header excluded).
-         */
-        AthleteImportResponse: {
-            /** Total Rows */
-            total_rows: number;
-            /**
-             * Created Count
-             * @default 0
-             */
-            created_count: number;
-            /**
-             * Updated Count
-             * @default 0
-             */
-            updated_count: number;
-            /**
-             * Skipped Count
-             * @default 0
-             */
-            skipped_count: number;
-            /**
-             * Error Count
-             * @default 0
-             */
-            error_count: number;
-            /** Rows */
-            rows?: components["schemas"]["AthleteImportRow"][];
-        };
-        /**
-         * AthleteImportRow
-         * @description Per-row result of a CSV athlete import (``row`` is the 1-based data row).
-         */
-        AthleteImportRow: {
-            /** Row */
-            row: number;
-            /** Member Code */
-            member_code?: string | null;
-            /** Name */
-            name?: string | null;
-            /** Group Name */
-            group_name?: string | null;
-            status: components["schemas"]["AthleteImportRowStatus"];
-            /** Message */
-            message?: string | null;
-        };
-        /**
-         * AthleteImportRowStatus
-         * @description Per-row disposition of one CSV import line.
-         * @enum {string}
-         */
-        AthleteImportRowStatus: "CREATED" | "UPDATED" | "SKIPPED" | "ERROR";
-        /** AthleteListResponse */
-        AthleteListResponse: {
-            /** Items */
-            items?: components["schemas"]["AthleteAdminResponse"][];
-        };
-        /**
-         * AthleteLoginRequest
-         * @description Member login body; normalisation happens server-side before rate limiting.
-         *
-         *     The service applies ``strip().upper()``, checks the per-account and per-IP
-         *     limits *before* scrypt, and answers 401 ``INVALID_CREDENTIALS`` for a malformed
-         *     code, unknown account, wrong PIN or inactive account alike (no enumeration).
-         */
-        AthleteLoginRequest: {
-            /** Member Code */
-            member_code: string;
-            /** Pin */
-            pin: string;
-        };
-        /** AthleteLoginResponse */
-        AthleteLoginResponse: {
-            /** Token */
-            token: string;
-            /** Expires At */
-            expires_at: number;
-            /** Server Instance Id */
-            server_instance_id: string;
-            athlete: components["schemas"]["AthleteResponse"];
-        };
-        /**
-         * AthleteResponse
-         * @description Public athlete profile returned to the App (never includes the PIN hash).
-         */
-        AthleteResponse: {
-            /** Id */
-            id: number;
-            /** Member Code */
-            member_code: string;
-            /** Name */
-            name: string;
-            /** Group Name */
-            group_name?: string | null;
-            /**
-             * Is Active
-             * @default true
-             */
-            is_active: boolean;
-            /** Created At */
-            created_at: number;
-            /** Updated At */
-            updated_at: number;
-        };
-        /**
-         * AthleteRunDetailResponse
-         * @description Personal race detail; only returned when ``run.athlete_id`` matches the token.
-         */
-        AthleteRunDetailResponse: {
-            rule_version?: components["schemas"]["RuleVersion"];
-            /** Run Id */
-            run_id: number;
-            /** Event Id */
-            event_id: number;
-            /** Player Name */
-            player_name: string;
-            /** Bib */
-            bib: string;
-            phase: components["schemas"]["RunPhase"];
-            upload_state: components["schemas"]["UploadState"];
-            finish_type?: components["schemas"]["FinishType"] | null;
-            outcome?: components["schemas"]["RunOutcome"] | null;
-            appeal_state: components["schemas"]["AppealState"];
-            /** Appeal Reason */
-            appeal_reason?: string | null;
-            /** Resolve Note */
-            resolve_note?: string | null;
-            /**
-             * Clock Anomaly
-             * @default false
-             */
-            clock_anomaly: boolean;
-            clock_review_state: components["schemas"]["ClockReviewState"];
-            /** Clock Review Note */
-            clock_review_note?: string | null;
-            /** Duration Ms */
-            duration_ms?: number | null;
-            /** Approved Duration Ms */
-            approved_duration_ms?: number | null;
-            /** Result Ready At */
-            result_ready_at?: number | null;
-            /** Incomplete Upload Reason */
-            incomplete_upload_reason?: string | null;
-            /** Missing */
-            missing?: string[];
-            /**
-             * Uploaded Count
-             * @default 0
-             */
-            uploaded_count: number;
-            /**
-             * Expected Count
-             * @default 0
-             */
-            expected_count: number;
-            /** Controls */
-            controls?: components["schemas"]["ControlResultItem"][];
-            /** Event Name */
-            event_name: string;
-            event_status?: components["schemas"]["EventStatus"] | null;
-            /** Event Ended At */
-            event_ended_at?: number | null;
-            /** @default MEMBER */
-            entry_mode: components["schemas"]["EntryMode"];
-            /** Group Name Snapshot */
-            group_name_snapshot?: string | null;
-            /** Athlete Id */
-            athlete_id?: number | null;
-            /** @default NONE */
-            track_status: components["schemas"]["TrackStatus"];
-        };
-        /** AthleteRunListResponse */
-        AthleteRunListResponse: {
-            /** Items */
-            items?: components["schemas"]["AthleteRunSummary"][];
-        };
-        /**
-         * AthleteRunSummary
-         * @description One entry of the athlete's combined race + training history.
-         *
-         *     ``kind=RACE`` fills ``phase``/``finish_type``/``outcome`` from ``runs``;
-         *     ``kind=TRAINING`` fills ``training_status``/``outcome`` from ``training_runs``.
-         *     ``provisional`` marks an unclosed race whose result may still change;
-         *     ``expired`` marks a training run still ``IN_PROGRESS`` after ``expires_at``
-         *     (kept for audit, excluded from valid training statistics).
-         */
-        AthleteRunSummary: {
-            kind: components["schemas"]["TrackOwnerType"];
-            /** Id */
-            id: number;
-            /** Event Id */
-            event_id: number;
-            /** Event Name */
-            event_name: string;
-            event_status: components["schemas"]["EventStatus"];
-            rule_version: components["schemas"]["RuleVersion"];
-            /** @default MEMBER */
-            entry_mode: components["schemas"]["EntryMode"];
-            /** Group Name Snapshot */
-            group_name_snapshot?: string | null;
-            /** Outcome */
-            outcome?: components["schemas"]["RunOutcome"] | components["schemas"]["TrainingOutcome"] | null;
-            phase?: components["schemas"]["RunPhase"] | null;
-            finish_type?: components["schemas"]["FinishType"] | null;
-            training_status?: components["schemas"]["TrainingRunStatus"] | null;
-            /** Duration Ms */
-            duration_ms?: number | null;
-            /** Effective Duration Ms */
-            effective_duration_ms?: number | null;
-            /** @default NONE */
-            track_status: components["schemas"]["TrackStatus"];
-            /**
-             * Provisional
-             * @default false
-             */
-            provisional: boolean;
-            /** Expired */
-            expired?: boolean;
-            /** Bib */
-            bib?: string | null;
-            /** Rank */
-            rank?: number | null;
-            /** Started At Device */
-            started_at_device?: number | null;
-            /** Finished At Device */
-            finished_at_device?: number | null;
-            /** Result Ready At */
-            result_ready_at?: number | null;
-            /** Prepared At */
-            prepared_at?: number | null;
-            /** Expires At */
-            expires_at?: number | null;
-        };
-        /** CreateAthleteRequest */
-        CreateAthleteRequest: {
-            /** Member Code */
-            member_code: string;
-            /** Name */
-            name: string;
-            /** Group Name */
-            group_name?: string | null;
-            /** Pin */
-            pin: string;
-        };
-        /**
-         * DeleteAthleteTracksResponse
-         * @description Deletes every ``run_tracks`` row owned by the athlete's races and trainings.
-         *
-         *     Run/training rows, punch photos and results stay untouched; the affected
-         *     runs' ``track_status`` is reset to ``NONE`` and ``expected_track_segments``
-         *     cleared. Repeated calls are idempotent (200, ``deleted_segments=0``).
-         */
-        DeleteAthleteTracksResponse: {
-            /** Athlete Id */
-            athlete_id: number;
-            /**
-             * Deleted
-             * @default true
-             */
-            deleted: boolean;
-            /**
-             * Deleted Segments
-             * @default 0
-             */
-            deleted_segments: number;
-        };
         /**
          * EventAnalysisResponse
          * @description Aggregated coach analysis for one event.
@@ -3385,12 +3600,6 @@ export interface components {
             /** Avg Pause Ms */
             avg_pause_ms?: number | null;
         };
-        /**
-         * TrackOwnerType
-         * @description Whether a track segment belongs to a race ``runs`` row or a training run.
-         * @enum {string}
-         */
-        TrackOwnerType: "RACE" | "TRAINING";
         /**
          * TrackPoint
          * @description One normalised WGS84 track point; each NDJSON line of the gzip payload.
@@ -3729,12 +3938,6 @@ export interface components {
             deduplicated: boolean;
         };
         /**
-         * TrainingOutcome
-         * @description Scoring outcome of a submitted training run (``None`` while in progress).
-         * @enum {string}
-         */
-        TrainingOutcome: "VALID" | "INVALID" | "ABANDONED";
-        /**
          * TrainingPunchAttemptResult
          * @description Server-scored view of one training punch attempt.
          */
@@ -3876,29 +4079,6 @@ export interface components {
             /** Punch Detail */
             punch_detail?: components["schemas"]["TrainingPunchResultItem"][] | null;
         };
-        /**
-         * TrainingRunStatus
-         * @description Lifecycle of one post-event reuse training run.
-         * @enum {string}
-         */
-        TrainingRunStatus: "IN_PROGRESS" | "SUBMITTED" | "ABANDONED";
-        /**
-         * UpdateAthleteRequest
-         * @description Partial update; only fields present in the request body are applied.
-         *
-         *     An explicit ``"group_name": null`` clears the group. Setting ``pin`` or
-         *     ``is_active`` increments ``token_version`` and invalidates old athlete tokens.
-         */
-        UpdateAthleteRequest: {
-            /** Name */
-            name?: string | null;
-            /** Group Name */
-            group_name?: string | null;
-            /** Is Active */
-            is_active?: boolean | null;
-            /** Pin */
-            pin?: string | null;
-        };
     };
     responses: never;
     parameters: never;
@@ -3928,6 +4108,856 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminLoginResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listAdminAthletes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AthleteListResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    createAdminAthlete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAthleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AthleteAdminResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    importAdminAthletes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_importAdminAthletes"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AthleteImportResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    updateAdminAthlete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAthleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AthleteAdminResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteAdminAthleteTracks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAthleteTracksResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getAdminAthleteHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AthleteHistoryResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    athleteLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AthleteLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AthleteLoginResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too many login attempts */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getAthleteMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AthleteResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listAthleteRuns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AthleteRunListResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getAthleteRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AthleteRunDetailResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    generateAthleteRunPoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rendered personal poster PNG (never stored under media/) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "image/png": string;
                 };
             };
             /** @description Authentication required or invalid token */

@@ -6,11 +6,13 @@ from fastapi import APIRouter
 
 from app.api import (
     admin_artifacts,
+    admin_athletes,
     admin_auth,
     admin_events,
     admin_image_course,
     admin_map_library,
     admin_telemetry,
+    athlete,
     event_admin,
     media,
     player,
@@ -18,6 +20,8 @@ from app.api import (
 
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(admin_auth.router)
+api_v1_router.include_router(admin_athletes.router)
+api_v1_router.include_router(athlete.router)
 api_v1_router.include_router(admin_events.router)
 api_v1_router.include_router(admin_artifacts.router)
 api_v1_router.include_router(admin_map_library.router)

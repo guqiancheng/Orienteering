@@ -49,6 +49,8 @@ MODE_BADGE_COLORS = {
     "LIGHTWEIGHT": (148, 163, 184),
 }
 BADGE_TEXT = (11, 18, 32)
+PASS_COLOR = (34, 197, 94)
+FAIL_COLOR = (248, 113, 113)
 
 _CST = timezone(timedelta(hours=8))
 
@@ -323,6 +325,200 @@ def render_event_poster(
     draw.text(
         (POSTER_WIDTH / 2.0, footer_y + 48),
         "定向越野 · 赛事战报长图",
+        font=_font(22),
+        fill=MUTED,
+        anchor="mm",
+    )
+
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+OUTCOME_LABELS = {
+    "VALID": "有效",
+    "INVALID": "无效",
+    "ABANDONED": "弃权",
+    "DNF": "未完赛",
+    "INCOMPLETE_UPLOAD": "缺件",
+}
+
+
+@dataclass(frozen=True)
+class PosterControlRow:
+    """One control result shown on an athlete's personal poster."""
+
+    seq: int
+    code: str | None = None
+    passed: bool = False
+    status_text: str | None = None
+
+
+def render_athlete_run_poster(
+    *,
+    event_name: str,
+    status: str,
+    player_name: str,
+    bib: str,
+    entry_mode: str = "MEMBER",
+    group_name: str | None = None,
+    outcome: str | None = None,
+    duration_ms: int | None = None,
+    rank: int | None = None,
+    control_count: int = 0,
+    controls: Sequence[PosterControlRow] = (),
+    ended_at: int | None = None,
+    member_code: str | None = None,
+) -> bytes:
+    """Render one member's personal race report as a 1080px wide PNG."""
+
+    title_font = _font(52)
+    label_font = _font(26)
+    subtitle_font = _font(24)
+    section_font = _font(34)
+    name_font = _font(30)
+    note_font = _font(22)
+    row_font = _font(28)
+
+    label_y = PAD
+    title_y = label_y + 44
+    subtitle_y = title_y + 74
+    profile_y = subtitle_y + 58
+    tiles_y = profile_y + 64 + 30
+    section_y = tiles_y + TILE_HEIGHT + 34
+    rows_top = section_y + 60
+    row_height = 62
+    row_step = 74
+
+    max_controls_count = max(
+        0, (MAX_POSTER_HEIGHT - rows_top - FOOTER_HEIGHT - OVERFLOW_NOTE_HEIGHT) // row_step
+    )
+    if controls:
+        shown = list(controls[:max_controls_count])
+        overflow = len(controls) - len(shown)
+    else:
+        shown = []
+        overflow = 0
+
+    cursor = rows_top
+    if shown:
+        cursor += len(shown) * row_step
+    else:
+        cursor += 8 + EMPTY_AREA_HEIGHT
+    if overflow > 0:
+        cursor += OVERFLOW_NOTE_HEIGHT
+    total_height = min(cursor + FOOTER_HEIGHT, MAX_POSTER_HEIGHT)
+    if POSTER_WIDTH * total_height > MAX_POSTER_PIXELS:
+        raise ValueError("Poster exceeds the configured pixel cap")
+
+    image = Image.new("RGB", (POSTER_WIDTH, total_height), BACKGROUND)
+    draw = ImageDraw.Draw(image)
+
+    draw.text(
+        (PAD, label_y), "个人战报 · ATHLETE REPORT", font=label_font, fill=ACCENT, anchor="la"
+    )
+    title = primitives._ellipsize(title_font, event_name or "未命名赛事", CONTENT_WIDTH)
+    draw.text((PAD, title_y), title, font=title_font, fill=TEXT, anchor="la")
+
+    status_label = STATUS_LABELS.get(status, status)
+    subtitle_parts = [status_label, f"结束时间 {_format_timestamp(ended_at)}"]
+    if member_code:
+        subtitle_parts.append(f"队员编号 {member_code}")
+    subtitle = primitives._ellipsize(subtitle_font, " · ".join(subtitle_parts), CONTENT_WIDTH)
+    draw.text((PAD, subtitle_y), subtitle, font=subtitle_font, fill=MUTED, anchor="la")
+
+    # Profile strip: name, mode badge, group and bib.
+    box = (PAD, profile_y, POSTER_WIDTH - PAD, profile_y + 64)
+    draw.rounded_rectangle(box, radius=18, fill=CARD, outline=CARD_BORDER, width=2)
+    middle = profile_y + 32
+    name = primitives._ellipsize(name_font, player_name, 280)
+    draw.text((PAD + 24, middle), name, font=name_font, fill=TEXT, anchor="lm")
+    mode = entry_mode if entry_mode in MODE_LABELS else "MEMBER"
+    badge_color = MODE_BADGE_COLORS[mode]
+    _draw_badge(draw, MODE_LABELS[mode], (PAD + 320, middle), fill=badge_color)
+    note = primitives._ellipsize(note_font, group_name or "", 220)
+    if note:
+        draw.text((PAD + 420, middle), note, font=note_font, fill=MUTED, anchor="lm")
+    draw.text(
+        (POSTER_WIDTH - PAD - 24, middle), f"#{bib}", font=_font(26), fill=MUTED, anchor="rm"
+    )
+
+    # Summary tiles.
+    tile_width = (CONTENT_WIDTH - 3 * TILE_GAP) // 4
+    passed_count = sum(1 for control in controls if control.passed)
+    outcome_label = OUTCOME_LABELS.get(outcome or "", outcome or "未出分")
+    tiles = (
+        ("成绩", outcome_label),
+        ("用时", _format_duration(duration_ms)),
+        ("名次", f"第 {rank} 名" if rank else "—"),
+        ("打卡点", f"{passed_count}/{control_count}" if control_count else str(passed_count)),
+    )
+    for index, (label, value) in enumerate(tiles):
+        left = PAD + index * (tile_width + TILE_GAP)
+        _draw_tile(
+            draw,
+            (left, tiles_y, left + tile_width, tiles_y + TILE_HEIGHT),
+            label,
+            value,
+        )
+
+    draw.text((PAD, section_y + 4), "打卡明细", font=section_font, fill=TEXT, anchor="la")
+
+    if not shown:
+        empty_box = (PAD, rows_top + 8, POSTER_WIDTH - PAD, rows_top + 8 + EMPTY_AREA_HEIGHT)
+        draw.rounded_rectangle(empty_box, radius=20, fill=CARD, outline=CARD_BORDER, width=2)
+        draw.text(
+            (POSTER_WIDTH / 2.0, (empty_box[1] + empty_box[3]) / 2.0),
+            "暂无打卡明细",
+            font=_font(28),
+            fill=MUTED,
+            anchor="mm",
+        )
+    for index, control in enumerate(shown):
+        top = rows_top + index * row_step
+        bottom = top + row_height
+        row_middle = (top + bottom) / 2.0
+        draw.rounded_rectangle(
+            (PAD, top, POSTER_WIDTH - PAD, bottom),
+            radius=16,
+            fill=CARD,
+            outline=CARD_BORDER,
+            width=1,
+        )
+        draw.text(
+            (PAD + 32, row_middle),
+            f"#{control.seq}",
+            font=row_font,
+            fill=TEXT,
+            anchor="lm",
+        )
+        code_text = f"点标 {control.code}" if control.code else "点标 —"
+        draw.text(
+            (PAD + 120, row_middle), code_text, font=row_font, fill=TEXT, anchor="lm"
+        )
+        status_text = "通过" if control.passed else (control.status_text or "未通过")
+        draw.text(
+            (POSTER_WIDTH - PAD - 28, row_middle),
+            status_text,
+            font=row_font,
+            fill=PASS_COLOR if control.passed else FAIL_COLOR,
+            anchor="rm",
+        )
+
+    if overflow > 0:
+        draw.text(
+            (PAD, rows_top + len(shown) * row_step + 8),
+            f"另有 {overflow} 个打卡点未列入本图",
+            font=note_font,
+            fill=MUTED,
+            anchor="la",
+        )
+
+    footer_y = cursor
+    draw.line((PAD, footer_y + 18, POSTER_WIDTH - PAD, footer_y + 18), fill=CARD_BORDER, width=1)
+    draw.text(
+        (POSTER_WIDTH / 2.0, footer_y + 48),
+        "定向越野 · 个人战报长图",
         font=_font(22),
         fill=MUTED,
         anchor="mm",

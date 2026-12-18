@@ -93,6 +93,19 @@ EXPECTED_V1_OPERATIONS: set[tuple[str, str]] = TELEMETRY_OPERATIONS | {
     ("POST", "/api/v1/admin/events/{id}/poster"),
     ("POST", "/api/v1/admin/events/{id}/purge-media"),
     ("PATCH", "/api/v1/admin/events/{id}/training-setting"),
+    # V2-ATHLETE-BACKEND Web Admin: member accounts, CSV import, history and track purge.
+    ("GET", "/api/v1/admin/athletes"),
+    ("POST", "/api/v1/admin/athletes"),
+    ("POST", "/api/v1/admin/athletes/import"),
+    ("PATCH", "/api/v1/admin/athletes/{id}"),
+    ("DELETE", "/api/v1/admin/athletes/{id}/tracks"),
+    ("GET", "/api/v1/admin/athletes/{id}/history"),
+    # V2-ATHLETE-BACKEND App: member login, profile, history and personal poster.
+    ("POST", "/api/v1/athlete/login"),
+    ("GET", "/api/v1/athlete/me"),
+    ("GET", "/api/v1/athlete/runs"),
+    ("GET", "/api/v1/athlete/runs/{run_id}"),
+    ("GET", "/api/v1/athlete/runs/{run_id}/poster.png"),
     # IMG-2 Web Admin: IMAGE-mode materials, centres, style and survey loading.
     ("POST", "/api/v1/admin/events/{id}/base-image"),
     ("PUT", "/api/v1/admin/events/{id}/course/image-markers"),
@@ -223,6 +236,21 @@ V2_HISTORY_BACKEND_OPERATIONS: set[tuple[str, str]] = {
     ("PATCH", "/api/v1/admin/events/{id}/training-setting"),
 }
 
+#: V2-ATHLETE-BACKEND mounts the eleven P2 member-admin and athlete routes.
+V2_ATHLETE_BACKEND_OPERATIONS: set[tuple[str, str]] = {
+    ("GET", "/api/v1/admin/athletes"),
+    ("POST", "/api/v1/admin/athletes"),
+    ("POST", "/api/v1/admin/athletes/import"),
+    ("PATCH", "/api/v1/admin/athletes/{id}"),
+    ("DELETE", "/api/v1/admin/athletes/{id}/tracks"),
+    ("GET", "/api/v1/admin/athletes/{id}/history"),
+    ("POST", "/api/v1/athlete/login"),
+    ("GET", "/api/v1/athlete/me"),
+    ("GET", "/api/v1/athlete/runs"),
+    ("GET", "/api/v1/athlete/runs/{run_id}"),
+    ("GET", "/api/v1/athlete/runs/{run_id}/poster.png"),
+}
+
 IMPLEMENTED_OPERATIONS = (
     M2_1_IMPLEMENTED_OPERATIONS
     | M3_1A_IMPLEMENTED_OPERATIONS
@@ -231,6 +259,7 @@ IMPLEMENTED_OPERATIONS = (
     | V1_4_EXIT_OPERATIONS
     | V1_7_MAP_LIB_OPERATIONS
     | V2_HISTORY_BACKEND_OPERATIONS
+    | V2_ATHLETE_BACKEND_OPERATIONS
     | TELEMETRY_OPERATIONS
     | {("GET", "/api/v1/health")}
 )
@@ -312,6 +341,10 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
         "$ref": "#/components/schemas/EventMonitorResponse",
     }
     assert {"401", "403"} <= monitor_operation["responses"].keys()
+    athlete_login_op = spec["paths"]["/api/v1/athlete/login"]["post"]
+    assert "429" in athlete_login_op["responses"]
+    athlete_poster_op = spec["paths"]["/api/v1/athlete/runs/{run_id}/poster.png"]["get"]
+    assert "image/png" in athlete_poster_op["responses"]["200"]["content"]
 
     operation_ids: list[str] = []
 
