@@ -869,6 +869,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get server health and the stable server_instance_id */
+        get: operations["healthCheckV1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1257,6 +1274,48 @@ export interface components {
             /** Status Text */
             status_text?: string | null;
         };
+        /**
+         * ControlStatItem
+         * @description Per-control pass statistics aggregated strictly from ``runs.result_detail``.
+         *
+         *     One item per control seq present in any run's ``result_detail.controls``.
+         *     ``total`` counts runs whose result_detail lists that seq, ``passed`` counts
+         *     ``passed == True`` (LEGACY first-attempt and RETAKE_V2 adopted decisions are
+         *     both already materialised in result_detail), ``failed = total - passed`` and
+         *     ``missing`` is the subset whose ``failure_reason == "MISSING"``. Runs without
+         *     result_detail (not yet finished) are excluded from every denominator.
+         */
+        ControlStatItem: {
+            /** Seq */
+            seq: number;
+            /** Expected Code */
+            expected_code?: string | null;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /**
+             * Passed
+             * @default 0
+             */
+            passed: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Missing
+             * @default 0
+             */
+            missing: number;
+            /**
+             * Pass Rate
+             * @default 0
+             */
+            pass_rate: number;
+        };
         /** CoursePointInput */
         CoursePointInput: {
             /** Lng */
@@ -1445,6 +1504,12 @@ export interface components {
             result_ready_at?: number | null;
         };
         /**
+         * EntryMode
+         * @description How a race run was registered: anonymous lightweight or logged-in member.
+         * @enum {string}
+         */
+        EntryMode: "LIGHTWEIGHT" | "MEMBER";
+        /**
          * ErrorResponse
          * @description Unified error envelope matching TECH_PLAN.md section 5.
          */
@@ -1570,6 +1635,16 @@ export interface components {
             valid_count: number;
             /** Leaderboard */
             leaderboard?: components["schemas"]["LeaderboardEntry"][];
+            /** Photo Purged At */
+            photo_purged_at?: number | null;
+            /** Allow Post Event Training */
+            allow_post_event_training?: boolean;
+            /** All Runs */
+            all_runs?: components["schemas"]["HistoryRunItem"][];
+            /** Control Stats */
+            control_stats?: components["schemas"]["ControlStatItem"][];
+            /** Leg Stats */
+            leg_stats?: components["schemas"]["LegStatItem"][];
         };
         /** EventMonitorCounts */
         EventMonitorCounts: {
@@ -1662,6 +1737,8 @@ export interface components {
             finished_elapsed_ms: number;
             /** Expected Attempt Ids */
             expected_attempt_ids: string[];
+            /** Expected Segment Keys */
+            expected_segment_keys?: string[];
         };
         /** FinishIntentResponse */
         FinishIntentResponse: {
@@ -1675,6 +1752,9 @@ export interface components {
             /** Missing */
             missing?: string[];
             outcome?: components["schemas"]["RunOutcome"] | null;
+            track_status?: components["schemas"]["TrackStatus"];
+            /** Expected Track Segments */
+            expected_track_segments?: string[] | null;
         };
         /**
          * FinishType
@@ -1688,6 +1768,80 @@ export interface components {
              * @default ok
              */
             status: string;
+            /** Server Instance Id */
+            server_instance_id: string;
+        };
+        /**
+         * HistoryRunItem
+         * @description One row of the full participation table (every outcome, not only valid runs).
+         *
+         *     Covers valid / invalid / abandoned / DNF / incomplete-upload / waiting-list
+         *     cancelled runs so the Web history page can show every registered runner.
+         */
+        HistoryRunItem: {
+            /** Run Id */
+            run_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Bib */
+            bib: string;
+            /** Player Name */
+            player_name: string;
+            /** Athlete Id */
+            athlete_id?: number | null;
+            /** @default LIGHTWEIGHT */
+            entry_mode: components["schemas"]["EntryMode"];
+            /** Group Name Snapshot */
+            group_name_snapshot?: string | null;
+            phase: components["schemas"]["RunPhase"];
+            outcome?: components["schemas"]["RunOutcome"] | null;
+            finish_type?: components["schemas"]["FinishType"] | null;
+            appeal_state: components["schemas"]["AppealState"];
+            upload_state: components["schemas"]["UploadState"];
+            clock_review_state: components["schemas"]["ClockReviewState"];
+            /**
+             * Clock Anomaly
+             * @default false
+             */
+            clock_anomaly: boolean;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Approved Duration Ms */
+            approved_duration_ms?: number | null;
+            /** Effective Duration Ms */
+            effective_duration_ms?: number | null;
+            /** Rank */
+            rank?: number | null;
+            /**
+             * Tied
+             * @default false
+             */
+            tied: boolean;
+            /** Started At Device */
+            started_at_device?: number | null;
+            /** Server Started At */
+            server_started_at?: number | null;
+            /** Finished At Device */
+            finished_at_device?: number | null;
+            /** Finish Received At */
+            finish_received_at?: number | null;
+            /** Result Ready At */
+            result_ready_at?: number | null;
+            /** Registration Cancelled At */
+            registration_cancelled_at?: number | null;
+            /**
+             * Uploaded Count
+             * @default 0
+             */
+            uploaded_count: number;
+            /**
+             * Expected Count
+             * @default 0
+             */
+            expected_count: number;
+            /** Missing */
+            missing?: string[];
+            track_status?: components["schemas"]["TrackStatus"];
         };
         /**
          * ImageCoursePointInput
@@ -1891,6 +2045,9 @@ export interface components {
             started_at_device?: number | null;
             /** Server Started At */
             server_started_at?: number | null;
+            entry_mode?: components["schemas"]["EntryMode"];
+            /** Group Name Snapshot */
+            group_name_snapshot?: string | null;
         };
         /** LeaderboardResponse */
         LeaderboardResponse: {
@@ -1905,6 +2062,42 @@ export interface components {
             ended_at?: number | null;
             /** Entries */
             entries?: components["schemas"]["LeaderboardEntry"][];
+        };
+        /**
+         * LegStatItem
+         * @description Per-leg duration statistics aggregated from run result details.
+         *
+         *     ``leg_index`` is 1-based; leg 1 runs from START (``from_seq=0``) to control
+         *     1, the last leg runs from the final control to FINISH (``to_seq=n+1``).
+         *     Samples come from result_detail's adopted attempts: neighbour split
+         *     duration = ``captured_elapsed_ms`` difference (first leg measured from the
+         *     run's ``started_elapsed_ms``, last leg up to ``finished_elapsed_ms``);
+         *     runs with ``clock_anomaly`` or a boot change inside the leg are skipped.
+         *     ``avg_pace_sec_per_km`` / ``distance_m`` stay optional so a legacy course
+         *     without distance data still exposes duration statistics.
+         */
+        LegStatItem: {
+            /** Leg Index */
+            leg_index: number;
+            /** From Seq */
+            from_seq: number;
+            /** To Seq */
+            to_seq: number;
+            /**
+             * Sample Count
+             * @default 0
+             */
+            sample_count: number;
+            /** Avg Duration Ms */
+            avg_duration_ms?: number | null;
+            /** Min Duration Ms */
+            min_duration_ms?: number | null;
+            /** Max Duration Ms */
+            max_duration_ms?: number | null;
+            /** Avg Pace Sec Per Km */
+            avg_pace_sec_per_km?: number | null;
+            /** Distance M */
+            distance_m?: number | null;
         };
         /**
          * LoadSurveyCollectionRequest
@@ -2031,6 +2224,7 @@ export interface components {
             player_name: string;
             /** Bib */
             bib: string;
+            entry_mode?: components["schemas"]["EntryMode"];
         };
         /** RenderArtifactsResponse */
         RenderArtifactsResponse: {
@@ -2474,6 +2668,12 @@ export interface components {
             /** Pending Clock Reviews Count */
             pending_clock_reviews_count: number;
         };
+        /**
+         * TrackStatus
+         * @description Lifecycle of the continuous track attached to a race or training run.
+         * @enum {string}
+         */
+        TrackStatus: "NONE" | "RECORDING" | "PARTIAL" | "UPLOADED" | "FAILED";
         /** UnpublishEventResponse */
         UnpublishEventResponse: {
             /** Event Id */
@@ -2553,6 +2753,1070 @@ export interface components {
          * @enum {string}
          */
         UploadState: "NONE" | "FINISHING" | "UPLOADING" | "VERIFYING" | "READY";
+        /**
+         * AnalysisScope
+         * @description Which track owners an analysis request aggregates.
+         * @enum {string}
+         */
+        AnalysisScope: "RACE" | "TRAINING" | "COMPARE";
+        /**
+         * AthleteAdminResponse
+         * @description Web-admin athlete row; exposes the token version so resets can bump it.
+         */
+        AthleteAdminResponse: {
+            /** Id */
+            id: number;
+            /** Member Code */
+            member_code: string;
+            /** Name */
+            name: string;
+            /** Group Name */
+            group_name?: string | null;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
+            /** Created At */
+            created_at: number;
+            /** Updated At */
+            updated_at: number;
+            /**
+             * Token Version
+             * @default 1
+             */
+            token_version: number;
+        };
+        /**
+         * AthleteHistoryResponse
+         * @description Web-admin view of one athlete's race + training history.
+         */
+        AthleteHistoryResponse: {
+            /** Athlete Id */
+            athlete_id: number;
+            /** Member Code */
+            member_code: string;
+            /** Name */
+            name: string;
+            /** Group Name */
+            group_name?: string | null;
+            /** Is Active */
+            is_active?: boolean;
+            /** Items */
+            items?: components["schemas"]["AthleteRunSummary"][];
+        };
+        /**
+         * AthleteImportResponse
+         * @description Result of a per-row validated CSV import.
+         *
+         *     CSV columns: ``member_code,name,group_name,pin`` (header required; order
+         *     insensitive). Each data row is validated independently: a valid new code is
+         *     ``CREATED``, an existing code is ``SKIPPED`` (message explains), and an
+         *     invalid/duplicate row is ``ERROR`` with its ``message``. Valid rows are still
+         *     imported when other rows fail (partial import); counts always match
+         *     ``rows``. ``row`` is the 1-based data row (header excluded).
+         */
+        AthleteImportResponse: {
+            /** Total Rows */
+            total_rows: number;
+            /**
+             * Created Count
+             * @default 0
+             */
+            created_count: number;
+            /**
+             * Updated Count
+             * @default 0
+             */
+            updated_count: number;
+            /**
+             * Skipped Count
+             * @default 0
+             */
+            skipped_count: number;
+            /**
+             * Error Count
+             * @default 0
+             */
+            error_count: number;
+            /** Rows */
+            rows?: components["schemas"]["AthleteImportRow"][];
+        };
+        /**
+         * AthleteImportRow
+         * @description Per-row result of a CSV athlete import (``row`` is the 1-based data row).
+         */
+        AthleteImportRow: {
+            /** Row */
+            row: number;
+            /** Member Code */
+            member_code?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Group Name */
+            group_name?: string | null;
+            status: components["schemas"]["AthleteImportRowStatus"];
+            /** Message */
+            message?: string | null;
+        };
+        /**
+         * AthleteImportRowStatus
+         * @description Per-row disposition of one CSV import line.
+         * @enum {string}
+         */
+        AthleteImportRowStatus: "CREATED" | "UPDATED" | "SKIPPED" | "ERROR";
+        /** AthleteListResponse */
+        AthleteListResponse: {
+            /** Items */
+            items?: components["schemas"]["AthleteAdminResponse"][];
+        };
+        /**
+         * AthleteLoginRequest
+         * @description Member login body; normalisation happens server-side before rate limiting.
+         *
+         *     The service applies ``strip().upper()``, checks the per-account and per-IP
+         *     limits *before* scrypt, and answers 401 ``INVALID_CREDENTIALS`` for a malformed
+         *     code, unknown account, wrong PIN or inactive account alike (no enumeration).
+         */
+        AthleteLoginRequest: {
+            /** Member Code */
+            member_code: string;
+            /** Pin */
+            pin: string;
+        };
+        /** AthleteLoginResponse */
+        AthleteLoginResponse: {
+            /** Token */
+            token: string;
+            /** Expires At */
+            expires_at: number;
+            /** Server Instance Id */
+            server_instance_id: string;
+            athlete: components["schemas"]["AthleteResponse"];
+        };
+        /**
+         * AthleteResponse
+         * @description Public athlete profile returned to the App (never includes the PIN hash).
+         */
+        AthleteResponse: {
+            /** Id */
+            id: number;
+            /** Member Code */
+            member_code: string;
+            /** Name */
+            name: string;
+            /** Group Name */
+            group_name?: string | null;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
+            /** Created At */
+            created_at: number;
+            /** Updated At */
+            updated_at: number;
+        };
+        /**
+         * AthleteRunDetailResponse
+         * @description Personal race detail; only returned when ``run.athlete_id`` matches the token.
+         */
+        AthleteRunDetailResponse: {
+            rule_version?: components["schemas"]["RuleVersion"];
+            /** Run Id */
+            run_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Player Name */
+            player_name: string;
+            /** Bib */
+            bib: string;
+            phase: components["schemas"]["RunPhase"];
+            upload_state: components["schemas"]["UploadState"];
+            finish_type?: components["schemas"]["FinishType"] | null;
+            outcome?: components["schemas"]["RunOutcome"] | null;
+            appeal_state: components["schemas"]["AppealState"];
+            /** Appeal Reason */
+            appeal_reason?: string | null;
+            /** Resolve Note */
+            resolve_note?: string | null;
+            /**
+             * Clock Anomaly
+             * @default false
+             */
+            clock_anomaly: boolean;
+            clock_review_state: components["schemas"]["ClockReviewState"];
+            /** Clock Review Note */
+            clock_review_note?: string | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Approved Duration Ms */
+            approved_duration_ms?: number | null;
+            /** Result Ready At */
+            result_ready_at?: number | null;
+            /** Incomplete Upload Reason */
+            incomplete_upload_reason?: string | null;
+            /** Missing */
+            missing?: string[];
+            /**
+             * Uploaded Count
+             * @default 0
+             */
+            uploaded_count: number;
+            /**
+             * Expected Count
+             * @default 0
+             */
+            expected_count: number;
+            /** Controls */
+            controls?: components["schemas"]["ControlResultItem"][];
+            /** Event Name */
+            event_name: string;
+            event_status?: components["schemas"]["EventStatus"] | null;
+            /** Event Ended At */
+            event_ended_at?: number | null;
+            /** @default MEMBER */
+            entry_mode: components["schemas"]["EntryMode"];
+            /** Group Name Snapshot */
+            group_name_snapshot?: string | null;
+            /** Athlete Id */
+            athlete_id?: number | null;
+            /** @default NONE */
+            track_status: components["schemas"]["TrackStatus"];
+        };
+        /** AthleteRunListResponse */
+        AthleteRunListResponse: {
+            /** Items */
+            items?: components["schemas"]["AthleteRunSummary"][];
+        };
+        /**
+         * AthleteRunSummary
+         * @description One entry of the athlete's combined race + training history.
+         *
+         *     ``kind=RACE`` fills ``phase``/``finish_type``/``outcome`` from ``runs``;
+         *     ``kind=TRAINING`` fills ``training_status``/``outcome`` from ``training_runs``.
+         *     ``provisional`` marks an unclosed race whose result may still change;
+         *     ``expired`` marks a training run still ``IN_PROGRESS`` after ``expires_at``
+         *     (kept for audit, excluded from valid training statistics).
+         */
+        AthleteRunSummary: {
+            kind: components["schemas"]["TrackOwnerType"];
+            /** Id */
+            id: number;
+            /** Event Id */
+            event_id: number;
+            /** Event Name */
+            event_name: string;
+            event_status: components["schemas"]["EventStatus"];
+            rule_version: components["schemas"]["RuleVersion"];
+            /** @default MEMBER */
+            entry_mode: components["schemas"]["EntryMode"];
+            /** Group Name Snapshot */
+            group_name_snapshot?: string | null;
+            /** Outcome */
+            outcome?: components["schemas"]["RunOutcome"] | components["schemas"]["TrainingOutcome"] | null;
+            phase?: components["schemas"]["RunPhase"] | null;
+            finish_type?: components["schemas"]["FinishType"] | null;
+            training_status?: components["schemas"]["TrainingRunStatus"] | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Effective Duration Ms */
+            effective_duration_ms?: number | null;
+            /** @default NONE */
+            track_status: components["schemas"]["TrackStatus"];
+            /**
+             * Provisional
+             * @default false
+             */
+            provisional: boolean;
+            /** Expired */
+            expired?: boolean;
+            /** Bib */
+            bib?: string | null;
+            /** Rank */
+            rank?: number | null;
+            /** Started At Device */
+            started_at_device?: number | null;
+            /** Finished At Device */
+            finished_at_device?: number | null;
+            /** Result Ready At */
+            result_ready_at?: number | null;
+            /** Prepared At */
+            prepared_at?: number | null;
+            /** Expires At */
+            expires_at?: number | null;
+        };
+        /** CreateAthleteRequest */
+        CreateAthleteRequest: {
+            /** Member Code */
+            member_code: string;
+            /** Name */
+            name: string;
+            /** Group Name */
+            group_name?: string | null;
+            /** Pin */
+            pin: string;
+        };
+        /**
+         * DeleteAthleteTracksResponse
+         * @description Deletes every ``run_tracks`` row owned by the athlete's races and trainings.
+         *
+         *     Run/training rows, punch photos and results stay untouched; the affected
+         *     runs' ``track_status`` is reset to ``NONE`` and ``expected_track_segments``
+         *     cleared. Repeated calls are idempotent (200, ``deleted_segments=0``).
+         */
+        DeleteAthleteTracksResponse: {
+            /** Athlete Id */
+            athlete_id: number;
+            /**
+             * Deleted
+             * @default true
+             */
+            deleted: boolean;
+            /**
+             * Deleted Segments
+             * @default 0
+             */
+            deleted_segments: number;
+        };
+        /**
+         * EventAnalysisResponse
+         * @description Aggregated coach analysis for one event.
+         *
+         *     ``scope`` mirrors the request filter: ``RACE`` aggregates only race runs,
+         *     ``TRAINING`` only training runs, and ``COMPARE`` both (the per-owner
+         *     ``previews``/``leg_detours`` carry both kinds while ``entry_modes`` lists
+         *     every included mode). ``cache_key`` is bound to ``max(uploaded_at)`` so a
+         *     new/updated segment invalidates it.
+         */
+        EventAnalysisResponse: {
+            /** Event Id */
+            event_id: number;
+            /** @default RACE */
+            scope: components["schemas"]["AnalysisScope"];
+            /** Generated At */
+            generated_at: number;
+            /** Cache Key */
+            cache_key: string;
+            /** Entry Modes */
+            entry_modes?: components["schemas"]["EntryMode"][];
+            /**
+             * Track Count
+             * @default 0
+             */
+            track_count: number;
+            /**
+             * Segment Count
+             * @default 0
+             */
+            segment_count: number;
+            /**
+             * Point Count
+             * @default 0
+             */
+            point_count: number;
+            /** Max Uploaded At */
+            max_uploaded_at?: number | null;
+            heatmap?: components["schemas"]["HeatmapGrid"] | null;
+            registration?: components["schemas"]["ImageRegistrationResult"] | null;
+            /** Leg Detours */
+            leg_detours?: components["schemas"]["LegDetourStat"][];
+            /** Stop Hotspots */
+            stop_hotspots?: components["schemas"]["StopHotspot"][];
+            /** Previews */
+            previews?: components["schemas"]["TrackPreview"][];
+        };
+        /**
+         * EventPosterRequest
+         * @description Optional body for the poster endpoint; P6 may add the heat thumbnail.
+         */
+        EventPosterRequest: {
+            /** Include Track Heatmap */
+            include_track_heatmap?: boolean;
+        };
+        /**
+         * HeatmapGrid
+         * @description Server-side aggregated heat grid; ``values`` is row-major ``rows x cols``.
+         */
+        HeatmapGrid: {
+            /** Cols */
+            cols: number;
+            /** Rows */
+            rows: number;
+            /**
+             * Max Value
+             * @default 0
+             */
+            max_value: number;
+            /** Values */
+            values?: number[];
+            /** Bbox Gcj02 */
+            bbox_gcj02?: number[] | null;
+        };
+        /**
+         * ImageRegistrationResult
+         * @description IMAGE-mode pixel-plane registration summary for track overlays.
+         */
+        ImageRegistrationResult: {
+            mode: components["schemas"]["RegistrationMode"];
+            /**
+             * Point Count
+             * @default 0
+             */
+            point_count: number;
+            /** Matrix */
+            matrix?: number[][];
+            /** Rms M */
+            rms_m?: number | null;
+            /** Condition Number */
+            condition_number?: number | null;
+            /** Rank */
+            rank?: number | null;
+            /** Coverage Ratio */
+            coverage_ratio?: number | null;
+            /** Degraded Reason */
+            degraded_reason?: string | null;
+        };
+        /**
+         * LegDetourStat
+         * @description Per-leg detour coefficient (track distance / direct distance).
+         */
+        LegDetourStat: {
+            /** Leg Index */
+            leg_index: number;
+            /** From Seq */
+            from_seq: number;
+            /** To Seq */
+            to_seq: number;
+            /**
+             * Sample Count
+             * @default 0
+             */
+            sample_count: number;
+            /** Direct Distance M */
+            direct_distance_m?: number | null;
+            /** Avg Track Distance M */
+            avg_track_distance_m?: number | null;
+            /** Max Track Distance M */
+            max_track_distance_m?: number | null;
+            /** Detour Ratio */
+            detour_ratio?: number | null;
+        };
+        /** PrepareTrainingRunRequest */
+        PrepareTrainingRunRequest: {
+            /** Event Id */
+            event_id: number;
+            /** Client Training Id */
+            client_training_id: string;
+        };
+        /** PrepareTrainingRunResponse */
+        PrepareTrainingRunResponse: {
+            /** Training Run Id */
+            training_run_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Event Name */
+            event_name?: string | null;
+            /** Athlete Id */
+            athlete_id: number;
+            /** @default IN_PROGRESS */
+            status: components["schemas"]["TrainingRunStatus"];
+            rule_version: components["schemas"]["RuleVersion"];
+            /** Control Count */
+            control_count?: number;
+            /** Total Distance M */
+            total_distance_m?: number | null;
+            /** Group Name Snapshot */
+            group_name_snapshot?: string | null;
+            /** Prepared At */
+            prepared_at: number;
+            /** Expires At */
+            expires_at: number;
+            /** Training Upload Token */
+            training_upload_token: string;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+        };
+        /**
+         * PurgeMediaResponse
+         * @description Result of the ENDED-only punch-photo purge.
+         *
+         *     Only this event's ``PunchAttempt.photo_path`` files and per-punch
+         *     coordinates are removed; ``BaseImage``/``MapLibraryAsset``/``run_tracks``
+         *     stay untouched and the 72h track grace window is not blocked. Repeating
+         *     the call is idempotent: it returns the first ``photo_purged_at`` with zero
+         *     counts.
+         */
+        PurgeMediaResponse: {
+            /** Event Id */
+            event_id: number;
+            /** Photo Purged At */
+            photo_purged_at: number;
+            /**
+             * Purged Photo Count
+             * @default 0
+             */
+            purged_photo_count: number;
+            /**
+             * Cleared Location Count
+             * @default 0
+             */
+            cleared_location_count: number;
+        };
+        /**
+         * RegistrationMode
+         * @description IMAGE pixel-plane registration branch chosen for the point set.
+         * @enum {string}
+         */
+        RegistrationMode: "SIMILARITY" | "AFFINE" | "DEGRADED";
+        /** StopHotspot */
+        StopHotspot: {
+            /** Lng Gcj02 */
+            lng_gcj02: number;
+            /** Lat Gcj02 */
+            lat_gcj02: number;
+            /**
+             * Count
+             * @default 1
+             */
+            count: number;
+            /** Avg Pause Ms */
+            avg_pause_ms?: number | null;
+        };
+        /**
+         * TrackOwnerType
+         * @description Whether a track segment belongs to a race ``runs`` row or a training run.
+         * @enum {string}
+         */
+        TrackOwnerType: "RACE" | "TRAINING";
+        /**
+         * TrackPoint
+         * @description One normalised WGS84 track point; each NDJSON line of the gzip payload.
+         */
+        TrackPoint: {
+            /** Lng Wgs84 */
+            lng_wgs84: number;
+            /** Lat Wgs84 */
+            lat_wgs84: number;
+            /** Accuracy M */
+            accuracy_m?: number | null;
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Captured At Device */
+            captured_at_device?: number | null;
+        };
+        /**
+         * TrackPreview
+         * @description Decimated track preview for the analysis view.
+         */
+        TrackPreview: {
+            owner_type: components["schemas"]["TrackOwnerType"];
+            /** Owner Id */
+            owner_id: number;
+            /**
+             * Segment Count
+             * @default 0
+             */
+            segment_count: number;
+            /**
+             * Point Count
+             * @default 0
+             */
+            point_count: number;
+            /**
+             * Decimation Step
+             * @default 1
+             */
+            decimation_step: number;
+            /** Points */
+            points?: components["schemas"]["TrackPoint"][];
+        };
+        /**
+         * TrackReferenceResponse
+         * @description Arbitration-only track reference for one race run (single-event access).
+         */
+        TrackReferenceResponse: {
+            /** Run Id */
+            run_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Athlete Id */
+            athlete_id?: number | null;
+            /** @default LIGHTWEIGHT */
+            entry_mode: components["schemas"]["EntryMode"];
+            /** @default NONE */
+            track_status: components["schemas"]["TrackStatus"];
+            /** Expected Track Segments */
+            expected_track_segments?: string[] | null;
+            /** Segments */
+            segments?: components["schemas"]["TrackSegmentDetail"][];
+            registration?: components["schemas"]["ImageRegistrationResult"] | null;
+        };
+        /** TrackSegmentDetail */
+        TrackSegmentDetail: {
+            /** Id */
+            id: number;
+            owner_type: components["schemas"]["TrackOwnerType"];
+            /** Owner Id */
+            owner_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Segment Key */
+            segment_key: string;
+            /** Segment Seq */
+            segment_seq: number;
+            /** Start Boot Id */
+            start_boot_id: string;
+            /** Start Elapsed Ms */
+            start_elapsed_ms: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Point Count */
+            point_count: number;
+            /** Cleaned Point Count */
+            cleaned_point_count: number;
+            /** Total Distance M */
+            total_distance_m: number;
+            /** Uploaded At */
+            uploaded_at: number;
+            /** Break Before */
+            break_before?: boolean;
+            /** Break Reason */
+            break_reason?: string | null;
+            /** Points */
+            points?: components["schemas"]["TrackPoint"][];
+        };
+        /** TrackSegmentSummary */
+        TrackSegmentSummary: {
+            /** Id */
+            id: number;
+            owner_type: components["schemas"]["TrackOwnerType"];
+            /** Owner Id */
+            owner_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Segment Key */
+            segment_key: string;
+            /** Segment Seq */
+            segment_seq: number;
+            /** Start Boot Id */
+            start_boot_id: string;
+            /** Start Elapsed Ms */
+            start_elapsed_ms: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Point Count */
+            point_count: number;
+            /** Cleaned Point Count */
+            cleaned_point_count: number;
+            /** Total Distance M */
+            total_distance_m: number;
+            /** Uploaded At */
+            uploaded_at: number;
+            /** Break Before */
+            break_before?: boolean;
+            /** Break Reason */
+            break_reason?: string | null;
+        };
+        /**
+         * TrackSegmentsResponse
+         * @description Segments for one owner, ordered by ``(start_boot_id, start_elapsed_ms,
+         *     segment_seq)`` for stitching; ``break_before`` marks each boot/device gap.
+         */
+        TrackSegmentsResponse: {
+            owner_type: components["schemas"]["TrackOwnerType"];
+            /** Owner Id */
+            owner_id: number;
+            /** Event Id */
+            event_id: number;
+            /** @default NONE */
+            track_status: components["schemas"]["TrackStatus"];
+            /** Expected Track Segments */
+            expected_track_segments?: string[] | null;
+            /** Max Uploaded At */
+            max_uploaded_at?: number | null;
+            /** Segments */
+            segments?: components["schemas"]["TrackSegmentDetail"][];
+        };
+        /**
+         * TrackUploadRequest
+         * @description One segment upload for ``PUT /runs/{id}/track`` and the training twin.
+         *
+         *     ``segment_key`` follows ``<device_id>:<boot_seq>:<seg_index>``.
+         *     ``points_gzip_base64`` is standard base64(gzip(NDJSON)) where every NDJSON
+         *     line is a :class:`TrackPoint`. The server enforces compressed <= 2 MiB
+         *     (2*1024*1024 bytes), decompressed <= 10 MiB and <= 30,000 points (413
+         *     ``TRACK_TOO_LARGE``), rejects NaN / out-of-range values (422), then cleans
+         *     points and computes ``content_sha256`` (lowercase SHA-256 of the decompressed
+         *     NDJSON bytes), point counts and ``total_distance_m`` (haversine over cleaned
+         *     WGS84 points) outside the short write transaction.
+         *     Re-uploading the same ``segment_key`` with identical content is idempotent
+         *     (``deduplicated=true``); different content answers 409 ``TRACK_CONFLICT``.
+         *     The server assigns ``segment_seq`` as the current max + 1; ``client_segment_seq``
+         *     is only a client hint and is never persisted as the server sequence.
+         */
+        TrackUploadRequest: {
+            /** Segment Key */
+            segment_key: string;
+            /** Client Segment Seq */
+            client_segment_seq?: number | null;
+            /** Start Boot Id */
+            start_boot_id: string;
+            /** Start Elapsed Ms */
+            start_elapsed_ms: number;
+            /** Points Gzip Base64 */
+            points_gzip_base64: string;
+            /** Expected Segment Keys */
+            expected_segment_keys?: string[] | null;
+        };
+        /** TrackUploadResponse */
+        TrackUploadResponse: {
+            owner_type: components["schemas"]["TrackOwnerType"];
+            /** Owner Id */
+            owner_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Segment Id */
+            segment_id: number;
+            /** Segment Key */
+            segment_key: string;
+            /** Segment Seq */
+            segment_seq: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Point Count */
+            point_count: number;
+            /** Cleaned Point Count */
+            cleaned_point_count: number;
+            /** Total Distance M */
+            total_distance_m: number;
+            track_status: components["schemas"]["TrackStatus"];
+            /** Expected Track Segments */
+            expected_track_segments?: string[] | null;
+            /** Missing Segment Keys */
+            missing_segment_keys?: string[];
+            /** Uploaded At */
+            uploaded_at: number;
+            /**
+             * Deduplicated
+             * @default false
+             */
+            deduplicated: boolean;
+        };
+        /**
+         * TrainingCourseItem
+         * @description One reusable ENDED event. Deliberately carries no map image URL.
+         */
+        TrainingCourseItem: {
+            /** Event Id */
+            event_id: number;
+            /** Name */
+            name: string;
+            status: components["schemas"]["EventStatus"];
+            rule_version: components["schemas"]["RuleVersion"];
+            /** Control Count */
+            control_count: number;
+            /** Total Distance M */
+            total_distance_m?: number | null;
+            /** Ended At */
+            ended_at?: number | null;
+            /**
+             * Allow Post Event Training
+             * @default true
+             */
+            allow_post_event_training: boolean;
+        };
+        /** TrainingCourseListResponse */
+        TrainingCourseListResponse: {
+            /** Items */
+            items?: components["schemas"]["TrainingCourseItem"][];
+        };
+        /**
+         * TrainingFinishRequest
+         * @description Step 1 of training submission: payload hash, clocks, GPS punches and track seal.
+         *
+         *     ``payload_sha256`` is the client's lowercase hex SHA-256 of the canonical
+         *     UTF-8 JSON of this body with ``payload_sha256`` omitted, keys sorted and
+         *     separators ``(",", ":")`` (``ensure_ascii=False``). Replaying the same hash
+         *     is idempotent (200); the same run with a different hash answers 409
+         *     ``TRAINING_CONFLICT``.
+         */
+        TrainingFinishRequest: {
+            /** Payload Sha256 */
+            payload_sha256: string;
+            /** Started At Device */
+            started_at_device: number;
+            /** Started Boot Id */
+            started_boot_id: string;
+            /** Started Elapsed Ms */
+            started_elapsed_ms: number;
+            /** Finished At Device */
+            finished_at_device: number;
+            /** Finished Boot Id */
+            finished_boot_id: string;
+            /** Finished Elapsed Ms */
+            finished_elapsed_ms: number;
+            /** Expected Segment Keys */
+            expected_segment_keys?: string[];
+            /** Punches */
+            punches?: components["schemas"]["TrainingPunchInput"][];
+        };
+        /**
+         * TrainingFinishResponse
+         * @description Result of ``POST /athlete/training-runs/{id}/finish`` (idempotent replay included).
+         */
+        TrainingFinishResponse: {
+            /** Training Run Id */
+            training_run_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Event Name */
+            event_name?: string | null;
+            /** Control Count */
+            control_count?: number;
+            /** Athlete Id */
+            athlete_id: number;
+            /** Client Training Id */
+            client_training_id: string;
+            status: components["schemas"]["TrainingRunStatus"];
+            rule_version: components["schemas"]["RuleVersion"];
+            /** Group Name Snapshot */
+            group_name_snapshot?: string | null;
+            /** Payload Sha256 */
+            payload_sha256?: string | null;
+            /** Started At Device */
+            started_at_device?: number | null;
+            /** Started Boot Id */
+            started_boot_id?: string | null;
+            /** Started Elapsed Ms */
+            started_elapsed_ms?: number | null;
+            /** Server Started At */
+            server_started_at?: number | null;
+            /** Finished At Device */
+            finished_at_device?: number | null;
+            /** Finished Boot Id */
+            finished_boot_id?: string | null;
+            /** Finished Elapsed Ms */
+            finished_elapsed_ms?: number | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /**
+             * Clock Anomaly
+             * @default false
+             */
+            clock_anomaly: boolean;
+            outcome?: components["schemas"]["TrainingOutcome"] | null;
+            /** @default NONE */
+            track_status: components["schemas"]["TrackStatus"];
+            /** Expected Track Segments */
+            expected_track_segments?: string[] | null;
+            /** Expired */
+            expired?: boolean;
+            /** Prepared At */
+            prepared_at: number;
+            /** Expires At */
+            expires_at: number;
+            /** Finished Received At */
+            finished_received_at?: number | null;
+            /** Punch Detail */
+            punch_detail?: components["schemas"]["TrainingPunchResultItem"][] | null;
+            /**
+             * Deduplicated
+             * @default false
+             */
+            deduplicated: boolean;
+        };
+        /**
+         * TrainingOutcome
+         * @description Scoring outcome of a submitted training run (``None`` while in progress).
+         * @enum {string}
+         */
+        TrainingOutcome: "VALID" | "INVALID" | "ABANDONED";
+        /**
+         * TrainingPunchAttemptResult
+         * @description Server-scored view of one training punch attempt.
+         */
+        TrainingPunchAttemptResult: {
+            /** Attempt Seq */
+            attempt_seq: number;
+            /** Captured At Device */
+            captured_at_device: number;
+            /** Captured Boot Id */
+            captured_boot_id: string;
+            /** Captured Elapsed Ms */
+            captured_elapsed_ms: number;
+            /** Lng Wgs84 */
+            lng_wgs84?: number | null;
+            /** Lat Wgs84 */
+            lat_wgs84?: number | null;
+            /** Accuracy M */
+            accuracy_m?: number | null;
+            /** Gps Fix Age Ms */
+            gps_fix_age_ms?: number | null;
+            /** Gps Provider */
+            gps_provider?: string | null;
+            /**
+             * Is Mock Location
+             * @default false
+             */
+            is_mock_location: boolean;
+            /**
+             * Gps Pass
+             * @default false
+             */
+            gps_pass: boolean;
+        };
+        /**
+         * TrainingPunchInput
+         * @description One GPS punch attempt inside the training finish payload (no photos/OCR).
+         */
+        TrainingPunchInput: {
+            /** Seq */
+            seq: number;
+            /** Attempt Seq */
+            attempt_seq: number;
+            /** Captured At Device */
+            captured_at_device: number;
+            /** Captured Boot Id */
+            captured_boot_id: string;
+            /** Captured Elapsed Ms */
+            captured_elapsed_ms: number;
+            /** Lng Wgs84 */
+            lng_wgs84?: number | null;
+            /** Lat Wgs84 */
+            lat_wgs84?: number | null;
+            /** Accuracy M */
+            accuracy_m?: number | null;
+            /** Gps Fix Age Ms */
+            gps_fix_age_ms?: number | null;
+            /** Gps Provider */
+            gps_provider?: string | null;
+            /** Is Mock Location */
+            is_mock_location?: boolean;
+        };
+        /**
+         * TrainingPunchResultItem
+         * @description Per-control scoring detail persisted in ``training_runs.punch_detail``.
+         */
+        TrainingPunchResultItem: {
+            /** Seq */
+            seq: number;
+            /** Expected Code */
+            expected_code?: string | null;
+            /**
+             * Passed
+             * @default false
+             */
+            passed: boolean;
+            failure_reason?: components["schemas"]["ControlFailureReason"] | null;
+            /** Adopted Attempt Seq */
+            adopted_attempt_seq?: number | null;
+            /** Attempts */
+            attempts?: components["schemas"]["TrainingPunchAttemptResult"][];
+        };
+        /**
+         * TrainingRunResponse
+         * @description Detailed state of one training run for ``GET /athlete/training-runs/{id}``.
+         */
+        TrainingRunResponse: {
+            /** Training Run Id */
+            training_run_id: number;
+            /** Event Id */
+            event_id: number;
+            /** Event Name */
+            event_name?: string | null;
+            /** Control Count */
+            control_count?: number;
+            /** Athlete Id */
+            athlete_id: number;
+            /** Client Training Id */
+            client_training_id: string;
+            status: components["schemas"]["TrainingRunStatus"];
+            rule_version: components["schemas"]["RuleVersion"];
+            /** Group Name Snapshot */
+            group_name_snapshot?: string | null;
+            /** Payload Sha256 */
+            payload_sha256?: string | null;
+            /** Started At Device */
+            started_at_device?: number | null;
+            /** Started Boot Id */
+            started_boot_id?: string | null;
+            /** Started Elapsed Ms */
+            started_elapsed_ms?: number | null;
+            /** Server Started At */
+            server_started_at?: number | null;
+            /** Finished At Device */
+            finished_at_device?: number | null;
+            /** Finished Boot Id */
+            finished_boot_id?: string | null;
+            /** Finished Elapsed Ms */
+            finished_elapsed_ms?: number | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /**
+             * Clock Anomaly
+             * @default false
+             */
+            clock_anomaly: boolean;
+            outcome?: components["schemas"]["TrainingOutcome"] | null;
+            /** @default NONE */
+            track_status: components["schemas"]["TrackStatus"];
+            /** Expected Track Segments */
+            expected_track_segments?: string[] | null;
+            /** Expired */
+            expired?: boolean;
+            /** Prepared At */
+            prepared_at: number;
+            /** Expires At */
+            expires_at: number;
+            /** Finished Received At */
+            finished_received_at?: number | null;
+            /** Punch Detail */
+            punch_detail?: components["schemas"]["TrainingPunchResultItem"][] | null;
+        };
+        /**
+         * TrainingRunStatus
+         * @description Lifecycle of one post-event reuse training run.
+         * @enum {string}
+         */
+        TrainingRunStatus: "IN_PROGRESS" | "SUBMITTED" | "ABANDONED";
+        /**
+         * TrainingSettingResponse
+         * @description Result of PATCH ``.../training-setting``; only PUBLISHED/ENDED events may
+         *     be changed (DRAFT answers 409). The switch does not bump ``state_version``.
+         */
+        TrainingSettingResponse: {
+            /** Event Id */
+            event_id: number;
+            status: components["schemas"]["EventStatus"];
+            /** Allow Post Event Training */
+            allow_post_event_training: boolean;
+        };
+        /**
+         * UpdateAthleteRequest
+         * @description Partial update; only fields present in the request body are applied.
+         *
+         *     An explicit ``"group_name": null`` clears the group. Setting ``pin`` or
+         *     ``is_active`` increments ``token_version`` and invalidates old athlete tokens.
+         */
+        UpdateAthleteRequest: {
+            /** Name */
+            name?: string | null;
+            /** Group Name */
+            group_name?: string | null;
+            /** Is Active */
+            is_active?: boolean | null;
+            /** Pin */
+            pin?: string | null;
+        };
+        /** UpdateTrainingSettingRequest */
+        UpdateTrainingSettingRequest: {
+            /** Allow Post Event Training */
+            allow_post_event_training: boolean;
+        };
     };
     responses: never;
     parameters: never;
@@ -6660,6 +7924,26 @@ export interface operations {
         };
     };
     healthCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    healthCheckV1: {
         parameters: {
             query?: never;
             header?: never;

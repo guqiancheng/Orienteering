@@ -15,6 +15,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -44,10 +45,17 @@ from app.models import (
 )
 from app.schemas import (
     ATTEMPT_ID_PATTERN,
+    CreateAthleteRequest,
     DistanceStyle,
     ImageMarker,
     SurveyCollectionUploadRequest,
     SurveyCollectionUploadResponse,
+    TrackPoint,
+    TrackUploadRequest,
+    TrainingFinishRequest,
+    TrainingPunchInput,
+    UpdateAthleteRequest,
+    V2ErrorCode,
 )
 from app.services.storage import (
     InvalidObjectKeyError,
@@ -65,6 +73,8 @@ TELEMETRY_OPERATIONS = {
 }
 
 EXPECTED_V1_OPERATIONS: set[tuple[str, str]] = TELEMETRY_OPERATIONS | {
+    # v2.0 P0: stable server instance id for member-mode cache isolation.
+    ("GET", "/api/v1/health"),
     # 5.1 Web Admin
     ("POST", "/api/v1/admin/login"),
     ("GET", "/api/v1/admin/events"),
@@ -208,6 +218,7 @@ IMPLEMENTED_OPERATIONS = (
     | V1_4_EXIT_OPERATIONS
     | V1_7_MAP_LIB_OPERATIONS
     | TELEMETRY_OPERATIONS
+    | {("GET", "/api/v1/health")}
 )
 
 
@@ -682,7 +693,14 @@ def test_image_map_and_survey_constraints(db_session: Session) -> None:
 def test_admin_login_validation_422_health_and_join_landing(client: TestClient) -> None:
     health = client.get("/health")
     assert health.status_code == 200
-    assert health.json() == {"status": "ok"}
+    health_body = health.json()
+    assert health_body["status"] == "ok"
+    instance_id = health_body["server_instance_id"]
+    assert str(uuid.UUID(instance_id)) == instance_id
+
+    health_v1 = client.get("/api/v1/health")
+    assert health_v1.status_code == 200
+    assert health_v1.json() == health_body
 
     join_html = client.get("/join", params={"code": "a73k4c"})
     assert join_html.status_code == 200
@@ -1938,3 +1956,566 @@ def test_v1_7_map_library_and_point_binding_contract(test_settings: Settings) ->
     assert 'bound_survey_point_id?: number | null;' in schema_text
     assert "lng_gcj02?: number | null;" in schema_text
     assert "survey_point_id?: number | null;" in schema_text
+
+
+V2_SHARED_COMPONENTS = (
+    # P1 history / media / poster / training switch
+    "HistoryRunItem",
+    "ControlStatItem",
+    "LegStatItem",
+    "PurgeMediaResponse",
+    "UpdateTrainingSettingRequest",
+    "TrainingSettingResponse",
+    "EventPosterRequest",
+    # P2 member accounts and personal history
+    "AthleteLoginRequest",
+    "AthleteLoginResponse",
+    "AthleteResponse",
+    "AthleteAdminResponse",
+    "AthleteListResponse",
+    "CreateAthleteRequest",
+    "UpdateAthleteRequest",
+    "AthleteImportRow",
+    "AthleteImportRowStatus",
+    "AthleteImportResponse",
+    "DeleteAthleteTracksResponse",
+    "AthleteRunSummary",
+    "AthleteRunListResponse",
+    "AthleteRunDetailResponse",
+    "AthleteHistoryResponse",
+    # P4/P5 training and track segments
+    "TrainingCourseItem",
+    "TrainingCourseListResponse",
+    "PrepareTrainingRunRequest",
+    "PrepareTrainingRunResponse",
+    "TrainingPunchInput",
+    "TrainingFinishRequest",
+    "TrainingPunchAttemptResult",
+    "TrainingPunchResultItem",
+    "TrainingRunResponse",
+    "TrainingFinishResponse",
+    "TrackPoint",
+    "TrackUploadRequest",
+    "TrackUploadResponse",
+    "TrackSegmentSummary",
+    "TrackSegmentDetail",
+    "TrackSegmentsResponse",
+    # P6 coach analysis and track reference
+    "RegistrationMode",
+    "AnalysisScope",
+    "HeatmapGrid",
+    "ImageRegistrationResult",
+    "LegDetourStat",
+    "StopHotspot",
+    "TrackPreview",
+    "EventAnalysisResponse",
+    "TrackReferenceResponse",
+    # shared v2 enums
+    "EntryMode",
+    "TrackStatus",
+    "TrackOwnerType",
+    "TrainingRunStatus",
+    "TrainingOutcome",
+)
+
+
+def _schema_refers_to(schema: dict, component: str) -> bool:
+    if schema.get("$ref", "").endswith(f"/{component}"):
+        return True
+    if isinstance(schema.get("items"), dict) and _schema_refers_to(schema["items"], component):
+        return True
+    return any(
+        _schema_refers_to(option, component)
+        for option in schema.get("anyOf", [])
+        if isinstance(option, dict)
+    )
+
+
+def test_v2_shared_dto_contract_frozen_in_openapi(test_settings: Settings) -> None:
+    """P0 freezes the v2.3 shared DTOs before P1–P6 mount their routes."""
+    app = create_app(test_settings)
+    spec = app.openapi()
+    schemas = spec["components"]["schemas"]
+
+    # System identity: both the legacy /health and the v2 /api/v1/health expose
+    # the persistent server_instance_id clients use for local cache isolation.
+    assert "server_instance_id" in schemas["HealthResponse"]["required"]
+    for health_path in ("/health", "/api/v1/health"):
+        operation = spec["paths"][health_path]["get"]
+        assert operation["responses"]["200"]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/HealthResponse",
+        }
+    assert spec["paths"]["/api/v1/health"]["get"]["operationId"] == "healthCheckV1"
+
+    # Each expected DTO (and nested enum) is published even without its route.
+    missing = [name for name in V2_SHARED_COMPONENTS if name not in schemas]
+    assert missing == [], f"v2 shared components missing from OpenAPI: {missing}"
+
+    # Enum values frozen by the design proposal §4–§6.
+    assert schemas["EntryMode"]["enum"] == ["LIGHTWEIGHT", "MEMBER"]
+    assert schemas["TrackStatus"]["enum"] == ["NONE", "RECORDING", "PARTIAL", "UPLOADED", "FAILED"]
+    assert schemas["TrackOwnerType"]["enum"] == ["RACE", "TRAINING"]
+    assert schemas["TrainingRunStatus"]["enum"] == ["IN_PROGRESS", "SUBMITTED", "ABANDONED"]
+    assert schemas["TrainingOutcome"]["enum"] == ["VALID", "INVALID", "ABANDONED"]
+    assert schemas["AthleteImportRowStatus"]["enum"] == ["CREATED", "UPDATED", "SKIPPED", "ERROR"]
+    assert schemas["RegistrationMode"]["enum"] == ["SIMILARITY", "AFFINE", "DEGRADED"]
+    assert schemas["AnalysisScope"]["enum"] == ["RACE", "TRAINING", "COMPARE"]
+    assert {code.value for code in V2ErrorCode} == {
+        "INVALID_CREDENTIALS",
+        "ATHLETE_LOCKED",
+        "ATHLETE_INACTIVE",
+        "JOIN_CONFLICT",
+        "TRACK_NOT_ALLOWED",
+        "TRACK_WINDOW_CLOSED",
+        "TRACK_TOO_LARGE",
+        "TRACK_CONFLICT",
+        "TRAINING_CONFLICT",
+        "TRAINING_DISABLED",
+        "TRAINING_WINDOW_CLOSED",
+    }
+
+    # --- P1: history enhancement, media purge, poster, training switch -----
+    history = schemas["EventHistoryResponse"]
+    assert {
+        "photo_purged_at",
+        "allow_post_event_training",
+        "all_runs",
+        "control_stats",
+        "leg_stats",
+    } <= set(history["properties"])
+    assert history["properties"]["allow_post_event_training"]["type"] == "boolean"
+    assert history["properties"]["all_runs"]["items"]["$ref"].endswith("/HistoryRunItem")
+    assert history["properties"]["control_stats"]["items"]["$ref"].endswith("/ControlStatItem")
+    assert history["properties"]["leg_stats"]["items"]["$ref"].endswith("/LegStatItem")
+    # Additive only: existing history payloads keep validating with defaults.
+    for name in (
+        "allow_post_event_training",
+        "all_runs",
+        "control_stats",
+        "leg_stats",
+        "photo_purged_at",
+    ):
+        assert name not in history.get("required", [])
+    # No JSON-schema default: openapi-typescript would otherwise force the new
+    # field to be present in every existing client mock object.
+    assert "default" not in history["properties"]["allow_post_event_training"]
+
+    leaderboard = schemas["LeaderboardEntry"]
+    assert leaderboard["properties"]["entry_mode"] == {"$ref": "#/components/schemas/EntryMode"}
+    assert "group_name_snapshot" in leaderboard["properties"]
+    assert "entry_mode" not in leaderboard.get("required", [])
+
+    history_item = schemas["HistoryRunItem"]["properties"]
+    assert {
+        "run_id",
+        "bib",
+        "player_name",
+        "entry_mode",
+        "group_name_snapshot",
+        "phase",
+        "outcome",
+        "finish_type",
+        "appeal_state",
+        "upload_state",
+        "clock_review_state",
+        "registration_cancelled_at",
+        "uploaded_count",
+        "expected_count",
+        "rank",
+        "tied",
+        "track_status",
+    } <= set(history_item)
+    assert {"seq", "expected_code", "total", "passed", "failed", "missing", "pass_rate"} <= set(
+        schemas["ControlStatItem"]["properties"]
+    )
+    assert {
+        "leg_index",
+        "from_seq",
+        "to_seq",
+        "sample_count",
+        "avg_duration_ms",
+        "min_duration_ms",
+        "max_duration_ms",
+        "avg_pace_sec_per_km",
+        "distance_m",
+    } <= set(schemas["LegStatItem"]["properties"])
+    assert {"event_id", "photo_purged_at", "purged_photo_count", "cleared_location_count"} <= set(
+        schemas["PurgeMediaResponse"]["properties"]
+    )
+    assert schemas["UpdateTrainingSettingRequest"]["required"] == ["allow_post_event_training"]
+    assert {"event_id", "status", "allow_post_event_training"} <= set(
+        schemas["TrainingSettingResponse"]["properties"]
+    )
+    assert schemas["EventPosterRequest"].get("required") is None
+    assert schemas["EventPosterRequest"]["properties"]["include_track_heatmap"]["type"] == "boolean"
+
+    # --- P2: athlete accounts, login, CSV import and personal history ------
+    create_athlete = schemas["CreateAthleteRequest"]
+    assert {"member_code", "name", "pin"} <= set(create_athlete["required"])
+    assert create_athlete["properties"]["member_code"]["pattern"] == "^[A-Z0-9_-]+$"
+
+    normalised = CreateAthleteRequest(
+        member_code="  ab-01  ", name="张三", group_name="A组", pin="2468"
+    )
+    assert normalised.member_code == "AB-01"
+    for invalid_code in ("ab 01", "ab.01", "张三", ""):
+        with pytest.raises(ValidationError):
+            CreateAthleteRequest(member_code=invalid_code, name="x", pin="2468")
+
+    assert schemas["UpdateAthleteRequest"].get("required") is None
+    patch = UpdateAthleteRequest(group_name=None)
+    assert patch.model_fields_set == {"group_name"}
+    assert "pin_hash" not in schemas["AthleteResponse"]["properties"]
+    assert "token_version" in schemas["AthleteAdminResponse"]["properties"]
+    assert schemas["AthleteListResponse"]["properties"]["items"]["items"]["$ref"].endswith(
+        "/AthleteAdminResponse"
+    )
+    assert {"token", "expires_at", "server_instance_id", "athlete"} <= set(
+        schemas["AthleteLoginResponse"]["required"]
+    )
+    assert schemas["AthleteLoginResponse"]["properties"]["athlete"]["$ref"].endswith(
+        "/AthleteResponse"
+    )
+    assert schemas["AthleteImportResponse"]["properties"]["rows"]["items"]["$ref"].endswith(
+        "/AthleteImportRow"
+    )
+    assert schemas["AthleteImportRow"]["properties"]["status"]["$ref"].endswith(
+        "/AthleteImportRowStatus"
+    )
+    assert {"athlete_id", "deleted", "deleted_segments"} <= set(
+        schemas["DeleteAthleteTracksResponse"]["properties"]
+    )
+
+    run_summary = schemas["AthleteRunSummary"]["properties"]
+    assert {
+        "kind",
+        "id",
+        "event_id",
+        "event_name",
+        "event_status",
+        "rule_version",
+        "entry_mode",
+        "group_name_snapshot",
+        "outcome",
+        "phase",
+        "finish_type",
+        "training_status",
+        "duration_ms",
+        "effective_duration_ms",
+        "track_status",
+        "provisional",
+        "expired",
+        "bib",
+        "rank",
+        "prepared_at",
+        "expires_at",
+    } <= set(run_summary)
+    assert schemas["AthleteRunListResponse"]["properties"]["items"]["items"]["$ref"].endswith(
+        "/AthleteRunSummary"
+    )
+    detail_props = schemas["AthleteRunDetailResponse"]["properties"]
+    assert {
+        "run_id",
+        "controls",
+        "event_name",
+        "event_status",
+        "event_ended_at",
+        "entry_mode",
+        "group_name_snapshot",
+        "athlete_id",
+        "track_status",
+    } <= set(detail_props)
+    assert {"athlete_id", "member_code", "name", "group_name", "is_active", "items"} <= set(
+        schemas["AthleteHistoryResponse"]["properties"]
+    )
+
+    # --- P4/P5: training courses, prepare/finish, segment uploads ----------
+    course = schemas["TrainingCourseItem"]["properties"]
+    assert {
+        "event_id",
+        "name",
+        "status",
+        "rule_version",
+        "control_count",
+        "total_distance_m",
+        "ended_at",
+        "allow_post_event_training",
+    } <= set(course)
+    # Paper-map training never returns a map image URL.
+    assert not any("image" in key for key in course)
+
+    assert {"event_id", "client_training_id"} <= set(schemas["PrepareTrainingRunRequest"]["required"])
+    prepare = schemas["PrepareTrainingRunResponse"]
+    assert {
+        "training_run_id",
+        "event_id",
+        "event_name",
+        "athlete_id",
+        "status",
+        "rule_version",
+        "control_count",
+        "total_distance_m",
+        "group_name_snapshot",
+        "prepared_at",
+        "expires_at",
+        "training_upload_token",
+        "replayed",
+    } <= set(prepare["properties"])
+    assert {"training_run_id", "prepared_at", "expires_at", "training_upload_token"} <= set(
+        prepare["required"]
+    )
+
+    finish_request = schemas["TrainingFinishRequest"]
+    assert {
+        "payload_sha256",
+        "started_at_device",
+        "started_boot_id",
+        "started_elapsed_ms",
+        "finished_at_device",
+        "finished_boot_id",
+        "finished_elapsed_ms",
+    } <= set(finish_request["required"])
+    assert {"expected_segment_keys", "punches"} <= set(finish_request["properties"])
+    assert finish_request["properties"]["punches"]["items"]["$ref"].endswith("/TrainingPunchInput")
+    assert finish_request["properties"]["payload_sha256"]["pattern"] == "^[0-9a-fA-F]{64}$"
+    finish_payload = {
+        "payload_sha256": "a" * 64,
+        "started_at_device": 0,
+        "started_boot_id": "boot-1",
+        "started_elapsed_ms": 0,
+        "finished_at_device": 60_000,
+        "finished_boot_id": "boot-1",
+        "finished_elapsed_ms": 60_000,
+    }
+    parsed_finish = TrainingFinishRequest(**finish_payload)
+    assert parsed_finish.expected_segment_keys == [] and parsed_finish.punches == []
+    with pytest.raises(ValidationError):
+        TrainingFinishRequest(**{**finish_payload, "payload_sha256": "not-a-sha256"})
+
+    punch = TrainingPunchInput(
+        seq=1,
+        attempt_seq=1,
+        captured_at_device=1_700_000_000_000,
+        captured_boot_id="boot-1",
+        captured_elapsed_ms=5_000,
+        lng_wgs84=116.31,
+        lat_wgs84=40.0,
+        accuracy_m=4.5,
+    )
+    assert punch.is_mock_location is False
+    with pytest.raises(ValidationError):
+        TrainingPunchInput(
+            seq=1,
+            attempt_seq=1,
+            captured_at_device=0,
+            captured_boot_id="boot-1",
+            captured_elapsed_ms=0,
+            lng_wgs84=116.31,
+        )
+    with pytest.raises(ValidationError):
+        TrainingPunchInput(
+            seq=1,
+            attempt_seq=1,
+            captured_at_device=0,
+            captured_boot_id="boot-1",
+            captured_elapsed_ms=0,
+            lng_wgs84=float("nan"),
+            lat_wgs84=40.0,
+        )
+
+    training_run = schemas["TrainingRunResponse"]["properties"]
+    assert {
+        "training_run_id",
+        "event_id",
+        "event_name",
+        "control_count",
+        "athlete_id",
+        "client_training_id",
+        "status",
+        "rule_version",
+        "group_name_snapshot",
+        "payload_sha256",
+        "started_at_device",
+        "started_boot_id",
+        "started_elapsed_ms",
+        "finished_at_device",
+        "finished_boot_id",
+        "finished_elapsed_ms",
+        "duration_ms",
+        "clock_anomaly",
+        "outcome",
+        "punch_detail",
+        "track_status",
+        "expected_track_segments",
+        "prepared_at",
+        "expires_at",
+        "finished_received_at",
+    } <= set(training_run)
+    assert training_run["track_status"]["$ref"].endswith("/TrackStatus")
+    assert training_run["punch_detail"]["anyOf"][0]["items"]["$ref"].endswith(
+        "/TrainingPunchResultItem"
+    )
+    assert schemas["TrainingFinishResponse"]["properties"]["deduplicated"]["default"] is False
+    assert "training_run_id" in schemas["TrainingFinishResponse"]["properties"]
+
+    track_request = schemas["TrackUploadRequest"]
+    assert {"segment_key", "start_boot_id", "start_elapsed_ms", "points_gzip_base64"} <= set(
+        track_request["required"]
+    )
+    assert {"client_segment_seq", "expected_segment_keys"} <= set(track_request["properties"])
+    # segment_seq is assigned server-side, never trusted from the client.
+    assert "segment_seq" not in track_request["properties"]
+    track_response = schemas["TrackUploadResponse"]["properties"]
+    assert {
+        "owner_type",
+        "owner_id",
+        "event_id",
+        "segment_id",
+        "segment_key",
+        "segment_seq",
+        "content_sha256",
+        "point_count",
+        "cleaned_point_count",
+        "total_distance_m",
+        "track_status",
+        "expected_track_segments",
+        "missing_segment_keys",
+        "uploaded_at",
+        "deduplicated",
+    } <= set(track_response)
+    assert track_response["track_status"]["$ref"].endswith("/TrackStatus")
+    assert track_request["properties"]["segment_key"]["maxLength"] == 255
+
+    parsed_upload = TrackUploadRequest(
+        segment_key="dev-1:boot-1:0",
+        start_boot_id="boot-1",
+        start_elapsed_ms=0,
+        points_gzip_base64="H4sIAAAA",
+        expected_segment_keys=["dev-1:boot-1:0"],
+    )
+    assert parsed_upload.client_segment_seq is None
+    assert parsed_upload.expected_segment_keys == ["dev-1:boot-1:0"]
+    with pytest.raises(ValidationError):
+        TrackUploadRequest(segment_key="dev-1:boot-1:0", start_boot_id="boot-1", start_elapsed_ms=0)
+
+    assert TrackPoint(lng_wgs84=116.31, lat_wgs84=40.0, accuracy_m=4.5, elapsed_ms=0).elapsed_ms == 0
+    with pytest.raises(ValidationError):
+        TrackPoint(lng_wgs84=116.31, lat_wgs84=float("nan"), elapsed_ms=0)
+    with pytest.raises(ValidationError):
+        TrackPoint(lng_wgs84=181.0, lat_wgs84=40.0, elapsed_ms=0)
+    with pytest.raises(ValidationError):
+        TrackPoint(lng_wgs84=116.31, lat_wgs84=40.0, elapsed_ms=-1)
+
+    segments = schemas["TrackSegmentsResponse"]["properties"]
+    assert {
+        "owner_type",
+        "owner_id",
+        "event_id",
+        "track_status",
+        "expected_track_segments",
+        "max_uploaded_at",
+        "segments",
+    } <= set(segments)
+    assert segments["segments"]["items"]["$ref"].endswith("/TrackSegmentDetail")
+    assert "points" in schemas["TrackSegmentDetail"]["properties"]
+    assert {"break_before", "break_reason"} <= set(schemas["TrackSegmentSummary"]["properties"])
+
+    # --- Existing v2-compatible requests/responses stay additive -------------
+    finish_intent = schemas["FinishIntentRequest"]
+    assert "expected_segment_keys" in finish_intent["properties"]
+    assert "expected_segment_keys" not in finish_intent.get("required", [])
+    finish_response = schemas["FinishIntentResponse"]
+    assert {"track_status", "expected_track_segments"} <= set(finish_response["properties"])
+    assert {"track_status", "expected_track_segments"} & set(finish_response.get("required", [])) == set()
+    redeem = schemas["RedeemTakeoverResponse"]
+    assert redeem["properties"]["entry_mode"] == {"$ref": "#/components/schemas/EntryMode"}
+    assert "entry_mode" not in redeem.get("required", [])
+    # JoinRunResponse stays byte-compatible: existing join callers assert its
+    # exact body, so the mode is only returned by takeover/inspection endpoints.
+    assert "entry_mode" not in schemas["JoinRunResponse"]["properties"]
+
+    # --- P6: coach analysis and arbitration track reference -----------------
+    analysis = schemas["EventAnalysisResponse"]["properties"]
+    assert {
+        "event_id",
+        "scope",
+        "generated_at",
+        "cache_key",
+        "entry_modes",
+        "track_count",
+        "segment_count",
+        "point_count",
+        "max_uploaded_at",
+        "heatmap",
+        "registration",
+        "leg_detours",
+        "stop_hotspots",
+        "previews",
+    } <= set(analysis)
+    assert _schema_refers_to(analysis["heatmap"], "HeatmapGrid")
+    assert _schema_refers_to(analysis["registration"], "ImageRegistrationResult")
+    assert _schema_refers_to(analysis["leg_detours"], "LegDetourStat")
+    assert _schema_refers_to(analysis["stop_hotspots"], "StopHotspot")
+    assert _schema_refers_to(analysis["previews"], "TrackPreview")
+    assert {"cols", "rows", "max_value", "values", "bbox_gcj02"} <= set(
+        schemas["HeatmapGrid"]["properties"]
+    )
+    assert {
+        "mode",
+        "point_count",
+        "matrix",
+        "rms_m",
+        "condition_number",
+        "rank",
+        "coverage_ratio",
+        "degraded_reason",
+    } <= set(schemas["ImageRegistrationResult"]["properties"])
+    assert {
+        "leg_index",
+        "from_seq",
+        "to_seq",
+        "sample_count",
+        "direct_distance_m",
+        "avg_track_distance_m",
+        "max_track_distance_m",
+        "detour_ratio",
+    } <= set(schemas["LegDetourStat"]["properties"])
+    assert {"lng_gcj02", "lat_gcj02", "count", "avg_pause_ms"} <= set(
+        schemas["StopHotspot"]["properties"]
+    )
+    assert {
+        "run_id",
+        "event_id",
+        "athlete_id",
+        "entry_mode",
+        "track_status",
+        "expected_track_segments",
+        "segments",
+        "registration",
+    } <= set(schemas["TrackReferenceResponse"]["properties"])
+
+
+def test_v2_schema_dts_mirrors_frozen_contract() -> None:
+    """The committed generated types carry every frozen v2 component and path."""
+    schema_dts = Path(__file__).resolve().parents[3] / "client" / "src" / "shared" / "api" / "schema.d.ts"
+    schema_text = schema_dts.read_text(encoding="utf-8")
+    assert "auto-generated by openapi-typescript" in schema_text
+    for path in ("/health", "/api/v1/health"):
+        assert f'"{path}"' in schema_text, f"{path} missing from generated schema.d.ts"
+    missing = [name for name in V2_SHARED_COMPONENTS if f"{name}:" not in schema_text]
+    assert missing == [], f"v2 components missing from schema.d.ts: {missing}"
+    for snippet in (
+        "server_instance_id: string;",
+        'all_runs?: components["schemas"]["HistoryRunItem"][];',
+        'control_stats?: components["schemas"]["ControlStatItem"][];',
+        'leg_stats?: components["schemas"]["LegStatItem"][];',
+        'entry_mode?: components["schemas"]["EntryMode"];',
+        "allow_post_event_training?: boolean;",
+        "group_name_snapshot?: string | null;",
+        "payload_sha256?: string | null;",
+        "expected_track_segments?: string[] | null;",
+        "training_upload_token: string;",
+        "points_gzip_base64: string;",
+        "missing_segment_keys?: string[];",
+    ):
+        assert snippet in schema_text, f"{snippet} missing from generated schema.d.ts"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from sqlalchemy import (
@@ -14,14 +15,18 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
     event as sqlalchemy_event,
+    text,
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship, validates
 
 from app.db import Base, utc_now_ms
+
+_MEMBER_CODE_RE = re.compile(r"^[A-Z0-9_-]+$")
 
 
 class Event(Base):
@@ -59,6 +64,12 @@ class Event(Base):
     created_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=utc_now_ms)
     published_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     ended_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    #: UTC ms when the 7-day punch-photo / lightweight location purge finished.
+    photo_purged_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    #: Whether an ENDED event may still be reused for post-event training.
+    allow_post_event_training: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="1"
+    )
 
     checkpoints: Mapped[list[Checkpoint]] = relationship(
         back_populates="event",
@@ -83,6 +94,11 @@ class Event(Base):
         back_populates="event",
         cascade="all, delete-orphan",
         order_by="SurveyCollection.created_at",
+    )
+    training_runs: Mapped[list[TrainingRun]] = relationship(
+        back_populates="event",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
 
 
@@ -316,6 +332,46 @@ class SurveyPoint(Base):
     collection: Mapped[SurveyCollection] = relationship(back_populates="points")
 
 
+class Athlete(Base):
+    """A member-mode account identified by a normalised ``member_code``."""
+
+    __tablename__ = "athletes"
+    __table_args__ = (
+        UniqueConstraint("member_code", name="uq_athletes_member_code"),
+        CheckConstraint("token_version >= 1", name="ck_athletes_token_version"),
+        CheckConstraint(
+            "length(member_code) > 0 AND member_code NOT GLOB '*[^A-Z0-9_-]*'",
+            name="ck_athletes_member_code",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    #: Stored already normalised: ``strip().upper()`` ASCII ``^[A-Z0-9_-]+$``.
+    member_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    group_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    #: scrypt hash produced by the athlete auth service; plaintext is never stored.
+    pin_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=utc_now_ms)
+    updated_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=utc_now_ms)
+
+    runs: Mapped[list[Run]] = relationship(back_populates="athlete", passive_deletes="all")
+    training_runs: Mapped[list[TrainingRun]] = relationship(
+        back_populates="athlete", passive_deletes="all"
+    )
+
+    @validates("member_code")
+    def _normalize_member_code(self, _key: str, value: Any) -> str:
+        if not isinstance(value, str):
+            raise ValueError("member_code must be a string")
+        normalized = value.strip().upper()
+        if not _MEMBER_CODE_RE.fullmatch(normalized):
+            raise ValueError("member_code must match ^[A-Z0-9_-]+$ after strip().upper()")
+        return normalized
+
+
 class Run(Base):
     __tablename__ = "runs"
     __table_args__ = (
@@ -350,6 +406,21 @@ class Run(Base):
             name="ck_runs_finish_type",
         ),
         CheckConstraint("token_version >= 1", name="ck_runs_token_version"),
+        CheckConstraint(
+            "track_status IN ('NONE', 'RECORDING', 'PARTIAL', 'UPLOADED', 'FAILED')",
+            name="ck_runs_track_status",
+        ),
+        # A member run always names its athlete; a lightweight run never does.
+        CheckConstraint(
+            "(entry_mode = 'MEMBER' AND athlete_id IS NOT NULL) OR "
+            "(entry_mode = 'LIGHTWEIGHT' AND athlete_id IS NULL)",
+            name="ck_runs_entry_mode_athlete",
+        ),
+        # Lightweight mode records no continuous track at all.
+        CheckConstraint(
+            "entry_mode != 'LIGHTWEIGHT' OR track_status = 'NONE'",
+            name="ck_runs_lightweight_no_track",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -399,8 +470,26 @@ class Run(Base):
     #: UTC ms of a waiting-list cancellation (``phase=CLOSED``, ``outcome=None``).
     #: The row and its bib are kept; ``NULL`` for every other record.
     registration_cancelled_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    #: Member-mode binding. ``RESTRICT`` keeps an athlete's race history alive.
+    athlete_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("athletes.id", ondelete="RESTRICT", name="fk_runs_athlete_id_athletes"),
+        nullable=True,
+        index=True,
+    )
+    entry_mode: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="LIGHTWEIGHT", server_default="LIGHTWEIGHT"
+    )
+    track_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="NONE", server_default="NONE"
+    )
+    #: Sealed list of ``segment_key`` values expected for this run's recording.
+    expected_track_segments: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    #: Group snapshot captured at registration so later group edits do not rewrite history.
+    group_name_snapshot: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     event: Mapped[Event] = relationship(back_populates="runs")
+    athlete: Mapped[Athlete | None] = relationship(back_populates="runs")
     attempts: Mapped[list[PunchAttempt]] = relationship(
         back_populates="run",
         cascade="all, delete-orphan",
@@ -532,6 +621,165 @@ class TakeoverCode(Base):
             value if key == "event_id" else state.get("event_id"),
         )
         return value
+
+
+class TrainingRun(Base):
+    """One post-event reuse run. Physically isolated from race ``runs``."""
+
+    __tablename__ = "training_runs"
+    __table_args__ = (
+        UniqueConstraint(
+            "athlete_id", "client_training_id", name="uq_training_runs_athlete_client_training"
+        ),
+        CheckConstraint(
+            "status IN ('IN_PROGRESS', 'SUBMITTED', 'ABANDONED')",
+            name="ck_training_runs_status",
+        ),
+        CheckConstraint(
+            "rule_version IN ('LEGACY', 'RETAKE_V2')", name="ck_training_runs_rule_version"
+        ),
+        CheckConstraint(
+            "outcome IS NULL OR outcome IN ('VALID', 'INVALID', 'ABANDONED')",
+            name="ck_training_runs_outcome",
+        ),
+        CheckConstraint(
+            "track_status IN ('NONE', 'RECORDING', 'PARTIAL', 'UPLOADED', 'FAILED')",
+            name="ck_training_runs_track_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("events.id", ondelete="CASCADE", name="fk_training_runs_event_id_events"),
+        nullable=False,
+        index=True,
+    )
+    athlete_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("athletes.id", ondelete="RESTRICT", name="fk_training_runs_athlete_id_athletes"),
+        nullable=False,
+        index=True,
+    )
+    #: App-generated idempotency key, unique per athlete.
+    client_training_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="IN_PROGRESS", server_default="IN_PROGRESS"
+    )
+    #: Rule snapshot used for out-of-order / retake scoring, copied from the event.
+    rule_version: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="RETAKE_V2", server_default="RETAKE_V2"
+    )
+    group_name_snapshot: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    started_at_device: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    started_boot_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    started_elapsed_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    server_started_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    finished_at_device: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    finished_boot_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    finished_elapsed_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    duration_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    clock_anomaly: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    outcome: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    #: Per-control scoring detail produced by the training finish step.
+    punch_detail: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    track_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="NONE", server_default="NONE"
+    )
+    expected_track_segments: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    #: Fixed 72h window: both values are frozen by the first successful prepare.
+    prepared_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    finished_received_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+    event: Mapped[Event] = relationship(back_populates="training_runs")
+    athlete: Mapped[Athlete] = relationship(back_populates="training_runs")
+    tracks: Mapped[list[RunTrack]] = relationship(
+        back_populates="training_run",
+        cascade="all, delete-orphan",
+        order_by="RunTrack.segment_seq",
+    )
+
+
+class RunTrack(Base):
+    """One gzip-compressed track segment owned by exactly one race or training run.
+
+    ``RACE`` rows carry ``run_id`` + ``event_id`` and are guarded by the composite
+    foreign key ``fk_run_tracks_run_event`` so a segment can never attach to a run
+    of another event. ``TRAINING`` rows keep both race columns ``NULL`` and point at
+    ``training_run_id`` instead. Partial unique indexes allow the same
+    ``segment_key`` on different runs while rejecting duplicates within one owner.
+    """
+
+    __tablename__ = "run_tracks"
+    __table_args__ = (
+        CheckConstraint("owner_type IN ('RACE', 'TRAINING')", name="ck_run_tracks_owner_type"),
+        CheckConstraint(
+            "(owner_type = 'RACE' AND run_id IS NOT NULL AND event_id IS NOT NULL "
+            "AND training_run_id IS NULL) OR "
+            "(owner_type = 'TRAINING' AND run_id IS NULL AND event_id IS NULL "
+            "AND training_run_id IS NOT NULL)",
+            name="ck_run_tracks_ownership",
+        ),
+        CheckConstraint("segment_seq >= 1", name="ck_run_tracks_segment_seq"),
+        CheckConstraint("point_count >= 0", name="ck_run_tracks_point_count"),
+        CheckConstraint(
+            "cleaned_point_count >= 0 AND cleaned_point_count <= point_count",
+            name="ck_run_tracks_cleaned_point_count",
+        ),
+        CheckConstraint("total_distance_m >= 0", name="ck_run_tracks_total_distance_m"),
+        ForeignKeyConstraint(
+            ["run_id", "event_id"],
+            ["runs.id", "runs.event_id"],
+            ondelete="CASCADE",
+            name="fk_run_tracks_run_event",
+        ),
+        Index("ix_run_tracks_event_id", "event_id"),
+        Index(
+            "uq_run_tracks_run_segment",
+            "run_id",
+            "segment_key",
+            unique=True,
+            sqlite_where=text("run_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_run_tracks_training_segment",
+            "training_run_id",
+            "segment_key",
+            unique=True,
+            sqlite_where=text("training_run_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    owner_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: Race ownership; both stay ``NULL`` for ``TRAINING`` rows.
+    run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    event_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    training_run_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "training_runs.id",
+            ondelete="CASCADE",
+            name="fk_run_tracks_training_run_id_training_runs",
+        ),
+        nullable=True,
+    )
+    segment_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: Server-assigned monotonically increasing order within the owning run.
+    segment_seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    start_boot_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    start_elapsed_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    point_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    cleaned_point_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    total_distance_m: Mapped[float] = mapped_column(Float, nullable=False)
+    #: gzip-compressed normalised NDJSON track points.
+    points_blob: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    uploaded_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=utc_now_ms)
+
+    training_run: Mapped[TrainingRun | None] = relationship(back_populates="tracks")
 
 
 @sqlalchemy_event.listens_for(Session, "before_flush")
