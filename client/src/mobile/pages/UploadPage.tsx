@@ -18,6 +18,7 @@ import {
   createRaceApi,
   createTrackUploadQueue,
   createUploadQueue,
+  detectTrackSegmentGaps,
   getRaceStore,
   type RaceApi,
   type RaceStoreHandle,
@@ -131,6 +132,8 @@ const TERMINAL_UPLOAD_STATUSES: ReadonlySet<UploadStatus> = new Set([
 function trackUploadStatusText(race: {
   trackUploadStatus: string;
   pendingTrackFiles: string[];
+  pendingTrackCleanupFiles: string[];
+  trackSealPending: boolean;
   trackUploadComplete: boolean;
 }): { text: string; tone: 'neutral' | 'success' | 'warning' | 'danger'; badge: string } {
   switch (race.trackUploadStatus) {
@@ -139,6 +142,13 @@ function trackUploadStatusText(race: {
     case 'running':
       return { text: '正在上传轨迹分段…', tone: 'neutral', badge: '上传中' };
     case 'waiting':
+      if (race.trackSealPending) {
+        return {
+          text: '轨迹封存尚未完成，稍后会自动重试；成绩停表与照片上传不受影响。',
+          tone: 'warning',
+          badge: '封存待重试',
+        };
+      }
       return {
         text: '轨迹上传暂不可用，稍后自动重试（关赛后 72 小时内均可补传）。',
         tone: 'warning',
@@ -163,6 +173,20 @@ function trackUploadStatusText(race: {
         badge: '已停止',
       };
     default:
+      if (race.trackSealPending) {
+        return {
+          text: '轨迹封存尚未完成，稍后会自动重试；成绩停表与照片上传不受影响。',
+          tone: 'warning',
+          badge: '封存待重试',
+        };
+      }
+      if (race.pendingTrackCleanupFiles.length > 0) {
+        return {
+          text: '轨迹已上传，正在清理本机临时分段文件，稍后自动重试。',
+          tone: 'warning',
+          badge: '清理中',
+        };
+      }
       if (race.trackUploadComplete && race.pendingTrackFiles.length === 0) {
         return { text: '本次没有需要上传的轨迹。', tone: 'neutral', badge: '无轨迹' };
       }
@@ -207,6 +231,7 @@ export default function UploadPage({
         store: store.store,
         api: (api ?? createRaceApi(apiClient)) as RaceApi & TrackUploadApi,
         ready: store.ready,
+        flush: store.flush,
       }),
     [api, store, trackQueue],
   );
@@ -234,13 +259,18 @@ export default function UploadPage({
     race.trackUploadStatus === 'window_closed' ||
     race.trackUploadStatus === 'auth_failed';
 
+  const trackHasPendingWork =
+    race.pendingTrackFiles.length > 0 ||
+    race.pendingTrackCleanupFiles.length > 0 ||
+    race.trackSealPending;
+
   useEffect(() => {
     if (
       !race.localStopped ||
       race.entryMode !== 'MEMBER' ||
       !race.receipt ||
       trackTerminal ||
-      race.pendingTrackFiles.length === 0
+      !trackHasPendingWork
     ) {
       return;
     }
@@ -250,7 +280,7 @@ export default function UploadPage({
     race.entryMode,
     race.receipt,
     trackTerminal,
-    race.pendingTrackFiles.length,
+    trackHasPendingWork,
     memberTrackQueue,
   ]);
 
@@ -266,6 +296,7 @@ export default function UploadPage({
   const missing = receipt?.missing ?? [];
   const status = queueStatusText(race.upload.status);
   const trackStatus = trackUploadStatusText(race);
+  const trackGaps = detectTrackSegmentGaps(race.expectedSegmentKeys ?? []);
 
   const handleRetry = () => {
     setFailure(null);
@@ -276,7 +307,7 @@ export default function UploadPage({
       race.localStopped &&
       race.receipt &&
       !trackTerminal &&
-      race.pendingTrackFiles.length > 0
+      trackHasPendingWork
     ) {
       void memberTrackQueue.start().catch(() => undefined);
       memberTrackQueue.nudge();
@@ -463,7 +494,21 @@ export default function UploadPage({
             <Badge tone={trackStatus.tone}>{trackStatus.badge}</Badge>
           </div>
           <p className="mt-3 text-base leading-6 text-mobile-muted">{trackStatus.text}</p>
-          {race.trackUploadError ? (
+          {trackGaps.hasGap ? (
+            <p
+              className="mt-2 text-sm leading-6 text-mobile-muted"
+              data-track-gap={trackGaps.reasons.join(',')}
+            >
+              {trackGaps.reasons.includes('DEVICE_CHANGE')
+                ? '检测到换机断档：轨迹由不同设备的多个分段组成，换机前已上传的分段会保留并标注断档。'
+                : '检测到重启断档：轨迹跨越多个启动周期，已按断档标记保存。'}
+            </p>
+          ) : null}
+          {race.trackSealPending && race.trackSealError ? (
+            <p className="mt-2 text-sm leading-6 text-mobile-muted">
+              封存待处理详情（供管理员核对）：{race.trackSealError}
+            </p>
+          ) : race.trackUploadError ? (
             <p className="mt-2 text-sm leading-6 text-mobile-muted">
               轨迹状态详情（供管理员核对）：{race.trackUploadError}
             </p>

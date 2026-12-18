@@ -175,22 +175,48 @@ def missing_expected_keys(
     return [key for key in (expected or []) if key not in uploaded]
 
 
+def merge_expected_keys(
+    payload_keys: Sequence[str] | None,
+    uploaded_ordered_keys: Sequence[str],
+    existing: Sequence[str] | None = None,
+) -> list[str]:
+    """Merge a sealed manifest with already uploaded runtime segment keys.
+
+    Runtime uploads happen before the finish manifest exists; keeping those
+    uploaded keys in the manifest guarantees a takeover device's manifest never
+    drops the segments the old device already delivered.
+    """
+
+    merged: list[str] = []
+    seen: set[str] = set()
+    for source in (existing or [], uploaded_ordered_keys, payload_keys or []):
+        for key in source:
+            if key not in seen:
+                seen.add(key)
+                merged.append(key)
+    return merged
+
+
 def evaluate_track_status(
     expected: Sequence[str] | None, uploaded_keys: Sequence[str] | set[str]
 ) -> str | None:
     """Derive the next track_status, or ``None`` to keep the current value.
 
     - sealed expected list: all received -> UPLOADED, some received -> PARTIAL,
-      none received yet -> keep RECORDING.
+      none received yet -> keep the current status. An empty sealed manifest
+      with uploaded runtime segments is complete; with nothing uploaded it
+      keeps the current status.
     - no sealed list: a single uploaded segment completes the track; more than
       one uploaded segment without a manifest stays PARTIAL.
     """
 
     uploaded = set(uploaded_keys)
     expected_list = list(expected or [])
-    if expected_list:
+    if expected is not None:
         if all(key in uploaded for key in expected_list):
-            return "UPLOADED"
+            if expected_list or uploaded:
+                return "UPLOADED"
+            return None
         if uploaded.intersection(expected_list):
             return "PARTIAL"
         return None
@@ -199,3 +225,72 @@ def evaluate_track_status(
     if len(uploaded) > 1:
         return "PARTIAL"
     return None
+
+
+@dataclass(frozen=True)
+class TrackGapAnnotation:
+    """One ordered segment plus whether a boot/device gap precedes it."""
+
+    segment: object
+    break_before: bool
+    break_reason: str | None
+
+
+def segment_device_id(segment_key: str) -> str:
+    """Device prefix of a ``<device_id>:<boot_seq>:<seg_index>`` key."""
+
+    return segment_key.split(":", 1)[0]
+
+
+def annotate_track_gaps(segments: Sequence[object]) -> list[TrackGapAnnotation]:
+    """Order segments for stitching and mark cross-device/cross-boot gaps.
+
+    Upload assigns ``segment_seq`` in arrival order, so a takeover device always
+    has a later sequence. Segments are ordered by device epoch (first arrival),
+    then boot and start clock; ``break_reason`` is ``DEVICE_CHANGE`` or
+    ``BOOT_CHANGE`` whenever the consecutive segment comes from another device
+    or boot cycle.
+    """
+
+    def field(segment: object, name: str) -> object:
+        if isinstance(segment, dict):
+            return segment.get(name)
+        return getattr(segment, name)
+
+    rows = list(segments)
+    device_epoch: dict[str, int] = {}
+    for row in rows:
+        device = segment_device_id(str(field(row, "segment_key")))
+        seq = int(field(row, "segment_seq") or 0)
+        if device not in device_epoch or seq < device_epoch[device]:
+            device_epoch[device] = seq
+
+    def sort_key(row: object) -> tuple[int, str, int, int]:
+        key = str(field(row, "segment_key"))
+        device = segment_device_id(key)
+        return (
+            device_epoch.get(device, 0),
+            str(field(row, "start_boot_id") or ""),
+            int(field(row, "start_elapsed_ms") or 0),
+            int(field(row, "segment_seq") or 0),
+        )
+
+    ordered = sorted(rows, key=sort_key)
+    annotations: list[TrackGapAnnotation] = []
+    previous_device: str | None = None
+    previous_boot: str | None = None
+    for row in ordered:
+        device = segment_device_id(str(field(row, "segment_key")))
+        boot = str(field(row, "start_boot_id") or "")
+        reason: str | None = None
+        if previous_device is not None:
+            if device != previous_device:
+                reason = "DEVICE_CHANGE"
+            elif boot != previous_boot:
+                reason = "BOOT_CHANGE"
+        annotations.append(
+            TrackGapAnnotation(segment=row, break_before=reason is not None, break_reason=reason)
+        )
+        previous_device = device
+        previous_boot = boot
+    return annotations

@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.admin_events import _hash_admin_pin
+from app.api.media import issue_event_admin_token
 from app.api.tracks import upload_run_track
 from app.config import Settings, load_settings, reset_settings_cache
 from app.db import create_session_factory, utc_now_ms
@@ -27,6 +28,7 @@ from app.services.tracks import (
     MAX_TRACK_DECOMPRESSED_BYTES,
     MAX_TRACK_POINTS,
     TrackPayloadTooLargeError,
+    annotate_track_gaps,
     parse_track_segment,
 )
 
@@ -573,6 +575,9 @@ def test_g23_limits_validation_and_concurrent_short_writes(
     with pytest.raises(TrackPayloadTooLargeError):
         parse_track_segment(oversized_compressed)
 
+    started = app_client.post(f"{API}/runs/{run_id}/start", headers=headers, json=start_payload())
+    assert started.status_code == 200
+
     # Concurrent short writes serialize and allocate distinct, gapless segment_seq values.
     app = create_app(test_settings)
     factory = create_session_factory(db_engine)
@@ -610,7 +615,202 @@ def test_g23_limits_validation_and_concurrent_short_writes(
     db_session.expire_all()
     run = db_session.scalar(select(Run).where(Run.id == run_id))
     assert run is not None
+    # Runtime uploads before finish-intent must not claim PARTIAL/UPLOADED.
+    assert run.track_status == "RECORDING"
+    assert run.expected_track_segments == segment_keys
+
+    finish = app_client.post(
+        f"{API}/runs/{run_id}/finish-intent",
+        headers=headers,
+        json=finish_payload(expected_segment_keys=segment_keys),
+    )
+    assert finish.status_code == 200, finish.text
+    assert finish.json()["track_status"] == "UPLOADED"
+
+    db_session.expire_all()
+    run = db_session.scalar(select(Run).where(Run.id == run_id))
+    assert run is not None
     assert run.track_status == "UPLOADED"
     assert run.expected_track_segments == segment_keys
     rows = list(db_session.scalars(select(RunTrack).where(RunTrack.run_id == run_id)).all())
     assert sorted(row.segment_seq for row in rows) == [1, 2, 3, 4]
+
+def test_runtime_upload_protection_takeover_manifest_and_gap_annotation(
+    app_client: TestClient,
+    db_session: Session,
+    test_settings: Settings,
+) -> None:
+    event, run_id, old_token = member_run(app_client, db_session, test_settings)
+    old_headers = bearer(old_token)
+    assert app_client.post(
+        f"{API}/runs/{run_id}/start", headers=old_headers, json=start_payload()
+    ).status_code == 200
+
+    old_key = "old-device:boot-a:0"
+    runtime = app_client.put(
+        f"{API}/runs/{run_id}/track",
+        headers=old_headers,
+        json=upload_body(old_key, sample_points(), boot_id="boot-a", expected_segment_keys=[old_key]),
+    )
+    assert runtime.status_code == 200, runtime.text
+    assert runtime.json()["segment_seq"] == 1
+    # Before finish-intent the run stays RECORDING even with a manifest present.
+    assert runtime.json()["track_status"] == "RECORDING"
+
+    event_headers = bearer(issue_event_admin_token(test_settings, event.id)[0])
+    issued = app_client.post(
+        f"{API}/events/{event.id}/runs/{run_id}/takeover-code",
+        headers=event_headers,
+        json={"request_id": "takeover-track-1"},
+    )
+    assert issued.status_code == 200, issued.text
+    redeemed = app_client.post(
+        f"{API}/takeover/redeem",
+        json={"code": issued.json()["code"], "device_id": "new-device"},
+    )
+    assert redeemed.status_code == 200, redeemed.text
+    new_token = redeemed.json()["run_token"]
+    new_headers = bearer(new_token)
+
+    blocked = app_client.put(
+        f"{API}/runs/{run_id}/track",
+        headers=old_headers,
+        json=upload_body("old-device:boot-a:1", sample_points(start_ms=2000), boot_id="boot-a"),
+    )
+    assert blocked.status_code == 401
+
+    new_key = "new-device:boot-b:0"
+    finish = app_client.post(
+        f"{API}/runs/{run_id}/finish-intent",
+        headers=new_headers,
+        json=finish_payload(expected_segment_keys=[new_key]),
+    )
+    assert finish.status_code == 200, finish.text
+    body = finish.json()
+    # Uploaded runtime segment is backfilled into the sealed manifest.
+    assert body["expected_track_segments"] == [old_key, new_key]
+    assert body["track_status"] == "PARTIAL"
+
+    # Replay with the device's own sealed list stays compatible with the backfill.
+    replay = app_client.post(
+        f"{API}/runs/{run_id}/finish-intent",
+        headers=new_headers,
+        json=finish_payload(expected_segment_keys=[new_key]),
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["expected_track_segments"] == [old_key, new_key]
+
+    uploaded = app_client.put(
+        f"{API}/runs/{run_id}/track",
+        headers=new_headers,
+        json=upload_body(
+            new_key,
+            sample_points(start_ms=4000),
+            boot_id="boot-b",
+            start_elapsed_ms=4000,
+            expected_segment_keys=[old_key, new_key],
+        ),
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["segment_seq"] == 2
+    assert uploaded.json()["track_status"] == "UPLOADED"
+    assert uploaded.json()["missing_segment_keys"] == []
+    assert uploaded.json()["expected_track_segments"] == [old_key, new_key]
+
+    db_session.expire_all()
+    rows = list(
+        db_session.scalars(
+            select(RunTrack)
+            .where(RunTrack.owner_type == "RACE", RunTrack.run_id == run_id)
+            .order_by(RunTrack.segment_seq)
+        ).all()
+    )
+    annotations = annotate_track_gaps(rows)
+    assert [item.segment.segment_key for item in annotations] == [old_key, new_key]
+    assert [item.break_before for item in annotations] == [False, True]
+    assert [item.break_reason for item in annotations] == [None, "DEVICE_CHANGE"]
+
+
+def test_finish_intent_manifest_backfill_and_empty_placeholder(
+    app_client: TestClient,
+    db_session: Session,
+    test_settings: Settings,
+) -> None:
+    event, run_id, token = member_run(
+        app_client, db_session, test_settings, request_id="join-req-backfill"
+    )
+    headers = bearer(token)
+    assert app_client.post(
+        f"{API}/runs/{run_id}/start", headers=headers, json=start_payload()
+    ).status_code == 200
+
+    # Seal-pending placeholder: finish-intent arrives with an empty list.
+    placeholder = app_client.post(
+        f"{API}/runs/{run_id}/finish-intent",
+        headers=headers,
+        json=finish_payload(expected_segment_keys=[]),
+    )
+    assert placeholder.status_code == 200, placeholder.text
+    assert placeholder.json()["expected_track_segments"] == []
+    assert placeholder.json()["track_status"] == "RECORDING"
+
+    # A later finish-intent replay may backfill the manifest.
+    keys = ["dev-1:boot-1:0"]
+    backfilled = app_client.post(
+        f"{API}/runs/{run_id}/finish-intent",
+        headers=headers,
+        json=finish_payload(expected_segment_keys=keys),
+    )
+    assert backfilled.status_code == 200, backfilled.text
+    assert backfilled.json()["expected_track_segments"] == keys
+
+    uploaded = app_client.put(
+        f"{API}/runs/{run_id}/track",
+        headers=headers,
+        json=upload_body(keys[0], sample_points(), expected_segment_keys=keys),
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["track_status"] == "UPLOADED"
+    assert uploaded.json()["missing_segment_keys"] == []
+
+    # Once every sealed key is delivered, a later finish-intent may expand the
+    # manifest ("补写") without dropping already uploaded segments.
+    expanded = app_client.post(
+        f"{API}/runs/{run_id}/finish-intent",
+        headers=headers,
+        json=finish_payload(expected_segment_keys=["dev-1:boot-1:0", "dev-1:boot-1:other"]),
+    )
+    assert expanded.status_code == 200, expanded.text
+    assert expanded.json()["expected_track_segments"] == [
+        "dev-1:boot-1:0",
+        "dev-1:boot-1:other",
+    ]
+
+def test_finish_intent_empty_list_keeps_runtime_uploaded_segments(
+    app_client: TestClient,
+    db_session: Session,
+    test_settings: Settings,
+) -> None:
+    _event, run_id, token = member_run(
+        app_client, db_session, test_settings, request_id="join-req-backfill-2"
+    )
+    headers = bearer(token)
+    assert app_client.post(
+        f"{API}/runs/{run_id}/start", headers=headers, json=start_payload()
+    ).status_code == 200
+    runtime_key = "dev-r:boot-1:0"
+    runtime = app_client.put(
+        f"{API}/runs/{run_id}/track",
+        headers=headers,
+        json=upload_body(runtime_key, sample_points()),
+    )
+    assert runtime.status_code == 200, runtime.text
+    assert runtime.json()["track_status"] == "RECORDING"
+    sealed = app_client.post(
+        f"{API}/runs/{run_id}/finish-intent",
+        headers=headers,
+        json=finish_payload(expected_segment_keys=[]),
+    )
+    assert sealed.status_code == 200, sealed.text
+    assert sealed.json()["expected_track_segments"] == [runtime_key]
+    assert sealed.json()["track_status"] == "UPLOADED"

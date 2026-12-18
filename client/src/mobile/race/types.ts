@@ -149,6 +149,13 @@ export interface RaceData {
   /** Member-only sealed track segment keys sent with finish-intent / track uploads. */
   expectedSegmentKeys: string[] | null;
   pendingTrackFiles: string[];
+  /** Files confirmed uploaded in persisted state and awaiting recoverable deletion. */
+  pendingTrackCleanupFiles: string[];
+  /** Segment keys already confirmed by the server (runtime + post-finish). */
+  uploadedTrackKeys: string[];
+  /** Stop/list/read failures keep sealing pending until a retry completes. */
+  trackSealPending: boolean;
+  trackSealError: string | null;
   trackUploadComplete: boolean;
   trackUploadStatus: TrackUploadStatus;
   trackUploadError: string | null;
@@ -181,6 +188,10 @@ export function createInitialRaceData(nowMs: number = Date.now()): RaceData {
     receipt: null,
     expectedSegmentKeys: null,
     pendingTrackFiles: [],
+    pendingTrackCleanupFiles: [],
+    uploadedTrackKeys: [],
+    trackSealPending: false,
+    trackSealError: null,
     trackUploadComplete: true,
     trackUploadStatus: 'idle',
     trackUploadError: null,

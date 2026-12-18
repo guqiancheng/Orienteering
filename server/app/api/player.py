@@ -72,7 +72,11 @@ from app.services.run_helpers import (
     uploaded_ids as _uploaded_ids,
 )
 from app.services.run_tokens import derive_run_token, token_digest
-from app.services.tracks import evaluate_track_status, expected_lists_match
+from app.services.tracks import (
+    evaluate_track_status,
+    expected_lists_match,
+    merge_expected_keys,
+)
 from app.services.storage import (
     InvalidObjectKeyError,
     LocalDiskStorage,
@@ -158,7 +162,21 @@ def _finish_snapshot_matches(run: Run, payload: FinishIntentRequest) -> bool:
     )
 
 
-def _receipt_matches(run: Run, payload: FinishIntentRequest) -> bool:
+def _uploaded_track_keys(db: Session, run_id: int) -> set[str]:
+    return set(_uploaded_track_keys_ordered(db, run_id))
+
+
+def _uploaded_track_keys_ordered(db: Session, run_id: int) -> list[str]:
+    return list(
+        db.scalars(
+            select(RunTrack.segment_key)
+            .where(RunTrack.owner_type == "RACE", RunTrack.run_id == run_id)
+            .order_by(RunTrack.segment_seq)
+        ).all()
+    )
+
+
+def _receipt_base_matches(run: Run, payload: FinishIntentRequest) -> bool:
     stored = run.expected_attempt_ids
     if run.finish_type != payload.type or stored is None:
         return False
@@ -166,21 +184,46 @@ def _receipt_matches(run: Run, payload: FinishIntentRequest) -> bool:
         payload.expected_attempt_ids
     ):
         return False
-    if run.entry_mode == "MEMBER" and not expected_lists_match(
-        run.expected_track_segments, payload.expected_segment_keys
-    ):
-        return False
     return _start_snapshot_matches(run, payload) and _finish_snapshot_matches(run, payload)
 
 
-def _uploaded_track_keys(db: Session, run_id: int) -> set[str]:
-    return set(
-        db.scalars(
-            select(RunTrack.segment_key).where(
-                RunTrack.owner_type == "RACE", RunTrack.run_id == run_id
+def _seal_finish_manifest(db: Session, run: Run, payload_keys: list[str]) -> bool:
+    """Seal/backfill the member manifest while keeping runtime uploaded segments.
+
+    An empty stored manifest or a takeover token rotation may be completed by a
+    later manifest; a non-empty manifest with un-uploaded keys stays immutable.
+    """
+
+    uploaded_order = _uploaded_track_keys_ordered(db, run.id)
+    uploaded = set(uploaded_order)
+    payload_list = list(payload_keys)
+    existing = run.expected_track_segments
+    if existing is None:
+        run.expected_track_segments = merge_expected_keys(payload_list, uploaded_order)
+    elif expected_lists_match(existing, payload_list):
+        merged = merge_expected_keys(list(existing), uploaded_order)
+        if set(merged) != set(existing):
+            run.expected_track_segments = merged
+    else:
+        existing_list = list(existing)
+        existing_set = set(existing_list)
+        if existing_set <= uploaded:
+            run.expected_track_segments = merge_expected_keys(
+                payload_list, uploaded_order, existing=existing_list
             )
-        ).all()
-    )
+        elif run.token_version > 1:
+            # Takeover: the old device cannot upload anymore, so its unsealed
+            # keys must never block the replacing device's own manifest.
+            run.expected_track_segments = merge_expected_keys(payload_list, uploaded_order)
+        else:
+            return False
+
+    next_track_status = evaluate_track_status(run.expected_track_segments, uploaded_order)
+    if next_track_status is not None:
+        run.track_status = next_track_status
+    elif run.track_status == "NONE":
+        run.track_status = "RECORDING"
+    return True
 
 
 def _finish_response(db: Session, run: Run) -> FinishIntentResponse:
@@ -460,12 +503,21 @@ def submit_finish_intent(
         # A retried receipt must match every frozen field and replays the original
         # without touching the receipt time or bumping the state version again.
         if run.finish_received_at is not None:
-            if not _receipt_matches(run, payload):
+            if not _receipt_base_matches(run, payload):
                 raise ApiError(
                     409,
                     "FINISH_INTENT_CONFLICT",
                     "Finish receipt differs from the one already stored",
                 )
+            if run.entry_mode == "MEMBER" and not _seal_finish_manifest(
+                db, run, list(payload.expected_segment_keys)
+            ):
+                raise ApiError(
+                    409,
+                    "FINISH_INTENT_CONFLICT",
+                    "Expected segment keys differ from the sealed list",
+                )
+            db.commit()
             return _finish_response(db, run)
 
         if run.phase not in ("REGISTERED", "RUNNING"):
@@ -503,26 +555,15 @@ def submit_finish_intent(
         run.expected_attempt_ids = list(payload.expected_attempt_ids)
         run.finish_received_at = now
         run.last_contact_at = now
-        if run.entry_mode == "MEMBER":
-            # Lightweight runs never store a track manifest or leave NONE.
-            if payload.expected_segment_keys:
-                if run.expected_track_segments is None:
-                    run.expected_track_segments = list(payload.expected_segment_keys)
-                elif not expected_lists_match(
-                    run.expected_track_segments, payload.expected_segment_keys
-                ):
-                    raise ApiError(
-                        409,
-                        "FINISH_INTENT_CONFLICT",
-                        "Expected segment keys differ from the sealed list",
-                    )
-            if run.track_status == "NONE":
-                run.track_status = "RECORDING"
-            next_track_status = evaluate_track_status(
-                run.expected_track_segments, _uploaded_track_keys(db, run.id)
+        # Lightweight runs never store a track manifest or leave NONE.
+        if run.entry_mode == "MEMBER" and not _seal_finish_manifest(
+            db, run, list(payload.expected_segment_keys)
+        ):
+            raise ApiError(
+                409,
+                "FINISH_INTENT_CONFLICT",
+                "Expected segment keys differ from the sealed list",
             )
-            if next_track_status is not None:
-                run.track_status = next_track_status
 
         if payload.type == FinishType.ABANDONED and not payload.expected_attempt_ids:
             # Zero-photo abandonment scores synchronously in the receipt transaction.

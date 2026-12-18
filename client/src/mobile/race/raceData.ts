@@ -63,6 +63,10 @@ export function pickRaceData(state: RaceData): RaceData {
     receipt: state.receipt,
     expectedSegmentKeys: state.expectedSegmentKeys,
     pendingTrackFiles: [...state.pendingTrackFiles],
+    pendingTrackCleanupFiles: [...state.pendingTrackCleanupFiles],
+    uploadedTrackKeys: [...state.uploadedTrackKeys],
+    trackSealPending: state.trackSealPending,
+    trackSealError: state.trackSealError,
     trackUploadComplete: state.trackUploadComplete,
     trackUploadStatus: state.trackUploadStatus,
     trackUploadError: state.trackUploadError,
@@ -254,6 +258,22 @@ export function normalizeRaceData(persisted: unknown, nowMs: number = Date.now()
   const trackUploadStatus = (
     trackStatusCandidate === 'running' ? 'idle' : trackStatusCandidate
   ) as RaceData['trackUploadStatus'];
+  const pendingTrackFiles = Array.isArray(partial.pendingTrackFiles)
+    ? partial.pendingTrackFiles.filter(
+        (file): file is string => typeof file === 'string' && file.length > 0,
+      )
+    : [];
+  const pendingTrackCleanupFiles = Array.isArray(partial.pendingTrackCleanupFiles)
+    ? partial.pendingTrackCleanupFiles.filter(
+        (file): file is string => typeof file === 'string' && file.length > 0,
+      )
+    : [];
+  const uploadedTrackKeys = Array.isArray(partial.uploadedTrackKeys)
+    ? partial.uploadedTrackKeys.filter(
+        (key): key is string => typeof key === 'string' && key.length > 0,
+      )
+    : [];
+  const trackSealPending = partial.trackSealPending === true;
 
   return {
     ...base,
@@ -271,13 +291,17 @@ export function normalizeRaceData(persisted: unknown, nowMs: number = Date.now()
     expectedSegmentKeys: localStopped && Array.isArray(partial.expectedSegmentKeys)
       ? partial.expectedSegmentKeys.filter((key): key is string => typeof key === 'string')
       : null,
-    pendingTrackFiles: Array.isArray(partial.pendingTrackFiles)
-      ? partial.pendingTrackFiles.filter(
-          (file): file is string => typeof file === 'string' && file.length > 0,
-        )
-      : [],
-    trackUploadComplete:
-      typeof partial.trackUploadComplete === 'boolean' ? partial.trackUploadComplete : true,
+    pendingTrackFiles,
+    pendingTrackCleanupFiles,
+    uploadedTrackKeys,
+    trackSealPending,
+    trackSealError:
+      typeof partial.trackSealError === 'string' ? partial.trackSealError : null,
+    trackUploadComplete: trackSealPending
+      ? false
+      : typeof partial.trackUploadComplete === 'boolean'
+        ? partial.trackUploadComplete
+        : true,
     trackUploadStatus,
     trackUploadError: typeof partial.trackUploadError === 'string' ? partial.trackUploadError : null,
     trackNextRetryAt:

@@ -151,3 +151,59 @@ describe('trackSegments native NDJSON conversion (G18, G23)', () => {
     expect(parseLastStopRecord('garbage')).toBeNull();
   });
 });
+
+import {
+  collectTrackSegmentsDetailed,
+  detectTrackSegmentGaps,
+  selectClosedTrackSegmentFiles,
+} from '../../../src/mobile/race/trackSegments';
+
+describe('trackSegments gaps, closed segments and read failures', () => {
+  it('detects cross-boot and cross-device gaps in ordered segment keys', () => {
+    expect(detectTrackSegmentGaps(['dev-a:boot-1:0', 'dev-a:boot-1:1000'])).toEqual({
+      hasGap: false,
+      reasons: [],
+    });
+    expect(detectTrackSegmentGaps(['dev-a:boot-1:0', 'dev-a:boot-2:0'])).toEqual({
+      hasGap: true,
+      reasons: ['BOOT_CHANGE'],
+    });
+    expect(
+      detectTrackSegmentGaps(['dev-a:boot-1:0', 'dev-a:boot-1:1000', 'dev-b:boot-3:0']),
+    ).toEqual({
+      hasGap: true,
+      reasons: ['DEVICE_CHANGE'],
+    });
+  });
+
+  it('selects only closed ndjson segments excluding the active native file', () => {
+    expect(
+      selectClosedTrackSegmentFiles(
+        ['tracks/b.ndjson', 'tracks/a.ndjson', 'tracks/last-stop.json'],
+        'tracks/b.ndjson',
+      ),
+    ).toEqual(['tracks/a.ndjson']);
+    expect(selectClosedTrackSegmentFiles(['tracks/a.ndjson'], null)).toEqual([
+      'tracks/a.ndjson',
+    ]);
+  });
+
+  it('reports unreadable files and last-stop read failures without dropping readable segments', async () => {
+    const result = await collectTrackSegmentsDetailed({
+      deviceId: 'dev-1',
+      files: ['tracks/a.ndjson', 'tracks/b.ndjson'],
+      readText: async (file) => {
+        if (file === 'tracks/a.ndjson') {
+          throw new Error('io error');
+        }
+        return ndjson(SAMPLE_LINES);
+      },
+      readLastStop: async () => {
+        throw new Error('stop record io');
+      },
+    });
+    expect(result.segments.map((segment) => segment.file)).toEqual(['tracks/b.ndjson']);
+    expect(result.failedFiles.map((failure) => failure.file)).toEqual(['tracks/a.ndjson']);
+    expect(result.lastStopError).toBeInstanceOf(Error);
+  });
+});

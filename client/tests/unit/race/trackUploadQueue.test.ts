@@ -4,6 +4,7 @@ import { createRaceStore, type RaceStoreHandle } from '../../../src/mobile/race/
 import { buildFinishIntentBody } from '../../../src/mobile/race/uploadQueue';
 import {
   buildSegmentKey,
+  detectTrackSegmentGaps,
   type TrackUploadRequest,
   type TrackUploadResponse,
 } from '../../../src/mobile/race/trackSegments';
@@ -345,5 +346,396 @@ describe('TrackUploadQueue member segment upload flow (G11, G12, G17, G18, G23)'
     const result = await queue.syncOnce();
     expect(result.outcome).toBe('idle');
     expect(api.uploadTrack).not.toHaveBeenCalled();
+  });
+});
+
+async function createMemberRuntimeStore(): Promise<{ handle: RaceStoreHandle }> {
+  const data = new Map<string, string>();
+  let counter = 0;
+  const handle = createRaceStore({
+    storage: {
+      async getItem(name: string) {
+        return data.get(name) ?? null;
+      },
+      async setItem(name: string, value: string) {
+        data.set(name, value);
+      },
+      async removeItem(name: string) {
+        data.delete(name);
+      },
+    },
+    storageKey: 'orienteering.race.v1',
+    now: () => T0,
+    idFactory: () => `attempt-${(counter += 1)}`,
+  });
+  await handle.ready;
+  handle.store.getState().ensureDeviceId();
+  handle.store.getState().applyJoinResult({
+    entryMode: 'MEMBER',
+    event: { eventId: 1, name: '正式赛', controlCount: 1 },
+    run: { runId: 42, runToken: 'token-42', playerName: '张三', bib: 'M001', n: 1 },
+    joinRequestId: 'join-42',
+  });
+  handle.store.getState().startRun(clock(0));
+  return { handle };
+}
+
+async function createStoppedStoreWithStorage(): Promise<{
+  handle: RaceStoreHandle;
+  keys: string[];
+  data: Map<string, string>;
+}> {
+  const data = new Map<string, string>();
+  let counter = 0;
+  const handle = createRaceStore({
+    storage: {
+      async getItem(name: string) {
+        return data.get(name) ?? null;
+      },
+      async setItem(name: string, value: string) {
+        data.set(name, value);
+      },
+      async removeItem(name: string) {
+        data.delete(name);
+      },
+    },
+    storageKey: 'orienteering.race.v1',
+    now: () => T0,
+    idFactory: () => `attempt-${(counter += 1)}`,
+  });
+  await handle.ready;
+  handle.store.getState().ensureDeviceId();
+  handle.store.getState().applyJoinResult({
+    entryMode: 'MEMBER',
+    event: { eventId: 1, name: '正式赛', controlCount: 1 },
+    run: { runId: 42, runToken: 'token-42', playerName: '张三', bib: 'M001', n: 1 },
+    joinRequestId: 'join-42',
+  });
+  handle.store.getState().startRun(clock(0));
+  const deviceId = handle.store.getState().deviceId ?? 'device';
+  const keys = [
+    buildSegmentKey(deviceId, 'boot-a', 5000),
+    buildSegmentKey(deviceId, 'boot-a', 6000),
+  ];
+  handle.store.getState().sealTrackSegments(['tracks/a.ndjson', 'tracks/b.ndjson'], keys);
+  handle.store.getState().markFinished('ABANDONED', clock(60_000));
+  handle.store.getState().applyReceipt({
+    finishReceivedAt: T0 + 60_000,
+    uploadState: 'READY',
+    missing: [],
+    outcome: null,
+    receivedAtDevice: T0 + 60_000,
+    trackStatus: 'RECORDING',
+    expectedTrackSegments: keys,
+  });
+  handle.store.setState({
+    upload: {
+      status: 'complete',
+      failures: 0,
+      lastError: null,
+      nextRetryAt: null,
+      lastSyncedAt: T0 + 61_000,
+    },
+  });
+  await handle.flush();
+  return { handle, keys, data };
+}
+
+async function hydrateStoreFrom(
+  data: Map<string, string>,
+): Promise<{ handle: RaceStoreHandle; apiUpload: ReturnType<typeof vi.fn> }> {
+  let counter = 0;
+  const handle = createRaceStore({
+    storage: {
+      async getItem(name: string) {
+        return data.get(name) ?? null;
+      },
+      async setItem(name: string, value: string) {
+        data.set(name, value);
+      },
+      async removeItem(name: string) {
+        data.delete(name);
+      },
+    },
+    storageKey: 'orienteering.race.v1',
+    now: () => T0,
+    idFactory: () => `attempt-${(counter += 1)}`,
+  });
+  await handle.ready;
+  const apiUpload = vi.fn(async () => okResponse());
+  return { handle, apiUpload };
+}
+
+describe('TrackUploadQueue runtime uploads, recoverable failures and restart ordering', () => {
+  it('uploads only closed segments during a live race without sealing a manifest', async () => {
+    const { handle } = await createMemberRuntimeStore();
+    const calls: TrackUploadRequest[] = [];
+    const deleted: string[] = [];
+    const api = {
+      uploadTrack: vi.fn(async (_runId: number, _token: string, body: TrackUploadRequest) => {
+        calls.push(body);
+        return { ...okResponse(), expected_track_segments: null };
+      }),
+    };
+    const queue = createTrackUploadQueue({
+      store: handle.store,
+      api,
+      listFiles: async () => ['tracks/a.ndjson', 'tracks/b.ndjson'],
+      getActiveSegmentFile: async () => 'tracks/b.ndjson',
+      readText: async (file) => FILE_TEXTS[file] ?? '',
+      readLastStop: async () => null,
+      deleteFile: async (file) => {
+        deleted.push(file);
+      },
+    });
+    const result = await queue.syncOnce();
+    expect(result.outcome).toBe('idle');
+    expect(result.uploaded).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).not.toHaveProperty('expected_segment_keys');
+    expect(deleted).toEqual(['tracks/a.ndjson']);
+    expect(handle.store.getState().uploadedTrackKeys).toEqual([calls[0].segment_key]);
+    expect(handle.store.getState().pendingTrackFiles).toEqual([]);
+    expect(handle.store.getState().trackUploadComplete).toBe(false);
+    expect(handle.store.getState().expectedSegmentKeys).toBeNull();
+  });
+
+  it('keeps uploading other segments when one pending file is unreadable', async () => {
+    const { handle, keys } = await createMemberStoppedStore({
+      files: ['tracks/a.ndjson', 'tracks/b.ndjson'],
+    });
+    let aReadable = false;
+    const deleted: string[] = [];
+    const api = {
+      uploadTrack: vi.fn(async () => okResponse()),
+    };
+    const queue = createTrackUploadQueue({
+      store: handle.store,
+      api,
+      readText: async (file) => {
+        if (file === 'tracks/a.ndjson' && !aReadable) {
+          throw new Error('temporarily unreadable');
+        }
+        return FILE_TEXTS[file] ?? '';
+      },
+      readLastStop: async () => null,
+      deleteFile: async (file) => {
+        deleted.push(file);
+      },
+      flush: async () => handle.flush(),
+    });
+    const first = await queue.syncOnce();
+    expect(first.outcome).toBe('retry');
+    expect(first.uploaded).toBe(1);
+    expect(api.uploadTrack).toHaveBeenCalledTimes(1);
+    expect(deleted).toEqual(['tracks/b.ndjson']);
+    expect(handle.store.getState().pendingTrackFiles).toEqual(['tracks/a.ndjson']);
+
+    aReadable = true;
+    const second = await queue.syncOnce();
+    expect(second.outcome).toBe('complete');
+    expect(api.uploadTrack).toHaveBeenCalledTimes(2);
+    expect(deleted).toEqual(['tracks/b.ndjson', 'tracks/a.ndjson', LAST_STOP_RECORD_FILE]);
+    expect(handle.store.getState().trackUploadComplete).toBe(true);
+    expect(handle.store.getState().expectedSegmentKeys).toEqual(keys);
+  });
+
+  it('does not delete a file when persisting the upload confirmation fails, and retries after restart', async () => {
+    const { handle, data } = await createStoppedStoreWithStorage();
+    const persistedBeforeUpload = new Map(data);
+    const deleted: string[] = [];
+    let failFlush = true;
+    const api = {
+      uploadTrack: vi.fn(async () => okResponse()),
+    };
+    const queue = createTrackUploadQueue({
+      store: handle.store,
+      api,
+      readText: async (file) => FILE_TEXTS[file] ?? '',
+      readLastStop: async () => null,
+      deleteFile: async (file) => {
+        deleted.push(file);
+      },
+      flush: async () => {
+        if (failFlush) {
+          throw new Error('disk full');
+        }
+        await handle.flush();
+      },
+    });
+    const result = await queue.syncOnce();
+    expect(result.outcome).toBe('retry');
+    expect(deleted).toEqual([]);
+    expect(handle.store.getState().pendingTrackFiles).toEqual([
+      'tracks/a.ndjson',
+      'tracks/b.ndjson',
+    ]);
+
+    failFlush = false;
+    // Simulate a crash before the confirmation state reached storage.
+    const restarted = await hydrateStoreFrom(persistedBeforeUpload);
+    const restartedApi = {
+      uploadTrack: vi.fn(async () => okResponse()),
+    };
+    const restartedQueue = createTrackUploadQueue({
+      store: restarted.handle.store,
+      api: restartedApi,
+      readText: async (file) => FILE_TEXTS[file] ?? '',
+      readLastStop: async () => null,
+      deleteFile: async (file) => {
+        deleted.push(file);
+      },
+      flush: async () => restarted.handle.flush(),
+    });
+    const retry = await restartedQueue.syncOnce();
+    expect(retry.outcome).toBe('complete');
+    expect(restartedApi.uploadTrack).toHaveBeenCalledTimes(2);
+    expect(deleted).toContain('tracks/a.ndjson');
+    expect(deleted).toContain('tracks/b.ndjson');
+  });
+
+  it('recovers a persisted cleanup ledger after a crash before deletion', async () => {
+    const { handle, data } = await createStoppedStoreWithStorage();
+    let failDelete = true;
+    const queue = createTrackUploadQueue({
+      store: handle.store,
+      api: { uploadTrack: vi.fn(async () => okResponse()) },
+      readText: async (file) => FILE_TEXTS[file] ?? '',
+      readLastStop: async () => null,
+      deleteFile: async () => {
+        if (failDelete) {
+          throw new Error('delete failed');
+        }
+      },
+      flush: async () => handle.flush(),
+    });
+    const first = await queue.syncOnce();
+    expect(first.outcome).toBe('retry');
+    const state = handle.store.getState();
+    expect(state.pendingTrackFiles).toEqual([]);
+    expect(new Set(state.pendingTrackCleanupFiles)).toEqual(
+      new Set(['tracks/a.ndjson', 'tracks/b.ndjson']),
+    );
+    expect(state.trackUploadComplete).toBe(false);
+
+    failDelete = false;
+    const restarted = await hydrateStoreFrom(data);
+    const restartedApi = { uploadTrack: vi.fn(async () => okResponse()) };
+    const deleted: string[] = [];
+    const restartedQueue = createTrackUploadQueue({
+      store: restarted.handle.store,
+      api: restartedApi,
+      readText: async (file) => FILE_TEXTS[file] ?? '',
+      readLastStop: async () => null,
+      deleteFile: async (file) => {
+        deleted.push(file);
+      },
+      flush: async () => restarted.handle.flush(),
+    });
+    const retry = await restartedQueue.syncOnce();
+    expect(retry.outcome).toBe('complete');
+    expect(restartedApi.uploadTrack).not.toHaveBeenCalled();
+    expect(new Set(deleted)).toEqual(
+      new Set(['tracks/a.ndjson', 'tracks/b.ndjson', LAST_STOP_RECORD_FILE]),
+    );
+    expect(restarted.handle.store.getState().pendingTrackCleanupFiles).toEqual([]);
+    expect(restarted.handle.store.getState().trackUploadComplete).toBe(true);
+  });
+
+  it('finishes cleanup when a crash happened after deleting files before cleanup state persisted', async () => {
+    const { handle } = await createMemberStoppedStore({
+      files: ['tracks/a.ndjson', 'tracks/b.ndjson'],
+    });
+    handle.store.setState({
+      pendingTrackFiles: [],
+      pendingTrackCleanupFiles: ['tracks/a.ndjson', 'tracks/b.ndjson'],
+      trackUploadComplete: false,
+      trackUploadStatus: 'idle',
+    });
+    const api = { uploadTrack: vi.fn(async () => okResponse()) };
+    const deleted: string[] = [];
+    const queue = createTrackUploadQueue({
+      store: handle.store,
+      api,
+      readText: async (file) => FILE_TEXTS[file] ?? '',
+      readLastStop: async () => null,
+      deleteFile: async (file) => {
+        deleted.push(file);
+      },
+      flush: async () => handle.flush(),
+    });
+    const result = await queue.syncOnce();
+    expect(result.outcome).toBe('complete');
+    expect(api.uploadTrack).not.toHaveBeenCalled();
+    expect(new Set(deleted)).toEqual(
+      new Set(['tracks/a.ndjson', 'tracks/b.ndjson', LAST_STOP_RECORD_FILE]),
+    );
+    expect(handle.store.getState().pendingTrackCleanupFiles).toEqual([]);
+    expect(handle.store.getState().trackUploadComplete).toBe(true);
+  });
+
+  it('stays recoverable when sealing is still pending and resumes once sealed', async () => {
+    const { handle, keys } = await createMemberStoppedStore({
+      files: ['tracks/a.ndjson', 'tracks/b.ndjson'],
+    });
+    handle.store.setState({
+      expectedSegmentKeys: null,
+      trackSealPending: true,
+      trackSealError: 'TRACK_SEAL_FAILED: stop timeout',
+      trackUploadComplete: false,
+      trackUploadStatus: 'idle',
+    });
+    let sealSucceeds = false;
+    const api = { uploadTrack: vi.fn(async () => okResponse()) };
+    const queue = createTrackUploadQueue({
+      store: handle.store,
+      api,
+      resumeSeal: async () => {
+        if (!sealSucceeds) {
+          handle.store.getState().markTrackSealPending([], null, 'TRACK_SEAL_FAILED: still');
+          return;
+        }
+        handle.store.getState().sealTrackSegments(
+          ['tracks/a.ndjson', 'tracks/b.ndjson'],
+          keys,
+        );
+      },
+      readText: async (file) => FILE_TEXTS[file] ?? '',
+      readLastStop: async () => null,
+      deleteFile: async () => undefined,
+      flush: async () => handle.flush(),
+    });
+    const pending = await queue.syncOnce();
+    expect(pending.outcome).toBe('retry');
+    expect(api.uploadTrack).not.toHaveBeenCalled();
+    expect(handle.store.getState().trackUploadComplete).toBe(false);
+
+    sealSucceeds = true;
+    const resumed = await queue.syncOnce();
+    expect(resumed.outcome).toBe('complete');
+    expect(api.uploadTrack).toHaveBeenCalledTimes(2);
+    expect(handle.store.getState().trackSealPending).toBe(false);
+    expect(handle.store.getState().trackUploadComplete).toBe(true);
+  });
+
+  it('merges the server-backfilled manifest on receipt and exposes takeover gaps', async () => {
+    const { handle, keys } = await createMemberStoppedStore({
+      files: ['tracks/a.ndjson', 'tracks/b.ndjson'],
+    });
+    const oldKey = 'old-device:boot-old:0';
+    handle.store.getState().applyReceipt({
+      finishReceivedAt: T0 + 60_000,
+      uploadState: 'READY',
+      missing: [],
+      outcome: null,
+      receivedAtDevice: T0 + 60_000,
+      trackStatus: 'PARTIAL',
+      expectedTrackSegments: [oldKey, ...keys],
+    });
+    expect(handle.store.getState().expectedSegmentKeys).toEqual([oldKey, ...keys]);
+    expect(detectTrackSegmentGaps(handle.store.getState().expectedSegmentKeys ?? [])).toEqual({
+      hasGap: true,
+      reasons: ['DEVICE_CHANGE'],
+    });
   });
 });

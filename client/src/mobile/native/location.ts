@@ -577,6 +577,15 @@ export async function getTrackProbeStatus(): Promise<TrackProbeStatus> {
   return NativeGps.getTrackProbeStatus();
 }
 
+/** Returns the native writer's active segment relative path while recording. */
+export async function getActiveTrackSegmentFile(): Promise<string | null> {
+  const status = await getTrackProbeStatus();
+  if (!status.recording || status.state !== 'RUNNING') {
+    return null;
+  }
+  return status.segmentFile;
+}
+
 type WatchSubscriber = (fix: GeoFix) => void;
 
 interface ActiveWatchSession {

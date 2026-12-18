@@ -286,36 +286,118 @@ export function packTrackSegment(input: {
   }));
 }
 
+export interface TrackSegmentReadFailure {
+  file: string;
+  error: unknown;
+}
+
+export interface CollectTrackSegmentsResult {
+  segments: PackedTrackSegment[];
+  failedFiles: TrackSegmentReadFailure[];
+  lastStopError: unknown | null;
+}
+
+export async function collectTrackSegmentsDetailed(input: {
+  deviceId: string | null | undefined;
+  files: string[];
+  readText: (file: string) => Promise<string>;
+  readLastStop?: () => Promise<string | null>;
+}): Promise<CollectTrackSegmentsResult> {
+  let lastStopText: string | null = null;
+  let lastStopError: unknown | null = null;
+  if (input.readLastStop) {
+    try {
+      lastStopText = await input.readLastStop();
+    } catch (error) {
+      lastStopError = error;
+    }
+  }
+  const lastStop = parseLastStopRecord(lastStopText);
+  const files = [...new Set(input.files)]
+    .filter((file) => file.endsWith(TRACK_POINTS_NDJSON_FILENAME_SUFFIX))
+    .sort();
+  const segments: PackedTrackSegment[] = [];
+  const failedFiles: TrackSegmentReadFailure[] = [];
+  for (const file of files) {
+    let text: string;
+    try {
+      text = await input.readText(file);
+    } catch (error) {
+      failedFiles.push({ file, error });
+      continue;
+    }
+    try {
+      const packed = await packTrackSegment({
+        file,
+        text,
+        deviceId: input.deviceId,
+        lastStop,
+      });
+      if (packed) {
+        segments.push(packed);
+      }
+    } catch (error) {
+      failedFiles.push({ file, error });
+    }
+  }
+  return { segments, failedFiles, lastStopError };
+}
+
 export async function collectTrackSegments(input: {
   deviceId: string | null | undefined;
   files: string[];
   readText: (file: string) => Promise<string>;
   readLastStop?: () => Promise<string | null>;
 }): Promise<PackedTrackSegment[]> {
-  const lastStopText = input.readLastStop ? await input.readLastStop().catch(() => null) : null;
-  const lastStop = parseLastStopRecord(lastStopText);
-  const files = [...new Set(input.files)]
-    .filter((file) => file.endsWith(TRACK_POINTS_NDJSON_FILENAME_SUFFIX))
-    .sort();
-  const segments: PackedTrackSegment[] = [];
-  for (const file of files) {
-    let text: string;
-    try {
-      text = await input.readText(file);
-    } catch {
+  const result = await collectTrackSegmentsDetailed(input);
+  return result.segments;
+}
+
+export type TrackGapReason = 'DEVICE_CHANGE' | 'BOOT_CHANGE';
+
+export interface TrackGapSummary {
+  hasGap: boolean;
+  reasons: TrackGapReason[];
+}
+
+/**
+ * Detects cross-device / cross-boot breaks in ordered segment keys
+ * (`<device>:<boot>:<start>`), matching the server stitching gap markers.
+ */
+export function detectTrackSegmentGaps(keys: readonly string[]): TrackGapSummary {
+  const reasons = new Set<TrackGapReason>();
+  let previousDevice: string | null = null;
+  let previousBoot: string | null = null;
+  for (const key of keys) {
+    const parts = key.split(':');
+    if (parts.length < 2) {
       continue;
     }
-    const packed = await packTrackSegment({
-      file,
-      text,
-      deviceId: input.deviceId,
-      lastStop,
-    });
-    if (packed) {
-      segments.push(packed);
+    const device = parts[0];
+    const boot = parts[1];
+    if (previousDevice !== null) {
+      if (device !== previousDevice) {
+        reasons.add('DEVICE_CHANGE');
+      } else if (boot !== previousBoot) {
+        reasons.add('BOOT_CHANGE');
+      }
     }
+    previousDevice = device;
+    previousBoot = boot;
   }
-  return segments;
+  return { hasGap: reasons.size > 0, reasons: [...reasons] };
+}
+
+/** Closed segments are every `.ndjson` file except the native writer's active file. */
+export function selectClosedTrackSegmentFiles(
+  files: readonly string[],
+  activeSegmentFile: string | null | undefined,
+): string[] {
+  const active = activeSegmentFile ?? null;
+  return [...new Set(files)]
+    .filter((file) => file.endsWith(TRACK_POINTS_NDJSON_FILENAME_SUFFIX))
+    .filter((file) => file !== active)
+    .sort();
 }
 
 export function buildTrackUploadRequest(

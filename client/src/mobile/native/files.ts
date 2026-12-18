@@ -196,8 +196,11 @@ async function listTrackDirectoryNames(): Promise<string[]> {
       .map((entry) => entry.name)
       .filter((name): name is string => typeof name === 'string' && name.length > 0)
       .map((name) => (name.includes('/') ? name : `${TRACK_STORAGE_DIR}/${name}`));
-  } catch {
-    return [];
+  } catch (error) {
+    if (isFileNotFoundError(error)) {
+      return [];
+    }
+    throw error;
   }
 }
 
@@ -224,12 +227,15 @@ export async function readTrackFileText(relativePath: string): Promise<string> {
   return result.data;
 }
 
-/** Reads `tracks/last-stop.json`; missing or unreadable stop records are optional. */
+/** Reads `tracks/last-stop.json`; only a missing stop record is optional. */
 export async function readLastStopRecordText(): Promise<string | null> {
   try {
     return await readTrackFileText(LAST_STOP_RECORD_FILE);
-  } catch {
-    return null;
+  } catch (error) {
+    if (isFileNotFoundError(error)) {
+      return null;
+    }
+    throw error;
   }
 }
 

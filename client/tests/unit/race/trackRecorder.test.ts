@@ -165,3 +165,99 @@ describe('TrackRecorderService member-only wiring (G04, G17, G18)', () => {
     expect(handle.store.getState().trackUploadStatus).toBe('complete');
   });
 });
+
+describe('TrackRecorder recoverable sealing failures', () => {
+  it('keeps seal pending when stop fails and allows a retry without blocking finish', async () => {
+    const handle = await createStore('MEMBER');
+    const sealed = await stopAndSealMemberTrackRecording(handle.store, {
+      stopProbe: async () => {
+        throw new Error('bridge busy');
+      },
+      listFiles: async () => ['tracks/track-a.ndjson'],
+      readText: async () => `${NDJSON_LINE}\n`,
+      readLastStop: async () => null,
+    });
+    expect(sealed.keys).toEqual([]);
+    expect(handle.store.getState().trackSealPending).toBe(true);
+    expect(handle.store.getState().trackSealError).toContain('bridge busy');
+    expect(handle.store.getState().trackUploadComplete).toBe(false);
+    expect(handle.store.getState().expectedSegmentKeys).toBeNull();
+    expect(handle.store.getState().pendingTrackFiles).toEqual(['tracks/track-a.ndjson']);
+
+    handle.store.getState().markFinished('ABANDONED', clock(20_000));
+    expect(handle.store.getState().localStopped).toBe(true);
+
+    const retried = await stopAndSealMemberTrackRecording(handle.store, {
+      stopProbe: async () => ({ stopped: true }),
+      listFiles: async () => ['tracks/track-a.ndjson'],
+      readText: async () => `${NDJSON_LINE}\n`,
+      readLastStop: async () => null,
+    });
+    expect(retried.keys).toHaveLength(1);
+    expect(handle.store.getState().trackSealPending).toBe(false);
+    expect(handle.store.getState().trackSealError).toBeNull();
+    expect(handle.store.getState().expectedSegmentKeys).toEqual(retried.keys);
+    expect(handle.store.getState().pendingTrackFiles).toEqual(['tracks/track-a.ndjson']);
+  });
+
+  it('keeps seal pending when listing fails and preserves known pending files', async () => {
+    const handle = await createStore('MEMBER');
+    const sealed = await stopAndSealMemberTrackRecording(handle.store, {
+      stopProbe: async () => ({ stopped: true }),
+      listFiles: async () => {
+        throw new Error('storage unavailable');
+      },
+      readText: async () => `${NDJSON_LINE}\n`,
+      readLastStop: async () => null,
+    });
+    expect(sealed.keys).toEqual([]);
+    expect(handle.store.getState().trackSealPending).toBe(true);
+    expect(handle.store.getState().trackSealError).toContain('storage unavailable');
+    expect(handle.store.getState().trackUploadComplete).toBe(false);
+    expect(handle.store.getState().expectedSegmentKeys).toBeNull();
+  });
+
+  it('seals readable segments but stays pending when one file is unreadable', async () => {
+    const handle = await createStore('MEMBER');
+    const second = JSON.stringify({
+      bootId: 'boot-a',
+      elapsedRealtimeNanos: 6_000_000_000,
+      lng: 116.3001,
+      lat: 39.9,
+      accuracy: 4,
+      timestamp: T0 + 1000,
+    });
+    let failFirst = true;
+    const deps = {
+      stopProbe: async () => ({ stopped: true }),
+      listFiles: async () => ['tracks/track-a.ndjson', 'tracks/track-b.ndjson'],
+      readText: async (file: string) => {
+        if (file === 'tracks/track-a.ndjson' && failFirst) {
+          throw new Error('io error');
+        }
+        return file === 'tracks/track-a.ndjson' ? `${NDJSON_LINE}\n` : `${second}\n`;
+      },
+      readLastStop: async () => null,
+    };
+    const partial = await stopAndSealMemberTrackRecording(handle.store, deps);
+    expect(partial.keys).toHaveLength(1);
+    expect(handle.store.getState().trackSealPending).toBe(true);
+    expect(handle.store.getState().trackSealError).toContain('tracks/track-a.ndjson');
+    expect(handle.store.getState().expectedSegmentKeys).toEqual(partial.keys);
+    expect(handle.store.getState().pendingTrackFiles).toEqual([
+      'tracks/track-a.ndjson',
+      'tracks/track-b.ndjson',
+    ]);
+    expect(handle.store.getState().trackUploadComplete).toBe(false);
+
+    failFirst = false;
+    const complete = await stopAndSealMemberTrackRecording(handle.store, deps);
+    expect(complete.keys).toHaveLength(2);
+    expect(handle.store.getState().trackSealPending).toBe(false);
+    expect(handle.store.getState().trackUploadComplete).toBe(false);
+    expect(handle.store.getState().pendingTrackFiles).toEqual([
+      'tracks/track-a.ndjson',
+      'tracks/track-b.ndjson',
+    ]);
+  });
+});

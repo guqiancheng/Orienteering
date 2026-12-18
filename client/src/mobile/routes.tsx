@@ -129,7 +129,12 @@ async function createPlayerRuntime(): Promise<PlayerRuntime> {
 
   const api = createRaceApi(apiClient);
   const queue = createUploadQueue({ store: store.store, api, ready: store.ready });
-  const trackQueue = createTrackUploadQueue({ store: store.store, api, ready: store.ready });
+  const trackQueue = createTrackUploadQueue({
+    store: store.store,
+    api,
+    ready: store.ready,
+    flush: store.flush,
+  });
   const recovery = await installRaceCameraRecovery({
     store: store.store,
     flush: store.flush,
@@ -141,12 +146,26 @@ async function createPlayerRuntime(): Promise<PlayerRuntime> {
   if (state.run && ((state.startSnapshot && !state.startReported) || state.localStopped)) {
     void queue.start().catch(() => undefined);
   }
+  const trackHasPendingWork =
+    state.pendingTrackFiles.length > 0 ||
+    state.pendingTrackCleanupFiles.length > 0 ||
+    state.trackSealPending;
   if (
     state.run &&
     state.entryMode === 'MEMBER' &&
     state.localStopped &&
     state.receipt &&
-    state.pendingTrackFiles.length > 0
+    (trackHasPendingWork || !state.trackUploadComplete)
+  ) {
+    void trackQueue.start().catch(() => undefined);
+  } else if (
+    state.run &&
+    state.entryMode === 'MEMBER' &&
+    !state.localStopped &&
+    state.startSnapshot !== null &&
+    state.trackUploadStatus !== 'window_closed' &&
+    state.trackUploadStatus !== 'auth_failed' &&
+    state.trackUploadStatus !== 'conflict'
   ) {
     void trackQueue.start().catch(() => undefined);
   }
@@ -242,6 +261,7 @@ async function startRunWithRuntime(runtime: PlayerRuntime, session: PlayerSessio
   await store.flush();
 
   void runtime.queue?.start().catch(() => undefined);
+  void runtime.trackQueue?.start().catch(() => undefined);
 }
 
 /**

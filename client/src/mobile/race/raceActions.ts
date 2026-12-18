@@ -53,7 +53,9 @@ export interface RaceActions {
   markEventEnded(): void;
   markTrackRecordingStarted(): void;
   sealTrackSegments(files: string[], keys: string[]): void;
-  markTrackFileUploaded(file: string): void;
+  markTrackSealPending(files: string[], keys: string[] | null, error: string): void;
+  markTrackFileUploaded(file: string, segmentKey?: string): void;
+  completeTrackFileCleanup(file: string): void;
   completeTrackUpload(): void;
   abortTrackUpload(status: 'window_closed' | 'auth_failed'): void;
   markTrackConflict(message: string): void;
@@ -62,6 +64,11 @@ export interface RaceActions {
       Pick<
         RaceData,
         | 'pendingTrackFiles'
+        | 'pendingTrackCleanupFiles'
+        | 'uploadedTrackKeys'
+        | 'expectedSegmentKeys'
+        | 'trackSealPending'
+        | 'trackSealError'
         | 'trackUploadComplete'
         | 'trackUploadStatus'
         | 'trackUploadError'
@@ -368,8 +375,21 @@ export function createRaceActions({ get, set, now, idFactory }: RaceActionContex
       const terminal = ['event_ended', 'conflict', 'auth_failed', 'rejected'].includes(
         state.upload.status,
       );
+      // The server manifest backfills runtime-uploaded segment keys; keep the
+      // local sealed keys as a union so gap detection and uploads match it.
+      let expectedSegmentKeys = state.expectedSegmentKeys;
+      if (state.entryMode === 'MEMBER' && Array.isArray(receipt.expectedTrackSegments)) {
+        const merged = [...receipt.expectedTrackSegments];
+        for (const key of state.expectedSegmentKeys ?? []) {
+          if (!merged.includes(key)) {
+            merged.push(key);
+          }
+        }
+        expectedSegmentKeys = merged;
+      }
       set({
         startReported: state.startReported || Boolean(state.startSnapshot),
+        expectedSegmentKeys,
         receipt: { ...receipt, missing },
         view: 'upload',
         upload: terminal
@@ -448,6 +468,8 @@ export function createRaceActions({ get, set, now, idFactory }: RaceActionContex
       set({
         pendingTrackFiles: uniqueFiles,
         expectedSegmentKeys: uniqueKeys,
+        trackSealPending: false,
+        trackSealError: null,
         trackUploadComplete: nothingToUpload,
         trackUploadStatus: nothingToUpload ? 'complete' : 'idle',
         trackUploadError: null,
@@ -456,13 +478,66 @@ export function createRaceActions({ get, set, now, idFactory }: RaceActionContex
       });
     },
 
-    markTrackFileUploaded(file): void {
+    markTrackSealPending(files, keys, error): void {
+      const state = get();
+      const uniqueFiles = [
+        ...new Set([
+          ...files.filter((file) => typeof file === 'string' && file),
+          ...state.pendingTrackFiles,
+        ]),
+      ];
+      const uniqueKeys =
+        keys === null
+          ? state.expectedSegmentKeys
+          : [
+              ...new Set([
+                ...(state.expectedSegmentKeys ?? []),
+                ...keys.filter((key) => typeof key === 'string' && key),
+              ]),
+            ];
+      set({
+        pendingTrackFiles: uniqueFiles,
+        expectedSegmentKeys: uniqueKeys,
+        trackSealPending: true,
+        trackSealError: error,
+        trackUploadComplete: false,
+        trackUploadStatus:
+          state.trackUploadStatus === 'complete' ? 'idle' : state.trackUploadStatus,
+        trackNextRetryAt: null,
+        updatedAtWallMs: now(),
+      });
+    },
+
+    markTrackFileUploaded(file, segmentKey?): void {
       const state = get();
       const remaining = state.pendingTrackFiles.filter((item) => item !== file);
-      const done = remaining.length === 0;
+      const cleanup = state.pendingTrackCleanupFiles.includes(file)
+        ? state.pendingTrackCleanupFiles
+        : [...state.pendingTrackCleanupFiles, file];
+      const uploadedTrackKeys =
+        segmentKey && !state.uploadedTrackKeys.includes(segmentKey)
+          ? [...state.uploadedTrackKeys, segmentKey]
+          : state.uploadedTrackKeys;
       set({
         pendingTrackFiles: remaining,
-        trackUploadComplete: done,
+        pendingTrackCleanupFiles: cleanup,
+        uploadedTrackKeys,
+        trackUploadComplete: false,
+        updatedAtWallMs: now(),
+      });
+    },
+
+    completeTrackFileCleanup(file): void {
+      const state = get();
+      const cleanup = state.pendingTrackCleanupFiles.filter((item) => item !== file);
+      const done =
+        state.localStopped &&
+        state.pendingTrackFiles.length === 0 &&
+        cleanup.length === 0 &&
+        !state.trackSealPending;
+      set({
+        pendingTrackCleanupFiles: cleanup,
+        trackUploadComplete: done ? true : state.trackUploadComplete,
         trackUploadStatus: done ? 'complete' : state.trackUploadStatus,
         trackUploadError: done ? null : state.trackUploadError,
         trackNextRetryAt: done ? null : state.trackNextRetryAt,
@@ -473,6 +548,9 @@ export function createRaceActions({ get, set, now, idFactory }: RaceActionContex
     completeTrackUpload(): void {
       set({
         pendingTrackFiles: [],
+        pendingTrackCleanupFiles: [],
+        trackSealPending: false,
+        trackSealError: null,
         trackUploadComplete: true,
         trackUploadStatus: 'complete',
         trackUploadError: null,
@@ -484,6 +562,9 @@ export function createRaceActions({ get, set, now, idFactory }: RaceActionContex
     abortTrackUpload(status: 'window_closed' | 'auth_failed'): void {
       set({
         pendingTrackFiles: [],
+        pendingTrackCleanupFiles: [],
+        trackSealPending: false,
+        trackSealError: null,
         trackUploadComplete: true,
         trackUploadStatus: status,
         trackUploadError: status,
