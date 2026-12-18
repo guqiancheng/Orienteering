@@ -3,16 +3,18 @@ offline survey-collection uploads and IMAGE-mode picture access."""
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import hmac
+import io
 import json
 import re
 import time
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import fields
 from threading import Lock
-from typing import Annotated, Iterator, NoReturn
+from typing import Annotated, Any, Iterator, NoReturn
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import FileResponse
@@ -34,8 +36,9 @@ from app.api.run_views import run_view
 from app.config import Settings
 from app.db import get_db, utc_now_ms
 from app.domain import state
+from app.domain.geo import haversine_m
 from app.domain.state import is_registration_cancelled
-from app.models import BaseImage, Event, PunchAttempt, Run, SurveyCollection, SurveyPoint, TakeoverCode
+from app.models import BaseImage, Checkpoint, Event, PunchAttempt, Run, SurveyCollection, SurveyPoint, TakeoverCode
 from app.schemas import (
     AppealSummaryItem,
     AppealsListResponse,
@@ -44,6 +47,7 @@ from app.schemas import (
     ClockReviewItem,
     ClockReviewsListResponse,
     ControlResultItem,
+    ControlStatItem,
     EndEventPreviewResponse,
     EndEventRequest,
     EndEventResponse,
@@ -54,11 +58,15 @@ from app.schemas import (
     EventHistoryResponse,
     EventMonitorCounts,
     EventMonitorResponse,
+    EventPosterRequest,
+    HistoryRunItem,
     IssueTakeoverCodeRequest,
     IssueTakeoverCodeResponse,
     LeaderboardEntry,
     LeaderboardResponse,
+    LegStatItem,
     MonitorRunnerItem,
+    PurgeMediaResponse,
     RedeemTakeoverRequest,
     RedeemTakeoverResponse,
     ResolveAppealRequest,
@@ -75,6 +83,8 @@ from app.schemas import (
 )
 from app.services.admin_pin import verify_admin_pin as _verify_pin
 from app.services.db_locking import write_transaction as _write_transaction
+from app.services.event_helpers import ordered_checkpoints as _ordered_checkpoints
+from app.services.poster import PosterRow, render_event_poster
 from app.services.run_helpers import (
     ACTIVE_PHASES as _ACTIVE_PHASES,
     control_count as _control_count,
@@ -408,6 +418,299 @@ def _leaderboard(runs: list[Run]) -> list[LeaderboardEntry]:
     ]
 
 
+def _result_detail_controls(detail: object) -> list[dict[str, Any]] | None:
+    """Return the control entries of a run's frozen ``result_detail``."""
+
+    if not isinstance(detail, dict):
+        return None
+    controls = detail.get("controls")
+    if not isinstance(controls, list):
+        return None
+    return [item for item in controls if isinstance(item, dict)]
+
+
+def _history_run_items(runs: list[Run]) -> list[HistoryRunItem]:
+    """Project every run (all outcomes) into the full participation table."""
+
+    ranked = {
+        row.run_id: row
+        for row in state.rank_leaderboard(
+            state.LeaderboardCandidate(
+                run_id=run.id, outcome=run.outcome, clock_review_state=run.clock_review_state,
+                duration_ms=run.duration_ms, approved_duration_ms=run.approved_duration_ms, bib=run.bib,
+            )
+            for run in runs
+        )
+    }
+    items: list[HistoryRunItem] = []
+    for run in runs:
+        uploaded_set = {attempt.client_attempt_id for attempt in run.attempts}
+        expected = len(run.expected_attempt_ids or [])
+        missing = _missing_ids(run, uploaded_set)
+        row = ranked.get(run.id)
+        effective = (
+            row.effective_duration_ms
+            if row is not None
+            else state.effective_duration_ms(run.approved_duration_ms, run.duration_ms)
+        )
+        items.append(
+            run_view(
+                HistoryRunItem,
+                run,
+                effective_duration_ms=effective,
+                rank=row.rank if row is not None else None,
+                tied=row.tied if row is not None else False,
+                uploaded_count=expected - len(missing),
+                expected_count=expected,
+                missing=missing,
+            )
+        )
+    return items
+
+
+def _control_stats(runs: list[Run], checkpoints: list[Checkpoint]) -> list[ControlStatItem]:
+    """Aggregate per-control pass statistics strictly from ``result_detail``."""
+
+    codes = {cp.seq: cp.code for cp in checkpoints if cp.kind == "CONTROL"}
+    buckets: dict[int, dict[str, Any]] = {}
+    for run in runs:
+        controls = _result_detail_controls(run.result_detail)
+        if controls is None:
+            continue
+        seen: set[int] = set()
+        for raw in controls:
+            seq = raw.get("seq")
+            if isinstance(seq, bool) or not isinstance(seq, int) or seq < 1 or seq in seen:
+                continue
+            seen.add(seq)
+            bucket = buckets.setdefault(
+                seq, {"total": 0, "passed": 0, "missing": 0, "expected_code": None}
+            )
+            bucket["total"] += 1
+            if raw.get("passed") is True:
+                bucket["passed"] += 1
+            if raw.get("failure_reason") == "MISSING":
+                bucket["missing"] += 1
+            expected = raw.get("expected_code")
+            if bucket["expected_code"] is None and isinstance(expected, str) and expected:
+                bucket["expected_code"] = expected
+    result: list[ControlStatItem] = []
+    for seq in sorted(buckets):
+        bucket = buckets[seq]
+        total = bucket["total"]
+        passed = bucket["passed"]
+        result.append(
+            ControlStatItem(
+                seq=seq,
+                expected_code=bucket["expected_code"] or codes.get(seq),
+                total=total,
+                passed=passed,
+                failed=total - passed,
+                missing=bucket["missing"],
+                pass_rate=(passed / total) if total else 0.0,
+            )
+        )
+    return result
+
+
+def _leg_distances(
+    control_count: int, checkpoints: list[Checkpoint]
+) -> dict[int, float]:
+    """Straight-line route distance (metres) of each leg, when coordinates exist."""
+
+    def _point(raw: Checkpoint | None) -> tuple[float, float] | None:
+        if raw is None or raw.lng_gcj02 is None or raw.lat_gcj02 is None:
+            return None
+        return (raw.lng_gcj02, raw.lat_gcj02)
+
+    start = _point(next((cp for cp in checkpoints if cp.kind == "START"), None))
+    finish = _point(next((cp for cp in checkpoints if cp.kind == "FINISH"), None))
+    control_points = {
+        cp.seq: _point(cp)
+        for cp in checkpoints
+        if cp.kind == "CONTROL" and 1 <= cp.seq <= control_count
+    }
+    points: dict[int, tuple[float, float] | None] = {0: start, control_count + 1: finish}
+    points.update({seq: control_points.get(seq) for seq in range(1, control_count + 1)})
+    distances: dict[int, float] = {}
+    for leg in range(1, control_count + 2):
+        first, second = points.get(leg - 1), points.get(leg)
+        if first is not None and second is not None:
+            distances[leg] = haversine_m(first, second)
+    return distances
+
+
+def _leg_stats(
+    runs: list[Run], control_count: int, checkpoints: list[Checkpoint]
+) -> list[LegStatItem]:
+    """Aggregate per-leg durations from adopted attempts in ``result_detail``."""
+
+    if control_count < 1:
+        return []
+    samples: dict[int, list[int]] = {leg: [] for leg in range(1, control_count + 2)}
+    for run in runs:
+        if run.clock_anomaly:
+            continue
+        if (
+            run.started_boot_id is None
+            or run.started_elapsed_ms is None
+            or run.finished_boot_id is None
+            or run.finished_elapsed_ms is None
+        ):
+            continue
+        controls = _result_detail_controls(run.result_detail)
+        if controls is None:
+            continue
+        adopted: dict[int, tuple[int, str]] = {}
+        for raw in controls:
+            seq = raw.get("seq")
+            if isinstance(seq, bool) or not isinstance(seq, int) or not 1 <= seq <= control_count:
+                continue
+            if raw.get("passed") is not True:
+                continue
+            attempt = raw.get("adopted_attempt")
+            if not isinstance(attempt, dict):
+                continue
+            elapsed = attempt.get("captured_elapsed_ms")
+            boot = attempt.get("captured_boot_id")
+            if (
+                isinstance(elapsed, bool)
+                or not isinstance(elapsed, int)
+                or not isinstance(boot, str)
+                or not boot
+            ):
+                continue
+            adopted[seq] = (elapsed, boot)
+        for leg in range(1, control_count + 2):
+            start_seq, end_seq = leg - 1, leg
+            if start_seq == 0:
+                start_elapsed, start_boot = run.started_elapsed_ms, run.started_boot_id
+            else:
+                start_point = adopted.get(start_seq)
+                if start_point is None:
+                    continue
+                start_elapsed, start_boot = start_point
+            if end_seq == control_count + 1:
+                end_elapsed, end_boot = run.finished_elapsed_ms, run.finished_boot_id
+            else:
+                end_point = adopted.get(end_seq)
+                if end_point is None:
+                    continue
+                end_elapsed, end_boot = end_point
+            if start_boot != end_boot:
+                continue
+            duration = end_elapsed - start_elapsed
+            if duration < 0:
+                continue
+            samples[leg].append(duration)
+
+    distances = _leg_distances(control_count, checkpoints)
+    stats: list[LegStatItem] = []
+    for leg in range(1, control_count + 2):
+        values = samples[leg]
+        raw_distance = distances.get(leg)
+        distance = round(raw_distance, 1) if raw_distance is not None else None
+        average = (sum(values) / len(values)) if values else None
+        pace = (
+            average / distance
+            if average is not None and distance is not None and distance > 0
+            else None
+        )
+        stats.append(
+            LegStatItem(
+                leg_index=leg,
+                from_seq=leg - 1,
+                to_seq=leg,
+                sample_count=len(values),
+                avg_duration_ms=average,
+                min_duration_ms=min(values) if values else None,
+                max_duration_ms=max(values) if values else None,
+                avg_pace_sec_per_km=pace,
+                distance_m=distance,
+            )
+        )
+    return stats
+
+
+def _event_history(db: Session, event: Event) -> EventHistoryResponse:
+    """Build the full Web-admin history payload for one ended event."""
+
+    runs = _event_runs(db, event.id, with_attempts=True)
+    checkpoints = _ordered_checkpoints(db, event.id)
+    control_count = sum(1 for cp in checkpoints if cp.kind == "CONTROL")
+    return EventHistoryResponse(
+        event_id=event.id, name=event.name, status=event.status,
+        total_distance_m=event.total_distance_m, control_count=control_count,
+        published_at=event.published_at, ended_at=event.ended_at,
+        registered_count=len(runs),
+        registration_cancelled_count=_registration_cancelled_count(runs),
+        occupied_count=_occupied_count(runs),
+        finished_count=sum(run.finish_type == "FINISHED" for run in runs),
+        valid_count=sum(run.outcome == "VALID" for run in runs),
+        leaderboard=_leaderboard(runs),
+        photo_purged_at=event.photo_purged_at,
+        allow_post_event_training=event.allow_post_event_training,
+        all_runs=_history_run_items(runs),
+        control_stats=_control_stats(runs, checkpoints),
+        leg_stats=_leg_stats(runs, control_count, checkpoints),
+    )
+
+
+_CSV_HEADERS: tuple[str, ...] = (
+    "run_id", "rank", "bib", "player_name", "athlete_id", "entry_mode", "group_name_snapshot",
+    "phase", "outcome", "finish_type", "appeal_state", "upload_state", "clock_review_state",
+    "clock_anomaly", "duration_ms", "approved_duration_ms", "effective_duration_ms",
+    "uploaded_count", "expected_count", "missing", "track_status", "tied",
+    "started_at_device", "finished_at_device", "finish_received_at", "result_ready_at",
+    "registration_cancelled_at",
+)
+
+
+def _csv_cell(value: object) -> str:
+    """Neutralise spreadsheet formula injection while preserving the text."""
+
+    text = "" if value is None else str(value)
+    stripped = text.lstrip()
+    if text[:1] in ("\t", "\r") or stripped[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def _history_csv(items: list[HistoryRunItem]) -> bytes:
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow(_CSV_HEADERS)
+    for item in items:
+        values: tuple[object, ...] = (
+            item.run_id, item.rank, item.bib, item.player_name, item.athlete_id,
+            item.entry_mode, item.group_name_snapshot, item.phase, item.outcome,
+            item.finish_type, item.appeal_state, item.upload_state,
+            item.clock_review_state, item.clock_anomaly, item.duration_ms,
+            item.approved_duration_ms, item.effective_duration_ms, item.uploaded_count,
+            item.expected_count, ";".join(item.missing), item.track_status, item.tied,
+            item.started_at_device, item.finished_at_device, item.finish_received_at,
+            item.result_ready_at, item.registration_cancelled_at,
+        )
+        writer.writerow([_csv_cell(value) for value in values])
+    return ("\ufeff" + buffer.getvalue()).encode("utf-8")
+
+
+def _poster_rows(entries: list[LeaderboardEntry]) -> list[PosterRow]:
+    return [
+        PosterRow(
+            rank=entry.rank,
+            player_name=entry.player_name,
+            bib=entry.bib,
+            entry_mode=entry.entry_mode.value,
+            group_name=entry.group_name_snapshot,
+            time_ms=entry.effective_duration_ms,
+            tied=entry.tied,
+            clock_approved=entry.clock_review_state == "APPROVED",
+        )
+        for entry in entries
+    ]
+
+
 def _takeover_hmac(settings: Settings, message: str) -> bytes:
     return hmac.digest(settings.app_secret_key.encode(), message.encode(), "sha256")
 
@@ -513,17 +816,146 @@ def get_admin_event_history(id: int, request: Request, db: Db) -> EventHistoryRe
         event = _get_event(db, id)
         if event.status != "ENDED":
             raise ApiError(409, "EVENT_NOT_ENDED", "History is only available after the event ends")
+        return _event_history(db, event)
+
+
+@router.get(
+    "/admin/events/{id}/history/export.csv",
+    operation_id="exportAdminEventHistoryCsv",
+    summary="Export the full participation table of an ended event as CSV (web admin)",
+    responses={
+        200: {
+            "description": "UTF-8 BOM CSV file with formula-injection neutralising",
+            "content": {"text/csv": {"schema": {"type": "string"}}},
+        }
+    },
+)
+def export_admin_event_history_csv(id: int, request: Request, db: Db) -> Response:
+    _event_scope(request, db, web=True)
+    with _read_snapshot(db):
+        event = _get_event(db, id)
+        if event.status != "ENDED":
+            raise ApiError(409, "EVENT_NOT_ENDED", "History is only available after the event ends")
+        items = _history_run_items(_event_runs(db, id, with_attempts=True))
+        content = _history_csv(items)
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="event-{id}-history.csv"'},
+    )
+
+
+@router.post(
+    "/admin/events/{id}/poster",
+    operation_id="generateAdminEventPoster",
+    summary="Render the event summary and leaderboard poster PNG on demand (web admin)",
+    responses={
+        200: {
+            "description": "Rendered poster PNG (never stored under media/)",
+            "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}},
+        }
+    },
+)
+def generate_admin_event_poster(
+    id: int,
+    request: Request,
+    db: Db,
+    payload: EventPosterRequest | None = None,
+) -> Response:
+    """P1 renders the summary + leaderboard; P6 adds the optional heat thumbnail."""
+
+    _event_scope(request, db, web=True)
+    # ``payload.include_track_heatmap`` is accepted now and wired in P6.
+    del payload
+    with _read_snapshot(db):
+        event = _get_event(db, id)
         runs = _event_runs(db, id)
-        return EventHistoryResponse(
-            event_id=id, name=event.name, status=event.status,
-            total_distance_m=event.total_distance_m, control_count=_control_count(db, id),
-            published_at=event.published_at, ended_at=event.ended_at,
+        entries = _leaderboard(runs)
+        png = render_event_poster(
+            event_name=event.name,
+            status=event.status,
+            ended_at=event.ended_at,
+            published_at=event.published_at,
+            total_distance_m=event.total_distance_m,
+            control_count=_control_count(db, id),
             registered_count=len(runs),
-            registration_cancelled_count=_registration_cancelled_count(runs),
-            occupied_count=_occupied_count(runs),
             finished_count=sum(run.finish_type == "FINISHED" for run in runs),
-            valid_count=sum(run.outcome == "VALID" for run in runs), leaderboard=_leaderboard(runs),
+            valid_count=sum(run.outcome == "VALID" for run in runs),
+            rows=_poster_rows(entries),
         )
+    return Response(content=png, media_type="image/png")
+
+
+@router.post(
+    "/admin/events/{id}/purge-media",
+    response_model=PurgeMediaResponse,
+    operation_id="purgeAdminEventMedia",
+    summary="Purge ended event punch photos and per-punch coordinates (web admin)",
+)
+def purge_admin_event_media(id: int, request: Request, db: Db) -> PurgeMediaResponse:
+    """Delete only this event's punch photos; base images and library stay intact."""
+
+    _event_scope(request, db, web=True)
+    settings: Settings = request.app.state.settings
+    storage = LocalDiskStorage(settings.data_dir)
+    keys_to_delete: list[str] = []
+    with _write_transaction(db):
+        event = _get_event(db, id)
+        if event.status != "ENDED":
+            raise ApiError(
+                409, "EVENT_NOT_ENDED", "Media purge is only available after the event ends"
+            )
+        if event.photo_purged_at is not None:
+            return PurgeMediaResponse(
+                event_id=id,
+                photo_purged_at=event.photo_purged_at,
+                purged_photo_count=0,
+                cleared_location_count=0,
+            )
+        now = utc_now_ms()
+        attempts = list(
+            db.scalars(
+                select(PunchAttempt)
+                .join(Run, Run.id == PunchAttempt.run_id)
+                .where(Run.event_id == id)
+            ).all()
+        )
+        purged_photos = 0
+        cleared_locations = 0
+        for attempt in attempts:
+            if attempt.photo_path:
+                keys_to_delete.append(attempt.photo_path)
+                attempt.photo_path = ""
+                purged_photos += 1
+            location_values = (
+                attempt.lng_wgs84,
+                attempt.lat_wgs84,
+                attempt.lng_gcj02,
+                attempt.lat_gcj02,
+                attempt.accuracy_m,
+                attempt.gps_fix_age_ms,
+                attempt.gps_provider,
+            )
+            if any(value is not None for value in location_values):
+                attempt.lng_wgs84 = None
+                attempt.lat_wgs84 = None
+                attempt.lng_gcj02 = None
+                attempt.lat_gcj02 = None
+                attempt.accuracy_m = None
+                attempt.gps_fix_age_ms = None
+                attempt.gps_provider = None
+                cleared_locations += 1
+        event.photo_purged_at = now
+        db.commit()
+    for key in keys_to_delete:
+        with suppress(InvalidObjectKeyError, OSError):
+            storage.delete(key)
+    return PurgeMediaResponse(
+        event_id=id,
+        photo_purged_at=now,
+        purged_photo_count=purged_photos,
+        cleared_location_count=cleared_locations,
+    )
 
 
 @router.post(
