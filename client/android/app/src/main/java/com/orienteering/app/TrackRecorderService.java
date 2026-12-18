@@ -1,6 +1,7 @@
 package com.orienteering.app;
 
 import android.Manifest;
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -37,18 +38,22 @@ import java.util.List;
  */
 public class TrackRecorderService extends Service {
     static final String ACTION_START = "com.orienteering.app.action.START_TRACK_PROBE";
+    static final String ACTION_DEADLINE = "com.orienteering.app.action.TRACK_PROBE_DEADLINE";
     static final String EXTRA_MIN_TIME_MS = "minTimeMs";
     static final String EXTRA_MIN_DISTANCE_M = "minDistanceM";
+    static final String EXTRA_REQUEST_ID = "requestId";
 
     static final long DEFAULT_MIN_TIME_MS = 1_000L;
     static final float DEFAULT_MIN_DISTANCE_M = 0f;
     static final int NOTIFICATION_ID = 0x5452;
+    static final int DEADLINE_REQUEST_CODE = 0x5453;
     static final String NOTIFICATION_CHANNEL_ID = "track_recorder";
     static final String NOTIFICATION_CHANNEL_NAME = "轨迹记录";
     static final long START_ACK_TIMEOUT_MS = 5_000L;
 
     private static final double UNKNOWN_ACCURACY_M = 9_999.0;
     private static volatile TrackRecorderService activeInstance;
+    private static long pendingStartRequestId;
     private static StartAck pendingStartAck;
 
     private Handler mainHandler;
@@ -56,34 +61,63 @@ public class TrackRecorderService extends Service {
     private TrackRecorderController controller;
     private LocationManager locationManager;
     private LocationListener locationListener;
+    private TrackRecorderController.Scheduler.DeadlineCallback deadlineCallback;
 
     interface StartAck {
         void onStartResult(boolean started, String reason, boolean alreadyRunning);
     }
 
-    static Intent createStartIntent(Context context, int minTimeMs, float minDistanceM) {
+    static Intent createStartIntent(
+        Context context,
+        int minTimeMs,
+        float minDistanceM,
+        long requestId
+    ) {
         Intent intent = new Intent(context, TrackRecorderService.class);
         intent.setAction(ACTION_START);
         intent.putExtra(EXTRA_MIN_TIME_MS, Math.max(250L, (long) minTimeMs));
         intent.putExtra(EXTRA_MIN_DISTANCE_M, Math.max(0f, minDistanceM));
+        intent.putExtra(EXTRA_REQUEST_ID, requestId);
         return intent;
     }
 
-    static synchronized void setPendingStartAck(StartAck ack) {
+    static synchronized void setPendingStartAck(long requestId, StartAck ack) {
+        pendingStartRequestId = requestId;
         pendingStartAck = ack;
     }
 
-    static synchronized void clearPendingStartAck(StartAck ack) {
-        if (pendingStartAck == ack) {
+    /**
+     * Clears the pending acknowledgement only when it belongs to the given
+     * request. Returns true when this call cleared it, so an expired request
+     * can never tear down a service started by another call.
+     */
+    static synchronized boolean clearPendingStartAck(long requestId) {
+        if (pendingStartAck != null && pendingStartRequestId == requestId) {
             pendingStartAck = null;
+            pendingStartRequestId = 0L;
+            return true;
         }
+        return false;
     }
 
-    private static void notifyStartResult(boolean started, String reason, boolean alreadyRunning) {
+    private static synchronized boolean hasPendingStartAck(long requestId) {
+        return pendingStartAck != null && pendingStartRequestId == requestId;
+    }
+
+    private static void notifyStartResult(
+        long requestId,
+        boolean started,
+        String reason,
+        boolean alreadyRunning
+    ) {
         StartAck ack;
         synchronized (TrackRecorderService.class) {
+            if (pendingStartAck == null || pendingStartRequestId != requestId) {
+                return;
+            }
             ack = pendingStartAck;
             pendingStartAck = null;
+            pendingStartRequestId = 0L;
         }
         if (ack != null) {
             ack.onStartResult(started, reason, alreadyRunning);
@@ -165,15 +199,25 @@ public class TrackRecorderService extends Service {
                     TrackRecorderService.this.stopSelf();
                 }
             },
-            new HandlerScheduler(mainHandler),
+            new AlarmDeadlineScheduler(),
             getFilesDir()
         );
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_DEADLINE.equals(intent.getAction())) {
+            handleDeadlineAlarm();
+            return START_NOT_STICKY;
+        }
         if (intent == null || !ACTION_START.equals(intent.getAction())) {
-            notifyStartResult(false, TrackRecorderController.REASON_START_FAILED, false);
+            stopSelfResult(startId);
+            return START_NOT_STICKY;
+        }
+        long requestId = intent.getLongExtra(EXTRA_REQUEST_ID, 0L);
+        if (!hasPendingStartAck(requestId)) {
+            // Stale or already-timed-out launch: never let an expired request
+            // start recording or consume another call's acknowledgement.
             stopSelfResult(startId);
             return START_NOT_STICKY;
         }
@@ -182,6 +226,7 @@ public class TrackRecorderService extends Service {
             // already-running recording.
             boolean recording = controller.getState() == TrackRecorderController.State.RUNNING;
             notifyStartResult(
+                requestId,
                 recording,
                 recording ? null : TrackRecorderController.REASON_START_FAILED,
                 recording
@@ -192,7 +237,7 @@ public class TrackRecorderService extends Service {
         String rejection = evaluateStartGate(this, MainActivity.isActivityVisible());
         if (rejection != null) {
             persistStartFailure(rejection, BootIdentity.getBootId(this), SystemClock.elapsedRealtimeNanos());
-            notifyStartResult(false, rejection, false);
+            notifyStartResult(requestId, false, rejection, false);
             stopSelfResult(startId);
             return START_NOT_STICKY;
         }
@@ -205,7 +250,7 @@ public class TrackRecorderService extends Service {
                 BootIdentity.getBootId(this),
                 SystemClock.elapsedRealtimeNanos()
             );
-            notifyStartResult(false, TrackRecorderController.REASON_START_FAILED, false);
+            notifyStartResult(requestId, false, TrackRecorderController.REASON_START_FAILED, false);
             stopSelfResult(startId);
             return START_NOT_STICKY;
         }
@@ -220,7 +265,7 @@ public class TrackRecorderService extends Service {
             );
             if (!started) {
                 removeForegroundNotification();
-                notifyStartResult(false, TrackRecorderController.REASON_START_FAILED, false);
+                notifyStartResult(requestId, false, TrackRecorderController.REASON_START_FAILED, false);
                 stopSelfResult(startId);
                 return START_NOT_STICKY;
             }
@@ -231,17 +276,17 @@ public class TrackRecorderService extends Service {
                 startedElapsedRealtimeNanos
             );
             removeForegroundNotification();
-            notifyStartResult(false, TrackRecorderController.REASON_START_FAILED, false);
+            notifyStartResult(requestId, false, TrackRecorderController.REASON_START_FAILED, false);
             stopSelfResult(startId);
             return START_NOT_STICKY;
         }
 
         if (!registerLocationUpdates(intent)) {
-            notifyStartResult(false, TrackRecorderController.REASON_START_FAILED, false);
+            notifyStartResult(requestId, false, TrackRecorderController.REASON_START_FAILED, false);
             controller.stop(TrackRecorderController.REASON_START_FAILED, null);
             return START_NOT_STICKY;
         }
-        notifyStartResult(true, null, false);
+        notifyStartResult(requestId, true, null, false);
         return START_NOT_STICKY;
     }
 
@@ -255,12 +300,46 @@ public class TrackRecorderService extends Service {
         if (controller != null && controller.isActive()) {
             controller.stop(TrackRecorderController.REASON_SERVICE_DESTROYED, null);
         }
+        cancelDeadlineAlarm();
         // Defensive cleanup in case the controller was never active.
         unregisterLocationListener();
         if (activeInstance == this) {
             activeInstance = null;
         }
         super.onDestroy();
+    }
+
+    private void handleDeadlineAlarm() {
+        TrackRecorderController controllerRef = controller;
+        if (controllerRef == null || !controllerRef.isActive()) {
+            stopSelf();
+            return;
+        }
+        TrackRecorderController.Scheduler.DeadlineCallback callback = deadlineCallback;
+        if (callback != null) {
+            callback.onDeadline(SystemClock.elapsedRealtimeNanos());
+        } else {
+            controllerRef.handleDeadline(SystemClock.elapsedRealtimeNanos());
+        }
+    }
+
+    private PendingIntent buildDeadlinePendingIntent() {
+        Intent intent = new Intent(this, TrackRecorderService.class);
+        intent.setAction(ACTION_DEADLINE);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getService(this, DEADLINE_REQUEST_CODE, intent, flags);
+    }
+
+    private void cancelDeadlineAlarm() {
+        try {
+            AlarmManager alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (alarmManager != null) {
+                alarmManager.cancel(buildDeadlinePendingIntent());
+            }
+        } catch (RuntimeException ignored) {}
     }
 
     private void stopFromBridge(String reason, final TrackRecorderController.StopCallback callback) {
@@ -470,17 +549,65 @@ public class TrackRecorderService extends Service {
         return rawProvider != null ? rawProvider : "unknown";
     }
 
-    private static final class HandlerScheduler implements TrackRecorderController.Scheduler {
-        private final Handler handler;
-
-        HandlerScheduler(Handler handler) {
-            this.handler = handler;
-        }
-
+    /**
+     * Arms the 6h deadline with an elapsed-realtime wakeup alarm so deep sleep
+     * counts and the service still stops when no location fix arrives.
+     * Handler.postDelayed is unsuitable because it uses uptime and slips while
+     * the device sleeps.
+     */
+    private final class AlarmDeadlineScheduler implements TrackRecorderController.Scheduler {
         @Override
-        public Cancelable schedule(Runnable task, long delayMs) {
-            handler.postDelayed(task, delayMs);
-            return () -> handler.removeCallbacks(task);
+        public Cancelable scheduleDeadline(long delayMs, DeadlineCallback callback) {
+            AlarmManager alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (alarmManager == null) {
+                throw new IllegalStateException("AlarmManager unavailable");
+            }
+            deadlineCallback = callback;
+            long triggerAtElapsedRealtime = SystemClock.elapsedRealtime() + Math.max(1L, delayMs);
+            PendingIntent pendingIntent = buildDeadlinePendingIntent();
+            try {
+                scheduleWakeup(alarmManager, triggerAtElapsedRealtime, pendingIntent);
+            } catch (RuntimeException error) {
+                try {
+                    alarmManager.cancel(pendingIntent);
+                } catch (RuntimeException ignored) {}
+                throw error;
+            }
+            return () -> {
+                try {
+                    alarmManager.cancel(pendingIntent);
+                } catch (RuntimeException ignored) {}
+            };
         }
+    }
+
+    private static void scheduleWakeup(
+        AlarmManager alarmManager,
+        long triggerAtElapsedRealtime,
+        PendingIntent pendingIntent
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()) {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    triggerAtElapsedRealtime,
+                    pendingIntent
+                );
+            } else {
+                // Without the exact-alarm special access, setAndAllowWhileIdle
+                // still fires during Doze and wakes the device near the deadline.
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    triggerAtElapsedRealtime,
+                    pendingIntent
+                );
+            }
+            return;
+        }
+        alarmManager.setExact(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+            triggerAtElapsedRealtime,
+            pendingIntent
+        );
     }
 }

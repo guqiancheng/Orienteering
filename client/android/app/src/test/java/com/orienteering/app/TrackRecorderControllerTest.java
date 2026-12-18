@@ -24,27 +24,33 @@ public class TrackRecorderControllerTest {
     public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
     private static class FakeScheduler implements TrackRecorderController.Scheduler {
-        Runnable task;
+        DeadlineCallback callback;
         long delayMs = -1L;
         boolean cancelled;
         int scheduleCount;
 
         @Override
-        public Cancelable schedule(Runnable task, long delayMs) {
-            this.task = task;
+        public Cancelable scheduleDeadline(long delayMs, DeadlineCallback callback) {
+            final int generation = ++scheduleCount;
+            this.callback = callback;
             this.delayMs = delayMs;
-            this.scheduleCount++;
-            return new Cancelable() {
-                @Override
-                public void cancel() {
+            this.cancelled = false;
+            return () -> {
+                if (generation == scheduleCount) {
                     cancelled = true;
                 }
             };
         }
 
-        void fire() {
-            if (task != null && !cancelled) {
-                task.run();
+        void fire(long elapsedRealtimeNanos) {
+            if (callback != null && !cancelled) {
+                callback.onDeadline(elapsedRealtimeNanos);
+            }
+        }
+
+        void fireEvenIfCancelled(long elapsedRealtimeNanos) {
+            if (callback != null) {
+                callback.onDeadline(elapsedRealtimeNanos);
             }
         }
     }
@@ -137,8 +143,10 @@ public class TrackRecorderControllerTest {
         String segmentFile = controller.snapshot().segmentFile;
         assertNotNull(segmentFile);
 
-        // Simulate the 6h Handler callback firing.
-        scheduler.fire();
+        // Simulate the 6h elapsed-realtime deadline wakeup firing.
+        scheduler.fire(
+            1_000L + TrackRecorderController.AUTO_STOP_TIMEOUT_MS * 1_000_000L
+        );
 
         assertEquals(TrackRecorderController.State.STOPPED, controller.getState());
         assertFalse(controller.snapshot().recording);
@@ -317,7 +325,7 @@ public class TrackRecorderControllerTest {
             new RecordingPlatform(),
             new FakeScheduler() {
                 @Override
-                public Cancelable schedule(Runnable task, long delayMs) {
+                public Cancelable scheduleDeadline(long delayMs, DeadlineCallback callback) {
                     throw new IllegalStateException("scheduler unavailable");
                 }
             },
@@ -464,7 +472,7 @@ public class TrackRecorderControllerTest {
 
         assertEquals(TrackRecorderController.State.STOPPED, controller.getState());
         assertTrue(scheduler.cancelled);
-        assertTrue(scheduler.task != null);
+        assertTrue(scheduler.callback != null);
         TrackSegmentWriter.StopRecord record = TrackSegmentWriter.readStopRecord(dataDir);
         assertNotNull(record);
         assertEquals(TrackRecorderController.REASON_AUTO_STOP_6H, record.reason);
@@ -478,5 +486,103 @@ public class TrackRecorderControllerTest {
             StandardCharsets.UTF_8
         );
         assertEquals(1, lines.size());
+    }
+
+    @Test
+    public void deepSleepWithoutLocationFixesAutoStopsWhenElapsedDeadlineWakeupArrives() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir
+        );
+        long startedNanos = 5_000_000_000L;
+        assertTrue(controller.start("bc-7", startedNanos, 1_700_000_000_000L));
+
+        // No location fix arrives while the device sleeps past the 6h deadline.
+        // The wakeup alarm is based on elapsedRealtime, so the delivered
+        // timestamp already includes deep sleep and may arrive slightly late.
+        long lateWakeupNanos =
+            startedNanos
+                + TrackRecorderController.AUTO_STOP_TIMEOUT_MS * 1_000_000L
+                + 45_000_000_000L;
+        scheduler.fire(lateWakeupNanos);
+
+        assertEquals(TrackRecorderController.State.STOPPED, controller.getState());
+        assertFalse(controller.snapshot().recording);
+        assertEquals(TrackRecorderController.REASON_AUTO_STOP_6H, controller.snapshot().stopReason);
+        assertEquals(0, controller.snapshot().pointCount);
+        assertTrue(scheduler.cancelled);
+        TrackSegmentWriter.StopRecord record = TrackSegmentWriter.readStopRecord(dataDir);
+        assertNotNull(record);
+        assertEquals(TrackRecorderController.REASON_AUTO_STOP_6H, record.reason);
+        assertEquals(0, record.pointCount);
+        assertEquals(
+            Arrays.asList("unregisterLocationListener", "removeForegroundNotification", "stopSelf"),
+            platform.calls
+        );
+    }
+
+    @Test
+    public void earlyDeadlineWakeupRearmsRemainingTimeInsteadOfStopping() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir
+        );
+        long startedNanos = 2_000_000_000L;
+        assertTrue(controller.start("bc-7", startedNanos, 1_700_000_000_000L));
+        long fourHoursNanos = 4L * 60L * 60L * 1_000_000_000L;
+
+        scheduler.fire(startedNanos + fourHoursNanos);
+
+        assertEquals(TrackRecorderController.State.RUNNING, controller.getState());
+        assertEquals(2, scheduler.scheduleCount);
+        assertEquals(
+            TrackRecorderController.AUTO_STOP_TIMEOUT_MS - 4L * 60L * 60L * 1000L,
+            scheduler.delayMs
+        );
+        assertFalse(scheduler.cancelled);
+        assertTrue(platform.calls.isEmpty());
+
+        scheduler.fire(
+            startedNanos + TrackRecorderController.AUTO_STOP_TIMEOUT_MS * 1_000_000L
+        );
+        assertEquals(TrackRecorderController.State.STOPPED, controller.getState());
+        TrackSegmentWriter.StopRecord record = TrackSegmentWriter.readStopRecord(dataDir);
+        assertNotNull(record);
+        assertEquals(TrackRecorderController.REASON_AUTO_STOP_6H, record.reason);
+    }
+
+    @Test
+    public void cancelledDeadlineWakeupDoesNotAlterManualStop() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir
+        );
+        assertTrue(controller.start("bc-7", 1_000L, 1_700_000_000_000L));
+        assertTrue(controller.stop(TrackRecorderController.REASON_USER_STOP, null));
+        assertTrue(scheduler.cancelled);
+
+        scheduler.fireEvenIfCancelled(
+            1_000L + TrackRecorderController.AUTO_STOP_TIMEOUT_MS * 1_000_000L
+        );
+
+        TrackSegmentWriter.StopRecord record = TrackSegmentWriter.readStopRecord(dataDir);
+        assertNotNull(record);
+        assertEquals(TrackRecorderController.REASON_USER_STOP, record.reason);
+        assertEquals(
+            Arrays.asList("unregisterLocationListener", "removeForegroundNotification", "stopSelf"),
+            platform.calls
+        );
     }
 }

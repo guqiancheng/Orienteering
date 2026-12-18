@@ -84,6 +84,7 @@ public class NativeGpsPlugin extends Plugin {
 
     private LocationListener watchListener;
     private boolean watching = false;
+    private TrackProbeBridgeCoordinator trackProbeCoordinator;
 
     private static final class OneShotRequest {
         LocationListener listener;
@@ -147,54 +148,27 @@ public class NativeGpsPlugin extends Plugin {
             0f,
             call.getFloat("minDistanceM", TrackRecorderService.DEFAULT_MIN_DISTANCE_M)
         );
-        final AtomicBoolean settled = new AtomicBoolean(false);
-        final Runnable[] timeoutHolder = new Runnable[1];
-        final TrackRecorderService.StartAck ack = (started, reason, alreadyRunning) -> {
-            if (!settled.compareAndSet(false, true)) {
-                return;
-            }
-            Runnable timeout = timeoutHolder[0];
-            if (timeout != null) {
-                mainHandler.removeCallbacks(timeout);
-            }
+        getTrackProbeCoordinator().start(minTimeMs, minDistanceM, (started, reason, alreadyRunning) -> {
             if (!started) {
-                call.reject(
-                    "Track probe start blocked: " + reason,
-                    reason == null ? "START_FAILED" : reason
-                );
+                String code = reason == null
+                    ? TrackProbeBridgeCoordinator.REASON_START_FAILED
+                    : reason;
+                String message;
+                if (TrackProbeBridgeCoordinator.REASON_START_TIMEOUT.equals(code)) {
+                    message = "Timed out waiting for track probe service to start";
+                } else if (TrackProbeBridgeCoordinator.REASON_START_FAILED.equals(code)) {
+                    message = "Failed to start track probe service";
+                } else {
+                    message = "Track probe start blocked: " + code;
+                }
+                call.reject(message, code);
                 return;
             }
             JSObject ret = new JSObject();
             ret.put("started", true);
             ret.put("alreadyRunning", alreadyRunning);
             call.resolve(ret);
-        };
-        timeoutHolder[0] = () -> {
-            if (!settled.compareAndSet(false, true)) {
-                return;
-            }
-            TrackRecorderService.clearPendingStartAck(ack);
-            context.stopService(new Intent(context, TrackRecorderService.class));
-            call.reject("Timed out waiting for track probe service to start", "START_TIMEOUT");
-        };
-        TrackRecorderService.setPendingStartAck(ack);
-        mainHandler.postDelayed(timeoutHolder[0], TrackRecorderService.START_ACK_TIMEOUT_MS);
-
-        Intent intent = TrackRecorderService.createStartIntent(context, minTimeMs, minDistanceM);
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                activity.startForegroundService(intent);
-            } else {
-                activity.startService(intent);
-            }
-        } catch (RuntimeException error) {
-            if (settled.compareAndSet(false, true)) {
-                mainHandler.removeCallbacks(timeoutHolder[0]);
-                TrackRecorderService.clearPendingStartAck(ack);
-                call.reject("Failed to start track probe service", "START_FAILED", error);
-            }
-            return;
-        }
+        });
     }
 
     /**
@@ -213,13 +187,115 @@ public class NativeGpsPlugin extends Plugin {
         String reason = rawReason == null || rawReason.trim().isEmpty()
             ? TrackRecorderController.REASON_USER_STOP
             : rawReason;
-        TrackRecorderService.requestStopFromBridge(context, reason, result -> {
+        getTrackProbeCoordinator().stop(reason, result -> {
             if (result.error != null) {
                 call.reject("Track probe stop failed: " + result.error, "STOP_FAILED");
                 return;
             }
             call.resolve(toStopResultJSObject(result));
         });
+    }
+
+    private synchronized TrackProbeBridgeCoordinator getTrackProbeCoordinator() {
+        if (trackProbeCoordinator == null) {
+            TrackProbeBridgeCoordinator.Platform platform =
+                new TrackProbeBridgeCoordinator.Platform() {
+                    @Override
+                    public void launchStart(long requestId, int minTimeMs, float minDistanceM) {
+                        launchTrackProbeStart(requestId, minTimeMs, minDistanceM);
+                    }
+
+                    @Override
+                    public void cancelStartOnTimeout(long requestId) {
+                        cancelTrackProbeStartOnTimeout(requestId);
+                    }
+
+                    @Override
+                    public void requestStop(
+                        String reason,
+                        TrackRecorderController.StopCallback callback
+                    ) {
+                        Context ctx = getContext();
+                        if (ctx == null) {
+                            callback.onStopped(
+                                new TrackRecorderController.StopResult(
+                                    false,
+                                    TrackRecorderController.State.IDLE,
+                                    TrackRecorderController.REASON_NOT_RUNNING,
+                                    null,
+                                    null,
+                                    0,
+                                    null,
+                                    "UNAVAILABLE"
+                                )
+                            );
+                            return;
+                        }
+                        TrackRecorderService.requestStopFromBridge(ctx, reason, callback);
+                    }
+                };
+            TrackProbeBridgeCoordinator.Scheduler scheduler =
+                new TrackProbeBridgeCoordinator.Scheduler() {
+                    @Override
+                    public Cancelable schedule(Runnable task, long delayMs) {
+                        mainHandler.postDelayed(task, delayMs);
+                        return () -> mainHandler.removeCallbacks(task);
+                    }
+                };
+            trackProbeCoordinator = new TrackProbeBridgeCoordinator(
+                platform,
+                scheduler,
+                TrackRecorderService.START_ACK_TIMEOUT_MS
+            );
+        }
+        return trackProbeCoordinator;
+    }
+
+    private void launchTrackProbeStart(long requestId, int minTimeMs, float minDistanceM) {
+        Activity activity = getActivity();
+        Context context = getContext();
+        if (activity == null || context == null) {
+            throw new IllegalStateException("Activity unavailable");
+        }
+        TrackRecorderService.setPendingStartAck(
+            requestId,
+            (started, reason, alreadyRunning) ->
+                getTrackProbeCoordinator().onServiceStartAck(
+                    requestId,
+                    started,
+                    reason,
+                    alreadyRunning
+                )
+        );
+        Intent intent = TrackRecorderService.createStartIntent(
+            context,
+            minTimeMs,
+            minDistanceM,
+            requestId
+        );
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activity.startForegroundService(intent);
+            } else {
+                activity.startService(intent);
+            }
+        } catch (RuntimeException error) {
+            TrackRecorderService.clearPendingStartAck(requestId);
+            throw error;
+        }
+    }
+
+    private void cancelTrackProbeStartOnTimeout(long requestId) {
+        if (!TrackRecorderService.clearPendingStartAck(requestId)) {
+            return;
+        }
+        Context context = getContext();
+        if (context == null) {
+            return;
+        }
+        try {
+            context.stopService(new Intent(context, TrackRecorderService.class));
+        } catch (RuntimeException ignored) {}
     }
 
     @PluginMethod

@@ -33,8 +33,17 @@ final class TrackRecorderController {
         STOPPED
     }
 
+    /**
+     * Arms the 6h auto-stop deadline. Implementations must base the delay on
+     * elapsed realtime (counting deep sleep) and deliver the callback even
+     * when no location fix arrives, e.g. via an AlarmManager wakeup alarm.
+     */
     interface Scheduler {
-        Cancelable schedule(Runnable task, long delayMs);
+        Cancelable scheduleDeadline(long delayMs, DeadlineCallback callback);
+
+        interface DeadlineCallback {
+            void onDeadline(long elapsedRealtimeNanos);
+        }
 
         interface Cancelable {
             void cancel();
@@ -123,7 +132,7 @@ final class TrackRecorderController {
     private long startedElapsedRealtimeNanos;
     private int pointCount;
     private String stopReason;
-    private Scheduler.Cancelable autoStopTimer;
+    private Scheduler.Cancelable autoStopDeadline;
     private StopResult lastStopResult;
 
     TrackRecorderController(Platform platform, Scheduler scheduler, File dataDir) {
@@ -160,12 +169,12 @@ final class TrackRecorderController {
             this.lastStopResult = null;
             this.state = State.RUNNING;
             try {
-                this.autoStopTimer = scheduler.schedule(
-                    () -> stop(REASON_AUTO_STOP_6H, null),
-                    AUTO_STOP_TIMEOUT_MS
+                this.autoStopDeadline = scheduler.scheduleDeadline(
+                    AUTO_STOP_TIMEOUT_MS,
+                    this::handleDeadline
                 );
             } catch (RuntimeException error) {
-                this.autoStopTimer = null;
+                this.autoStopDeadline = null;
                 this.writer = null;
                 this.segmentFile = null;
                 this.state = State.IDLE;
@@ -194,8 +203,8 @@ final class TrackRecorderController {
             }
         }
         if (deadlineReached) {
-            // Handler.postDelayed uses uptime and can slip during deep sleep;
-            // an arriving fix past the 6h monotonic deadline stops immediately.
+            // A fix whose monotonic timestamp is past the 6h deadline stops
+            // immediately even if the deadline wakeup has not been delivered.
             stop(REASON_AUTO_STOP_6H, null);
             return false;
         }
@@ -229,9 +238,11 @@ final class TrackRecorderController {
             if (state == State.RUNNING) {
                 state = State.STOPPING;
                 stopReason = effectiveReason;
-                if (autoStopTimer != null) {
-                    autoStopTimer.cancel();
-                    autoStopTimer = null;
+                if (autoStopDeadline != null) {
+                    try {
+                        autoStopDeadline.cancel();
+                    } catch (RuntimeException ignored) {}
+                    autoStopDeadline = null;
                 }
                 writerToClose = writer;
                 if (callback != null) {
@@ -345,6 +356,51 @@ final class TrackRecorderController {
             }
         }
         return true;
+    }
+
+    /**
+     * Handles the elapsed-realtime 6h deadline wakeup. If the wakeup fires
+     * before the deadline (early delivery or clock granularity), the timer is
+     * re-armed for the remaining time instead of stopping early.
+     */
+    void handleDeadline(long elapsedRealtimeNanos) {
+        boolean stopDue = false;
+        synchronized (lock) {
+            if (state != State.RUNNING) {
+                return;
+            }
+            long remainingNanos =
+                startedElapsedRealtimeNanos + AUTO_STOP_TIMEOUT_NANOS - elapsedRealtimeNanos;
+            if (remainingNanos <= 0L) {
+                stopDue = true;
+            } else {
+                long remainingMs = Math.max(1L, (remainingNanos + 999_999L) / 1_000_000L);
+                // Cancel the fired token before arming the next alarm; platform
+                // schedulers may share one PendingIntent across re-arms.
+                Scheduler.Cancelable previous = autoStopDeadline;
+                autoStopDeadline = null;
+                if (previous != null) {
+                    try {
+                        previous.cancel();
+                    } catch (RuntimeException ignored) {}
+                }
+                try {
+                    autoStopDeadline = scheduler.scheduleDeadline(
+                        remainingMs,
+                        this::handleDeadline
+                    );
+                } catch (RuntimeException error) {
+                    autoStopDeadline = null;
+                    stopDue = true;
+                }
+                if (!stopDue) {
+                    return;
+                }
+            }
+        }
+        if (stopDue) {
+            stop(REASON_AUTO_STOP_6H, null);
+        }
     }
 
     State getState() {
