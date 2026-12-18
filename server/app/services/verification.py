@@ -20,7 +20,7 @@ from app.config import Settings
 from app.db import create_db_engine, create_session_factory, utc_now_ms
 from app.domain.scoring import Attempt as ScoringAttempt
 from app.domain.scoring import ClockPoint, ScoreResult, score_run
-from app.models import Checkpoint, Event, PunchAttempt, Run
+from app.models import BaseImage, Checkpoint, Event, MapLibraryAsset, PunchAttempt, Run
 from app.services.db_locking import write_transaction
 from app.services.ocr import OCRResult, recognize_control_code
 from app.services.run_helpers import bump_state_version, control_rows
@@ -144,18 +144,41 @@ class BackgroundVerifier:
         finally:
             session.close()
 
-    def recover(self) -> None:
-        """Clean orphans and resume unfinished verification / arbitration OCR."""
+    def recover(self, min_age_seconds: float | None = None) -> None:
+        """Clean orphans and resume unfinished verification / arbitration OCR.
+
+        ``min_age_seconds`` overrides the default 60s grace period so tests can
+        inject a zero threshold without touching the clock. Referenced keys
+        cover punch photos plus base pictures and shared map-library assets,
+        so startup cleanup can never delete those protected pictures.
+        """
+        age_seconds = (
+            _TEMP_FILE_MIN_AGE_SECONDS
+            if min_age_seconds is None
+            else max(0.0, float(min_age_seconds))
+        )
         session = self._session_factory()
         try:
-            referenced = set(session.scalars(select(PunchAttempt.photo_path)).all())
+            referenced: set[str] = {
+                key
+                for key in session.scalars(
+                    select(PunchAttempt.photo_path)
+                ).all()
+                if key
+            }
+            referenced.update(
+                key for key in session.scalars(select(BaseImage.storage_key)).all() if key
+            )
+            referenced.update(
+                key for key in session.scalars(select(MapLibraryAsset.storage_key)).all() if key
+            )
         finally:
             session.close()
-        self._storage.cleanup_orphan_temps(max_age_seconds=_TEMP_FILE_MIN_AGE_SECONDS)
+        self._storage.cleanup_orphan_temps(max_age_seconds=age_seconds)
         self._storage.cleanup_unreferenced(
             referenced_keys=referenced,
             prefixes=("media/",),
-            min_age_seconds=_TEMP_FILE_MIN_AGE_SECONDS,
+            min_age_seconds=age_seconds,
         )
         self.sweep_once()
 

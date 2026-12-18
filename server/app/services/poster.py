@@ -1,0 +1,333 @@
+"""On-demand event poster (战报长图) renderer for the Web history page.
+
+Pure Pillow rendering: no database access and no storage writes. The PNG bytes
+are returned straight to the HTTP response, so nothing is persisted under
+``media/``. P1 renders the event summary and the final leaderboard with mode
+badges; the track heat thumbnail is layered in by P6.
+"""
+
+from __future__ import annotations
+
+import io
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from PIL import Image, ImageDraw, ImageFont
+
+from app.services import render_primitives as primitives
+
+POSTER_WIDTH = 1080
+#: Hard cap on rendered pixels; the row count is trimmed to stay below it.
+MAX_POSTER_PIXELS = 12_000_000
+MAX_POSTER_HEIGHT = MAX_POSTER_PIXELS // POSTER_WIDTH
+
+PAD = 56
+CONTENT_WIDTH = POSTER_WIDTH - 2 * PAD
+ROW_HEIGHT = 66
+ROW_STEP = 78
+TILE_HEIGHT = 118
+TILE_GAP = 16
+EMPTY_AREA_HEIGHT = 120
+OVERFLOW_NOTE_HEIGHT = 42
+FOOTER_HEIGHT = 86
+
+BACKGROUND = (11, 18, 32)
+CARD = (17, 26, 46)
+CARD_BORDER = (36, 48, 74)
+TEXT = (226, 232, 240)
+MUTED = (148, 163, 184)
+ACCENT = (166, 38, 170)
+GOLD = (245, 158, 11)
+SILVER = (203, 213, 225)
+BRONZE = (217, 119, 6)
+
+STATUS_LABELS = {"DRAFT": "草稿", "PUBLISHED": "进行中", "ENDED": "已结束"}
+MODE_LABELS = {"MEMBER": "队员", "LIGHTWEIGHT": "轻量"}
+MODE_BADGE_COLORS = {
+    "MEMBER": (56, 189, 248),
+    "LIGHTWEIGHT": (148, 163, 184),
+}
+BADGE_TEXT = (11, 18, 32)
+
+_CST = timezone(timedelta(hours=8))
+
+
+@dataclass(frozen=True)
+class PosterRow:
+    """One ranked leaderboard row shown on the poster."""
+
+    rank: int
+    player_name: str
+    bib: str
+    entry_mode: str = "LIGHTWEIGHT"
+    group_name: str | None = None
+    time_ms: int | None = None
+    tied: bool = False
+    clock_approved: bool = False
+
+
+def _font(size_px: int) -> ImageFont.FreeTypeFont:
+    """CJK-capable bold font (bundled NotoSansSC-Bold.otf first)."""
+
+    return primitives._font(str(primitives._text_font_path()), size_px)
+
+
+def _format_duration(ms: int | None) -> str:
+    if ms is None or ms < 0:
+        return "—"
+    total_tenths = int((ms + 50) // 100)
+    tenths = total_tenths % 10
+    total_seconds = total_tenths // 10
+    seconds = total_seconds % 60
+    minutes = (total_seconds // 60) % 60
+    hours = total_seconds // 3600
+    body = f"{minutes:02d}:{seconds:02d}.{tenths}"
+    return f"{hours}:{body}" if hours > 0 else body
+
+
+def _format_timestamp(ms: int | None) -> str:
+    if ms is None:
+        return "—"
+    return datetime.fromtimestamp(ms / 1000.0, tz=_CST).strftime("%Y-%m-%d %H:%M")
+
+
+def _format_distance(distance_m: float | None) -> str:
+    if distance_m is None:
+        return "—"
+    return f"{distance_m:.0f} m"
+
+
+def _draw_badge(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    xy: tuple[float, float],
+    *,
+    fill: tuple[int, int, int],
+    font_size: int = 22,
+) -> float:
+    """Draw a rounded mode badge anchored at its left-middle point; return width."""
+
+    font = _font(font_size)
+    text_width = font.getlength(text)
+    width = text_width + 26
+    height = font_size + 14
+    left = xy[0]
+    top = xy[1] - height / 2.0
+    draw.rounded_rectangle(
+        [left, top, left + width, top + height],
+        radius=height / 2.0,
+        fill=fill,
+    )
+    draw.text((left + width / 2.0, xy[1]), text, font=font, fill=BADGE_TEXT, anchor="mm")
+    return width
+
+
+def _draw_tile(
+    draw: ImageDraw.ImageDraw,
+    box: tuple[int, int, int, int],
+    label: str,
+    value: str,
+) -> None:
+    draw.rounded_rectangle(box, radius=20, fill=CARD, outline=CARD_BORDER, width=2)
+    left, top, right, bottom = box
+    center_x = (left + right) / 2.0
+    draw.text((center_x, top + 66), value, font=_font(38), fill=TEXT, anchor="mm")
+    draw.text((center_x, bottom - 26), label, font=_font(22), fill=MUTED, anchor="mm")
+
+
+def _row_plan(row: PosterRow) -> tuple[tuple[int, int, int], str, str, str]:
+    mode = row.entry_mode if row.entry_mode in MODE_LABELS else "LIGHTWEIGHT"
+    badge_color = MODE_BADGE_COLORS[mode]
+    notes: list[str] = []
+    if row.group_name:
+        notes.append(row.group_name)
+    if row.tied:
+        notes.append("并列")
+    if row.clock_approved:
+        notes.append("已核准")
+    return badge_color, MODE_LABELS[mode], " · ".join(notes), _format_duration(row.time_ms)
+
+
+def _rank_color(rank: int) -> tuple[int, int, int]:
+    if rank == 1:
+        return GOLD
+    if rank == 2:
+        return SILVER
+    if rank == 3:
+        return BRONZE
+    return TEXT
+
+
+def render_event_poster(
+    *,
+    event_name: str,
+    status: str,
+    ended_at: int | None = None,
+    published_at: int | None = None,
+    total_distance_m: float | None = None,
+    control_count: int = 0,
+    registered_count: int = 0,
+    finished_count: int = 0,
+    valid_count: int = 0,
+    rows: Sequence[PosterRow] = (),
+) -> bytes:
+    """Render the event summary and leaderboard as one 1080px wide PNG."""
+
+    title_font = _font(52)
+    label_font = _font(26)
+    subtitle_font = _font(24)
+    section_font = _font(34)
+    name_font = _font(30)
+    rank_font = _font(32)
+    bib_font = _font(24)
+    time_font = _font(30)
+    note_font = _font(22)
+
+    label_y = PAD
+    title_y = label_y + 44
+    subtitle_y = title_y + 74
+    tiles_y = subtitle_y + 66
+    section_y = tiles_y + TILE_HEIGHT + 34
+    rows_top = section_y + 60
+
+    # Fixed vertical space consumed by header, tiles, section title and footer.
+    fixed_height = rows_top + FOOTER_HEIGHT
+    if rows:
+        available = MAX_POSTER_HEIGHT - fixed_height - OVERFLOW_NOTE_HEIGHT
+        max_rows = max(0, available // ROW_STEP)
+        shown = list(rows[:max_rows])
+        overflow = len(rows) - len(shown)
+    else:
+        shown = []
+        overflow = 0
+
+    cursor = rows_top
+    if shown:
+        cursor += len(shown) * ROW_STEP
+    else:
+        cursor += 8 + EMPTY_AREA_HEIGHT
+    if overflow > 0:
+        cursor += OVERFLOW_NOTE_HEIGHT
+    total_height = cursor + FOOTER_HEIGHT
+    if total_height > MAX_POSTER_HEIGHT:
+        total_height = MAX_POSTER_HEIGHT
+    if POSTER_WIDTH * total_height > MAX_POSTER_PIXELS:
+        raise ValueError("Poster exceeds the configured pixel cap")
+
+    image = Image.new("RGB", (POSTER_WIDTH, total_height), BACKGROUND)
+    draw = ImageDraw.Draw(image)
+
+    # Header block
+    draw.text((PAD, label_y), "赛事战报 · EVENT REPORT", font=label_font, fill=ACCENT, anchor="la")
+    title = primitives._ellipsize(title_font, event_name or "未命名赛事", CONTENT_WIDTH)
+    draw.text((PAD, title_y), title, font=title_font, fill=TEXT, anchor="la")
+
+    status_label = STATUS_LABELS.get(status, status)
+    time_source = ended_at if ended_at is not None else published_at
+    subtitle = (
+        f"{status_label} · 路线总长 {_format_distance(total_distance_m)} · "
+        f"结束时间 {_format_timestamp(time_source)}"
+    )
+    subtitle = primitives._ellipsize(subtitle_font, subtitle, CONTENT_WIDTH)
+    draw.text((PAD, subtitle_y), subtitle, font=subtitle_font, fill=MUTED, anchor="la")
+
+    # Summary tiles
+    tile_width = (CONTENT_WIDTH - 3 * TILE_GAP) // 4
+    tiles = (
+        ("累计报名", str(registered_count)),
+        ("完赛人数", str(finished_count)),
+        ("有效成绩", str(valid_count)),
+        ("打卡点", str(control_count)),
+    )
+    for index, (label, value) in enumerate(tiles):
+        left = PAD + index * (tile_width + TILE_GAP)
+        _draw_tile(
+            draw,
+            (left, tiles_y, left + tile_width, tiles_y + TILE_HEIGHT),
+            label,
+            value,
+        )
+
+    # Section title + badge legend
+    draw.text((PAD, section_y + 4), "最终排行榜", font=section_font, fill=TEXT, anchor="la")
+    legend_x = POSTER_WIDTH - PAD
+    for mode in ("LIGHTWEIGHT", "MEMBER"):
+        text = MODE_LABELS[mode]
+        font = _font(20)
+        width = font.getlength(text) + 22
+        legend_x -= width
+        _draw_badge(
+            draw,
+            text,
+            (legend_x, section_y + 24),
+            fill=MODE_BADGE_COLORS[mode],
+            font_size=20,
+        )
+        legend_x -= 12
+
+    # Leaderboard rows
+    if not shown:
+        box = (PAD, rows_top + 8, POSTER_WIDTH - PAD, rows_top + 8 + EMPTY_AREA_HEIGHT)
+        draw.rounded_rectangle(box, radius=20, fill=CARD, outline=CARD_BORDER, width=2)
+        draw.text(
+            (POSTER_WIDTH / 2.0, (box[1] + box[3]) / 2.0),
+            "暂无有效成绩",
+            font=_font(28),
+            fill=MUTED,
+            anchor="mm",
+        )
+    for index, row in enumerate(shown):
+        top = rows_top + index * ROW_STEP
+        bottom = top + ROW_HEIGHT
+        middle = (top + bottom) / 2.0
+        draw.rounded_rectangle(
+            (PAD, top, POSTER_WIDTH - PAD, bottom),
+            radius=18,
+            fill=CARD,
+            outline=CARD_BORDER,
+            width=1,
+        )
+        rank_text = str(row.rank)
+        draw.text(
+            (PAD + 36, middle), rank_text, font=rank_font, fill=_rank_color(row.rank), anchor="lm"
+        )
+        name = primitives._ellipsize(name_font, row.player_name, 310)
+        draw.text((PAD + 92, middle), name, font=name_font, fill=TEXT, anchor="lm")
+
+        badge_color, badge_text, notes, time_text = _row_plan(row)
+        _draw_badge(draw, badge_text, (PAD + 430, middle), fill=badge_color)
+        if notes:
+            note = primitives._ellipsize(note_font, notes, 130)
+            draw.text((PAD + 530, middle), note, font=note_font, fill=MUTED, anchor="lm")
+        draw.text((PAD + 668, middle), f"#{row.bib}", font=bib_font, fill=MUTED, anchor="lm")
+        draw.text(
+            (POSTER_WIDTH - PAD - 28, middle),
+            time_text,
+            font=time_font,
+            fill=TEXT,
+            anchor="rm",
+        )
+
+    if overflow > 0:
+        draw.text(
+            (PAD, rows_top + len(shown) * ROW_STEP + 8),
+            f"另有 {overflow} 名选手未列入本图",
+            font=note_font,
+            fill=MUTED,
+            anchor="la",
+        )
+
+    footer_y = cursor
+    draw.line((PAD, footer_y + 18, POSTER_WIDTH - PAD, footer_y + 18), fill=CARD_BORDER, width=1)
+    draw.text(
+        (POSTER_WIDTH / 2.0, footer_y + 48),
+        "定向越野 · 赛事战报长图",
+        font=_font(22),
+        fill=MUTED,
+        anchor="mm",
+    )
+
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()

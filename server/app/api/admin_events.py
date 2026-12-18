@@ -42,9 +42,11 @@ from app.schemas import (
     EventStatus,
     ImageMapMeta,
     RenderMode,
+    TrainingSettingResponse,
     UpdateCourseRequest,
     UpdateCourseResponse,
     UpdateEventRequest,
+    UpdateTrainingSettingRequest,
 )
 from app.services.admin_pin import hash_admin_pin as _hash_admin_pin
 from app.services.db_locking import lock_event_row as _lock_event_row
@@ -853,4 +855,37 @@ def load_survey_collection(
         course_revision=course_revision or 0,
         control_count=len(points) - 2,
         checkpoints=[checkpoint_response(cp) for cp in checkpoints],
+    )
+
+
+@router.patch(
+    "/admin/events/{id}/training-setting",
+    response_model=TrainingSettingResponse,
+    operation_id="updateEventTrainingSetting",
+    summary="Toggle post-event reuse training for a published or ended event",
+)
+def update_event_training_setting(
+    id: int,
+    payload: UpdateTrainingSettingRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> TrainingSettingResponse:
+    """Only PUBLISHED/ENDED events may change the reuse switch; no state bump."""
+
+    require_admin(request)
+    _lock_event_row(db, id)
+    event = _get_event(db, id)
+    if event.status not in (EventStatus.PUBLISHED.value, EventStatus.ENDED.value):
+        raise ApiError(
+            409,
+            "EVENT_NOT_PUBLISHED",
+            "Training setting is only available after the event is published",
+        )
+    if event.allow_post_event_training != payload.allow_post_event_training:
+        event.allow_post_event_training = payload.allow_post_event_training
+    db.commit()
+    return TrainingSettingResponse(
+        event_id=event.id,
+        status=event.status,
+        allow_post_event_training=event.allow_post_event_training,
     )
