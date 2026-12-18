@@ -546,6 +546,9 @@ export function createRaceActions({ get, set, now, idFactory }: RaceActionContex
     },
 
     completeTrackUpload(): void {
+      if (get().trackSealPending) {
+        return;
+      }
       set({
         pendingTrackFiles: [],
         pendingTrackCleanupFiles: [],

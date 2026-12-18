@@ -738,4 +738,68 @@ describe('TrackUploadQueue runtime uploads, recoverable failures and restart ord
       reasons: ['DEVICE_CHANGE'],
     });
   });
+
+  it('keeps trackSealPending blocking completion even when partial keys exist', async () => {
+    const { handle, keys } = await createMemberStoppedStore({
+      files: ['tracks/a.ndjson', 'tracks/b.ndjson'],
+    });
+    handle.store.setState({
+      expectedSegmentKeys: keys,
+      trackSealPending: true,
+      trackSealError: 'TRACK_SEAL_INCOMPLETE: tracks/last-stop.json: unreadable',
+      trackUploadComplete: false,
+      trackUploadStatus: 'idle',
+    });
+
+    let sealRecovered = false;
+    const uploadedBodies: TrackUploadRequest[] = [];
+    const api = {
+      uploadTrack: vi.fn(async (_runId: number, _token: string, body: TrackUploadRequest) => {
+        uploadedBodies.push(body);
+        return okResponse();
+      }),
+    };
+    const queue = createTrackUploadQueue({
+      store: handle.store,
+      api,
+      resumeSeal: async () => {
+        if (!sealRecovered) {
+          handle.store.getState().markTrackSealPending(
+            handle.store.getState().pendingTrackFiles,
+            keys,
+            'TRACK_SEAL_INCOMPLETE: tracks/last-stop.json: still unreadable',
+          );
+          return;
+        }
+        handle.store.getState().sealTrackSegments([], keys);
+      },
+      readText: async (file) => FILE_TEXTS[file] ?? '',
+      readLastStop: async () => null,
+      deleteFile: async () => undefined,
+      flush: async () => handle.flush(),
+    });
+
+    const first = await queue.syncOnce();
+    expect(first.outcome).toBe('retry');
+    expect(api.uploadTrack).toHaveBeenCalledTimes(2);
+    // Partial seal uploads must not send a potentially incomplete manifest.
+    for (const body of uploadedBodies) {
+      expect(body.expected_segment_keys).toBeUndefined();
+    }
+    expect(handle.store.getState().trackSealPending).toBe(true);
+    expect(handle.store.getState().trackUploadComplete).toBe(false);
+    expect(handle.store.getState().trackUploadStatus).not.toBe('complete');
+
+    // Defensive store guard: completeTrackUpload cannot clear pending seal.
+    handle.store.getState().completeTrackUpload();
+    expect(handle.store.getState().trackSealPending).toBe(true);
+    expect(handle.store.getState().trackUploadComplete).toBe(false);
+
+    // Once seal recovery succeeds, queue finishes cleanly.
+    sealRecovered = true;
+    const second = await queue.syncOnce();
+    expect(second.outcome).toBe('complete');
+    expect(handle.store.getState().trackSealPending).toBe(false);
+    expect(handle.store.getState().trackUploadComplete).toBe(true);
+  });
 });

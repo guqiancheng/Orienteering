@@ -585,4 +585,112 @@ public class TrackRecorderControllerTest {
             platform.calls
         );
     }
+
+    @Test
+    public void rotatesSegmentByIntervalWithoutStoppingOrWritingStopRecord() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir,
+            10_000L, // 10s interval
+            0
+        );
+
+        assertTrue(controller.start("bc-9", 1_000_000_000L, 1_700_000_000_000L));
+        String firstSegment = controller.snapshot().segmentFile;
+        assertNotNull(firstSegment);
+        assertTrue(controller.append(point(2_000_000_000L)));
+        assertTrue(controller.append(point(8_000_000_000L)));
+        assertEquals(firstSegment, controller.snapshot().segmentFile);
+        assertEquals(2, controller.snapshot().pointCount);
+
+        // Next fix crosses the 10s rotation interval: old segment is flushed &
+        // closed, new segment receives this fix, no stop record is written.
+        assertTrue(controller.append(point(12_000_000_000L)));
+        String secondSegment = controller.snapshot().segmentFile;
+        assertNotNull(secondSegment);
+        assertNotEquals(firstSegment, secondSegment);
+        assertEquals(TrackRecorderController.State.RUNNING, controller.getState());
+        assertEquals(1, controller.snapshot().pointCount);
+        assertEquals(1, scheduler.scheduleCount);
+        assertFalse(scheduler.cancelled);
+        assertTrue(platform.calls.isEmpty());
+        assertNull(TrackSegmentWriter.readStopRecord(dataDir));
+
+        File firstFile = new File(dataDir, firstSegment);
+        File secondFile = new File(dataDir, secondSegment);
+        assertEquals(2, Files.readAllLines(firstFile.toPath(), StandardCharsets.UTF_8).size());
+        assertEquals(1, Files.readAllLines(secondFile.toPath(), StandardCharsets.UTF_8).size());
+
+        // Manual stop closes the second segment and leaves the first intact.
+        assertTrue(controller.stop(TrackRecorderController.REASON_USER_STOP, null));
+        assertEquals(secondSegment, controller.snapshot().segmentFile);
+        assertEquals(1, controller.snapshot().pointCount);
+        assertEquals(2, Files.readAllLines(firstFile.toPath(), StandardCharsets.UTF_8).size());
+        assertEquals(1, Files.readAllLines(secondFile.toPath(), StandardCharsets.UTF_8).size());
+    }
+
+    @Test
+    public void rotatesSegmentByMaxPointsAndNeverRotatesEmptySegment() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir,
+            0L,
+            2
+        );
+
+        assertTrue(controller.start("bc-10", 1_000_000_000L, 1_700_000_000_000L));
+        assertFalse(controller.rotateSegment(2_000_000_000L, 1_700_000_001_000L));
+        String firstSegment = controller.snapshot().segmentFile;
+        assertTrue(controller.append(point(2_000_000_000L)));
+        assertTrue(controller.append(point(3_000_000_000L)));
+        assertEquals(firstSegment, controller.snapshot().segmentFile);
+
+        // 3rd point exceeds maxPoints=2, so it lands in a new segment.
+        assertTrue(controller.append(point(4_000_000_000L)));
+        String secondSegment = controller.snapshot().segmentFile;
+        assertNotEquals(firstSegment, secondSegment);
+        assertNull(TrackSegmentWriter.readStopRecord(dataDir));
+        assertEquals(
+            2,
+            Files.readAllLines(new File(dataDir, firstSegment).toPath(), StandardCharsets.UTF_8).size()
+        );
+        assertEquals(
+            1,
+            Files.readAllLines(new File(dataDir, secondSegment).toPath(), StandardCharsets.UTF_8).size()
+        );
+    }
+
+    @Test
+    public void sixHourDeadlineStillFiresAfterSegmentRotation() throws Exception {
+        File dataDir = temporaryFolder.newFolder("data");
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir,
+            10_000L,
+            0
+        );
+        long startedNanos = 1_000_000_000L;
+        assertTrue(controller.start("bc-11", startedNanos, 1_700_000_000_000L));
+        assertTrue(controller.append(point(startedNanos + 1_000_000_000L)));
+        assertTrue(controller.append(point(startedNanos + 15_000_000_000L)));
+        assertEquals(1, scheduler.scheduleCount);
+
+        // 6h deadline is anchored to start time, not the rotated segment time.
+        scheduler.fire(startedNanos + TrackRecorderController.AUTO_STOP_TIMEOUT_MS * 1_000_000L);
+        assertEquals(TrackRecorderController.State.STOPPED, controller.getState());
+        TrackSegmentWriter.StopRecord record = TrackSegmentWriter.readStopRecord(dataDir);
+        assertNotNull(record);
+        assertEquals(TrackRecorderController.REASON_AUTO_STOP_6H, record.reason);
+    }
 }

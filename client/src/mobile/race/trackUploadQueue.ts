@@ -586,7 +586,10 @@ export class TrackUploadQueue {
         continue;
       }
 
-      const body = buildTrackUploadRequest(segment, this.store.getState().expectedSegmentKeys);
+      const body = buildTrackUploadRequest(
+        segment,
+        this.store.getState().trackSealPending ? undefined : this.store.getState().expectedSegmentKeys,
+      );
       try {
         const response = await this.api.uploadTrack(runId, runToken, body);
         if (stale()) return dropped(uploaded);
@@ -638,6 +641,13 @@ export class TrackUploadQueue {
     }
     if (state.pendingTrackCleanupFiles.length > 0) {
       return { outcome: 'retry', uploaded, error: new Error('TRACK_CLEANUP_PENDING') };
+    }
+    if (state.trackSealPending) {
+      return {
+        outcome: 'retry',
+        uploaded,
+        error: new Error(state.trackSealError ?? 'TRACK_SEAL_PENDING'),
+      };
     }
     return this.finishUpload(session, uploaded);
   }
