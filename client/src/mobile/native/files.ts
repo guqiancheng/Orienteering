@@ -280,3 +280,222 @@ export async function archiveStoppedTrackDirectory(archiveId: string): Promise<v
     toDirectory: Directory.Data,
   });
 }
+
+export const RETAINED_TRACK_DIR_PREFIX = 'tracks-retained-';
+export const DEFAULT_RETAINED_TRACK_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const DEFAULT_RETAINED_TRACK_MAX_COUNT = 5;
+
+export interface RetainedTrackDirectory {
+  /** Directory name under Directory.Data, e.g. `tracks-retained-<id>`. */
+  name: string;
+  /** Latest modification time (epoch ms) observed on the dir or its files, or 0 if unavailable. */
+  mtime: number;
+  /** Total size in bytes of files inside the directory (recursive). */
+  sizeBytes: number;
+}
+
+export interface RetainedTrackGcOptions {
+  nowMs?: number;
+  maxAgeMs?: number;
+  maxCount?: number;
+}
+
+export interface RetainedTrackGcResult {
+  total: number;
+  deleted: string[];
+  failed: Array<{ name: string; error: unknown }>;
+  remaining: RetainedTrackDirectory[];
+}
+
+export function isRetainedTrackDirName(name: string): boolean {
+  if (!name.startsWith(RETAINED_TRACK_DIR_PREFIX)) return false;
+  const suffix = name.slice(RETAINED_TRACK_DIR_PREFIX.length);
+  return suffix.length > 0 && /^[A-Za-z0-9_-]+$/.test(suffix);
+}
+
+function toFiniteNonNegative(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+function compareRetainedTrackDirsNewestFirst(
+  a: RetainedTrackDirectory,
+  b: RetainedTrackDirectory,
+): number {
+  if (b.mtime !== a.mtime) return b.mtime - a.mtime;
+  return b.name.localeCompare(a.name);
+}
+
+async function measureDirectoryStats(
+  dirPath: string,
+  initialMtime: number,
+): Promise<{ mtime: number; sizeBytes: number }> {
+  let mtime = initialMtime;
+  let sizeBytes = 0;
+  try {
+    const result = await Filesystem.readdir({
+      path: dirPath,
+      directory: Directory.Data,
+    });
+    for (const entry of result.files ?? []) {
+      const entryMtime = toFiniteNonNegative(entry.mtime);
+      if (entryMtime > mtime) mtime = entryMtime;
+      const childPath = entry.name.includes('/') ? entry.name : `${dirPath}/${entry.name}`;
+      if (entry.type === 'directory') {
+        const sub = await measureDirectoryStats(childPath, entryMtime);
+        if (sub.mtime > mtime) mtime = sub.mtime;
+        sizeBytes += sub.sizeBytes;
+      } else {
+        sizeBytes += toFiniteNonNegative(entry.size);
+      }
+    }
+  } catch (error) {
+    if (!isFileNotFoundError(error)) {
+      // Keep partial metadata if a child cannot be read; deletion still handles errors explicitly.
+    }
+  }
+  return { mtime, sizeBytes };
+}
+
+/**
+ * Lists all quarantined `tracks-retained-*` directories under Directory.Data,
+ * sorted newest-first. Returns `[]` on web or when the root directory is missing.
+ */
+export async function listRetainedTrackDirectories(): Promise<RetainedTrackDirectory[]> {
+  if (!Capacitor.isNativePlatform()) return [];
+  let entries: Array<{ name: string; type?: string; mtime?: number }> = [];
+  try {
+    const result = await Filesystem.readdir({
+      path: '',
+      directory: Directory.Data,
+    });
+    entries = result.files ?? [];
+  } catch (error) {
+    if (isFileNotFoundError(error)) return [];
+    throw error;
+  }
+
+  const dirs: RetainedTrackDirectory[] = [];
+  for (const entry of entries) {
+    if (typeof entry.name !== 'string' || !isRetainedTrackDirName(entry.name)) continue;
+    if (entry.type !== undefined && entry.type !== 'directory') continue;
+    const stats = await measureDirectoryStats(entry.name, toFiniteNonNegative(entry.mtime));
+    dirs.push({
+      name: entry.name,
+      mtime: stats.mtime,
+      sizeBytes: stats.sizeBytes,
+    });
+  }
+  return dirs.sort(compareRetainedTrackDirsNewestFirst);
+}
+
+/**
+ * Deletes a single quarantined `tracks-retained-<id>` directory recursively.
+ * Idempotent when already removed; throws on invalid name or storage errors so
+ * callers can surface retry.
+ */
+export async function deleteRetainedTrackDirectory(name: string): Promise<void> {
+  if (!isRetainedTrackDirName(name)) {
+    throw new Error('INVALID_RETAINED_TRACK_DIR');
+  }
+  try {
+    await Filesystem.rmdir({
+      path: name,
+      directory: Directory.Data,
+      recursive: true,
+    });
+  } catch (error) {
+    if (!isFileNotFoundError(error)) {
+      throw error;
+    }
+  }
+}
+
+/**
+ * Selects quarantined `tracks-retained-*` directories eligible for automatic GC:
+ * - exceeds `maxCount` (default keep newest 5), OR
+ * - has a known timestamp older than `maxAgeMs` (default 7 days).
+ * Directories with unknown mtime (<= 0) are never evicted solely by age.
+ */
+export function selectRetainedTrackDirsToGc(
+  dirs: readonly RetainedTrackDirectory[],
+  options: RetainedTrackGcOptions = {},
+): RetainedTrackDirectory[] {
+  const nowMs = options.nowMs ?? Date.now();
+  const maxAgeMs = options.maxAgeMs ?? DEFAULT_RETAINED_TRACK_MAX_AGE_MS;
+  const maxCount = Math.max(0, Math.floor(options.maxCount ?? DEFAULT_RETAINED_TRACK_MAX_COUNT));
+  const sorted = [...dirs].sort(compareRetainedTrackDirsNewestFirst);
+  return sorted.filter((dir, index) => {
+    if (index >= maxCount) return true;
+    return dir.mtime > 0 && nowMs - dir.mtime > maxAgeMs;
+  });
+}
+
+async function deleteRetainedTrackDirsBatch(
+  targets: readonly RetainedTrackDirectory[],
+  allDirs: readonly RetainedTrackDirectory[],
+): Promise<RetainedTrackGcResult> {
+  const deleted: string[] = [];
+  const failed: Array<{ name: string; error: unknown }> = [];
+  const deletedSet = new Set<string>();
+  for (const dir of targets) {
+    try {
+      await deleteRetainedTrackDirectory(dir.name);
+      deleted.push(dir.name);
+      deletedSet.add(dir.name);
+    } catch (error) {
+      failed.push({ name: dir.name, error });
+    }
+  }
+  return {
+    total: allDirs.length,
+    deleted,
+    failed,
+    remaining: allDirs.filter((dir) => !deletedSet.has(dir.name)),
+  };
+}
+
+/**
+ * Automatically evicts expired (> 7 days) or excess (> 5 newest)
+ * `tracks-retained-*` directories. Never throws so startup / new races are
+ * never blocked by residue cleanup errors.
+ */
+export async function gcRetainedTrackDirectories(
+  options: RetainedTrackGcOptions = {},
+): Promise<RetainedTrackGcResult> {
+  if (!Capacitor.isNativePlatform()) {
+    return { total: 0, deleted: [], failed: [], remaining: [] };
+  }
+  try {
+    const dirs = await listRetainedTrackDirectories();
+    if (dirs.length === 0) {
+      return { total: 0, deleted: [], failed: [], remaining: [] };
+    }
+    const targets = selectRetainedTrackDirsToGc(dirs, options);
+    if (targets.length === 0) {
+      return { total: dirs.length, deleted: [], failed: [], remaining: dirs };
+    }
+    return await deleteRetainedTrackDirsBatch(targets, dirs);
+  } catch (error) {
+    return {
+      total: 0,
+      deleted: [],
+      failed: [{ name: RETAINED_TRACK_DIR_PREFIX, error }],
+      remaining: [],
+    };
+  }
+}
+
+/**
+ * Manually removes all quarantined `tracks-retained-*` directories. Failures
+ * are returned in `failed` so the UI can keep the entry visible for retry.
+ */
+export async function clearAllRetainedTrackDirectories(): Promise<RetainedTrackGcResult> {
+  if (!Capacitor.isNativePlatform()) {
+    return { total: 0, deleted: [], failed: [], remaining: [] };
+  }
+  const dirs = await listRetainedTrackDirectories();
+  if (dirs.length === 0) {
+    return { total: 0, deleted: [], failed: [], remaining: [] };
+  }
+  return deleteRetainedTrackDirsBatch(dirs, dirs);
+}
