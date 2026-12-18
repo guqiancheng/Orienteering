@@ -226,15 +226,7 @@ def issue_athlete_token(settings: Settings, athlete: Athlete) -> tuple[str, int]
     return token, utc_now_ms() + ATHLETE_TOKEN_TTL_SECONDS * 1000
 
 
-def require_athlete(request: Request, db: Session) -> Athlete:
-    """Validate an athlete bearer token against the database row."""
-
-    authorization = request.headers.get("authorization")
-    if not authorization or not authorization.startswith("Bearer "):
-        raise ApiError(401, "UNAUTHORIZED", "Athlete bearer token is required")
-    token = authorization[len("Bearer ") :].strip()
-    if not token:
-        raise ApiError(401, "UNAUTHORIZED", "Athlete bearer token is required")
+def _validate_athlete_token(request: Request, db: Session, token: str) -> Athlete:
     settings: Settings = request.app.state.settings
     try:
         claims = _serializer(settings).loads(token, max_age=ATHLETE_TOKEN_TTL_SECONDS)
@@ -259,6 +251,35 @@ def require_athlete(request: Request, db: Session) -> Athlete:
     if not athlete.is_active:
         raise ApiError(403, "ATHLETE_INACTIVE", "Athlete account is inactive")
     return athlete
+
+
+def require_athlete(request: Request, db: Session) -> Athlete:
+    """Validate an athlete bearer token against the database row."""
+
+    authorization = request.headers.get("authorization")
+    if not authorization or not authorization.startswith("Bearer "):
+        raise ApiError(401, "UNAUTHORIZED", "Athlete bearer token is required")
+    token = authorization[len("Bearer ") :].strip()
+    if not token:
+        raise ApiError(401, "UNAUTHORIZED", "Athlete bearer token is required")
+    return _validate_athlete_token(request, db, token)
+
+
+def resolve_optional_athlete(request: Request, db: Session) -> Athlete | None:
+    """Resolve a supplied athlete bearer token, or ``None`` when no header is sent.
+
+    A present header is always validated (never silently downgraded to
+    lightweight), while a missing header keeps the lightweight join path.
+    """
+
+    authorization = request.headers.get("authorization")
+    if not authorization:
+        return None
+    scheme, _, raw_token = authorization.partition(" ")
+    token = raw_token.strip()
+    if scheme.lower() != "bearer" or not token:
+        raise ApiError(401, "UNAUTHORIZED", "Athlete bearer token is required")
+    return _validate_athlete_token(request, db, token)
 
 
 def authenticate_login(

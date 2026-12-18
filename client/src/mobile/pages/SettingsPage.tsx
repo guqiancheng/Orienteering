@@ -21,7 +21,7 @@ import { EXIT_LOCAL_CLEANUP_ERROR_MESSAGE, getRaceStore } from '../race';
 import { startQrVideoScan, type QrScanHandle } from '../native/scanner';
 import { MOBILE_ROUTES } from '../paths';
 import { ExitRunDialog } from './ExitRunDialog';
-import { exitCurrentRunFromPage } from './exitFlow';
+import { exitCurrentRunFromPage, logoutMemberMode } from './exitFlow';
 import {
   applyStoredServerUrl,
   getOrCreateDeviceId,
@@ -35,7 +35,11 @@ import {
 import { useMobileTheme } from './mobileTheme';
 import { buildRedeemedSession, hasLocalPlayerRecord } from './settingsFlow';
 import { useExitFlow } from './useExitFlow';
-import { loadActiveAthleteSession, type AthleteSession } from '../session/athleteSession';
+import {
+  clearActiveRunCredentials,
+  loadActiveAthleteSession,
+  type AthleteSession,
+} from '../session/athleteSession';
 
 const SERVER_URL_EXAMPLE = 'http://192.168.1.23:8000'; // NOSONAR: 局域网调试地址示例，用户可配置 HTTPS。
 
@@ -119,6 +123,9 @@ export default function SettingsPage({
   const [takeoverBusy, setTakeoverBusy] = useState(false);
   const [takeoverError, setTakeoverError] = useState<string | null>(null);
   const [takeoverResetKey, setTakeoverResetKey] = useState(0);
+  const [memberLogoutOpen, setMemberLogoutOpen] = useState(false);
+  const [memberLogoutBusy, setMemberLogoutBusy] = useState(false);
+  const [memberLogoutError, setMemberLogoutError] = useState<string | null>(null);
   const takeoverCleanupAttemptedRef = useRef(false);
   const exitFlow = useExitFlow({ session, scene: 'settings' });
   const localRecordExists = hasLocalPlayerRecord(session, exitFlow.state.run !== null);
@@ -253,7 +260,19 @@ export default function SettingsPage({
       const response = await apiClient.request('post', '/api/v1/takeover/redeem', {
         body: { code, device_id: deviceId },
       });
-      const nextSession = buildRedeemedSession(response, existingSession);
+      const nextSession = buildRedeemedSession(
+        response,
+        existingSession,
+        Date.now(),
+        athleteSession,
+      );
+      // A takeover invalidates the old device's unfinished member credentials.
+      if (existingSession?.serverInstanceId && existingSession.athleteId) {
+        await clearActiveRunCredentials(
+          existingSession.serverInstanceId,
+          existingSession.athleteId,
+        ).catch(() => undefined);
+      }
       await savePlayerSession(nextSession);
       setSession(nextSession);
       setRedeemedSession(nextSession);
@@ -307,6 +326,26 @@ export default function SettingsPage({
       setTakeoverResetKey((value) => value + 1);
     } finally {
       setTakeoverBusy(false);
+    }
+  };
+
+  const handleMemberLogout = async () => {
+    setMemberLogoutBusy(true);
+    setMemberLogoutError(null);
+    try {
+      await logoutMemberMode({
+        session,
+        memberSession: athleteSession,
+        handle: getRaceStore(),
+        navigate: (to, options) => navigate(to, options),
+      });
+      setAthleteSession(null);
+      setSession(null);
+      setMemberLogoutOpen(false);
+    } catch {
+      setMemberLogoutError(EXIT_LOCAL_CLEANUP_ERROR_MESSAGE);
+    } finally {
+      setMemberLogoutBusy(false);
     }
   };
 
@@ -389,6 +428,16 @@ export default function SettingsPage({
             </p>
             <Button className="mt-3 w-full" onClick={() => navigate(MOBILE_ROUTES.HUB)}>
               进入队员主页
+            </Button>
+            <Button
+              variant="secondary"
+              className="mt-2 w-full"
+              onClick={() => {
+                setMemberLogoutError(null);
+                setMemberLogoutOpen(true);
+              }}
+            >
+              退出队员模式
             </Button>
           </>
         ) : (
@@ -698,6 +747,39 @@ export default function SettingsPage({
             </p>
             <p className="text-sm text-mobile-muted">{exitFlow.copy.privacy}</p>
           </div>
+        )}
+      </Dialog>
+
+      <Dialog
+        open={memberLogoutOpen}
+        onOpenChange={(next) => {
+          if (!memberLogoutBusy) setMemberLogoutOpen(next);
+        }}
+        title="退出队员模式？"
+        description="退出后将立即注销本机队员会话并清空未闭环的参赛凭证；个人历史摘要与待发退出通知会保留，下次登录可继续查看。"
+        initialFocusCancel
+        cancelLabel="取消"
+        actions={
+          <Button
+            variant="danger"
+            onClick={() => void handleMemberLogout()}
+            disabled={memberLogoutBusy}
+          >
+            {memberLogoutBusy ? '正在退出…' : '确认退出队员模式'}
+          </Button>
+        }
+      >
+        {memberLogoutError ? (
+          <p
+            role="alert"
+            className="rounded-xl border border-mobile-danger-border bg-mobile-danger-surface p-3 text-base leading-6 text-mobile-danger-ink"
+          >
+            {memberLogoutError}
+          </p>
+        ) : (
+          <p className="text-base leading-6 text-mobile-muted">
+            本机当前队员：{athleteSession?.athlete.name}（{athleteSession?.athlete.member_code}）。
+          </p>
         )}
       </Dialog>
 

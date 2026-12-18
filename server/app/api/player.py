@@ -58,6 +58,7 @@ from app.schemas import (
     UploadAttemptResponse,
 )
 from app.services import verification
+from app.services.athlete_auth import resolve_optional_athlete
 from app.services.db_locking import write_transaction as _write_transaction
 from app.services.ocr import OCRResult, recognize_control_code
 from app.services.run_helpers import (
@@ -227,6 +228,12 @@ def join_event_run(
     db: Session = Depends(get_db),
 ) -> JoinRunResponse:
     settings: Settings = request.app.state.settings
+    athlete = resolve_optional_athlete(request, db)
+    entry_mode = "MEMBER" if athlete is not None else "LIGHTWEIGHT"
+    athlete_id = athlete.id if athlete is not None else None
+    # Member mode locks the stored player name to the athlete profile name.
+    locked_name = athlete.name if athlete is not None else payload.player_name
+    group_name_snapshot = athlete.group_name if athlete is not None else None
 
     # Capacity, uniqueness and replay checks share one short write transaction.
     with _write_transaction(db):
@@ -245,9 +252,15 @@ def join_event_run(
                     "TOKEN_REISSUED",
                     "This join request was superseded by a takeover code",
                 )
-            if existing.player_name != payload.player_name or existing.device_id != payload.device_id:
+            if existing.player_name != locked_name or existing.device_id != payload.device_id:
                 raise ApiError(
                     409, "JOIN_CONFLICT", "Join request content does not match the original"
+                )
+            if existing.entry_mode != entry_mode or existing.athlete_id != athlete_id:
+                raise ApiError(
+                    409,
+                    "JOIN_CONFLICT",
+                    "Join request mode or athlete does not match the original",
                 )
             token = derive_run_token(settings, id, existing.id, existing.token_version)
             if not hmac.compare_digest(token_digest(token), existing.token_hash):
@@ -278,7 +291,7 @@ def join_event_run(
 
         run = Run(
             event_id=id,
-            player_name=payload.player_name,
+            player_name=locked_name,
             bib=bib,
             join_request_id=payload.join_request_id,
             device_id=payload.device_id,
@@ -286,6 +299,9 @@ def join_event_run(
             token_version=1,
             phase="REGISTERED",
             upload_state="NONE",
+            athlete_id=athlete_id,
+            entry_mode=entry_mode,
+            group_name_snapshot=group_name_snapshot,
         )
         db.add(run)
         try:

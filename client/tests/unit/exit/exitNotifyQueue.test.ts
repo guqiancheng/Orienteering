@@ -1,0 +1,191 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  MAX_PENDING_EXIT_NOTIFIES,
+  PENDING_EXIT_NOTIFIES_KEY,
+  PENDING_EXIT_NOTIFY_TTL_MS,
+  attemptPendingExitNotify,
+  enqueuePendingExitNotify,
+  flushPendingExitNotifies,
+  pendingExitNotifyBackoffMs,
+  readPendingExitNotifies,
+  shouldRetryPendingExitNotify,
+  type PendingExitNotify,
+} from '../../../src/mobile/race/exitNotifyQueue';
+import type { PreferencesLike } from '../../../src/mobile/race/types';
+import { ApiClientError } from '../../../src/shared/api';
+
+const NOW = 1_700_000_000_000;
+
+function memoryPreferences(initial: Record<string, string> = {}) {
+  const data = new Map(Object.entries(initial));
+  return {
+    data,
+    async get({ key }: { key: string }) {
+      return { value: data.get(key) ?? null };
+    },
+    async set({ key, value }: { key: string; value: string }) {
+      data.set(key, value);
+    },
+    async remove({ key }: { key: string }) {
+      data.delete(key);
+    },
+    async keys() {
+      return { keys: [...data.keys()] };
+    },
+  } satisfies PreferencesLike & { data: Map<string, string> };
+}
+
+function notify(overrides: Partial<PendingExitNotify> = {}): PendingExitNotify {
+  return {
+    serverInstanceId: 'srv-a',
+    runId: 42,
+    runToken: 'run-token-1',
+    intent: 'ABANDON',
+    createdAt: NOW,
+    retryCount: 0,
+    ...overrides,
+  };
+}
+
+describe('device-level pending_exit_notifies queue', () => {
+  it('deduplicates by (serverInstanceId, runId) and updates token/intent in place', async () => {
+    const prefs = memoryPreferences();
+    await enqueuePendingExitNotify(prefs, notify(), NOW);
+    await enqueuePendingExitNotify(
+      prefs,
+      notify({ runToken: 'run-token-new', intent: 'CANCEL_REGISTRATION' }),
+      NOW + 1,
+    );
+    await enqueuePendingExitNotify(prefs, notify({ runId: 43 }), NOW + 2);
+    await enqueuePendingExitNotify(prefs, notify({ serverInstanceId: 'srv-b' }), NOW + 3);
+    const items = await readPendingExitNotifies(prefs, NOW + 10);
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({
+      serverInstanceId: 'srv-a',
+      runId: 42,
+      runToken: 'run-token-new',
+      intent: 'CANCEL_REGISTRATION',
+      createdAt: NOW,
+    });
+  });
+
+  it('dequeues deterministic 200/401/404/410 and keeps network/timeout/5xx', async () => {
+    for (const status of [401, 404, 410, 409, 422]) {
+      expect(shouldRetryPendingExitNotify(new ApiClientError(status, 'X', 'x'))).toBe(false);
+    }
+    for (const status of [500, 502, 503, 408, 429]) {
+      expect(shouldRetryPendingExitNotify(new ApiClientError(status, 'X', 'x'))).toBe(true);
+    }
+    expect(shouldRetryPendingExitNotify(new Error('Failed to fetch'))).toBe(true);
+    expect(shouldRetryPendingExitNotify(Object.assign(new Error('aborted'), { name: 'AbortError' }))).toBe(
+      true,
+    );
+
+    const prefs = memoryPreferences();
+    await enqueuePendingExitNotify(prefs, notify(), NOW);
+    const send = vi.fn(async () => {
+      throw new ApiClientError(410, 'EVENT_ENDED', 'ended');
+    });
+    await expect(
+      attemptPendingExitNotify({
+        preferences: prefs,
+        item: notify(),
+        send,
+        timeoutMs: 2500,
+        now: () => NOW,
+      }),
+    ).resolves.toBe('delivered');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await readPendingExitNotifies(prefs, NOW)).toEqual([]);
+    expect(prefs.data.has(PENDING_EXIT_NOTIFIES_KEY)).toBe(false);
+  });
+
+  it('keeps retryable failures with exponential backoff and clears after delivery', async () => {
+    const prefs = memoryPreferences();
+    await enqueuePendingExitNotify(prefs, notify(), NOW);
+    const failing = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    await expect(
+      attemptPendingExitNotify({ preferences: prefs, item: notify(), send: failing, now: () => NOW }),
+    ).resolves.toBe('retry');
+    let items = await readPendingExitNotifies(prefs, NOW);
+    expect(items).toHaveLength(1);
+    expect(items[0].retryCount).toBe(1);
+    expect(items[0].nextRetryAt).toBe(NOW + pendingExitNotifyBackoffMs(1));
+    expect(pendingExitNotifyBackoffMs(1)).toBe(1000);
+    expect(pendingExitNotifyBackoffMs(2)).toBe(2000);
+    expect(pendingExitNotifyBackoffMs(30)).toBe(5 * 60 * 1000);
+
+    // Before nextRetryAt the item is skipped by the flush.
+    const skippedSend = vi.fn(async () => undefined);
+    const skipped = await flushPendingExitNotifies({
+      preferences: prefs,
+      send: skippedSend,
+      isOnline: () => true,
+      now: () => NOW + 500,
+      timeoutMs: 2500,
+    });
+    expect(skippedSend).not.toHaveBeenCalled();
+    expect(skipped).toEqual({ sent: 0, dequeued: 0, kept: 1 });
+
+    // After the backoff window a successful attempt dequeues it.
+    const send = vi.fn(async () => undefined);
+    const outcome = await attemptPendingExitNotify({
+      preferences: prefs,
+      item: items[0],
+      send,
+      now: () => NOW + 2000,
+    });
+    expect(outcome).toBe('delivered');
+    items = await readPendingExitNotifies(prefs, NOW + 2000);
+    expect(items).toEqual([]);
+  });
+
+  it('caps the queue at 50 newest entries and drops entries older than 7 days', async () => {
+    const prefs = memoryPreferences();
+    const many: PendingExitNotify[] = Array.from({ length: MAX_PENDING_EXIT_NOTIFIES + 5 }, (_, i) =>
+      notify({ runId: i + 1, createdAt: NOW + i }),
+    );
+    await prefs.set({ key: PENDING_EXIT_NOTIFIES_KEY, value: JSON.stringify(many) });
+    const capped = await readPendingExitNotifies(prefs, NOW + 100);
+    expect(capped).toHaveLength(MAX_PENDING_EXIT_NOTIFIES);
+    expect(capped[0].runId).toBe(6);
+    expect(capped[capped.length - 1].runId).toBe(55);
+
+    const expired = [
+      notify({ runId: 1, createdAt: NOW - PENDING_EXIT_NOTIFY_TTL_MS - 1 }),
+      notify({ runId: 2, createdAt: NOW - 1000 }),
+    ];
+    await prefs.set({ key: PENDING_EXIT_NOTIFIES_KEY, value: JSON.stringify(expired) });
+    const remaining = await readPendingExitNotifies(prefs, NOW);
+    expect(remaining.map((item) => item.runId)).toEqual([2]);
+    await enqueuePendingExitNotify(prefs, notify({ runId: 3 }), NOW);
+    const persisted = JSON.parse(prefs.data.get(PENDING_EXIT_NOTIFIES_KEY) ?? '[]') as PendingExitNotify[];
+    expect(persisted.map((item) => item.runId)).toEqual([2, 3]);
+  });
+
+  it('flush stays offline-safe and processes due items in order', async () => {
+    const prefs = memoryPreferences();
+    await enqueuePendingExitNotify(prefs, notify({ runId: 1 }), NOW);
+    await enqueuePendingExitNotify(prefs, notify({ runId: 2 }), NOW);
+    const send = vi.fn(async () => undefined);
+    const offline = await flushPendingExitNotifies({
+      preferences: prefs,
+      send,
+      isOnline: () => false,
+      now: () => NOW,
+    });
+    expect(offline).toEqual({ sent: 0, dequeued: 0, kept: 2 });
+    expect(send).not.toHaveBeenCalled();
+
+    const online = await flushPendingExitNotifies({
+      preferences: prefs,
+      send,
+      isOnline: () => true,
+      now: () => NOW,
+    });
+    expect(online).toEqual({ sent: 2, dequeued: 2, kept: 0 });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+});

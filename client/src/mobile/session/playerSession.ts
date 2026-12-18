@@ -13,6 +13,10 @@ export interface PlayerSession {
   n: number;
   started: boolean;
   joinedAt: number;
+  /** V2 P3: LIGHTWEIGHT unless joined with a valid Athlete Token. */
+  entryMode?: 'LIGHTWEIGHT' | 'MEMBER';
+  athleteId?: number | null;
+  serverInstanceId?: string;
 }
 
 const SESSION_KEY = 'orienteering.player.session.v1';
@@ -67,6 +71,14 @@ function parseSession(raw: string): PlayerSession | null {
       n: parsed.n,
       started: parsed.started === true,
       joinedAt: typeof parsed.joinedAt === 'number' ? parsed.joinedAt : 0,
+      entryMode: parsed.entryMode === 'MEMBER' ? 'MEMBER' : 'LIGHTWEIGHT',
+      athleteId:
+        typeof parsed.athleteId === 'number' && Number.isSafeInteger(parsed.athleteId) && parsed.athleteId > 0
+          ? parsed.athleteId
+          : null,
+      ...(typeof parsed.serverInstanceId === 'string' && parsed.serverInstanceId
+        ? { serverInstanceId: parsed.serverInstanceId }
+        : {}),
     };
   } catch {
     return null;

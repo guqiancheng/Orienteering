@@ -1,18 +1,36 @@
 import { Preferences } from '@capacitor/preferences';
 import { apiClient, type OrienteeringApiClient } from '../../shared/api/client';
 import { deletePersistedPhotoStrict, listPersistedPhotos } from '../native/files';
+import {
+  clearActiveRunCredentials,
+  clearAllActiveRunCredentials,
+  clearAthleteSession,
+  loadActiveRunCredentials,
+  loadAthleteSession,
+  saveActiveRunCredentials,
+  type AthleteSession,
+} from '../session/athleteSession';
+import type { PlayerSession } from '../session/playerSession';
+import {
+  attemptPendingExitNotify,
+  enqueuePendingExitNotify,
+  notifyServerExitStrict,
+  type PendingExitNotifySend,
+} from './exitNotifyQueue';
 import { releaseAllPreviewObjectUrls } from './previewUrls';
 import { getRaceStore, type RaceState, type RaceStoreHandle } from './raceStore';
+import { bumpSessionGeneration } from './session';
+import type { ExitIntent, PreferencesLike } from './types';
 import { stopAllUploadQueues, type UploadQueue } from './uploadQueue';
 
-/** Independent persisted key; survives until every photo was removed. */
+/** Independent persisted key; survives until every photo/track file was removed. */
 export const PENDING_CLEANUP_KEY = 'orienteering.player.pending_cleanup.v1';
 /** Mirrors JoinPage's key names without importing the page module. */
 export const PLAYER_SESSION_KEY = 'orienteering.player.session.v1';
 export const JOIN_REQUEST_KEY = 'orienteering.player.join_request.v1';
 export const EXIT_LOCAL_CLEANUP_ERROR_MESSAGE = '本机清理未完成，请重试';
 
-export type ExitIntent = 'CANCEL_REGISTRATION' | 'ABANDON';
+export type { ExitIntent, PreferencesLike };
 
 interface RunExitRequest {
   intent: ExitIntent;
@@ -26,32 +44,49 @@ interface RunActionResponse {
   appeal_state: string | null;
 }
 
-export interface PendingCleanup {
-  runId: number | null;
-  photoFiles: string[];
+export type CleanupScope = 'RACE_LEAVE' | 'TRAINING_LEAVE' | 'MEMBER_LOGOUT';
+
+export interface PendingNotifyRecord {
+  serverInstanceId: string;
+  runId: number;
+  runToken: string;
+  intent: ExitIntent;
+  createdAt: number;
 }
 
-export interface PreferencesLike {
-  get(options: { key: string }): Promise<{ value: string | null }>;
-  set(options: { key: string; value: string }): Promise<void>;
-  remove(options: { key: string }): Promise<void>;
+/**
+ * Single atomic exit journal (design §2.1 / F01). Written in one Preferences.set
+ * before any destructive step; kept until every step succeeded.
+ */
+export interface PendingCleanup {
+  scope: CleanupScope;
+  runId: number | null;
+  photoFiles: string[];
+  trackFiles: string[];
+  needStopService: boolean;
+  pendingNotify: PendingNotifyRecord | null;
 }
 
 export type ExitNavigator = (to: string, options: { replace: boolean }) => void;
 
-type ExitNotify = (
+export type ExitNotify = (
   runId: number,
   runToken: string,
   intent: ExitIntent,
   timeoutMs: number,
 ) => Promise<void>;
 
-interface ExitCleanupDeps {
+export interface ExitCleanupDeps {
   preferences?: PreferencesLike;
   deletePhoto?: (photoFile: string) => Promise<void>;
+  deleteTrack?: (trackFile: string) => Promise<void>;
   listPhotos?: () => Promise<string[]>;
+  listTracks?: () => Promise<string[]>;
   releaseObjectUrls?: () => void;
   notifyExit?: ExitNotify;
+  stopService?: (reason: string) => Promise<void>;
+  isOnline?: () => boolean;
+  now?: () => number;
 }
 
 export interface ExitCurrentRunOptions extends ExitCleanupDeps {
@@ -60,9 +95,21 @@ export interface ExitCurrentRunOptions extends ExitCleanupDeps {
   intent: ExitIntent;
   /** Defaults to true when online and a run token exists. */
   notifyServer?: boolean;
-  isOnline?: () => boolean;
   timeoutMs?: number;
   navigate?: ExitNavigator | null;
+  /**
+   * When omitted the v1.4 legacy flow is used for direct callers/tests.
+   * Every page exit supplies a scope to run the v2 single-atomic protocol.
+   */
+  scope?: CleanupScope;
+  serverInstanceId?: string;
+  athleteId?: number | null;
+  memberSession?: AthleteSession | null;
+  playerSession?: PlayerSession | null;
+  needStopService?: boolean;
+  /** RACE_LEAVE only: keep activeRunCredentials_<serverInstanceId>_<athleteId>. */
+  preserveCredentials?: boolean;
+  redirectTo?: string;
 }
 
 export interface ExitCurrentRunResult {
@@ -74,8 +121,10 @@ export interface ExitCurrentRunResult {
 
 export interface ResumeCleanupOptions extends ExitCleanupDeps {
   handle?: RaceStoreHandle;
+  queue?: UploadQueue | null;
   /** Resolves once store hydration settled; hydration errors still allow cleanup. */
   ready?: Promise<void>;
+  timeoutMs?: number;
 }
 
 export interface ResumeCleanupResult {
@@ -89,6 +138,15 @@ export class ExitCleanupError extends Error {
   constructor(readonly reason: unknown) {
     super(EXIT_LOCAL_CLEANUP_ERROR_MESSAGE);
     this.name = 'ExitCleanupError';
+  }
+}
+
+/** Startup cleanup blocked boot; the router shows a fail-closed retry screen. */
+export class PendingCleanupBlockedError extends Error {
+  readonly code = 'PENDING_CLEANUP_BLOCKED';
+  constructor(readonly reason: unknown) {
+    super('PENDING_CLEANUP_BLOCKED');
+    this.name = 'PendingCleanupBlockedError';
   }
 }
 
@@ -132,6 +190,11 @@ export async function notifyServerExit(
   }
 }
 
+async function defaultStopTrackingService(reason: string): Promise<void> {
+  const { stopTrackProbe } = await import('../native/location');
+  await stopTrackProbe(reason);
+}
+
 function normalizePhotoFiles(files: unknown[]): string[] {
   const unique = new Set<string>();
   for (const file of files) {
@@ -155,6 +218,39 @@ function photosFromState(state: RaceState): string[] {
   return files;
 }
 
+function tracksFromState(state: RaceState): string[] {
+  const maybe = state as RaceState & { pendingTrackFiles?: unknown };
+  return Array.isArray(maybe.pendingTrackFiles)
+    ? normalizePhotoFiles(maybe.pendingTrackFiles)
+    : [];
+}
+
+function parsePendingNotify(raw: unknown): PendingNotifyRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const item = raw as Partial<PendingNotifyRecord>;
+  if (
+    typeof item.serverInstanceId !== 'string' ||
+    !item.serverInstanceId ||
+    typeof item.runId !== 'number' ||
+    !Number.isSafeInteger(item.runId) ||
+    item.runId < 1 ||
+    typeof item.runToken !== 'string' ||
+    !item.runToken ||
+    (item.intent !== 'CANCEL_REGISTRATION' && item.intent !== 'ABANDON') ||
+    typeof item.createdAt !== 'number' ||
+    !Number.isFinite(item.createdAt)
+  ) {
+    return null;
+  }
+  return {
+    serverInstanceId: item.serverInstanceId,
+    runId: item.runId,
+    runToken: item.runToken,
+    intent: item.intent,
+    createdAt: item.createdAt,
+  };
+}
+
 export async function readPendingCleanup(
   preferences: Pick<PreferencesLike, 'get'> = Preferences,
 ): Promise<PendingCleanup | null> {
@@ -167,9 +263,17 @@ export async function readPendingCleanup(
     if (!parsed || typeof parsed !== 'object') {
       return null;
     }
+    const scope: CleanupScope =
+      parsed.scope === 'TRAINING_LEAVE' || parsed.scope === 'MEMBER_LOGOUT'
+        ? parsed.scope
+        : 'RACE_LEAVE';
     return {
+      scope,
       runId: typeof parsed.runId === 'number' ? parsed.runId : null,
       photoFiles: normalizePhotoFiles(Array.isArray(parsed.photoFiles) ? parsed.photoFiles : []),
+      trackFiles: normalizePhotoFiles(Array.isArray(parsed.trackFiles) ? parsed.trackFiles : []),
+      needStopService: parsed.needStopService === true,
+      pendingNotify: parsePendingNotify(parsed.pendingNotify),
     };
   } catch {
     return null;
@@ -194,21 +298,53 @@ async function clearSessionPreferences(preferences: Pick<PreferencesLike, 'remov
   await preferences.remove({ key: JOIN_REQUEST_KEY });
 }
 
+async function readStoredPlayerSession(
+  preferences: Pick<PreferencesLike, 'get'>,
+): Promise<PlayerSession | null> {
+  try {
+    const { value } = await preferences.get({ key: PLAYER_SESSION_KEY });
+    if (!value) return null;
+    return JSON.parse(value) as PlayerSession;
+  } catch {
+    return null;
+  }
+}
+
+function resolveNotifySender(options: ExitCleanupDeps): PendingExitNotifySend {
+  if (options.notifyExit) {
+    const legacy = options.notifyExit;
+    return async (item, timeoutMs) => {
+      await legacy(item.runId, item.runToken, item.intent, timeoutMs);
+    };
+  }
+  return (item, timeoutMs) => notifyServerExitStrict(item, timeoutMs);
+}
+
+function resolveTimeout(options: ExitCleanupDeps & { timeoutMs?: number }): number {
+  return options.timeoutMs ?? DEFAULT_EXIT_NOTIFY_TIMEOUT_MS;
+}
+
 /**
- * Unified run exit (design §4.1). Order is strict:
- * 1. freeze exit + stop upload scheduling + invalidate session generation;
- * 2. notify server (short timeout) when required, online and a run token exists;
- * 3. collect every photo path and persist `pending_cleanup` before clearing;
- * 4. clear raceStore / PlayerSession / JOIN_REQUEST_KEY (never Preferences.clear()
- *    or Directory.Data wholesale), surfacing storage errors for retry;
- * 5. delete each photo, then drop `pending_cleanup` once all succeeded;
- * 6. route replace to `/join`.
+ * Unified run exit.
+ *
+ * v2 (`scope` supplied) follows the irreversible single-atomic protocol:
+ * 1. freeze upload queues and bump session generation;
+ * 2. persist one atomic `pending_cleanup` (including `pendingNotify`);
+ * 3. idempotently enqueue `pending_exit_notifies`, then best-effort send once
+ *    when online (retryable failures stay queued with backoff);
+ * 4. stop native TrackRecorderService when required;
+ * 5. clear scope state (MEMBER_LOGOUT also clears member session + credentials);
+ * 6. delete photo/track files, then drop `pending_cleanup`;
+ * 7. replace-route to the target page.
+ * Any failure keeps `pending_cleanup` and throws `ExitCleanupError` for retry.
+ *
+ * Without `scope` the v1.4 legacy flow is kept for direct callers.
  */
 export function exitCurrentRun(options: ExitCurrentRunOptions): Promise<ExitCurrentRunResult> {
   if (exitInFlight) {
     return exitInFlight;
   }
-  const task = runExit(options).finally(() => {
+  const task = (options.scope ? runAtomicExit(options) : runLegacyExit(options)).finally(() => {
     if (exitInFlight === task) {
       exitInFlight = null;
     }
@@ -217,13 +353,13 @@ export function exitCurrentRun(options: ExitCurrentRunOptions): Promise<ExitCurr
   return task;
 }
 
-async function runExit(options: ExitCurrentRunOptions): Promise<ExitCurrentRunResult> {
+async function runLegacyExit(options: ExitCurrentRunOptions): Promise<ExitCurrentRunResult> {
   const handle = options.handle ?? getRaceStore();
   const preferences = options.preferences ?? Preferences;
   const deletePhoto = options.deletePhoto ?? deletePersistedPhotoStrict;
   const listPhotos = options.listPhotos ?? listPersistedPhotos;
   const isOnline = options.isOnline ?? isOnlineDefault;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_EXIT_NOTIFY_TIMEOUT_MS;
+  const timeoutMs = resolveTimeout(options);
   const navigate = options.navigate === undefined ? appExitNavigator : options.navigate;
   const releaseUrls = options.releaseObjectUrls ?? releaseAllPreviewObjectUrls;
   const notifyExit = options.notifyExit ?? notifyServerExit;
@@ -265,7 +401,10 @@ async function runExit(options: ExitCurrentRunOptions): Promise<ExitCurrentRunRe
   ]);
   releaseUrls();
   try {
-    await writePendingCleanup({ runId, photoFiles }, preferences);
+    await preferences.set({
+      key: PENDING_CLEANUP_KEY,
+      value: JSON.stringify({ runId, photoFiles }),
+    });
   } catch (error) {
     throw new ExitCleanupError(error);
   }
@@ -294,10 +433,203 @@ async function runExit(options: ExitCurrentRunOptions): Promise<ExitCurrentRunRe
   return { runId, photoFiles, notifyAttempted };
 }
 
+async function runAtomicExit(options: ExitCurrentRunOptions): Promise<ExitCurrentRunResult> {
+  const handle = options.handle ?? getRaceStore();
+  const preferences = options.preferences ?? Preferences;
+  const deletePhoto = options.deletePhoto ?? deletePersistedPhotoStrict;
+  const deleteTrack = options.deleteTrack ?? deletePersistedPhotoStrict;
+  const listPhotos = options.listPhotos ?? listPersistedPhotos;
+  const listTracks = options.listTracks ?? (async () => []);
+  const isOnline = options.isOnline ?? isOnlineDefault;
+  const timeoutMs = resolveTimeout(options);
+  const navigate = options.navigate === undefined ? appExitNavigator : options.navigate;
+  const releaseUrls = options.releaseObjectUrls ?? releaseAllPreviewObjectUrls;
+  const stopService = options.stopService ?? defaultStopTrackingService;
+  const send = resolveNotifySender(options);
+  const now = options.now ?? (() => Date.now());
+
+  // 1. Freeze: stop scheduling, bump generation, invalidate in-flight callbacks.
+  options.queue?.stop();
+  stopAllUploadQueues();
+  bumpSessionGeneration();
+  handle.store.getState().invalidateSession();
+
+  const stateBefore = handle.store.getState();
+  const run = stateBefore.run;
+  const previous = await readPendingCleanup(preferences);
+  const scope: CleanupScope = previous?.scope ?? options.scope ?? 'RACE_LEAVE';
+  const runId = run?.runId ?? previous?.runId ?? options.playerSession?.runId ?? null;
+  const memberSession =
+    options.memberSession !== undefined
+      ? options.memberSession
+      : await loadAthleteSession(preferences);
+  const playerSession =
+    options.playerSession ?? (await readStoredPlayerSession(preferences));
+
+  let listed: string[] = [];
+  try {
+    listed = await listPhotos();
+  } catch {
+    listed = [];
+  }
+  let listedTracks: string[] = [];
+  try {
+    listedTracks = await listTracks();
+  } catch {
+    listedTracks = [];
+  }
+  const photoFiles = normalizePhotoFiles([
+    ...photosFromState(stateBefore),
+    ...(previous?.photoFiles ?? []),
+    ...listed,
+  ]);
+  const trackFiles = normalizePhotoFiles([
+    ...tracksFromState(stateBefore),
+    ...(previous?.trackFiles ?? []),
+    ...listedTracks,
+  ]);
+
+  let pendingNotify: PendingNotifyRecord | null = previous?.pendingNotify ?? null;
+  const shouldNotify = options.notifyServer !== false && run !== null && Boolean(run.runToken);
+  if (!pendingNotify && shouldNotify && run) {
+    const serverInstanceId =
+      options.serverInstanceId ??
+      memberSession?.serverInstanceId ??
+      playerSession?.serverInstanceId ??
+      'local';
+    pendingNotify = {
+      serverInstanceId,
+      runId: run.runId,
+      runToken: run.runToken,
+      intent: options.intent,
+      createdAt: now(),
+    };
+  }
+  const needStopService = options.needStopService ?? previous?.needStopService ?? false;
+
+  // 2. Single atomic persistence of pending_cleanup (including pendingNotify).
+  releaseUrls();
+  const record: PendingCleanup = {
+    scope,
+    runId,
+    photoFiles,
+    trackFiles,
+    needStopService,
+    pendingNotify,
+  };
+  try {
+    await writePendingCleanup(record, preferences);
+  } catch (error) {
+    throw new ExitCleanupError(error);
+  }
+
+  // 3. Enqueue idempotently, then attempt one short send when online.
+  let notifyAttempted = false;
+  if (pendingNotify) {
+    try {
+      await enqueuePendingExitNotify(preferences, pendingNotify, now());
+    } catch (error) {
+      throw new ExitCleanupError(error);
+    }
+    if (isOnline()) {
+      notifyAttempted = true;
+      try {
+        await attemptPendingExitNotify({
+          preferences,
+          item: { ...pendingNotify, retryCount: 0 },
+          send,
+          timeoutMs,
+          now,
+        });
+      } catch (error) {
+        throw new ExitCleanupError(error);
+      }
+    }
+  }
+
+  // 4. Stop native track recorder service and await listener/file cleanup.
+  if (needStopService) {
+    try {
+      await stopService('USER_EXIT');
+    } catch (error) {
+      throw new ExitCleanupError(error);
+    }
+  }
+
+  // 5. Clear scope state; never Preferences.clear() / Directory.Data wholesale.
+  try {
+    if (scope === 'MEMBER_LOGOUT') {
+      await clearAthleteSession(preferences);
+      await clearAllActiveRunCredentials(preferences, {
+        serverInstanceId: memberSession?.serverInstanceId,
+        athleteId: options.athleteId ?? memberSession?.athlete.id ?? null,
+      });
+      await handle.clearPersisted();
+      await clearSessionPreferences(preferences);
+    } else {
+      if (options.preserveCredentials && memberSession && playerSession) {
+        const athleteId = playerSession.athleteId ?? memberSession.athlete.id;
+        const serverInstanceId =
+          playerSession.serverInstanceId ?? memberSession.serverInstanceId;
+        if (
+          serverInstanceId &&
+          athleteId &&
+          (playerSession.entryMode === 'MEMBER' || memberSession.athlete.id === athleteId)
+        ) {
+          await saveActiveRunCredentials(
+            serverInstanceId,
+            athleteId,
+            { ...playerSession, entryMode: 'MEMBER', athleteId },
+            now(),
+            preferences,
+          );
+        }
+      } else if (memberSession && runId !== null) {
+        const athleteId = options.athleteId ?? playerSession?.athleteId ?? memberSession.athlete.id;
+        const stored = await loadActiveRunCredentials(
+          memberSession.serverInstanceId,
+          athleteId,
+          preferences,
+        );
+        if (stored && stored.session.runId === runId) {
+          await clearActiveRunCredentials(
+            memberSession.serverInstanceId,
+            athleteId,
+            preferences,
+          );
+        }
+      }
+      await handle.clearPersisted();
+      await clearSessionPreferences(preferences);
+    }
+  } catch (error) {
+    throw new ExitCleanupError(error);
+  }
+
+  // 6. Delete files; only then drop pending_cleanup.
+  try {
+    for (const file of photoFiles) {
+      await deletePhoto(file);
+    }
+    for (const file of trackFiles) {
+      await deleteTrack(file);
+    }
+    await removePendingCleanup(preferences);
+  } catch (error) {
+    throw new ExitCleanupError(error);
+  }
+
+  // 7. Navigate to the caller-defined destination.
+  navigate?.(options.redirectTo ?? '/join', { replace: true });
+
+  return { runId, photoFiles, notifyAttempted };
+}
+
 /**
- * Startup recovery: if a previous exit was interrupted before finishing, clear
- * the leftover session and delete the recorded photos before the app renders.
- * Returns null when there is nothing pending.
+ * Startup recovery: finish the single-atomic exit journal. Enqueues
+ * `pendingNotify` first (idempotent), stops the native service, clears the
+ * scope state, deletes files and only then drops `pending_cleanup`.
+ * On failure the journal stays and startup must block (fail-closed).
  */
 export async function resumePendingCleanup(
   options: ResumeCleanupOptions = {},
@@ -305,29 +637,79 @@ export async function resumePendingCleanup(
   const handle = options.handle ?? getRaceStore();
   const preferences = options.preferences ?? Preferences;
   const deletePhoto = options.deletePhoto ?? deletePersistedPhotoStrict;
+  const deleteTrack = options.deleteTrack ?? deletePersistedPhotoStrict;
+  const stopService = options.stopService ?? defaultStopTrackingService;
+  const isOnline = options.isOnline ?? isOnlineDefault;
+  const timeoutMs = resolveTimeout(options);
+  const send = resolveNotifySender(options);
+  const now = options.now ?? (() => Date.now());
 
   const record = await readPendingCleanup(preferences);
   if (!record) {
     return null;
   }
+  options.queue?.stop();
   stopAllUploadQueues();
+  bumpSessionGeneration();
   handle.store.getState().invalidateSession();
   if (options.ready) {
     await options.ready.catch(() => undefined);
   } else {
     await handle.ready.catch(() => undefined);
   }
+
+  if (record.pendingNotify) {
+    try {
+      await enqueuePendingExitNotify(preferences, record.pendingNotify, now());
+    } catch (error) {
+      throw new ExitCleanupError(error);
+    }
+    if (isOnline()) {
+      try {
+        await attemptPendingExitNotify({
+          preferences,
+          item: { ...record.pendingNotify, retryCount: 0 },
+          send,
+          timeoutMs,
+          now,
+        });
+      } catch (error) {
+        throw new ExitCleanupError(error);
+      }
+    }
+  }
+
+  if (record.needStopService) {
+    try {
+      await stopService('CRASH_RECOVERY');
+    } catch (error) {
+      throw new ExitCleanupError(error);
+    }
+  }
+
   try {
+    if (record.scope === 'MEMBER_LOGOUT') {
+      const memberSession = await loadAthleteSession(preferences);
+      await clearAthleteSession(preferences);
+      await clearAllActiveRunCredentials(preferences, {
+        serverInstanceId: memberSession?.serverInstanceId,
+        athleteId: memberSession?.athlete.id ?? null,
+      });
+    }
     await handle.clearPersisted();
     await clearSessionPreferences(preferences);
   } catch (error) {
     throw new ExitCleanupError(error);
   }
+
   let deleted = 0;
   try {
     for (const file of record.photoFiles) {
       await deletePhoto(file);
       deleted += 1;
+    }
+    for (const file of record.trackFiles) {
+      await deleteTrack(file);
     }
     await removePendingCleanup(preferences);
   } catch (error) {
