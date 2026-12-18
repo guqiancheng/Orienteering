@@ -22,6 +22,7 @@ from app.services.analysis import (
     build_event_analysis,
     build_track_reference,
     load_owner_segments,
+    read_snapshot,
 )
 from app.services.run_helpers import get_event, get_run
 
@@ -48,8 +49,9 @@ def get_admin_event_analysis(
     scope: Annotated[AnalysisScope, Query()] = AnalysisScope.RACE,
 ) -> EventAnalysisResponse:
     require_admin(request)
-    event = get_event(db, id)
-    return build_event_analysis(db, event, scope=scope)
+    with read_snapshot(db):
+        event = get_event(db, id)
+        return build_event_analysis(db, event, scope=scope)
 
 
 @router.get(

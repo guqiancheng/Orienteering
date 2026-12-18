@@ -1496,3 +1496,207 @@ def test_p6_poster_api_wires_race_only_track_heatmap(tmp_path: Path) -> None:
         Image.open(io.BytesIO(empty_heat.content)) as heat_image,
     ):
         assert heat_image.height == plain_image.height
+
+
+def test_p6_analysis_uses_one_snapshot_across_concurrent_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    holder: dict[str, Any] = {}
+    settings_holder: dict[str, Settings] = {}
+
+    def seed(db: Session) -> None:
+        settings = settings_holder["settings"]
+        event = _seed_event(db, name="一致快照赛")
+        athlete = _seed_athlete(db)
+        run, _ = _seed_race_run(
+            db, settings, event, athlete=athlete, started_elapsed_ms=None
+        )
+        _add_race_track(
+            db,
+            run,
+            points=[
+                _gcj_point((116.3960, 39.9070), 0),
+                _gcj_point((116.3970, 39.9070), 1000),
+            ],
+            uploaded_at=1000,
+        )
+        holder.update(event=event.id, run=run.id)
+
+    db_path = tmp_path / "coach_analysis_test.db"
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    settings = Settings(
+        amap_web_service_key="",
+        admin_password="test-admin-password",
+        app_secret_key="test-secret-coach-analysis",
+        review_window_seconds=120,
+        public_base_url="http://127.0.0.1:18540",
+        data_dir=data_dir,
+        database_url=f"sqlite:///{db_path.as_posix()}",
+        cors_origins=("*",),
+    )
+    settings_holder["settings"] = settings
+    engine = create_db_engine(settings.database_url)
+    Base.metadata.create_all(engine)
+    session_factory = create_session_factory(engine)
+    with session_factory() as db:
+        seed(db)
+        db.commit()
+
+    original_bbox = analysis_service._compute_heat_bbox
+
+    def _bbox_then_upload(
+        db: Session, event_id: int, scope: AnalysisScope
+    ) -> tuple[float, float, float, float] | None:
+        bbox = original_bbox(db, event_id, scope)
+        with session_factory() as writer:
+            race_run = writer.get(Run, holder["run"])
+            assert race_run is not None
+            _add_race_track(
+                writer,
+                race_run,
+                points=[_gcj_point((116.4900, 39.9070), 0)],
+                segment_key="dev9:boot-9:0",
+                segment_seq=2,
+                start_boot_id="boot-9",
+                start_elapsed_ms=2000,
+                uploaded_at=2000,
+            )
+            writer.commit()
+        return bbox
+
+    monkeypatch.setattr(analysis_service, "_compute_heat_bbox", _bbox_then_upload)
+    with session_factory() as db:
+        event = db.get(Event, holder["event"])
+        assert event is not None
+        stale = build_event_analysis(db, event, scope=AnalysisScope.RACE)
+    assert stale.segment_count == 1
+    assert stale.point_count == 2
+    assert stale.max_uploaded_at == 1000
+    assert stale.cache_key == f"analysis:v1:{holder['event']}:RACE:1000:1"
+    assert stale.heatmap is not None
+    assert stale.heatmap.bbox_gcj02 is not None
+    assert stale.heatmap.bbox_gcj02[2] < 116.40
+    assert sum(stale.heatmap.values) == pytest.approx(2)
+    assert stale.previews[0].point_count == 2
+
+    monkeypatch.setattr(analysis_service, "_compute_heat_bbox", original_bbox)
+    with session_factory() as db:
+        event = db.get(Event, holder["event"])
+        assert event is not None
+        fresh = build_event_analysis(db, event, scope=AnalysisScope.RACE)
+    assert fresh.segment_count == 2
+    assert fresh.point_count == 3
+    assert fresh.max_uploaded_at == 2000
+    assert fresh.cache_key == f"analysis:v1:{holder['event']}:RACE:2000:2"
+    assert fresh.heatmap is not None
+    assert fresh.heatmap.bbox_gcj02 is not None
+    assert fresh.heatmap.bbox_gcj02[2] > 116.45
+    assert sum(fresh.heatmap.values) == pytest.approx(3)
+
+
+def test_g28_analysis_memory_is_bounded_across_owner_and_segment_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(analysis_service, "MAX_PREVIEW_OWNERS", 0)
+    holder: dict[str, Any] = {}
+    settings_holder: dict[str, Settings] = {}
+    total_points = 1_200
+
+    def seed(db: Session) -> None:
+        settings = settings_holder["settings"]
+        athlete = _seed_athlete(db)
+        shapes = {
+            "baseline": (2, 3, 200),
+            "many_owners": (400, 1, 3),
+            "many_segments": (2, 200, 3),
+        }
+        event_ids: dict[str, int] = {}
+        for name, (owner_count, segments_per_owner, points_per_segment) in shapes.items():
+            event = _seed_event(db, name=f"内存边界-{name}")
+            event_ids[name] = event.id
+            for owner_index in range(owner_count):
+                run, _ = _seed_race_run(
+                    db, settings, event, athlete=athlete, started_elapsed_ms=None
+                )
+                for segment_index in range(segments_per_owner):
+                    points = [
+                        _gcj_point(
+                            (116.3960, 39.9070),
+                            segment_index * 100_000 + point_index * 1_000,
+                        )
+                        for point_index in range(points_per_segment)
+                    ]
+                    _add_race_track(
+                        db,
+                        run,
+                        points=points,
+                        segment_key=f"dev{owner_index}:boot-{segment_index}:0",
+                        segment_seq=segment_index + 1,
+                        start_boot_id=f"boot-{segment_index}",
+                        start_elapsed_ms=segment_index * 1_000,
+                        uploaded_at=1_000 + owner_index * 1_000 + segment_index,
+                    )
+        holder["events"] = event_ids
+        holder["shapes"] = shapes
+
+    db_path = tmp_path / "coach_analysis_test.db"
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    settings = Settings(
+        amap_web_service_key="",
+        admin_password="test-admin-password",
+        app_secret_key="test-secret-coach-analysis",
+        review_window_seconds=120,
+        public_base_url="http://127.0.0.1:18540",
+        data_dir=data_dir,
+        database_url=f"sqlite:///{db_path.as_posix()}",
+        cors_origins=("*",),
+    )
+    settings_holder["settings"] = settings
+    engine = create_db_engine(settings.database_url)
+    Base.metadata.create_all(engine)
+    session_factory = create_session_factory(engine)
+    with session_factory() as db:
+        seed(db)
+        db.commit()
+
+    statement_count = {"count": 0}
+
+    def _before_execute(*_args: Any, **_kwargs: Any) -> None:
+        statement_count["count"] += 1
+
+    sa_event.listen(engine, "before_cursor_execute", _before_execute)
+    peaks: dict[str, int] = {}
+    queries: dict[str, int] = {}
+    tracemalloc.start()
+    try:
+        for name in ("baseline", "many_owners", "many_segments"):
+            owner_count, segments_per_owner, _points = holder["shapes"][name]
+            with session_factory() as db:
+                event = db.get(Event, holder["events"][name])
+                assert event is not None
+                statement_count["count"] = 0
+                tracemalloc.reset_peak()
+                result = build_event_analysis(db, event, scope=AnalysisScope.RACE)
+                _current, peak_bytes = tracemalloc.get_traced_memory()
+            peaks[name] = peak_bytes
+            queries[name] = statement_count["count"]
+            assert result.track_count == owner_count
+            assert result.segment_count == owner_count * segments_per_owner
+            assert result.point_count == total_points
+            assert result.previews == []
+            assert result.heatmap is not None
+            assert sum(result.heatmap.values) == pytest.approx(total_points)
+            assert len(result.heatmap.values) <= HEATMAP_MAX_DIM * HEATMAP_MAX_DIM
+            del result
+    finally:
+        tracemalloc.stop()
+        sa_event.remove(engine, "before_cursor_execute", _before_execute)
+
+    assert queries["baseline"] == queries["many_owners"] == queries["many_segments"]
+    assert queries["baseline"] <= 6
+    assert peaks["many_owners"] - peaks["baseline"] < 192 * 1024
+    assert peaks["many_segments"] - peaks["baseline"] < 192 * 1024
+    assert peaks["many_owners"] < 4 * 1024 * 1024
+    assert peaks["many_segments"] < 4 * 1024 * 1024
