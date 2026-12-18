@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -140,6 +140,11 @@ export default function SettingsPage({
     };
   }, [initialSession, initialServerUrl]);
 
+  const refreshAthleteSession = useCallback(async () => {
+    const stored = await loadActiveAthleteSession().catch(() => null);
+    setAthleteSession(stored);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     void loadActiveAthleteSession()
@@ -211,6 +216,7 @@ export default function SettingsPage({
     try {
       const saved = await saveServerUrl(normalized);
       setServerUrl(saved);
+      await refreshAthleteSession();
       setUrlNotice({
         tone: 'success',
         text: saved ? '服务器地址已保存，后续请求将使用该地址。' : '已恢复为默认地址。',
@@ -229,6 +235,7 @@ export default function SettingsPage({
     try {
       await saveServerUrl('');
       setServerUrl('');
+      await refreshAthleteSession();
       setUrlNotice({ tone: 'success', text: '已恢复为默认地址，后续请求将使用默认地址。' });
     } catch {
       setUrlNotice({ tone: 'error', text: '恢复默认地址失败：无法写入本机存储，请检查存储权限后重试。' });

@@ -20,6 +20,8 @@ import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import { MOBILE_ROUTES } from '../paths';
 import {
   clearAthleteSession,
+  invalidateAthleteSessionIfCurrent,
+  isSameAthleteSession,
   loadActiveAthleteSession,
   loadAthleteHistoryCache,
   saveAthleteHistoryCache,
@@ -143,6 +145,10 @@ export default function AthleteHubPage({
   const [posterLoading, setPosterLoading] = useState(false);
   const [posterError, setPosterError] = useState<string | null>(null);
   const posterUrlRef = useRef<string | null>(null);
+  const mountedRef = useRef(false);
+  const syncAbortRef = useRef<AbortController | null>(null);
+  const syncSequenceRef = useRef(0);
+  const sessionIdentityRef = useRef<AthleteSession | null>(initialSession ?? null);
 
   const revokePoster = useCallback(() => {
     if (posterUrlRef.current) {
@@ -153,7 +159,12 @@ export default function AthleteHubPage({
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      syncSequenceRef.current += 1;
+      syncAbortRef.current?.abort();
+      syncAbortRef.current = null;
       if (posterUrlRef.current) {
         URL.revokeObjectURL(posterUrlRef.current);
         posterUrlRef.current = null;
@@ -162,35 +173,64 @@ export default function AthleteHubPage({
   }, []);
 
   const syncHistory = useCallback(async (target: AthleteSession) => {
+    const sequence = (syncSequenceRef.current += 1);
+    syncAbortRef.current?.abort();
+    const controller = new AbortController();
+    syncAbortRef.current = controller;
+    const isStillCurrent = () =>
+      mountedRef.current &&
+      syncSequenceRef.current === sequence &&
+      sessionIdentityRef.current !== null &&
+      isSameAthleteSession(sessionIdentityRef.current, target);
+
     setSyncState('syncing');
     setSyncMessage(null);
     try {
       const response = await apiClient.request('get', '/api/v1/athlete/runs', {
         token: target.token,
+        signal: controller.signal,
       });
+      if (!isStillCurrent()) return;
       const next = response.items ?? [];
-      setItems(next);
       const saved = await saveAthleteHistoryCache(
         target.serverInstanceId,
         target.athlete.id,
         next,
       );
+      if (!isStillCurrent()) return;
+      setItems(next);
       setSyncedAt(saved.syncedAt);
       setSyncState('synced');
     } catch (error) {
+      if (!isStillCurrent()) return;
       if (isApiClientError(error) && (error.status === 401 || error.status === 403)) {
-        await clearAthleteSession().catch(() => undefined);
-        setSession(null);
-        setSyncState('auth-error');
+        const cleared = await invalidateAthleteSessionIfCurrent(
+          target,
+          isStillCurrent,
+        ).catch(() => false);
+        if (!isStillCurrent()) return;
+        if (cleared) {
+          sessionIdentityRef.current = null;
+          setSession(null);
+          setSyncState('auth-error');
+        } else {
+          setSyncState('offline');
+          setSyncMessage('当前队员登录状态已变化，请重新进入队员主页。');
+        }
         return;
       }
       setSyncState('offline');
       setSyncMessage(describeAthleteSyncError(error));
+    } finally {
+      if (syncAbortRef.current === controller) {
+        syncAbortRef.current = null;
+      }
     }
   }, []);
 
   useEffect(() => {
     if (initialSession !== undefined) {
+      sessionIdentityRef.current = initialSession;
       if (initialSession && initialCache === undefined) {
         let cancelled = false;
         void loadAthleteHistoryCache(initialSession.serverInstanceId, initialSession.athlete.id)
@@ -213,10 +253,12 @@ export default function AthleteHubPage({
       const active = await loadActiveAthleteSession().catch(() => null);
       if (cancelled) return;
       if (!active) {
+        sessionIdentityRef.current = null;
         setSession(null);
         setSessionLoaded(true);
         return;
       }
+      sessionIdentityRef.current = active;
       setSession(active);
       const cached = await loadAthleteHistoryCache(
         active.serverInstanceId,
@@ -284,8 +326,12 @@ export default function AthleteHubPage({
   const confirmLogout = async () => {
     setLogoutBusy(true);
     setLogoutError(null);
+    syncSequenceRef.current += 1;
+    syncAbortRef.current?.abort();
+    syncAbortRef.current = null;
     try {
       await clearAthleteSession();
+      sessionIdentityRef.current = null;
       setLogoutOpen(false);
       navigate(MOBILE_ROUTES.JOIN, { replace: true });
     } catch {

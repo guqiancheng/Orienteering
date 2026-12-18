@@ -24,7 +24,9 @@ import {
   athleteHistoryCacheKey,
   buildAthleteSession,
   clearAthleteSession,
+  invalidateAthleteSessionIfCurrent,
   isAthleteSessionUsable,
+  isSameAthleteSession,
   loadActiveAthleteSession,
   loadAthleteHistoryCache,
   loadAthleteSession,
@@ -223,6 +225,78 @@ describe('G05 athlete history cache isolation', () => {
       (await loadAthleteHistoryCache('srv-a', 1))?.items[0].event_name,
     ).toBe('A服历史');
     expect(sessionA.serverInstanceId).toBe('srv-a');
+  });
+});
+
+describe('R2 stale 401 invalidation guard', () => {
+  it('keeps a newer account session when a delayed 401 from the previous account resolves', async () => {
+    apiClient.setBaseUrl('http://srv-a.local:8000');
+    const sessionA = buildAthleteSession(loginResponse(), 'http://srv-a.local:8000', 1_000);
+    await saveAthleteSession(sessionA);
+    await saveAthleteHistoryCache('srv-a', 1, [raceSummary({ event_name: 'A历史' })], 1_100);
+
+    let rejectRequest!: (error: unknown) => void;
+    const pending401 = new Promise<never>((_resolve, reject) => {
+      rejectRequest = reject;
+    }).catch((error: unknown) => error);
+
+    apiClient.setBaseUrl('http://srv-b.local:8000');
+    const sessionB = buildAthleteSession(
+      loginResponse({
+        token: 'tok-b2',
+        server_instance_id: 'srv-b',
+        athlete: { ...loginResponse().athlete, id: 2, member_code: 'B002', name: '王芳' },
+      }),
+      'http://srv-b.local:8000',
+      2_000,
+    );
+    await saveAthleteSession(sessionB);
+
+    rejectRequest(new ApiClientError(401, 'TOKEN_EXPIRED', 'expired'));
+    const delayedError = await pending401;
+    expect(delayedError).toBeInstanceOf(ApiClientError);
+
+    const cleared = await invalidateAthleteSessionIfCurrent(sessionA, () => true);
+    expect(cleared).toBe(false);
+    const activeB = await loadActiveAthleteSession(2_100);
+    expect(activeB?.token).toBe('tok-b2');
+    expect(activeB?.athlete.id).toBe(2);
+    expect((await loadAthleteHistoryCache('srv-a', 1))?.items[0].event_name).toBe('A历史');
+  });
+
+  it('clears the matching current session and keeps its isolated history cache', async () => {
+    apiClient.setBaseUrl('http://srv-a.local:8000');
+    const sessionA = buildAthleteSession(loginResponse(), 'http://srv-a.local:8000', 1_000);
+    await saveAthleteSession(sessionA);
+    await saveAthleteHistoryCache('srv-a', 1, [raceSummary()], 1_100);
+
+    const cleared = await invalidateAthleteSessionIfCurrent(sessionA, () => true);
+    expect(cleared).toBe(true);
+    expect(await loadAthleteSession()).toBeNull();
+    expect((await loadAthleteHistoryCache('srv-a', 1))?.items).toHaveLength(1);
+  });
+
+  it('does nothing when the request was cancelled or its component unmounted', async () => {
+    apiClient.setBaseUrl('http://srv-a.local:8000');
+    const sessionA = buildAthleteSession(loginResponse(), 'http://srv-a.local:8000', 1_000);
+    await saveAthleteSession(sessionA);
+
+    const cleared = await invalidateAthleteSessionIfCurrent(sessionA, () => false);
+    expect(cleared).toBe(false);
+    expect((await loadActiveAthleteSession(2_000))?.token).toBe('tok-a1');
+  });
+
+  it('compares token, server instance, athlete id and server base url', () => {
+    const base = buildAthleteSession(loginResponse(), 'http://srv-a.local:8000', 1_000);
+    expect(isSameAthleteSession(base, { ...base })).toBe(true);
+    expect(isSameAthleteSession(base, { ...base, token: 'other' })).toBe(false);
+    expect(isSameAthleteSession(base, { ...base, serverInstanceId: 'srv-b' })).toBe(false);
+    expect(
+      isSameAthleteSession(base, { ...base, athlete: { ...base.athlete, id: 2 } }),
+    ).toBe(false);
+    expect(isSameAthleteSession(base, { ...base, serverBaseUrl: 'http://srv-b.local:8000' })).toBe(
+      false,
+    );
   });
 });
 

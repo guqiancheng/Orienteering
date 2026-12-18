@@ -152,6 +152,37 @@ export function isAthleteSessionUsable(
   );
 }
 
+/** 判断两个队员会话是否属于同一账号、服务器实例、令牌与服务器地址。 */
+export function isSameAthleteSession(
+  a: AthleteSession | null | undefined,
+  b: AthleteSession | null | undefined,
+): boolean {
+  return Boolean(
+    a &&
+      b &&
+      a.token === b.token &&
+      a.serverInstanceId === b.serverInstanceId &&
+      a.athlete.id === b.athlete.id &&
+      normalizeBaseUrl(a.serverBaseUrl) === normalizeBaseUrl(b.serverBaseUrl),
+  );
+}
+
+/**
+ * 仅在目标会话仍是当前持久化会话（且请求未被取消/卸载）时才清除队员会话。
+ * 用于延迟到达的 401/403：若期间已切换到新账号或新服务器，绝不误删当前会话。
+ */
+export async function invalidateAthleteSessionIfCurrent(
+  target: AthleteSession,
+  isStillCurrent: () => boolean = () => true,
+): Promise<boolean> {
+  if (!isStillCurrent()) return false;
+  const stored = await loadAthleteSession();
+  if (!stored || !isSameAthleteSession(stored, target)) return false;
+  if (!isStillCurrent()) return false;
+  await clearAthleteSession();
+  return true;
+}
+
 /**
  * 读取对当前生效服务器有效的队员会话。
  * 切换服务器地址后旧服会话不再生效（缓存槽位仍按 server_instance_id 保留）。
