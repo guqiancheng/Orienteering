@@ -918,3 +918,125 @@ def test_athlete_run_detail_hides_pending_clock_duration(
         f"{API}/athlete/runs/{self_clock_run.id}/poster.png", headers=bearer(token)
     )
     assert poster.status_code == 200 and poster.content.startswith(b"\x89PNG")
+
+
+def test_athlete_history_clock_review_projection_matches_admin_history(
+    app_client, db_session: Session, test_settings
+) -> None:
+    event = new_event(db_session, status="ENDED", name="核时历史赛")
+    athlete = new_athlete(db_session, "M700", name="核时队员", pin="2468")
+    common = {
+        "player_name": "核时队员",
+        "athlete_id": athlete.id,
+        "entry_mode": "MEMBER",
+        "phase": "CLOSED",
+        "finish_type": "FINISHED",
+        "upload_state": "READY",
+        "clock_anomaly": True,
+    }
+    pending_run = new_run(
+        db_session,
+        event,
+        "P1",
+        **common,
+        outcome="VALID",
+        clock_review_state="PENDING",
+        duration_ms=12_345,
+        result_ready_at=100,
+    )
+    rejected_run = new_run(
+        db_session,
+        event,
+        "R1",
+        **common,
+        outcome="INVALID",
+        appeal_state="REJECTED",
+        clock_review_state="REJECTED",
+        duration_ms=12_346,
+        result_ready_at=200,
+    )
+    approved_run = new_run(
+        db_session,
+        event,
+        "A1",
+        **common,
+        outcome="VALID",
+        clock_review_state="APPROVED",
+        duration_ms=13_000,
+        approved_duration_ms=11_500,
+        result_ready_at=300,
+    )
+    normal_run = new_run(
+        db_session,
+        event,
+        "N1",
+        **{**common, "clock_anomaly": False},
+        outcome="VALID",
+        clock_review_state="NONE",
+        duration_ms=20_000,
+        result_ready_at=400,
+    )
+    db_session.commit()
+    token = login(app_client, "M700", "2468").json()["token"]
+    headers = bearer(token)
+
+    runs = app_client.get(f"{API}/athlete/runs", headers=headers)
+    assert runs.status_code == 200
+    items = {item["id"]: item for item in runs.json()["items"]}
+    assert set(items) == {
+        pending_run.id,
+        rejected_run.id,
+        approved_run.id,
+        normal_run.id,
+    }
+    for hidden_id in (pending_run.id, rejected_run.id):
+        hidden_item = items[hidden_id]
+        assert hidden_item["duration_ms"] is None
+        assert hidden_item["effective_duration_ms"] is None
+        assert hidden_item["rank"] is None
+    approved_item = items[approved_run.id]
+    assert approved_item["duration_ms"] == 13_000
+    assert approved_item["effective_duration_ms"] == 11_500
+    assert approved_item["rank"] == 1
+    normal_item = items[normal_run.id]
+    assert normal_item["duration_ms"] == 20_000
+    assert normal_item["effective_duration_ms"] == 20_000
+    assert normal_item["rank"] == 2
+
+    history = app_client.get(
+        f"{API}/admin/athletes/{athlete.id}/history",
+        headers=web_headers(test_settings),
+    )
+    assert history.status_code == 200
+    admin_items = {item["id"]: item for item in history.json()["items"]}
+    assert set(admin_items) == set(items)
+    for run_id, item in items.items():
+        for field in (
+            "kind",
+            "duration_ms",
+            "effective_duration_ms",
+            "rank",
+            "outcome",
+            "provisional",
+        ):
+            assert admin_items[run_id][field] == item[field]
+
+    for hidden_id in (pending_run.id, rejected_run.id):
+        detail = app_client.get(f"{API}/athlete/runs/{hidden_id}", headers=headers)
+        assert detail.status_code == 200
+        assert detail.json()["duration_ms"] is None
+        assert detail.json()["approved_duration_ms"] is None
+    approved_detail = app_client.get(
+        f"{API}/athlete/runs/{approved_run.id}", headers=headers
+    )
+    assert approved_detail.status_code == 200
+    assert approved_detail.json()["duration_ms"] == 13_000
+    assert approved_detail.json()["approved_duration_ms"] == 11_500
+
+    for run_id in (pending_run.id, rejected_run.id, approved_run.id):
+        poster = app_client.get(
+            f"{API}/athlete/runs/{run_id}/poster.png", headers=headers
+        )
+        assert poster.status_code == 200
+        assert poster.headers["content-type"] == "image/png"
+        assert poster.content.startswith(b"\x89PNG")

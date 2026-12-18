@@ -75,9 +75,23 @@ def build_athlete_history(
     for run in race_runs:
         event = events[run.event_id]
         rank = ranks.get((run.event_id, run.id))
-        effective = state.effective_duration_ms(
-            run.approved_duration_ms, run.duration_ms
+        hide_duration = run.clock_review_state in (
+            state.CLOCK_PENDING,
+            state.CLOCK_REJECTED,
         )
+        if hide_duration:
+            duration_ms = None
+            effective_duration_ms = None
+        else:
+            duration_ms = run.duration_ms
+            approved_duration_ms = (
+                run.approved_duration_ms
+                if run.clock_review_state == state.CLOCK_APPROVED
+                else None
+            )
+            effective_duration_ms = state.effective_duration_ms(
+                approved_duration_ms, duration_ms
+            )
         timestamp = (
             run.result_ready_at
             or run.finished_at_device
@@ -98,8 +112,8 @@ def build_athlete_history(
             phase=run.phase,
             finish_type=run.finish_type,
             training_status=None,
-            duration_ms=run.duration_ms,
-            effective_duration_ms=effective,
+            duration_ms=duration_ms,
+            effective_duration_ms=effective_duration_ms,
             track_status=run.track_status,
             provisional=event.status != "ENDED",
             expired=False,
