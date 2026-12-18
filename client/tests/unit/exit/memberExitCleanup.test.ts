@@ -576,6 +576,26 @@ describe('single-atomic exit cleanup (G08)', () => {
     expect(prefs.data.has(PLAYER_SESSION_KEY)).toBe(true);
   });
 
+  it('replays the cleanup notification idempotently without replacing another server', async () => {
+    const a = { serverInstanceId: 'local', serverBaseUrl: 'https://a.example/', runId: 42,
+      runToken: 'token-a', intent: 'ABANDON' as const, createdAt: T0 };
+    const b = { ...a, serverBaseUrl: 'https://b.example', runToken: 'token-b' };
+    const prefs = memoryPreferences({ [PENDING_CLEANUP_KEY]: JSON.stringify({
+      scope: 'RACE_LEAVE', runId: 42, photoFiles: [], trackFiles: [], needStopService: true,
+      pendingNotify: a,
+    }) });
+    await enqueuePendingExitNotify(prefs, b, T0);
+    await enqueuePendingExitNotify(prefs, { ...a, serverBaseUrl: 'https://a.example' }, T0);
+    const handle = await createStoreHandle(prefs);
+    const options = { handle, preferences: prefs, isOnline: () => false, now: () => T0 };
+    await expect(resumePendingCleanup({ ...options, stopService: async () => { throw new Error('retry'); } }))
+      .rejects.toBeInstanceOf(ExitCleanupError);
+    await resumePendingCleanup({ ...options, stopService: async () => undefined });
+    expect((await readPendingExitNotifies(prefs, T0)).map((item) => item.runToken).sort())
+      .toEqual(['token-a', 'token-b']);
+    expect(await readPendingCleanup(prefs)).toBeNull();
+  });
+
   it('resume with MEMBER_LOGOUT clears member session and credentials but preserves history', async () => {
     const prefs = memoryPreferences(baseInitialPreferences());
     const member = memberSessionFixture();

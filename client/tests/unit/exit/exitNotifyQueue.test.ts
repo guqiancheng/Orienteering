@@ -40,6 +40,7 @@ function memoryPreferences(initial: Record<string, string> = {}) {
 function notify(overrides: Partial<PendingExitNotify> = {}): PendingExitNotify {
   return {
     serverInstanceId: 'srv-a',
+    serverBaseUrl: 'https://server-a.example',
     runId: 42,
     runToken: 'run-token-1',
     intent: 'ABANDON',
@@ -50,7 +51,7 @@ function notify(overrides: Partial<PendingExitNotify> = {}): PendingExitNotify {
 }
 
 describe('device-level pending_exit_notifies queue', () => {
-  it('deduplicates by (serverInstanceId, runId) and updates token/intent in place', async () => {
+  it('deduplicates a known server and run and updates token/intent in place', async () => {
     const prefs = memoryPreferences();
     await enqueuePendingExitNotify(prefs, notify(), NOW);
     await enqueuePendingExitNotify(
@@ -69,6 +70,36 @@ describe('device-level pending_exit_notifies queue', () => {
       intent: 'CANCEL_REGISTRATION',
       createdAt: NOW,
     });
+  });
+
+  it('keeps equal lightweight run IDs on separate servers and delivers only the selected target', async () => {
+    const prefs = memoryPreferences();
+    const a = notify({ serverInstanceId: 'local', runId: 1, serverBaseUrl: 'https://a.example/', runToken: 'a' });
+    const b = notify({ serverInstanceId: 'local', runId: 1, serverBaseUrl: 'https://b.example', runToken: 'b' });
+    await Promise.all([enqueuePendingExitNotify(prefs, a, NOW), enqueuePendingExitNotify(prefs, b, NOW)]);
+    await enqueuePendingExitNotify(prefs, { ...a, serverBaseUrl: ' https://a.example ', runToken: 'a-new' }, NOW);
+    expect(await readPendingExitNotifies(prefs, NOW)).toHaveLength(2);
+    const send = vi.fn(async () => undefined);
+    await attemptPendingExitNotify({ preferences: prefs, item: a, send, now: () => NOW });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ runToken: 'a-new' }), expect.any(Number));
+    expect(await readPendingExitNotifies(prefs, NOW)).toEqual([expect.objectContaining({ runToken: 'b' })]);
+  });
+
+  it('keeps legacy unknown targets separate from known targets and never sends them to the current server', async () => {
+    const legacy = notify({ serverInstanceId: 'local', serverBaseUrl: undefined, runToken: 'old' });
+    const known = notify({ serverInstanceId: 'local', runToken: 'new' });
+    const prefs = memoryPreferences({ [PENDING_EXIT_NOTIFIES_KEY]: JSON.stringify([legacy]) });
+    await enqueuePendingExitNotify(prefs, known, NOW);
+    await enqueuePendingExitNotify(prefs, legacy, NOW);
+    expect(await readPendingExitNotifies(prefs, NOW)).toHaveLength(2);
+    const request = vi.spyOn(apiClient, 'requestUnchecked').mockResolvedValue(undefined as never);
+    try {
+      expect(await attemptPendingExitNotify({ preferences: prefs, item: legacy, now: () => NOW })).toBe('retry');
+      expect(request).not.toHaveBeenCalled();
+      expect(await readPendingExitNotifies(prefs, NOW)).toHaveLength(2);
+    } finally {
+      request.mockRestore();
+    }
   });
 
   it('dequeues deterministic 200/401/404/410 and keeps network/timeout/5xx', async () => {
@@ -200,10 +231,12 @@ describe('device-level pending_exit_notifies queue', () => {
     const attempt = attemptPendingExitNotify({ preferences: prefs, item: notify(), now: () => NOW,
       send: async () => { started(); await blocked; } });
     await begun;
-    const enqueue = enqueuePendingExitNotify(prefs, notify({ runId: 43 }), NOW);
+    const enqueue = enqueuePendingExitNotify(prefs, notify({ serverBaseUrl: 'https://server-b.example' }), NOW);
     release();
     await Promise.all([attempt, enqueue]);
-    expect((await readPendingExitNotifies(prefs, NOW)).map((item) => item.runId)).toEqual([43]);
+    expect(await readPendingExitNotifies(prefs, NOW)).toEqual([
+      expect.objectContaining({ runId: 42, serverBaseUrl: 'https://server-b.example' }),
+    ]);
     const broken = { ...prefs, get: async () => { throw new Error('read failed'); } };
     await expect(enqueuePendingExitNotify(broken, notify(), NOW)).rejects.toThrow('read failed');
     prefs.data.set(PENDING_EXIT_NOTIFIES_KEY, '{');

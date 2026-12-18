@@ -15,6 +15,7 @@ import type { PlayerSession } from '../session/playerSession';
 import {
   attemptPendingExitNotify,
   enqueuePendingExitNotify,
+  normalizeTargetUrl,
   notifyServerExitStrict,
   type PendingExitNotifySend,
 } from './exitNotifyQueue';
@@ -313,14 +314,6 @@ async function readStoredPlayerSession(
   }
 }
 
-function normalizeBaseUrl(raw: string | undefined): string {
-  let normalized = (raw ?? '').trim();
-  while (normalized.endsWith('/')) {
-    normalized = normalized.slice(0, -1);
-  }
-  return normalized;
-}
-
 /**
  * Resolves which server a run exit notification belongs to.
  * Lightweight runs never inherit a stored member session; member runs only use
@@ -332,18 +325,18 @@ function resolveExitNotifyTarget(
   memberSession: AthleteSession | null,
   nowMs: number,
 ): { serverInstanceId: string; serverBaseUrl: string } {
-  const currentBaseUrl = normalizeBaseUrl(apiClient.getBaseUrl());
+  const currentBaseUrl = normalizeTargetUrl(apiClient.getBaseUrl());
   const memberRun = playerSession?.entryMode === 'MEMBER';
   const memberSessionBaseUrl =
     memberRun && memberSession && isAthleteSessionUsable(memberSession, nowMs)
-      ? normalizeBaseUrl(memberSession.serverBaseUrl)
+      ? normalizeTargetUrl(memberSession.serverBaseUrl)
       : '';
   const memberSessionMatches =
     Boolean(memberSessionBaseUrl) &&
     memberSession !== null &&
     memberSessionBaseUrl === currentBaseUrl &&
     (playerSession?.athleteId == null || memberSession.athlete.id === playerSession.athleteId);
-  const playerBaseUrl = normalizeBaseUrl(playerSession?.serverBaseUrl);
+  const playerBaseUrl = normalizeTargetUrl(playerSession?.serverBaseUrl);
 
   if (options.serverInstanceId) {
     const sessionBaseUrl =

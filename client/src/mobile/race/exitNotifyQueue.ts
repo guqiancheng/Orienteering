@@ -7,7 +7,7 @@ import type { ExitIntent, PreferencesLike } from './types';
  *
  * - Stored under `orienteering.player.pending_exit_notifies.v1`, independent from
  *   `pending_cleanup` so it survives cleanup removal and member logout.
- * - Deduplicated by `(serverInstanceId, runId)`.
+ * - Deduplicated by server target, instance and run; unknown targets stay separate.
  * - `200/401/404/410` (and other deterministic 4xx except 408/429) dequeue;
  *   network errors, timeouts and 5xx keep the item with exponential backoff.
  * - Hard cap of 50 items and 7-day expiry.
@@ -79,7 +79,7 @@ export function isPendingExitTargetMismatchError(error: unknown): boolean {
   );
 }
 
-function normalizeTargetUrl(raw: string | undefined): string {
+export function normalizeTargetUrl(raw: string | undefined): string {
   let normalized = (raw ?? '').trim();
   while (normalized.endsWith('/')) {
     normalized = normalized.slice(0, -1);
@@ -87,8 +87,13 @@ function normalizeTargetUrl(raw: string | undefined): string {
   return normalized;
 }
 
-export function pendingExitNotifyKey(item: Pick<PendingExitNotify, 'serverInstanceId' | 'runId'>): string {
-  return `${item.serverInstanceId}|${item.runId}`;
+export function pendingExitNotifyKey(
+  item: Pick<PendingExitNotify, 'serverBaseUrl' | 'serverInstanceId' | 'runId' | 'runToken'>,
+): string {
+  const target = normalizeTargetUrl(item.serverBaseUrl);
+  // Legacy records without a target cannot be associated with a known server.
+  // Their token distinguishes otherwise ambiguous records while preserving replay idempotence.
+  return JSON.stringify([target, item.serverInstanceId, item.runId, target ? null : item.runToken]);
 }
 
 export function pendingExitNotifyBackoffMs(retryCount: number): number {
