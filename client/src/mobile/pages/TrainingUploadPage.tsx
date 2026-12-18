@@ -70,7 +70,7 @@ export default function TrainingUploadPage({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attemptRef = useRef(0);
   const mountedRef = useRef(true);
-  const submissionApiRef = useRef(api ?? createTrainingSubmissionApi());
+  const submissionApiRef = useRef<TrainingSubmissionApi | null>(api ?? null);
   const resealRef = useRef(
     reseal ?? ((current: TrainingState) => stopAndSealTrainingTrackRecording(current.deviceId)),
   );
@@ -184,8 +184,10 @@ export default function TrainingUploadPage({
           setError(describeTrainingError(sealError, '轨迹封装未完成，将自动重试。'));
         }
       }
+      const submissionApi =
+        submissionApiRef.current ?? createTrainingSubmissionApi(prepared.serverBaseUrl);
       const result = await syncTrainingSubmissionOnce(prepared, {
-        api: submissionApiRef.current,
+        api: submissionApi,
         save: persist,
         reseal: (current) => resealRef.current(current),
         readText,

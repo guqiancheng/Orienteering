@@ -7,6 +7,7 @@ import {
   type AthleteSession,
 } from '../session/athleteSession';
 import type { PreferencesLike } from '../race/types';
+import { normalizeTrainingBaseUrl } from './target';
 import type {
   TrainingFinishRequest,
   TrainingFinishResponse,
@@ -30,14 +31,6 @@ const UPLOAD_STATUSES: readonly TrainingUploadStatus[] = [
   'auth_failed',
   'conflict',
 ];
-
-function normalizeBaseUrl(raw: string | undefined): string {
-  let normalized = (raw ?? '').trim();
-  while (normalized.endsWith('/')) {
-    normalized = normalized.slice(0, -1);
-  }
-  return normalized;
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -222,7 +215,8 @@ export function trainingStateMatchesSession(
       session &&
       state.serverInstanceId === session.serverInstanceId &&
       state.athleteId === session.athlete.id &&
-      normalizeBaseUrl(state.serverBaseUrl) === normalizeBaseUrl(session.serverBaseUrl),
+      normalizeTrainingBaseUrl(state.serverBaseUrl) ===
+        normalizeTrainingBaseUrl(session.serverBaseUrl),
   );
 }
 
@@ -268,8 +262,8 @@ export interface TrainingResumeOptions {
 /**
  * Resolves the stored athlete identity for training recovery without requiring
  * an unexpired login token. Server switching still isolates old training slots:
- * when a concrete current server address is configured it must match the
- * stored session's server address.
+ * the effective current target (including the empty same-origin default) must
+ * match the stored session's server address exactly.
  */
 async function loadTrainingIdentitySession(
   options: TrainingResumeOptions,
@@ -277,11 +271,10 @@ async function loadTrainingIdentitySession(
   const preferences = options.preferences ?? Preferences;
   const session = await loadAthleteSession(preferences);
   if (!session) return null;
-  const currentBaseUrl = normalizeBaseUrl(options.currentBaseUrl ?? apiClient.getBaseUrl());
-  if (
-    currentBaseUrl &&
-    normalizeBaseUrl(session.serverBaseUrl) !== currentBaseUrl
-  ) {
+  const currentBaseUrl = normalizeTrainingBaseUrl(
+    options.currentBaseUrl ?? apiClient.getBaseUrl(),
+  );
+  if (normalizeTrainingBaseUrl(session.serverBaseUrl) !== currentBaseUrl) {
     return null;
   }
   return session;

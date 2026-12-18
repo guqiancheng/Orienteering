@@ -290,6 +290,29 @@ describe('training local state persistence and prepare idempotency', () => {
     ).toBeNull();
   });
 
+  it('does not recover a server-bound training slot when the effective target is the empty same-origin default', async () => {
+    const prefs = memoryPreferences();
+    await saveTrainingState(makeState(), prefs);
+    await prefs.set({ key: ATHLETE_SESSION_KEY, value: JSON.stringify(SESSION) });
+
+    expect(
+      await loadResumableTrainingState({ preferences: prefs, currentBaseUrl: '' }),
+    ).toBeNull();
+    expect(
+      await loadResumableTrainingResumeTarget({ preferences: prefs, currentBaseUrl: '' }),
+    ).toBeNull();
+    expect(await loadTrainingState(prefs)).not.toBeNull();
+
+    await saveTrainingState(makeState({ serverBaseUrl: '' }), prefs);
+    await prefs.set({
+      key: ATHLETE_SESSION_KEY,
+      value: JSON.stringify({ ...SESSION, serverBaseUrl: '' }),
+    });
+    expect(
+      await loadResumableTrainingState({ preferences: prefs, currentBaseUrl: '' }),
+    ).not.toBeNull();
+  });
+
   it('reuses the prepare draft id for lost-response replay and rotates for another course', async () => {
     const prefs = memoryPreferences();
     const first = resolveTrainingPrepareDraft({
@@ -803,5 +826,61 @@ describe('training local cleanup', () => {
     expect(prefs.data.get(TRACK_DIRECTORY_OWNER_KEY)).toBe('race-owner');
     expect(await loadTrainingState(prefs)).toBeNull();
     expect(prefs.data.has(PENDING_CLEANUP_KEY)).toBe(false);
+  });
+
+  it('resumes the existing journal on retry after state was cleared and deletion failed', async () => {
+    const prefs = memoryPreferences();
+    const state = makeState();
+    await saveTrainingState(state, prefs);
+    await prefs.set({
+      key: TRACK_DIRECTORY_OWNER_KEY,
+      value: trainingTrackDirectoryOwner(state),
+    });
+    const handle: RaceStoreHandle = {
+      store: {
+        getState: () => ({ invalidateSession: () => undefined }),
+      } as unknown as RaceStoreHandle['store'],
+      ready: Promise.resolve(),
+      getHydrationError: () => null,
+      flush: async () => undefined,
+      clearPersisted: async () => undefined,
+    };
+    const failDelete = vi.fn(async () => {
+      throw new Error('file busy');
+    });
+
+    await expect(
+      cleanupTrainingLocal({
+        preferences: prefs,
+        handle,
+        stopTrack: async () => undefined,
+        listAllFiles: async () => ['tracks/a.ndjson'],
+        listUnpublishedFiles: async () => [],
+        deleteFile: failDelete,
+      }),
+    ).rejects.toThrow();
+
+    // The state is already cleared, but the original journal evidence must survive.
+    expect(await loadTrainingState(prefs)).toBeNull();
+    expect(prefs.data.has(TRACK_DIRECTORY_OWNER_KEY)).toBe(true);
+    const journal = await readPendingCleanup(prefs);
+    expect(journal?.scope).toBe('TRAINING_LEAVE');
+    expect(journal?.trackFiles).toEqual(['tracks/a.ndjson']);
+    expect(journal?.trackOwnerVerified).toBe(true);
+
+    const deleteFile = vi.fn(async () => undefined);
+    const retried = await cleanupTrainingLocal({
+      preferences: prefs,
+      handle,
+      stopTrack: async () => undefined,
+      listAllFiles: async () => ['tracks/a.ndjson'],
+      listUnpublishedFiles: async () => [],
+      deleteFile,
+    });
+
+    expect(deleteFile).toHaveBeenCalledWith('tracks/a.ndjson');
+    expect(retried).toEqual({ deletedFiles: ['tracks/a.ndjson'], archived: false });
+    expect(prefs.data.has(PENDING_CLEANUP_KEY)).toBe(false);
+    expect(prefs.data.has(TRACK_DIRECTORY_OWNER_KEY)).toBe(false);
   });
 });

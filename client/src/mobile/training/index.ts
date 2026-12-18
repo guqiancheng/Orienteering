@@ -1,4 +1,5 @@
 export * from './types';
+export * from './target';
 export * from './canonical';
 export * from './storage';
 export * from './api';

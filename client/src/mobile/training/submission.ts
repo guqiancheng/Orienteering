@@ -21,6 +21,11 @@ import {
   uploadTrainingTrack,
 } from './api';
 import {
+  isTrainingTargetMismatchError,
+  normalizeTrainingBaseUrl,
+  TrainingTargetMismatchError,
+} from './target';
+import {
   applyTrainingFinishResponse,
   applyTrainingSeal,
   applyTrainingTrackUploadResponse,
@@ -52,14 +57,31 @@ export interface TrainingSubmissionApi {
   ): Promise<TrackUploadResponse>;
 }
 
+/**
+ * Binds submission requests to the server that owns the training slot. Every
+ * call re-checks the effective request target (including the empty same-origin
+ * default) so a changed server address can never receive the stored training
+ * upload token or payload.
+ */
 export function createTrainingSubmissionApi(
+  expectedBaseUrl: string,
   client: OrienteeringApiClient = apiClient,
 ): TrainingSubmissionApi {
+  const expectedTarget = normalizeTrainingBaseUrl(expectedBaseUrl);
+  const assertTarget = () => {
+    if (normalizeTrainingBaseUrl(client.getBaseUrl()) !== expectedTarget) {
+      throw new TrainingTargetMismatchError();
+    }
+  };
   return {
-    finish: (trainingRunId, uploadToken, body) =>
-      finishTrainingRun(trainingRunId, uploadToken, body, client),
-    uploadTrack: (trainingRunId, uploadToken, body) =>
-      uploadTrainingTrack(trainingRunId, uploadToken, body, client),
+    finish: async (trainingRunId, uploadToken, body) => {
+      assertTarget();
+      return finishTrainingRun(trainingRunId, uploadToken, body, client);
+    },
+    uploadTrack: async (trainingRunId, uploadToken, body) => {
+      assertTarget();
+      return uploadTrainingTrack(trainingRunId, uploadToken, body, client);
+    },
   };
 }
 
@@ -137,6 +159,13 @@ export async function syncTrainingSubmissionOnce(
   const classifyFailure = async (
     error: unknown,
   ): Promise<TrainingSubmissionResult> => {
+    if (isTrainingTargetMismatchError(error)) {
+      return markRetry(
+        current,
+        error,
+        '训练所属服务器与当前服务器地址不一致，请切回原训练服务器后重试。',
+      );
+    }
     if (isTrainingWindowClosedError(error)) {
       const message = describeTrainingError(error);
       const next = markTrainingUploadTerminal(current, 'window_closed', message, now());

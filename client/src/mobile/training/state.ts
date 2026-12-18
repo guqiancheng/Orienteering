@@ -1,6 +1,7 @@
 import type { ClockSnapshot } from '../native/clock';
 import type { TrainingTrackSealResult } from '../race/trackRecorder';
 import { buildTrainingFinishRequest } from './canonical';
+import { normalizeTrainingBaseUrl } from './target';
 import {
   createTrainingRecordError,
   type TrackUploadResponse,
@@ -13,14 +14,6 @@ import {
   type TrainingState,
   type TrainingUploadStatus,
 } from './types';
-
-function normalizeBaseUrl(raw: string | undefined): string {
-  let normalized = (raw ?? '').trim();
-  while (normalized.endsWith('/')) {
-    normalized = normalized.slice(0, -1);
-  }
-  return normalized;
-}
 
 function normalizeGps(gps: TrainingGpsSnapshot | null): Omit<
   TrainingPunchAttempt,
@@ -72,7 +65,7 @@ export function createTrainingStateFromPrepare(
   return {
     version: 1,
     serverInstanceId: identity.serverInstanceId,
-    serverBaseUrl: normalizeBaseUrl(identity.serverBaseUrl),
+    serverBaseUrl: normalizeTrainingBaseUrl(identity.serverBaseUrl),
     athleteId: identity.athleteId,
     eventId: prepared.event_id,
     eventName: prepared.event_name ?? '',

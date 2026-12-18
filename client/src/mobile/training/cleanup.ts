@@ -17,6 +17,7 @@ import {
 import type { PreferencesLike } from '../race/types';
 import {
   PENDING_CLEANUP_KEY,
+  readPendingCleanup,
   resumePendingCleanup,
   type PendingCleanup,
 } from '../race/exitRun';
@@ -39,14 +40,91 @@ export interface TrainingCleanupResult {
   archived: boolean;
 }
 
+async function planTrainingCleanup(
+  preferences: PreferencesLike,
+  files: {
+    listAllFiles: () => Promise<string[]>;
+    listUnpublishedFiles: () => Promise<string[]>;
+    idFactory: () => string;
+  },
+): Promise<PendingCleanup> {
+  const state = await loadTrainingState(preferences).catch(() => null);
+  let storedOwner: string | null = null;
+  try {
+    storedOwner = (await preferences.get({ key: TRACK_DIRECTORY_OWNER_KEY })).value ?? null;
+  } catch {
+    storedOwner = null;
+  }
+  const verifiedOwner = Boolean(
+    state && storedOwner === trainingTrackDirectoryOwner(state),
+  );
+
+  const plan: PendingCleanup = {
+    scope: 'TRAINING_LEAVE',
+    runId: null,
+    photoFiles: [],
+    trackFiles: [],
+    trackArchiveId: null,
+    trackOwnerVerified: false,
+    needStopService: false,
+    pendingNotify: null,
+    preservedCredentials: null,
+  };
+  if (!verifiedOwner) return plan;
+
+  plan.needStopService = true;
+  let allFiles: string[] = [];
+  let unpublished: string[] = [];
+  let listFailed = false;
+  try {
+    allFiles = await files.listAllFiles();
+  } catch {
+    listFailed = true;
+  }
+  if (!listFailed) {
+    try {
+      unpublished = await files.listUnpublishedFiles();
+    } catch {
+      listFailed = true;
+    }
+  }
+  const activeResidue = [
+    ...new Set([
+      ...unpublished,
+      ...allFiles.filter((file) => file.endsWith(TRACK_ACTIVE_SUFFIX)),
+    ]),
+  ];
+  plan.trackFiles = allFiles;
+  if (listFailed || activeResidue.length > 0) {
+    plan.trackArchiveId = files.idFactory();
+  } else {
+    plan.trackOwnerVerified = true;
+  }
+  return plan;
+}
+
+let cleanupInFlight: Promise<TrainingCleanupResult> | null = null;
+
 /**
  * Removes every local trace of a finished, exited or expired training run.
- * The cleanup intent is persisted once as a `TRAINING_LEAVE` pending_cleanup
- * journal before any stop/delete/clear step, then executed through the shared
- * fail-closed recovery path so a crash mid-cleanup resumes on next cold start.
+ * `pending_cleanup` is the single source of truth: a new `TRAINING_LEAVE`
+ * journal is persisted once before any stop/delete/clear step, while an
+ * existing journal (e.g. from a failed earlier attempt) is resumed as-is so a
+ * retry never overwrites the original track list/owner evidence.
  */
-export async function cleanupTrainingLocal(
+export function cleanupTrainingLocal(
   deps: TrainingCleanupDeps = {},
+): Promise<TrainingCleanupResult> {
+  if (cleanupInFlight) return cleanupInFlight;
+  const task = runCleanupTrainingLocal(deps).finally(() => {
+    if (cleanupInFlight === task) cleanupInFlight = null;
+  });
+  cleanupInFlight = task;
+  return task;
+}
+
+async function runCleanupTrainingLocal(
+  deps: TrainingCleanupDeps,
 ): Promise<TrainingCleanupResult> {
   const preferences = deps.preferences ?? Preferences;
   const stopTrack = deps.stopTrack ?? stopTrainingTrackRecording;
@@ -59,69 +137,18 @@ export async function cleanupTrainingLocal(
   setTrackExitInProgress(true);
   bumpSessionGeneration();
 
-  const state = await loadTrainingState(preferences).catch(() => null);
-  let storedOwner: string | null = null;
-  try {
-    storedOwner = (await preferences.get({ key: TRACK_DIRECTORY_OWNER_KEY })).value ?? null;
-  } catch {
-    storedOwner = null;
+  let record = await readPendingCleanup(preferences);
+  if (!record) {
+    record = await planTrainingCleanup(preferences, {
+      listAllFiles,
+      listUnpublishedFiles,
+      idFactory,
+    });
+    await preferences.set({
+      key: PENDING_CLEANUP_KEY,
+      value: JSON.stringify(record),
+    });
   }
-  const verifiedOwner = Boolean(
-    state && storedOwner === trainingTrackDirectoryOwner(state),
-  );
-
-  let trackFiles: string[] = [];
-  let trackArchiveId: string | null = null;
-  let trackOwnerVerified = false;
-  let needStopService = false;
-
-  if (verifiedOwner) {
-    needStopService = true;
-    let allFiles: string[] = [];
-    let unpublished: string[] = [];
-    let listFailed = false;
-    try {
-      allFiles = await listAllFiles();
-    } catch {
-      listFailed = true;
-    }
-    if (!listFailed) {
-      try {
-        unpublished = await listUnpublishedFiles();
-      } catch {
-        listFailed = true;
-      }
-    }
-    const activeResidue = [
-      ...new Set([
-        ...unpublished,
-        ...allFiles.filter((file) => file.endsWith(TRACK_ACTIVE_SUFFIX)),
-      ]),
-    ];
-    trackFiles = allFiles;
-    if (listFailed || activeResidue.length > 0) {
-      trackArchiveId = idFactory();
-      trackOwnerVerified = false;
-    } else {
-      trackOwnerVerified = true;
-    }
-  }
-
-  const record: PendingCleanup = {
-    scope: 'TRAINING_LEAVE',
-    runId: null,
-    photoFiles: [],
-    trackFiles,
-    trackArchiveId,
-    trackOwnerVerified,
-    needStopService,
-    pendingNotify: null,
-    preservedCredentials: null,
-  };
-  await preferences.set({
-    key: PENDING_CLEANUP_KEY,
-    value: JSON.stringify(record),
-  });
 
   await resumePendingCleanup({
     handle: deps.handle ?? getRaceStore(),
@@ -136,8 +163,9 @@ export async function cleanupTrainingLocal(
     gcRetainedTracks: async () => ({ total: 0, deleted: [], failed: [], remaining: [] }),
   });
 
+  const archived = record.trackArchiveId != null;
   return {
-    deletedFiles: trackArchiveId ? [] : [...trackFiles],
-    archived: trackArchiveId !== null,
+    deletedFiles: archived ? [] : [...record.trackFiles],
+    archived,
   };
 }

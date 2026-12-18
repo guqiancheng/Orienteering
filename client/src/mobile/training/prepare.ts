@@ -1,15 +1,8 @@
+import { normalizeTrainingBaseUrl } from './target';
 import type {
   TrainingIdentity,
   TrainingPrepareDraft,
 } from './types';
-
-function normalizeBaseUrl(raw: string | undefined): string {
-  let normalized = (raw ?? '').trim();
-  while (normalized.endsWith('/')) {
-    normalized = normalized.slice(0, -1);
-  }
-  return normalized;
-}
 
 export function createTrainingClientId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -37,7 +30,8 @@ export function resolveTrainingPrepareDraft(options: {
     existing.serverInstanceId === identity.serverInstanceId &&
     existing.athleteId === identity.athleteId &&
     existing.eventId === eventId &&
-    normalizeBaseUrl(existing.serverBaseUrl) === normalizeBaseUrl(identity.serverBaseUrl) &&
+    normalizeTrainingBaseUrl(existing.serverBaseUrl) ===
+      normalizeTrainingBaseUrl(identity.serverBaseUrl) &&
     existing.clientTrainingId
   ) {
     return { draft: existing, reused: true };
@@ -47,7 +41,7 @@ export function resolveTrainingPrepareDraft(options: {
     draft: {
       version: 1,
       serverInstanceId: identity.serverInstanceId,
-      serverBaseUrl: normalizeBaseUrl(identity.serverBaseUrl),
+      serverBaseUrl: normalizeTrainingBaseUrl(identity.serverBaseUrl),
       athleteId: identity.athleteId,
       eventId,
       clientTrainingId: idFactory(),

@@ -8,18 +8,21 @@ vi.mock('@capacitor/preferences', () => ({
   },
 }));
 
-import { ApiClientError } from '../../../src/shared/api/client';
+import { ApiClientError, OrienteeringApiClient } from '../../../src/shared/api/client';
 import type { ClockSnapshot } from '../../../src/mobile/native/clock';
 import { packTrackSegment } from '../../../src/mobile/race/trackSegments';
 import {
   applyTrainingSeal,
   createTrainingExitGate,
   createTrainingStateFromPrepare,
+  createTrainingSubmissionApi,
   ensureTrainingFinishRequest,
   finishTrainingLocally,
   recordTrainingPunch,
   startTrainingRun,
   syncTrainingSubmissionOnce,
+  TrainingTargetMismatchError,
+  type TrackUploadRequest,
   type TrainingFinishRequest,
   type TrainingFinishResponse,
   type TrainingState,
@@ -520,5 +523,69 @@ describe('training submission terminal outcomes', () => {
     expect(trackResult.outcome).toBe('conflict');
     expect(trackResult.state.trackUploadStatus).toBe('conflict');
     expect(trackResult.state.pendingTrackFiles).toEqual(['tracks/a.ndjson']);
+  });
+});
+
+describe('training submission target binding', () => {
+  it('refuses to send whenever the effective target no longer owns the training slot', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('SENTINEL_SENT');
+    });
+    const client = new OrienteeringApiClient({
+      baseUrl: 'http://10.0.0.9:18339',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const api = createTrainingSubmissionApi('http://10.0.0.2:18339', client);
+    await expect(
+      api.finish(101, 'upload-token-101', {} as TrainingFinishRequest),
+    ).rejects.toBeInstanceOf(TrainingTargetMismatchError);
+    await expect(
+      api.uploadTrack(101, 'upload-token-101', {} as TrackUploadRequest),
+    ).rejects.toBeInstanceOf(TrainingTargetMismatchError);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('treats the empty same-origin default as a distinct target and sends only on exact match', async () => {
+    const sentinel = vi.fn(async () => {
+      throw new Error('SENTINEL_SENT');
+    });
+    const defaultClient = new OrienteeringApiClient({
+      baseUrl: '',
+      fetchImpl: sentinel as unknown as typeof fetch,
+    });
+    const boundToExplicit = createTrainingSubmissionApi('http://10.0.0.2:18339', defaultClient);
+    await expect(
+      boundToExplicit.finish(101, 'upload-token-101', {} as TrainingFinishRequest),
+    ).rejects.toBeInstanceOf(TrainingTargetMismatchError);
+    expect(sentinel).not.toHaveBeenCalled();
+
+    const matchingClient = new OrienteeringApiClient({
+      baseUrl: 'http://10.0.0.2:18339/',
+      fetchImpl: sentinel as unknown as typeof fetch,
+    });
+    const matching = createTrainingSubmissionApi('http://10.0.0.2:18339', matchingClient);
+    await expect(
+      matching.finish(101, 'upload-token-101', {} as TrainingFinishRequest),
+    ).rejects.toThrow('SENTINEL_SENT');
+    expect(sentinel).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a target-mismatch failure retryable instead of marking the slot terminal', async () => {
+    const { state } = await readyState();
+    const api: TrainingSubmissionApi = {
+      finish: vi.fn(async () => {
+        throw new TrainingTargetMismatchError();
+      }),
+      uploadTrack: vi.fn(async () => {
+        throw new TrainingTargetMismatchError();
+      }),
+    };
+    const harness = makeDeps(api, { 'tracks/a.ndjson': NDJSON });
+
+    const result = await syncTrainingSubmissionOnce(state, harness.deps);
+    expect(result.outcome).toBe('retry');
+    expect(result.message).toContain('训练所属服务器');
+    expect(harness.getLatest()?.trackUploadStatus).toBe('waiting');
+    expect(api.uploadTrack).not.toHaveBeenCalled();
   });
 });
