@@ -23,6 +23,7 @@ uses-permission: name='android.permission.FOREGROUND_SERVICE_LOCATION'
 uses-permission: name='android.permission.INTERNET'
 uses-permission: name='android.permission.POST_NOTIFICATIONS'
 uses-permission: name='android.permission.SCHEDULE_EXACT_ALARM'
+uses-permission: name='com.orienteering.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
 """
 
 BASE_PERMISSIONS = [
@@ -35,43 +36,81 @@ BASE_PERMISSIONS = [
     "android.permission.INTERNET",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.SCHEDULE_EXACT_ALARM",
+    "com.orienteering.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
 ]
 
+ANDROID_NS = "http://schemas.android.com/apk/res/android"
 
-def make_xmltree(permissions=None, extra_component=False, debuggable=False, cleartext=False, network_attr=True):
+
+def make_xmltree(permissions=None, extra_component=False, debuggable=False, cleartext=False, network_attr=True,
+                 min_sdk=22, implicit_exported_service=False, implicit_provider=False, legacy_prefix=False):
+    """Build an aapt2 xmltree fixture.
+
+    Defaults mirror real ``aapt2 dump xmltree`` output on build-tools 34/36, where
+    namespaced attributes are printed with the full namespace URI. ``legacy_prefix``
+    keeps the shorter ``android:name`` form for compatibility coverage.
+    """
     permissions = BASE_PERMISSIONS if permissions is None else permissions
+    prefix = "android" if legacy_prefix else ANDROID_NS
+
+    def attr(name, res_id, value):
+        return f"A: {prefix}:{name}(0x{res_id})={value}"
+
+    def flag(value):
+        if legacy_prefix:
+            return "(type 0x12)" + ("0xffffffff" if value else "0x0")
+        return "true" if value else "false"
+
+    def string(value):
+        return f'"{value}" (Raw: "{value}")'
+
     lines = [
-        "N: android=http://schemas.android.com/apk/res/android",
-        "  E: manifest (line=1)",
+        f"N: android={ANDROID_NS}",
+        "  E: manifest (line=2)",
+        f"    {attr('versionCode', '0101021b', '1')}",
+        f"    {attr('versionName', '0101021c', string('1.0'))}",
         '    A: package="com.orienteering.app" (Raw: "com.orienteering.app")',
-        "    A: android:versionCode(0x0101021b)=(type 0x10)0x1",
-        '    A: android:versionName(0x0101021c)="1.0" (Raw: "1.0")',
+        "    E: uses-sdk (line=7)",
+        f"      {attr('minSdkVersion', '0101020c', str(min_sdk))}",
     ]
     for permission in permissions:
         lines += [
-            f"    E: uses-permission (line=2)",
-            f'      A: android:name(0x01010003)="{permission}" (Raw: "{permission}")',
+            "    E: uses-permission (line=12)",
+            f"      {attr('name', '01010003', string(permission))}",
         ]
     lines += [
-        "    E: application (line=6)",
-        f"      A: android:debuggable(0x0101000f)=(type 0x12){'0xffffffff' if debuggable else '0x0'}",
-        f"      A: android:usesCleartextTraffic(0x010104ec)=(type 0x12){'0xffffffff' if cleartext else '0x0'}",
+        "    E: application (line=40)",
+        f"      {attr('debuggable', '0101000f', flag(debuggable))}",
+        f"      {attr('usesCleartextTraffic', '010104ec', flag(cleartext))}",
     ]
     if network_attr:
-        lines.append("      A: android:networkSecurityConfig(0x01010527)=@0x7f0f0000")
+        lines.append(f"      {attr('networkSecurityConfig', '01010527', '@0x7f120002')}")
     lines += [
-        "      E: activity (line=10)",
-        '        A: android:name(0x01010003)="com.orienteering.app.MainActivity" (Raw: "com.orienteering.app.MainActivity")',
-        "        A: android:exported(0x01010010)=(type 0x12)0xffffffff",
-        "        E: intent-filter (line=12)",
-        '          E: action (line=13)',
-        '            A: android:name(0x01010003)="android.intent.action.MAIN" (Raw: "android.intent.action.MAIN")',
+        "      E: activity (line=42)",
+        f"        {attr('name', '01010003', string('com.orienteering.app.MainActivity'))}",
+        f"        {attr('exported', '01010010', flag(True))}",
+        "        E: intent-filter (line=45)",
+        "          E: action (line=46)",
+        f"            {attr('name', '01010003', string('android.intent.action.MAIN'))}",
     ]
     if extra_component:
         lines += [
-            "      E: service (line=20)",
-            '        A: android:name(0x01010003)="com.orienteering.app.debug.SimDebugService" (Raw: "com.orienteering.app.debug.SimDebugService")',
-            "        A: android:exported(0x01010010)=(type 0x12)0xffffffff",
+            "      E: service (line=50)",
+            f"        {attr('name', '01010003', string('com.orienteering.app.debug.SimDebugService'))}",
+            f"        {attr('exported', '01010010', flag(True))}",
+        ]
+    if implicit_exported_service:
+        lines += [
+            "      E: service (line=55)",
+            f"        {attr('name', '01010003', string('com.orienteering.app.ImplicitService'))}",
+            "        E: intent-filter (line=56)",
+            "          E: action (line=57)",
+            f"            {attr('name', '01010003', string('com.orienteering.app.ACTION_SYNC'))}",
+        ]
+    if implicit_provider:
+        lines += [
+            "      E: provider (line=60)",
+            f"        {attr('name', '01010003', string('com.orienteering.app.ImplicitProvider'))}",
         ]
     return "\n".join(lines) + "\n"
 
@@ -89,10 +128,10 @@ NETWORK_CLEARTEXT = """N: android=http://schemas.android.com/apk/res/android
 """
 
 PLUGINS = [
-    {"id": "@capacitor/app", "classpath": "com.capacitorjs.plugins.app.AppPlugin"},
-    {"id": "@capacitor/camera", "classpath": "com.capacitorjs.plugins.camera.CameraPlugin"},
-    {"id": "@capacitor/filesystem", "classpath": "com.capacitorjs.plugins.filesystem.FilesystemPlugin"},
-    {"id": "@capacitor/preferences", "classpath": "com.capacitorjs.plugins.preferences.PreferencesPlugin"},
+    {"pkg": "@capacitor/app", "classpath": "com.capacitorjs.plugins.app.AppPlugin"},
+    {"pkg": "@capacitor/camera", "classpath": "com.capacitorjs.plugins.camera.CameraPlugin"},
+    {"pkg": "@capacitor/filesystem", "classpath": "com.capacitorjs.plugins.filesystem.FilesystemPlugin"},
+    {"pkg": "@capacitor/preferences", "classpath": "com.capacitorjs.plugins.preferences.PreferencesPlugin"},
 ]
 
 CAP_CONFIG = {"server": {"androidScheme": "https", "cleartext": False}, "android": {"allowMixedContent": False}}
@@ -100,7 +139,11 @@ CAP_CONFIG = {"server": {"androidScheme": "https", "cleartext": False}, "android
 
 def make_apk(path, *, manifest_xml=None, network_xml=None, dex_bytes=None, assets=None, plugins=None,
              cap_config=None, extra_entries=None, meta_entries=True):
-    assets = assets if assets is not None else {"assets/public/index.html": b"<html>ok</html>", "assets/public/assets/app.js": b"console.log(1)"}
+    assets = assets if assets is not None else {
+        "assets/public/index.html": b"<html>ok</html>",
+        "assets/public/assets/app.js": b"console.log(1)",
+        "assets/native-bridge.js": b"// capacitor native bridge",
+    }
     plugins = PLUGINS if plugins is None else plugins
     cap_config = CAP_CONFIG if cap_config is None else cap_config
     with zipfile.ZipFile(path, "w") as archive:
@@ -194,6 +237,12 @@ class ReleaseAuditTests(unittest.TestCase):
         self.assertEqual([checks[key]["status"] for key in ("R01", "R02", "R03")], ["PASS", "PASS", "PASS"])
         self.assertEqual(report["apk"]["application_id"], "com.orienteering.app")
         self.assertEqual(report["apk"]["version_code"], "1")
+        self.assertEqual(report["inventory"]["exported_components"], ["com.orienteering.app.MainActivity"])
+        self.assertIn("com.orienteering.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION", report["inventory"]["permissions"])
+        self.assertEqual(
+            report["inventory"]["plugins"],
+            ["@capacitor/app", "@capacitor/camera", "@capacitor/filesystem", "@capacitor/preferences"],
+        )
         self.assertTrue(report["signature"]["verified"])
         self.assertEqual(len(report["binding_digest"]), 64)
         self.assertEqual(report["binding_digest"], release_audit.binding_digest(report["binding"]))
@@ -271,12 +320,49 @@ class ReleaseAuditTests(unittest.TestCase):
         self.assertIn("plugins", fields)
         self.assertIn("native_libraries", fields)
 
+    def test_extra_plugin_detected_with_pkg_format(self):
+        make_apk(
+            self.apk,
+            plugins=PLUGINS + [{"pkg": "@capacitor/push-notifications", "classpath": "com.capacitorjs.plugins.pushnotifications.PushNotificationsPlugin"}],
+        )
+        report = self.audit()
+        checks = self.checks(report)
+        self.assertEqual(checks["R02"]["status"], "FAIL")
+        diffs = [diff for diff in report["baseline"]["differences"] if diff["field"] == "plugins"]
+        self.assertEqual([(diff["change"], diff["value"]) for diff in diffs], [("added", "@capacitor/push-notifications")])
+
+    def test_legacy_android_prefix_attributes_still_parse(self):
+        make_apk(self.apk)
+        report = self.audit(runner=FakeRunner(xmltree=make_xmltree(legacy_prefix=True)))
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(report["inventory"]["exported_components"], ["com.orienteering.app.MainActivity"])
+
+    def test_implicit_exported_service_fails_r01(self):
+        make_apk(self.apk)
+        report = self.audit(runner=FakeRunner(xmltree=make_xmltree(implicit_exported_service=True)))
+        checks = self.checks(report)
+        self.assertEqual(checks["R01"]["status"], "FAIL")
+        self.assertIn(
+            "com.orienteering.app.ImplicitService",
+            [issue["message"] for issue in checks["R01"]["issues"] if issue["code"] == "UNEXPECTED_EXPORTED_COMPONENT"],
+        )
+        self.assertEqual(checks["R02"]["status"], "FAIL")
+
+    def test_implicit_provider_default_depends_on_min_sdk(self):
+        make_apk(self.apk)
+        report_modern = self.audit(runner=FakeRunner(xmltree=make_xmltree(min_sdk=22, implicit_provider=True)))
+        self.assertEqual(report_modern["status"], "PASS")
+        report_legacy = self.audit(runner=FakeRunner(xmltree=make_xmltree(min_sdk=16, implicit_provider=True)))
+        codes = {issue["code"] for issue in self.checks(report_legacy)["R01"]["issues"]}
+        self.assertIn("UNEXPECTED_EXPORTED_COMPONENT", codes)
+
     def test_full_asset_baseline_detects_changed_asset_and_ignores_signature_noise(self):
         make_apk(self.apk)
         baseline = {
             "assets": {
                 "assets/capacitor.config.json": "0" * 64,
                 "assets/capacitor.plugins.json": "0" * 64,
+                "assets/native-bridge.js": "0" * 64,
                 "assets/public/index.html": "0" * 64,
                 "assets/public/assets/app.js": "0" * 64,
             }

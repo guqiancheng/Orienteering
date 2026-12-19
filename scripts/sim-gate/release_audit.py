@@ -137,10 +137,14 @@ def _parse_attr_value(raw: str) -> Any:
 
 
 def _parse_attr_line(body: str) -> tuple[str, Any] | None:
-    match = re.match(r"^(?:(.+?)\s+)?([A-Za-z_][\w.:-]*)\(0x[0-9a-fA-F]+\)=(.*)$", body)
+    match = re.match(r"^(.+?)\(0x[0-9a-fA-F]+\)=(.*)$", body)
     if match:
-        name = match.group(2).split(":")[-1]
-        return name, _parse_attr_value(match.group(3))
+        # aapt2 emits either ``android:name(0x...)`` or the full namespace URI
+        # ``http://schemas.android.com/apk/res/android:name(0x...)``.
+        raw_name = match.group(1).strip()
+        local_name = raw_name.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+        if re.match(r"^[A-Za-z_][\w.-]*$", local_name):
+            return local_name, _parse_attr_value(match.group(2))
     match = re.match(r"^([A-Za-z_][\w.:-]*)=(.*)$", body)
     if match:
         name = match.group(1).split(":")[-1]
@@ -257,6 +261,14 @@ def extract_manifest_facts(xmltree_text: str, badging_text: str) -> dict[str, An
     for name in badging["permissions"]:
         permissions.add(name)
 
+    min_sdk: int | None = None
+    uses_sdk = find_first(manifest, "uses-sdk")
+    if uses_sdk is not None and "minSdkVersion" in uses_sdk.attrs:
+        try:
+            min_sdk = int(str(uses_sdk.attrs["minSdkVersion"]), 0)
+        except ValueError:
+            min_sdk = None
+
     component_tags = ("activity", "activity-alias", "service", "receiver", "provider")
     exported_components: list[str] = []
     all_components: list[dict[str, Any]] = []
@@ -269,8 +281,12 @@ def extract_manifest_facts(xmltree_text: str, badging_text: str) -> dict[str, An
             has_filter = any(grand.tag == "intent-filter" for grand in child.children)
             if "exported" in child.attrs:
                 exported = as_bool(child.attrs.get("exported"))
+            elif child.tag == "provider":
+                # Provider default is true with an intent filter or when minSdk <= 16.
+                exported = has_filter or (min_sdk is not None and min_sdk <= 16)
             else:
-                exported = has_filter and child.tag in ("activity", "activity-alias")
+                # activity/activity-alias/service/receiver default to true with an intent filter.
+                exported = has_filter
             all_components.append({"tag": child.tag, "name": full_name, "exported": exported})
             if exported and full_name:
                 exported_components.append(full_name)
@@ -333,7 +349,7 @@ def parse_plugins_json(raw: bytes) -> tuple[list[str], list[str]]:
         if isinstance(item, str):
             ids.append(item)
         elif isinstance(item, dict):
-            plugin_id = item.get("id") or item.get("name")
+            plugin_id = item.get("pkg") or item.get("id") or item.get("name")
             if isinstance(plugin_id, str) and plugin_id:
                 ids.append(plugin_id)
             classpath = item.get("classpath") or item.get("class")
@@ -372,7 +388,6 @@ def inspect_apk_zip(apk_path: str | Path, baseline: dict[str, Any]) -> dict[str,
     dex_entries: list[str] = []
     plugins_raw: bytes | None = None
     capacitor_raw: bytes | None = None
-    entry_bytes: dict[str, bytes] = {}
 
     forbidden_apk_patterns = list(baseline.get("forbidden_apk_patterns", []))
     forbidden_asset_patterns = list(baseline.get("forbidden_asset_patterns", []))
@@ -395,7 +410,6 @@ def inspect_apk_zip(apk_path: str | Path, baseline: dict[str, Any]) -> dict[str,
                     plugins_raw = data
                 elif name == "assets/capacitor.config.json":
                     capacitor_raw = data
-                entry_bytes[name] = data
             elif re.match(r"^lib/.+\.(so|dll|dylib)$", name):
                 native_libraries.append(name)
             elif re.match(r"^classes\d*\.dex$", name):

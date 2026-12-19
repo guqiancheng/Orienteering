@@ -367,8 +367,6 @@ def _evaluate_single_gate(section: Section, manifest: dict[str, Any], gate: dict
         consistent = False
     if skipped_count != 0:
         section.flag("INVALID_EVIDENCE", "L0_SKIPPED_NOT_ZERO", f"{gate_id} skipped_count={skipped_count}", gate_id=gate_id)
-    if any(isinstance(w, str) and w for w in (gate.get("warnings") or [])) and isinstance(gate.get("warnings"), list):
-        pass
     passed = status_text == "PASS" and consistent and not skipped_count
     if status_text != "PASS" or not passed:
         section.flag("NEEDS_FIX", "L0_GATE_FAILED", f"{gate_id} did not pass", gate_id=gate_id, gate_status=status_text)
@@ -530,21 +528,21 @@ def evaluate_l1(
         skipped = int(story.get("skipped", 0) or 0)
         duration = float(story.get("duration_s", 0.0) or 0.0)
         if duration < 0:
-            section.flag("INVALID_EVIDENCE", "PC_DURATION_INVALID", f"{sid} negative duration")
+            section.flag("INVALID_EVIDENCE", "PC_DURATION_INVALID", f"{sid} negative duration", scenario=sid)
         if skipped != 0:
-            section.flag("INVALID_EVIDENCE", "PC_SKIPPED_NOT_ZERO", f"{sid} skipped={skipped}")
+            section.flag("INVALID_EVIDENCE", "PC_SKIPPED_NOT_ZERO", f"{sid} skipped={skipped}", scenario=sid)
         assertion_ids: list[str] = []
         evidence_dir = Path(str(story.get("evidence", "")))
         evidence_ok = bool(str(story.get("evidence", ""))) and _is_within(evidence_dir, workspace) and evidence_dir.is_dir()
         if not evidence_ok:
-            section.flag("INVALID_EVIDENCE", "PC_EVIDENCE_MISSING", f"{sid} evidence directory missing or outside workspace", path=str(evidence_dir))
+            section.flag("INVALID_EVIDENCE", "PC_EVIDENCE_MISSING", f"{sid} evidence directory missing or outside workspace", path=str(evidence_dir), scenario=sid)
         if status_text == "PASS":
             if failed != 0 or skipped != 0 or passed <= 0:
-                section.flag("INVALID_EVIDENCE", "PC_STORY_INCONSISTENT", f"{sid} PASS with passed={passed}, failed={failed}, skipped={skipped}")
+                section.flag("INVALID_EVIDENCE", "PC_STORY_INCONSISTENT", f"{sid} PASS with passed={passed}, failed={failed}, skipped={skipped}", scenario=sid)
             if evidence_ok:
                 checks_path = evidence_dir / "checks.json"
                 if not checks_path.is_file():
-                    section.flag("INVALID_EVIDENCE", "PC_CHECKS_MISSING", f"{sid} checks.json missing", path=str(checks_path))
+                    section.flag("INVALID_EVIDENCE", "PC_CHECKS_MISSING", f"{sid} checks.json missing", path=str(checks_path), scenario=sid)
                 else:
                     try:
                         checks = load_json(checks_path)
@@ -556,15 +554,15 @@ def evaluate_l1(
                         if ok_assertions:
                             assertion_ids = values
                     except (OSError, ValueError) as exc:
-                        section.flag("INVALID_EVIDENCE", "PC_CHECKS_INVALID", f"{sid} checks.json invalid: {exc}")
+                        section.flag("INVALID_EVIDENCE", "PC_CHECKS_INVALID", f"{sid} checks.json invalid: {exc}", scenario=sid)
                 _validate_playwright_tests(section, evidence_dir / "tests.json", sid)
         elif status_text == "NEEDS_FIX":
             any_needs_fix = True
-            section.flag("NEEDS_FIX", "PC_STORY_FAILED", f"{sid} NEEDS_FIX")
+            section.flag("NEEDS_FIX", "PC_STORY_FAILED", f"{sid} NEEDS_FIX", scenario=sid)
         elif status_text == "INVALID_EVIDENCE":
-            section.flag("INVALID_EVIDENCE", "PC_STORY_INVALID", f"{sid} INVALID_EVIDENCE")
+            section.flag("INVALID_EVIDENCE", "PC_STORY_INVALID", f"{sid} INVALID_EVIDENCE", scenario=sid)
         else:
-            section.flag("INVALID_EVIDENCE", "PC_STORY_STATUS", f"{sid} unexpected status {status_text!r}")
+            section.flag("INVALID_EVIDENCE", "PC_STORY_STATUS", f"{sid} unexpected status {status_text!r}", scenario=sid)
         if status_text == "PASS":
             assertion_ids = list(story.get("assertion_ids", assertion_ids)) if not assertion_ids and isinstance(story.get("assertion_ids"), list) else assertion_ids
         stories[sid] = {
@@ -599,7 +597,7 @@ def evaluate_l1(
         "counts": {
             "required": len(required_stories),
             "present": len(stories),
-            "passed": sum(1 for entry in stories.values() if entry["status"] == "PASS" and not any(i["level"] == "INVALID_EVIDENCE" for i in section.issues if i.get("message", "").startswith(entry["scenario"]))),
+            "passed": sum(1 for entry in stories.values() if entry["status"] == "PASS" and not any(i["level"] == "INVALID_EVIDENCE" and i.get("scenario") == entry["scenario"] for i in section.issues)),
             "failed": sum(1 for entry in stories.values() if entry["status"] != "PASS"),
             "missing": len(missing),
         },

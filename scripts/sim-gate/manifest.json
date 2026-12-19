@@ -111,7 +111,8 @@
         "android.permission.FOREGROUND_SERVICE_LOCATION",
         "android.permission.INTERNET",
         "android.permission.POST_NOTIFICATIONS",
-        "android.permission.SCHEDULE_EXACT_ALARM"
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "com.orienteering.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
       ],
       "exported_components": [
         "com.orienteering.app.MainActivity"
@@ -131,7 +132,8 @@
       "allowed_asset_patterns": [
         "assets/public/*",
         "assets/capacitor.config.json",
-        "assets/capacitor.plugins.json"
+        "assets/capacitor.plugins.json",
+        "assets/native-bridge.js"
       ],
       "forbidden_asset_patterns": [
         "assets/sim/*",

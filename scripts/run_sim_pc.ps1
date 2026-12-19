@@ -15,6 +15,7 @@ $writable = $false
 function Write-PcEnvelope {
     param([int]$Code)
     if (-not $writable -or -not (Test-Path -LiteralPath $run)) { return }
+    $finishedAt = (Get-Date).ToString('o')
     $envelope = [ordered]@{
         schema_version = 1
         kind = 'sim-pc-run'
@@ -24,7 +25,8 @@ function Write-PcEnvelope {
         release_eligible = $false
         scenario = $Scenario
         started_at = $startedAt
-        generated_at = (Get-Date).ToString('o')
+        generated_at = $finishedAt
+        completed_at = $finishedAt
         exit_code = $Code
         report_path = 'pc.json'
     }
