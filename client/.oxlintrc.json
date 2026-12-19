@@ -28,6 +28,12 @@
       "rules": {
         "eslint/no-unsafe-optional-chaining": "off"
       }
+    },
+    {
+      "files": ["tests/e2e/sim-pc/observations.ts"],
+      "rules": {
+        "eslint/no-empty-pattern": "off"
+      }
     }
   ]
 }
