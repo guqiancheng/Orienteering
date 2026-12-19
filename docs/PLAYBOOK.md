@@ -118,7 +118,11 @@ git rev-parse master
 
 负责人只需对目标 Dot 明确说“由你接管 Orienteering 流水线”或“你现在是主控台”，不另指定会话。旧主控停派并交清在途任务；接任 Dot 按 [AGENTS.md](../AGENTS.md) 与 [流水线规则](RELAY_PIPELINE.md) 核对现场、登记唯一持有人、接续原轮次并输出《全局进度看板》。模板 4 仍交当前主控台，负责人批准后才执行合入；不为合入切换为开发或检验角色。
 
-## 四、Gate 0–5 人工验收
+## 四、V2 及后续自动化功能验收
+
+按 [V2-SIM 冻结方案](testing/v2-sim-plan.md) 执行。统一入口落地后在候选 master 运行 `powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Mode Release`，回报 SHA、版本、各层结果、失败和跳过数、两机锁屏与覆盖率、恢复结果、APK 审计和报告路径。环境阻塞或证据缺失维持待验收，禁止转人工补测。主控核实三道 Gate 的独立结论与正式资格后登记并同步 Excel。功能通过不自动授权发布。
+
+## 五、Gate 0–5 人工验收（历史记录，不再执行）
 
 Gate 0 先完成 M0-4 补丁，M0–M1 按 Gate 0、Gate 1 顺序验收。Gate 1 通过后，可按可演示成果包并行派发 D3–4 的 M2 制图和 M3 三点真机纵向最小闭环，在闭环中贯通报名、起表、三点打卡、停表回执、补图与出分。Gate 2–5 分别验收对应成果。推进核心切片不依赖非核心页面全部合入。
 
