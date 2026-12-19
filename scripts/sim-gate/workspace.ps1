@@ -6,9 +6,14 @@
 function Get-SimGateGitState {
     param([Parameter(Mandatory = $true)][string]$RepoRoot)
     $root = [IO.Path]::GetFullPath($RepoRoot)
-    $commit = (& git -C $root rev-parse HEAD 2>$null | Select-Object -First 1)
-    if ($LASTEXITCODE -ne 0 -or -not $commit) { throw "Not a git repository: $root" }
-    $branch = (& git -C $root rev-parse --abbrev-ref HEAD 2>$null | Select-Object -First 1)
+    # Do not pipe native git output into Select-Object -First: under Windows PowerShell 5.1
+    # the early pipeline stop can kill git and set $LASTEXITCODE to -1 even on success.
+    $commitLines = @(& git -C $root rev-parse HEAD 2>$null)
+    $commitExit = $LASTEXITCODE
+    $commit = if ($commitLines.Count -gt 0) { [string]$commitLines[0] } else { '' }
+    if ($commitExit -ne 0 -or -not $commit.Trim()) { throw "Not a git repository: $root" }
+    $branchLines = @(& git -C $root rev-parse --abbrev-ref HEAD 2>$null)
+    $branch = if ($branchLines.Count -gt 0) { [string]$branchLines[0] } else { '' }
     $status = @(& git -C $root status --porcelain 2>$null | Where-Object { $_ -and $_.Trim() })
     return [pscustomobject]@{
         Root = $root
