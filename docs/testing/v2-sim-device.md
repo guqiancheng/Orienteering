@@ -45,7 +45,7 @@
   - D03 PASS（6/6，90.5s）：起表/赛中/终点三处断网与离线弃权自动补发全部通过。
   - D04 Quick：设备 B 注入完整（123/122s）；**设备 A（小米 17 Ultra / HyperOS 3 / Android 17）在息屏后约 3–10 秒被系统 Greeze/PolicyMaker 以 `screen_off/tobg/from system` 冻结**（即使前台服务 + 高优先级通知 + 有界 PARTIAL_WAKE_LOCK 仍被 `freezeUid SUCCESS: uid=... reason=screen_off`，WakeLock 被系统置 DISABLED），注入与录迹同时中断；严格遵循“禁止加入省电白名单/绕过系统限制”，未做任何白名单或系统冻结策略修改，覆盖分析将如实失败阻断。设备 B（小米 12 Ultra / Android 15）同等条件下未冻结。此项需负责人裁决（设备锁屏/省电策略或产品层方案），不得由仿真脚本绕过。
   - D05 Quick：强杀、冷启恢复同场与新段追加通过；停表后客户端把旧 `.ndjson.active` 识别为 `TRACK_UNPUBLISHED_PENDING` 残片而不封存上传（服务端只收到 1 段），`check_pending_settlement` 如实失败。按方案“不得替应用发布 .ndjson.active，TRACK_UNPUBLISHED_PENDING 长期未收口须失败”，这是需要修复审批/负责人裁决的产品问题，仿真脚本未代修。
-  - D06 Quick：首次实跑完成撤相机纸图训练至结果页（UI 显示训练有效、2 点、轨迹已上传），因自动提交跳过 `/training/upload` 导致驱动等待 URL 超时，已改为等待结果页；权限撤权重连与后续复跑在本轮末未完成（会话预算），需下一轮完成全绿确认。
+  - D06 PASS（6/6，64.8s）：撤相机纸图训练有效（2 个打卡点、轨迹已上传、零地图请求/相机/扫码/OCR/原片）、训练资格与正式物理隔离、客户端 mock 配置拒绝、粗略定位/通知撤权原生门禁拒绝与恢复、录制中撤定位进程终止后重新授权冷启自动新段恢复且旧段字节不变均通过（驱动已修正结果页等待、`training_runs.finished_received_at` 查询、权限恢复重试与录制启动等待）。
 - 安全锁：两台测试机无安全凭证（`locksettings verify` 无凭据通过），`wm dismiss-keyguard` 可恢复；脚本严禁修改安全锁、root、清正式包、改相册或加入省电白名单。
 - CDP 使用 Playwright `connectOverCDP(..., { noDefaults: true })` 以兼容 Android WebView（避免 Browser 级默认覆盖）。
 - 本地面板报告仅代表 Quick 本地仿真；Release 1800s 与正式放行由 SIM-GATE 统一汇总判定。

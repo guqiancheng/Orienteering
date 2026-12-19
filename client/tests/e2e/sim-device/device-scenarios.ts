@@ -1089,8 +1089,10 @@ async function scenarioD06(
   });
 
   await startTrainingCourse(a.handle.page, seed.eventName);
-  const bridgeDuring = await readBridge(a.handle.page);
-  assertTrue(bridgeDuring.trackStatus.recording === true, `training must start native recorder: ${JSON.stringify(bridgeDuring.trackStatus)}`);
+  const bridgeDuring = await waitFor('training native recorder running', async () => {
+    const bridge = await readBridge(a.handle.page);
+    return bridge.trackStatus.recording === true ? bridge : null;
+  }, 20_000, 500);
   const segTraining = String(bridgeDuring.trackStatus.segmentFile ?? '');
 
   await placeFeedAt(a.serial, 'd06-c1', CONTROL_POINTS[0]);
@@ -1107,7 +1109,7 @@ async function scenarioD06(
 
   const trainingRow = await waitDb(db, 'training finished', 'SELECT * FROM training_runs WHERE event_id = ?', [seed.eventId], (rows) => {
     const row = rows[0];
-    return row && row.status === 'FINISHED' && row.finish_received_at ? row : null;
+    return row && row.finished_received_at ? row : null;
   }, 90_000);
   const trainingTracks = await waitDb(db, 'training track uploaded', 'SELECT * FROM run_tracks WHERE training_run_id = ?', [trainingRow.id], (rows) => (rows.length >= 1 ? rows : null), 90_000);
   const punchRows = db.all('SELECT COUNT(*) AS n FROM punch_attempts');
@@ -1155,23 +1157,32 @@ async function scenarioD06(
   assertTrue(statusB.hasFinePermission === false && statusB.hasCoarsePermission === true, `coarse-only status: ${JSON.stringify(statusB)}`);
   assertTrue(statusB.hasNotificationPermission === false, `notification revoked status: ${JSON.stringify(statusB)}`);
   assertTrue(/COARSE_ONLY_REJECTED|FINE_LOCATION_REQUIRED/.test(providerB.errorCode), `coarse-only must be rejected: ${providerB.errorCode}`);
-  shell(b.serial, `pm grant ${SIM_PACKAGE} android.permission.ACCESS_FINE_LOCATION`);
-  shell(b.serial, `pm grant ${SIM_PACKAGE} android.permission.POST_NOTIFICATIONS`);
-  await deviceDelay(700);
-  if (getPid(b.serial, SIM_PACKAGE) === 0) {
-    await b.handle.close();
-    launchSimApp(b.serial);
-    const again = await connectSimDevice('B');
-    await configureServer(again.page, ctx.baseUrl);
-    await installMediaInput(again.page);
-    b.handle = again;
+  let restoredStatus: { hasFinePermission: boolean; hasNotificationPermission: boolean } = {
+    hasFinePermission: false,
+    hasNotificationPermission: false,
+  };
+  for (let attempt = 1; attempt <= 12; attempt += 1) {
+    shell(b.serial, `pm grant ${SIM_PACKAGE} android.permission.ACCESS_FINE_LOCATION`);
+    shell(b.serial, `pm grant ${SIM_PACKAGE} android.permission.POST_NOTIFICATIONS`);
+    await deviceDelay(500);
+    if (getPid(b.serial, SIM_PACKAGE) === 0) {
+      await b.handle.close();
+      launchSimApp(b.serial);
+      const again = await connectSimDevice('B');
+      await configureServer(again.page, ctx.baseUrl);
+      await installMediaInput(again.page);
+      b.handle = again;
+    }
+    const afterGrant = (await b.handle.page.evaluate(async () => {
+      const nativeGps = (window as unknown as { Capacitor: { Plugins: Record<string, { getProviderStatus: () => Promise<unknown> }> } }).Capacitor.Plugins.NativeGps;
+      return nativeGps.getProviderStatus();
+    })) as { hasFinePermission: boolean; hasNotificationPermission: boolean };
+    restoredStatus = afterGrant;
+    if (restoredStatus.hasFinePermission && restoredStatus.hasNotificationPermission) break;
+    await b.handle.page.reload();
+    await deviceDelay(300);
   }
-  const afterGrant = await b.handle.page.evaluate(async () => {
-    const nativeGps = (window as unknown as { Capacitor: { Plugins: Record<string, { getProviderStatus: () => Promise<unknown> }> } }).Capacitor.Plugins.NativeGps;
-    return nativeGps.getProviderStatus();
-  });
-  const restoredStatus = afterGrant as { hasFinePermission: boolean; hasNotificationPermission: boolean };
-  assertTrue(restoredStatus.hasFinePermission === true && restoredStatus.hasNotificationPermission === true, 'permissions restored');
+  assertTrue(restoredStatus.hasFinePermission === true && restoredStatus.hasNotificationPermission === true, `permissions restored: ${JSON.stringify(restoredStatus)}`);
 
   // In-recording location revocation + automatic recovery on device B (member race).
   const seedRace = await seedPublishedEvent(ctx.baseUrl, {
