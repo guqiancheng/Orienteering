@@ -80,7 +80,7 @@
 | G26 | pytest 战报 PNG / 空赛事像素上限 / 热力缩略图兼容与 API 接线（4 项） | 战报 PNG 与 `media/` 零写入 |
 | G27 | `pytest tests/heavy/test_g27_mixed_concurrency.py` | 50 人（25 队员 + 25 轻量）混排并发报名/150 次上传/25 条轨迹/强制关赛竞态/72h 补传/10 次训练；输出 `g27.json` 指标 |
 | G28 | pytest unit G28 两项 + `pytest tests/heavy/test_g28_analysis_perf.py` | 重型测试连续 3 次 HTTP 采样统计 p95，断言 **p95 < 1.5s**，并用 `sqlite3_memory_highwater` 探针断言原生内存峰值 `< 64 MB`；记录 CPU/RAM/SQLite 版本并输出 `g28.json` |
-| G29 | `ruff check .` → `pnpm lint` → `pnpm typecheck` → `pytest tests/unit/test_openapi_contract.py` → schema 零漂移 → `build:web` → `build:mobile` → `gradlew.bat assembleDebug` | schema 零漂移步骤导出 OpenAPI 后用锁定 `openapi-typescript` 生成临时文件与 `schema.d.ts` 比对；纯 JSDoc 注释差异记入报告告警并按 T 级观察项登记，类型/路径结构差异直接阻断 |
+| G29 | `ruff check .` → `pnpm lint` → `pnpm typecheck` → `pytest tests/unit/test_openapi_contract.py` → schema 零漂移 → `build:web` → `build:mobile` → `gradlew.bat assembleDebug` | schema 零漂移步骤导出 OpenAPI 后用锁定 `openapi-typescript` 生成临时文件与 `schema.d.ts` 比对；仅统一换行后严格比较；注释、类型或路径存在任何差异均阻断 |
 | G30 | pytest purge-media 3 项 + `test_recover_time_injection_cleans_orphans_and_protects_pictures` | `MapLibraryAsset` 在清理/恢复后完好 |
 | G31 | `pnpm exec playwright test -c tests/e2e/playwright.config.ts tests/e2e/v2-pre-device-gates.spec.ts` | 队员 CSV 导入、历史全员筛选、复用训练开关、IMAGE 分析台叠图、分段懒加载回放；使用隔离 `IMAGE` 演示赛事，不依赖高德 Key |
 
@@ -95,9 +95,11 @@ powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1 -Gates
 
 - 汇总报告默认写入运行隔离根的 `pre-device-gates-report.md` 与 `pre-device-gates-report.json`，包含 commit、分支、工作区状态、OS/PowerShell/Python/SQLite/Node/pnpm/Java/CPU/RAM 版本、每个 Gate 的通过数 / 跳过数 / 耗时 / 性能阈值与实测值、逐步骤日志路径与失败输出尾部。
 - G31 Playwright 端口默认使用本任务预留的 `18543`（后端）/ `15543`（前端），可用 `E2E_BACKEND_PORT` / `E2E_FRONTEND_PORT` 覆盖；运行时目录通过 `V2_E2E_RUNTIME_DIR` 隔离。
-- 已知观察项：P6 后 `schema.d.ts` 中 `updateEventPoster` 的 JSDoc 描述文案与服务端路由 summary 存在 1 行注释级差异，契约字段/路径完全一致；本任务禁改 `client/src/`，脚本对该注释差异输出告警不阻断，待后续任务用锁定 `openapi-typescript` 统一再生成。
+- R2 已在隔离环境使用锁定的 `openapi-typescript` 重新生成 `schema.d.ts`，同步既有 JSDoc 差异；后续任何生成差异均阻断 G29。
 
-### 基线实测（2026-12-19，P7 收尾）
+### R1 基线实测（2026-12-19，P7 收尾，旧判定口径）
+
+> 以下为 R1 原始实测记录；当时 G29 对 JSDoc 差异告警但不阻断，不能作为 R2 严格零漂移的通过证据。
 
 - 环境：Windows 11 / AMD Ryzen 7 7800X3D / 31.1 GB RAM / PowerShell 5.1 / Python 3.12.16 / SQLite 3.53.1 / Node v24.9.0 / pnpm 12.28.0 / OpenJDK 21.0.10；分支 `feat/v2-pre-device-gates`，基准 `e25f8652fe1ca81cf1b67a729543d22d4d97e99c`，运行隔离根 `C:/Users/Administrator/.codex/tmp/v2-pre-device-gates-runtime`。
 - 全量结果：**Gate 31/31 通过，用例 666/666 通过，skipped=0，总耗时约 224 s，脚本退出码 0**。

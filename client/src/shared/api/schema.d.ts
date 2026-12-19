@@ -872,7 +872,7 @@ export interface paths {
         put?: never;
         /**
          * Render the event summary and leaderboard poster PNG on demand (web admin)
-         * @description P1 renders the summary + leaderboard; P6 adds the optional heat thumbnail.
+         * @description Render the summary + leaderboard and optional RACE-only heat thumbnail.
          */
         post: operations["generateAdminEventPoster"];
         delete?: never;

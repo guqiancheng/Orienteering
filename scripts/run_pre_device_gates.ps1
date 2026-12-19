@@ -278,6 +278,12 @@ function Invoke-PytestStep {
             $logPath = Save-Log -Name ("$($Gate.id)-$($Step.name)") -Result $sync
             return [pscustomobject]@{ name = $Step.name; kind = 'pytest'; passed = $false; exit_code = $sync.ExitCode; total = 0; passed_count = 0; failed_count = 0; skipped_count = 0; duration = $sync.Duration; log = $logPath; note = 'uv sync 失败'; tail = Get-OutputTail $sync }
         }
+        $venvPython = Join-Path $ServerDir '.venv\Scripts\python.exe'
+        if (-not (Test-Path $venvPython)) {
+            $logPath = Save-Log -Name ("$($Gate.id)-$($Step.name)") -Result $sync
+            return [pscustomobject]@{ name = $Step.name; kind = 'pytest'; passed = $false; exit_code = 1; total = 0; passed_count = 0; failed_count = 1; skipped_count = 0; duration = $sync.Duration; log = $logPath; note = 'uv sync 后未找到虚拟环境 Python'; tail = $venvPython }
+        }
+        $script:PythonExe = $venvPython
         $script:HasVenv = $true
     }
     $junit = Join-Path $PytestDir ("$($Gate.id)-" + (($Step.name -replace '[^A-Za-z0-9_.-]', '_')) + '.xml')
@@ -561,28 +567,16 @@ function Invoke-SchemaDriftStep {
         $genResult = Invoke-Process -FilePath $PnpmExe -ArgumentList @('--dir', $ClientDir, 'exec', 'openapi-typescript', $openapiPath, '-o', $generatedPath) -Environment $BaseEnv -WorkingDirectory $ClientDir
         $genLog = Save-Log -Name ("$($Gate.id)-$($Step.name)-generate") -Result $genResult
         if ($genResult.ExitCode -eq 0 -and (Test-Path $generatedPath) -and (Test-Path $SchemaFile)) {
-            $expectedLines = (Get-Content -Path $SchemaFile -Encoding UTF8) -replace "`r$", ''
-            $actualLines = (Get-Content -Path $generatedPath -Encoding UTF8) -replace "`r$", ''
-            $exact = ($expectedLines -join "`n") -ceq ($actualLines -join "`n")
+            $expected = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($SchemaFile)).Replace("`r`n", "`n").Replace("`r", "`n")
+            $actual = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($generatedPath)).Replace("`r`n", "`n").Replace("`r", "`n")
+            $exact = [string]::Equals($expected, $actual, [System.StringComparison]::Ordinal)
             if ($exact) {
                 $ok = $true
                 $note = '重新生成与已提交 schema.d.ts 完全一致（零漂移）'
             } else {
-                $commentPattern = '^\s*(/\*|\*)'
-                $expectedCode = @($expectedLines | Where-Object { $_ -notmatch $commentPattern })
-                $actualCode = @($actualLines | Where-Object { $_ -notmatch $commentPattern })
-                if (($expectedCode -join "`n") -ceq ($actualCode -join "`n")) {
-                    $ok = $true
-                    $diffComments = Compare-Object $expectedLines $actualLines | Where-Object { $_.InputObject -notmatch $commentPattern }
-                    $diffCount = ($expectedLines.Count -gt $actualLines.Count)
-                    $note = '契约类型结构零漂移；存在仅 JSDoc 注释差异（已在报告告警，不阻断）'
-                    $warnings += 'schema.d.ts 重新生成与提交版本仅 JSDoc 注释行不同，业务契约字段/路径完全一致；因本任务禁改 client/src，登记为 T 级观察项待后续任务同步。'
-                } else {
-                    $ok = $false
-                    $note = '重新生成 schema.d.ts 与提交版本存在结构差异（阻断）'
-                    $diffs = Compare-Object $expectedCode $actualCode | Select-Object -First 10
-                    $warnings += ('结构差异示例：' + (($diffs | ForEach-Object { $_.InputObject }) -join ' | '))
-                }
+                $note = '重新生成 schema.d.ts 与提交版本存在差异（阻断）'
+                $diffs = Compare-Object ($expected -split "`n") ($actual -split "`n") | Select-Object -First 10
+                $warnings += ('差异示例：' + (($diffs | ForEach-Object { $_.InputObject }) -join ' | '))
             }
         } else {
             $tail = Get-OutputTail $genResult
