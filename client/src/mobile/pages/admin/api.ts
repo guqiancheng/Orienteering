@@ -15,6 +15,7 @@ type AppealsListResponse = components['schemas']['AppealsListResponse'];
 type ResolveAppealRequest = components['schemas']['ResolveAppealRequest'];
 type ResolveAppealResponse = components['schemas']['ResolveAppealResponse'];
 type RunReviewResponse = components['schemas']['RunReviewResponse'];
+type TrackReferenceResponse = components['schemas']['TrackReferenceResponse'];
 type RunOcrRerunResponse = components['schemas']['RunOcrRerunResponse'];
 type IssueTakeoverCodeResponse = components['schemas']['IssueTakeoverCodeResponse'];
 type EndEventPreviewResponse = components['schemas']['EndEventPreviewResponse'];
@@ -175,6 +176,17 @@ export function fetchRunReview(
     return Promise.resolve(getMockAdminApi().getRunReview(runId, eventId));
   }
   return apiClient.request('get', '/api/v1/runs/{id}/review', {
+    pathParams: { id: runId },
+    token,
+  });
+}
+
+/** 仲裁页只读轨迹辅助参考；仅展示，不参与 GPS/OCR 判分或人工裁决。 */
+export function fetchRunTrackReference(
+  runId: number,
+  token: string,
+): Promise<TrackReferenceResponse> {
+  return apiClient.request('get', '/api/v1/admin/runs/{id}/track-reference', {
     pathParams: { id: runId },
     token,
   });

@@ -15,6 +15,7 @@ import type { components } from '../../../shared/api/schema';
 import { MOBILE_ROUTES } from '../../paths';
 import { fetchPhotoBlob } from '../../session/media';
 import { AdminShell } from './AdminShell';
+import TrackReferenceCard from './TrackReferenceCard';
 import {
   describeAdminError,
   fetchRunReview,
@@ -79,6 +80,8 @@ export default function AdminRunReviewPage() {
   const [resolveNote, setResolveNote] = useState('');
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // 刷新仲裁详情时同步重新读取只读轨迹辅助参考。
+  const [referenceRefreshKey, setReferenceRefreshKey] = useState(0);
   const objectUrlRef = useRef<string | null>(null);
 
   const load = useCallback(
@@ -88,6 +91,7 @@ export default function AdminRunReviewPage() {
       try {
         const response = await fetchRunReview(eventId, runId, sessionState.session.adminToken);
         setReview(response);
+        setReferenceRefreshKey((value) => value + 1);
         setError(null);
       } catch (loadError) {
         setError(describeAdminError(loadError));
@@ -342,6 +346,8 @@ export default function AdminRunReviewPage() {
               </p>
             ) : null}
           </Card>
+
+          <TrackReferenceCard runId={runId} token={token} refreshKey={referenceRefreshKey} />
 
           <section className="grid gap-3" aria-labelledby="control-review-heading">
             <h2 id="control-review-heading" className="text-lg font-bold">
