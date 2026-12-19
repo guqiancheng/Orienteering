@@ -23,4 +23,5 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | — | — | — | — | 当前无在途任务（全仓 114/114 开发任务已合入） | — | — | 进入自动化 Gate 与真机验收阶段 | 2026-12-19 |
+| SIM-PC | feat/sim-pc | C:/Users/Administrator/.codex/worktrees/sim-pc/Orienteering | 482b27f725a91fb5c668e73eaa91d7976537b73d | R1 | 负责人指定当前代办会话直接开发 | — | — | 交付后独立检验，勿重复派发 | 2026-12-19 |
+| SIM-DEVICE | feat/sim-device | C:/Users/Administrator/.codex/worktrees/sim-device/Orienteering | 482b27f725a91fb5c668e73eaa91d7976537b73d | R1 | 负责人指定当前代办会话直接开发 | — | — | 交付后独立检验，勿重复派发 | 2026-12-19 |
