@@ -24,14 +24,20 @@ const CLIENT_DIR = path.resolve(E2E_DIR, '..', '..');
 const SERVER_DIR = path.resolve(CLIENT_DIR, '..', 'server');
 
 const RUNTIME_DIR =
-  process.env.M5_E2E_RUNTIME_DIR?.trim() || path.join(os.tmpdir(), 'orienteering-m5-e2e');
+  process.env.V2_E2E_RUNTIME_DIR?.trim() ||
+  process.env.M5_E2E_RUNTIME_DIR?.trim() ||
+  path.join(os.tmpdir(), 'orienteering-m5-e2e');
 const DATA_DIR = path.join(RUNTIME_DIR, 'data');
 mkdirSync(DATA_DIR, { recursive: true });
 const DATABASE_URL = `sqlite:///${path.join(DATA_DIR, 'app.db').replaceAll('\\', '/')}`;
 
-export const E2E_ADMIN_PASSWORD = 'e2e-admin-password';
-const BACKEND_URL = 'http://127.0.0.1:18471';
-const FRONTEND_URL = 'http://127.0.0.1:15471';
+export const E2E_ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD?.trim() || 'e2e-admin-password';
+const BACKEND_PORT = Number(process.env.E2E_BACKEND_PORT?.trim() || '18471');
+const FRONTEND_PORT = Number(process.env.E2E_FRONTEND_PORT?.trim() || '15471');
+const BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`;
+const FRONTEND_URL = `http://127.0.0.1:${FRONTEND_PORT}`;
+const JSON_REPORT_FILE =
+  process.env.E2E_JSON_REPORT?.trim() || path.join(RUNTIME_DIR, 'playwright-report.json');
 
 const amapEnv: Record<string, string> = {};
 for (const name of ['AMAP_WEB_SERVICE_KEY', 'VITE_AMAP_JS_KEY', 'VITE_AMAP_SECURITY_CODE']) {
@@ -47,7 +53,7 @@ export default defineConfig({
   retries: 0,
   timeout: 180_000,
   expect: { timeout: 15_000 },
-  reporter: [['list'], ['json', { outputFile: path.join(RUNTIME_DIR, 'playwright-report.json') }]],
+  reporter: [['list'], ['json', { outputFile: JSON_REPORT_FILE }]],
   use: {
     baseURL: FRONTEND_URL,
     trace: 'retain-on-failure',
@@ -56,7 +62,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: 'uv run alembic upgrade head && uv run uvicorn app.main:app --host 127.0.0.1 --port 18471',
+      command: `uv run alembic upgrade head && uv run uvicorn app.main:app --host 127.0.0.1 --port ${BACKEND_PORT}`,
       cwd: SERVER_DIR,
       url: `${BACKEND_URL}/health`,
       reuseExistingServer: false,
@@ -72,7 +78,7 @@ export default defineConfig({
       },
     },
     {
-      command: 'pnpm dev:web --port 15471 --strictPort',
+      command: `pnpm dev:web --port ${FRONTEND_PORT} --strictPort`,
       cwd: CLIENT_DIR,
       url: `${FRONTEND_URL}/login`,
       reuseExistingServer: false,
