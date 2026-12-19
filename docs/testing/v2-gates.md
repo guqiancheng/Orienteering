@@ -1,6 +1,6 @@
 # v2 自动化 Gate 清单（G01–G31）
 
-> 来源：[history-and-member-mode.md](../design-proposals/history-and-member-mode.md) §7.2–§7.3（v2.3 定稿版）。`docs/TASKS.csv` 仅保留按里程碑聚合的门禁行，本文件保留 G01–G31 细则与里程碑归属，供派发、检验与门禁汇总引用。更新日期：2026-12-18。
+> 来源：[history-and-member-mode.md](../design-proposals/history-and-member-mode.md) §7.2–§7.3（v2.3 定稿版）。`docs/TASKS.csv` 仅保留按里程碑聚合的门禁行，本文件保留 G01–G31 细则与里程碑归属，供派发、检验与门禁汇总引用。更新日期：2026-12-19（P7 补齐实测映射）。
 
 ## 里程碑聚合门禁映射
 
@@ -45,6 +45,66 @@
 | G29 | 静态质量与契约零漂移 | `ruff check .` + `oxlint` + `typecheck` + `test_openapi_contract.py` + `schema.d.ts` 零漂移 + 双端构建 + `assembleDebug` | GATE-V2.0-AUTO、GATE-V2.1-AUTO |
 | G30 | `MapLibraryAsset` 清理保护（含 F06） | pytest：独立验证 `media/map-library/` 素材在 `purge-media` 与 `verification.recover(min_age_seconds=0)` 后完好可读 | GATE-V2.0-AUTO |
 | G31 | Web 核心交互 E2E（含 F07） | `pnpm exec playwright test -c tests/e2e/playwright.config.ts`：队员导入、历史全员筛选、开关复用、`IMAGE` 分析台叠图与分段懒加载回放 | GATE-V2.2-AUTO |
+
+## 实测映射（`scripts/run_pre_device_gates.ps1`）
+
+统一入口默认按以下实测命令顺序执行 G01–G31；每个 pytest 步骤带 `--junitxml`、Vitest 步骤带 `--reporter=json`、Playwright 步骤写 JSON 报告、Android 单测读取 Gradle JUnit XML，统一解析 `passed / total / skipped`。任一 Gate 失败或 `skipped != 0` 时脚本退出码为 1；测试步骤未产出用例（`total <= 0`）同样判失败。所有测试/构建产物写入隔离运行根（默认 `%TEMP%\orienteering-pre-device-gates`），不污染工作树。
+
+| Gate | 脚本实测命令（摘要） | 说明 |
+| --- | --- | --- |
+| G01 | `pytest tests/unit/test_v2_schema_migration.py -k g01` | 0008 迁移/回填/外键检查 |
+| G02 | `pytest tests/unit/test_v2_schema_migration.py -k g02` | 轨迹归属/索引/级联 |
+| G03 | `pytest tests/unit/test_v2_member_race_flow.py -k g03` + Vitest `memberJoinCredentials.test.tsx`、`historyView.test.tsx` | 同榜混排与筛选样式 |
+| G04 | pytest `test_v2_member_race_flow.py` + `test_v2_track_upload_pipeline.py -k g04` + Vitest `trackRecorder`、`trackUploadQueue`、`memberExitCleanup` | 轻量模式零轨迹/零定位隔离 |
+| G05 | Vitest `athleteSession.test.ts`、`memberJoinCredentials.test.tsx`、`memberExitCleanup.test.ts` | 多服务器/多账号/历史缓存隔离 |
+| G06 | Vitest `routesRecovery.test.tsx`、`athleteHubPages.test.tsx` | 启动路由恢复 fail-closed |
+| G07 | pytest `test_v2_member_race_flow.py -k g07` + Vitest `memberExitCleanup.test.ts`、`exitRun.test.ts` | `VERIFYING` 退出不破坏记录 |
+| G08 | Vitest `memberExitCleanup.test.ts`、`exitRun.test.ts` | 单原子清理与崩溃恢复 |
+| G09 | Vitest `exitNotifyQueue.test.ts`、`exitNotifyScheduler.test.ts`、`exitFlow.test.ts` | 退出待发补发队列 |
+| G10 | Vitest `memberExitCleanup.test.ts`、`memberJoinCredentials.test.tsx` | 未关赛凭证与注销 |
+| G11 | pytest `test_v2_member_race_flow.py` + `test_v2_track_upload_pipeline.py -k g11` + Vitest `trackSegments`、`trackUploadQueue`、`takeoverEntryMode` | 换机接管、段序与断档 |
+| G12 | `pytest tests/unit/test_v2_track_upload_pipeline.py::test_g12_grace_window_and_frozen_results` | 72h 补传窗口与冻结成绩 |
+| G13 | `pytest tests/unit/test_v2_training_backend.py::test_g13_g16_courses_prepare_fixed_window_and_mid_run_changes` | 训练 prepare 资格/幂等/固定窗 |
+| G14 | `pytest tests/unit/test_v2_training_backend.py::test_g14_finish_idempotency_scoring_clock_anomaly_and_poster` | finish 两步幂等 |
+| G15 | `pytest tests/unit/test_v2_training_backend.py::test_g15_physical_isolation_across_10_training_runs` | 10 次训练物理隔离 |
+| G16 | pytest G13/G16 训练测试 + `test_g16_track_upload_writes_no_media_or_photo_files`；Vitest `trainingDomain`、`trainingPages` | 纸质图零相机/零原片 |
+| G17 | PC 层：`gradlew.bat testDebugUnitTest` + Vitest `trackRecorder`、`trackSegments`、`trackUploadQueue` | 设备/模拟器层由 GATE-V2.2-FIELD 人工验收覆盖，不纳入本脚本自动跳过集 |
+| G18 | PC 层：`gradlew.bat testDebugUnitTest` + Vitest `trackSegments`、`trackUploadQueue`、`takeoverTrackRecording`、`trackExitCleanup`、`retainedTrackGc` | 设备层受控强杀/重启由 GATE-V2.2-FIELD 人工验收覆盖 |
+| G19 | `pytest tests/unit/test_v2_history_backend.py::test_recover_time_injection_cleans_orphans_and_protects_pictures` | 时间注入清理与图片保护 |
+| G20 | pytest `test_g20_five_token_class_isolation` + `test_g20_analysis_segments_and_arbitration_token_isolation` | 五类凭证隔离 |
+| G21 | pytest `test_v2_athlete_backend.py` 6 项（限流 3 项、令牌隔离、待核验隐藏、核时投影）+ Vitest `athleteHistoryView.test.tsx` | 登录双维度限流与隐藏待核验时长 |
+| G22 | `pytest tests/unit/test_v2_history_backend.py::test_history_csv_bom_and_formula_neutralising` | CSV BOM/公式中和 |
+| G23 | `pytest tests/unit/test_v2_track_upload_pipeline.py::test_g23_limits_validation_and_concurrent_short_writes` + Vitest `trackSegments`、`trackUploadQueue` | gzip 载荷边界与并发短写 |
+| G24 | pytest `test_g24_image_registration_similarity_affine_and_degraded` + `test_g24_north_up_non_square_similarity_and_rms_regression` | IMAGE 像素配准 |
+| G25 | pytest `test_history_all_runs_control_stats_and_leg_stats` + `test_leg_stats_without_distance_keeps_duration_samples` | 历史统计口径 |
+| G26 | pytest 战报 PNG / 空赛事像素上限 / 热力缩略图兼容与 API 接线（4 项） | 战报 PNG 与 `media/` 零写入 |
+| G27 | `pytest tests/heavy/test_g27_mixed_concurrency.py` | 50 人（25 队员 + 25 轻量）混排并发报名/150 次上传/25 条轨迹/强制关赛竞态/72h 补传/10 次训练；输出 `g27.json` 指标 |
+| G28 | pytest unit G28 两项 + `pytest tests/heavy/test_g28_analysis_perf.py` | 重型测试连续 3 次 HTTP 采样统计 p95，断言 **p95 < 1.5s**，并用 `sqlite3_memory_highwater` 探针断言原生内存峰值 `< 64 MB`；记录 CPU/RAM/SQLite 版本并输出 `g28.json` |
+| G29 | `ruff check .` → `pnpm lint` → `pnpm typecheck` → `pytest tests/unit/test_openapi_contract.py` → schema 零漂移 → `build:web` → `build:mobile` → `gradlew.bat assembleDebug` | schema 零漂移步骤导出 OpenAPI 后用锁定 `openapi-typescript` 生成临时文件与 `schema.d.ts` 比对；纯 JSDoc 注释差异记入报告告警并按 T 级观察项登记，类型/路径结构差异直接阻断 |
+| G30 | pytest purge-media 3 项 + `test_recover_time_injection_cleans_orphans_and_protects_pictures` | `MapLibraryAsset` 在清理/恢复后完好 |
+| G31 | `pnpm exec playwright test -c tests/e2e/playwright.config.ts tests/e2e/v2-pre-device-gates.spec.ts` | 队员 CSV 导入、历史全员筛选、复用训练开关、IMAGE 分析台叠图、分段懒加载回放；使用隔离 `IMAGE` 演示赛事，不依赖高德 Key |
+
+### 报告与运行入口
+
+```powershell
+# 全量强制集（默认 G01–G31）
+powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1
+# 聚焦排查（仅运行指定 Gate，最终放行仍须全量）
+powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1 -Gates G27,G28,G31
+```
+
+- 汇总报告默认写入运行隔离根的 `pre-device-gates-report.md` 与 `pre-device-gates-report.json`，包含 commit、分支、工作区状态、OS/PowerShell/Python/SQLite/Node/pnpm/Java/CPU/RAM 版本、每个 Gate 的通过数 / 跳过数 / 耗时 / 性能阈值与实测值、逐步骤日志路径与失败输出尾部。
+- G31 Playwright 端口默认使用本任务预留的 `18543`（后端）/ `15543`（前端），可用 `E2E_BACKEND_PORT` / `E2E_FRONTEND_PORT` 覆盖；运行时目录通过 `V2_E2E_RUNTIME_DIR` 隔离。
+- 已知观察项：P6 后 `schema.d.ts` 中 `updateEventPoster` 的 JSDoc 描述文案与服务端路由 summary 存在 1 行注释级差异，契约字段/路径完全一致；本任务禁改 `client/src/`，脚本对该注释差异输出告警不阻断，待后续任务用锁定 `openapi-typescript` 统一再生成。
+
+### 基线实测（2026-12-19，P7 收尾）
+
+- 环境：Windows 11 / AMD Ryzen 7 7800X3D / 31.1 GB RAM / PowerShell 5.1 / Python 3.12.16 / SQLite 3.53.1 / Node v24.9.0 / pnpm 12.28.0 / OpenJDK 21.0.10；分支 `feat/v2-pre-device-gates`，基准 `e25f8652fe1ca81cf1b67a729543d22d4d97e99c`，运行隔离根 `C:/Users/Administrator/.codex/tmp/v2-pre-device-gates-runtime`。
+- 全量结果：**Gate 31/31 通过，用例 666/666 通过，skipped=0，总耗时约 224 s，脚本退出码 0**。
+- G27：50 人混排（25 队员 + 25 轻量）、150 次上传、25 条正式赛轨迹（含强制关赛竞态与 72h 内补传）、10 次训练，重型用例耗时约 9–13 s，数据库 `PRAGMA integrity_check=ok`，零错乱。
+- G28：90000 点（3 人 × 30000 点，gzip 载荷 766580 B）连续 3 次 HTTP 采样 1196.96 / 1076.40 / 1092.98 ms，**p95=1196.96 ms < 1500 ms**；SQLite 原生内存峰值 **8.53 MB**（增量 6.99 MB）< 64 MB。
+- G31：4/4 用例通过（队员 CSV 导入、历史全员筛选、复用训练开关、IMAGE 叠图与分段懒加载回放），无跳过。
+- 汇总报告与各步骤日志位于上述隔离运行根（`pre-device-gates-report.md` / `.json`、`logs/`、`metrics/`），属于验证产物不入库；运行后工作树无临时数据库、密钥或测试产物残留。
 
 ## 放行规则
 
