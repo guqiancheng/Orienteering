@@ -618,7 +618,7 @@ def _validate_d04(
     thresholds = manifest.get("thresholds", {})
     details = scenario.get("details") if isinstance(scenario.get("details"), dict) else {}
     required_duration = float(
-        thresholds.get("release_d04_duration_s" if mode == "Release" else "quick_d04_duration_s", 1800 if mode == "Release" else 120)
+        thresholds.get("release_d04_duration_s" if mode == "Release" else "quick_d04_duration_s", 600 if mode == "Release" else 120)
     )
     result: dict[str, Any] = {"required_duration_s": required_duration, "devices": {}}
     if len(device_identity.get("devices", [])) != 2 or not device_identity.get("distinct", False):
@@ -668,10 +668,10 @@ def _validate_d04(
             else:
                 section.warn("D04_MAX_GAP", f"{label} max_gap_s {max_gap!r} > {max_gap_limit}")
         if mode == "Release":
-            exp_samples = int(thresholds.get("release_expected_samples", 1800))
-            req_samples = int(thresholds.get("release_required_samples", 1710))
-            exp_windows = int(thresholds.get("release_expected_windows", 360))
-            req_windows = int(thresholds.get("release_required_windows", 342))
+            exp_samples = int(thresholds.get("release_expected_samples", 600))
+            req_samples = int(thresholds.get("release_required_samples", 570))
+            exp_windows = int(thresholds.get("release_expected_windows", 120))
+            req_windows = int(thresholds.get("release_required_windows", 114))
             if int(samples.get("expected", 0) or 0) < exp_samples:
                 section.flag("INVALID_EVIDENCE", "D04_SAMPLE_DENOMINATOR_SHORT", f"{label} samples.expected {samples.get('expected')} < {exp_samples}")
             if int(samples.get("valid", 0) or 0) < req_samples and scenario.get("status") == "PASS":

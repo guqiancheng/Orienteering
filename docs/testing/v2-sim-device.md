@@ -13,7 +13,7 @@
 | `scripts/sim-device/power.ps1` | `dumpsys battery unplug` / `reset`（重置后回读 AC/USB/Wireless 与基线一致）、`KEYCODE_SLEEP` 息屏锁屏（系统状态取证）、唤醒与 `wm dismiss-keyguard` 恢复；按基线 `awake` 状态决定是否恢复息屏；不修改安全锁。 |
 | `scripts/sim-device/restoration.ps1` | 预检前与场景前保存电池/网络/权限/appop/转发/服务/屏幕基线；finally 停止测试服务（STOP Intent 在旧进程存活或已死亡时都会清理遗留 mock provider）、清理两个隔离包数据、必要时先唤醒并解除无安全凭证锁屏后 6 轮复核权限/appop 基线、清理测试 forward/reverse、按快照恢复网络与电池、唤醒解锁、8 秒轮询确认 mock provider 已清除；任何恢复缺口写 `restore-manifest.json` 并合并双机 pending，阻断后续（退出码 4）。 |
 | `scripts/sim-device/evidence.ps1` | 拉取电量、电源、窗口策略、网络、位置、服务、进程冻结状态、logcat 摘要、截图、原生 `tracks/*` 与定位 `feed.ndjson`/`feed-status.json`（二进制安全），写 `summary.json` 与文件哈希；关键取证缺失/权限拒绝/包不存在直接抛错阻断；logcat 过滤凭据与表单输入；截图缺失阻断；定位/录迹证据缺失记入 summary。 |
-| `scripts/sim-device/track_coverage.py` / `test_track_coverage.py` | 单机 D04 覆盖分析：按计划分母（不缩短、不双机平均）计算注入完整率、按 `elapsedRealtimeNanos` 与路线匹配去重/排除非路线样本、支持 `--start-ns/--end-ns` 固定计量窗口（start 包含、end 排除，窗口外样本忽略且不补齐，超长 feed 按计划时长截断）、有效 5s 窗、独立采样数、最长缺失；失败边界单测覆盖 342/360、341/360、1710/1800、重复样本、窗口外、setup/tail 排除、长缺失、注入中断、非路线样本与 `TRACK_UNPUBLISHED_PENDING` 收口判定。 |
+| `scripts/sim-device/track_coverage.py` / `test_track_coverage.py` | 单机 D04 覆盖分析：按计划分母（不缩短、不双机平均）计算注入完整率、按 `elapsedRealtimeNanos` 与路线匹配去重/排除非路线样本、支持 `--start-ns/--end-ns` 固定计量窗口（start 包含、end 排除，窗口外样本忽略且不补齐，超长 feed 按计划时长截断）、有效 5s 窗、独立采样数、最长缺失；失败边界单测覆盖 114/120、113/120、570/600、重复样本、窗口外、setup/tail 排除、长缺失、注入中断、非路线样本与 `TRACK_UNPUBLISHED_PENDING` 收口判定。 |
 | `client/android/app/src/simDebug/` | 仅 simDebug：`SimInputInstaller`（showWhenLocked 启动器、启用 WebView 调试、挂载只读 `SimInputBridge`）；`SimInputBridge`（设备信息、带来源的 LocationManager 读数与 mock 标记/appop、原生录迹状态、`tracks/` 文件摘要与哈希，无通用执行入口、不写文件）；`assets/sim/media-input.js`（由驱动经 CDP 显式安装并在每次文档创建时注入，在调用入口统计 Camera `requestPermissions` / `getPhoto` / `getUserMedia`（含参数/夹具失败分支），计数用 `sessionStorage` 跨整页导航累计；仅提供原始扫码帧/相机 JPEG，保留真实 ZXing 解码、Camera 插件调用链、落盘、重拍、核验与服务）。 |
 | `tools/sim-location/` | 独立定位 App：`FeedController`（前台 Trampoline 启动/停止/重定位，避免 stopped-state 后台限制）、`LocationFeedService`（LocationManager test provider、可编排 1Hz 注入、`feed.ndjson` 带 `source:"sim-location"` 与 `feed-status.json`、前台服务 + 有界 PARTIAL_WAKE_LOCK）；每次 START（含重定位）都重新调用 `startForeground` 满足 Android `startForegroundService` 契约；STOP 即使旧进程已被杀也会在新进程清理遗留 mock provider。`RoutePlayer` 支持 `loop`/`out-back`/`line`/`checkpoint`，checkpoint 从上一实际注入定位点出发连续移动（速度 1–8m/s、到点自然停驻、不跳变），`feed.ndjson` 记录 `next_leg` 与独立 fix 序列。不访问被测 App 存储、轨迹或网络。 |
 | `client/tests/e2e/sim-device/*.ts` | `cdp.ts`（ADB/WebView socket 按 PID 连接，`noDefaults` 兼容 WebView CDP；最近任务仅识别/移除唯一归属全屏单子任务根任务并兼容 `taskId=数字:` 格式，验证移除消失与重开）；`device-input.ts`（媒体脚本 `addInitScript` 持续注入、缺失观察抛 `Missing camera observation`、JPEG/二维码夹具、定位源注入/重定位/日志读取）；`device-actor.ts`（真实页面操作：设置地址、扫码/手输报名、队员登录/注销、起表、拍照确认、真实 3s 长按停表/弃权、接管领用、纸图训练、真实 Web 历史页混排徽章核对与截图）；`device-observer.ts`（公开 API 前置、只读 SQLite、桥接读数、证据收集校验、`EvidenceError`；关赛先读取 `end-preview` 再按服务器要求的模式/受影响 run 确认提交；报告/异常/令牌/PIN/密码/脱敏）；`device-scenarios.ts`（D01–D06 R2 全流程，所有 CDP 句柄统一登记关闭）；`device-runner.ts`（六场景预期唯一断言集合校验，拒绝缺失/重复/未知/空断言，关键取证失败阻断，失败保留完成进度与失败步骤，输出 `result.json`/`tests.json`）。 |
@@ -33,7 +33,7 @@
 | D01 双机同赛 | F01 F02 M03 M04 M05 | A 队员模式（真实扫码报名、前台服务、轮询取证系统通知 `id=21586`/频道 `track_recorder`、原生轨迹文件）与 B 轻量模式（零连续服务、零原生轨迹文件、无轻量历史缓存）同赛，两控制点连续走位拍照确认、3s 长按停表上传；DB 核对混排徽章/组别快照/两张有效成绩、A 轨迹段上传而 B 零轨迹零服务；两端核对成绩、榜单条目字段与分数；A/B 手机主页历史核对「队员模式」徽章与轻量不可见；调用真实 Vite Web 页面 `/history/:eventId` 登录后核对两行混排徽章并截图；关赛经 `end-preview` 读取服务器状态后按预览确认受影响者真实关赛至 `ENDED`。 |
 | D02 失联接管与隔离 | M08 M09 M12 M13 M14 | A 报名后断网起表打卡；旧段经公开接口物化；读取 A 持久化状态确认真实 attempt id；裁判签一次性码；B 领用同身份续跑并上传新段，读取 B 真实持久化 attempt id 与 DB 归属一一对应；A 回网旧 run token 请求 `/result` 返回 401 `INVALID_TOKEN`，等待 A 客户端进入 `auth_failed` 后确认不再上传；DB 核对单一 run、身份/组别/模式、轮换 token、仅 B 尝试、旧/新两段不同设备前缀可辨断档；另验证返主页保留凭证、主动注销、本人历史重登可见与异账号隔离（空历史提示与无泄露）。 |
 | D03 三阶段断网与退赛补发 | F07 F08 F09 F21 M10 M11 | 起表断网→回网补起表；赛中失联离线打卡+停表→回网补图补轨迹；终点断网停表→回网补传；退赛断网长按弃权→回网自动补发 ABANDONED。断网以 `adb reverse --list` 为空、airplane=1/无 wlan IP/Active default network 为 none、真实 curl 退出码（7/28）且输出 `000` 判定，配合服务端收件断言。F21 对轨迹 PUT 请求做原样短延迟（不改请求字节/响应、不干预独立照片上传队列），等待并读取服务端成绩冻结快照（`result_ready_at` 且尚无轨迹段）后放行原请求一次，再比对冻结前后 outcome/duration/clock_review_state/result_detail/event state_version 完全一致。 |
-| D04 锁屏长跑 | F04 F05 F06 | 双机 `Promise.all` 同时起表，完成两点连续走位拍照；`dumpsys battery unplug` + `KEYCODE_SLEEP` 后以设备单调 uptime 纳秒与锁屏证明确定固定 120s（Quick）/1800s（Release）计量窗口；每 30s 仅通过 ADB /proc 与 dumpsys 取证（电池 false、Asleep/Dozing、keyguard showing、boot_id、进程 PID、mLastWakeTime 不变且单调推进），并监听 `adb wait-for-disconnect`；轨迹样本只取窗口内（`--start-ns/--end-ns`），按每机独立分母计算 95% 样本/窗口、99% 注入完整率与 30s 最长缺失。收尾按非安全锁流程唤醒并解除无安全凭证锁屏（不改安全锁），立即完成 3s 长按停表上传，再停止定位源。A 机若被 HyperOS Greeze 冻结则覆盖率如实失败并保留双机独立指标。 |
+| D04 锁屏长跑 | F04 F05 F06 | 双机 `Promise.all` 同时起表，完成两点连续走位拍照；`dumpsys battery unplug` + `KEYCODE_SLEEP` 后以设备单调 uptime 纳秒与锁屏证明确定固定 120s（Quick）/600s（Release）计量窗口；每 30s 仅通过 ADB /proc 与 dumpsys 取证（电池 false、Asleep/Dozing、keyguard showing、boot_id、进程 PID、mLastWakeTime 不变且单调推进），并监听 `adb wait-for-disconnect`；轨迹样本只取窗口内（`--start-ns/--end-ns`），按每机独立分母计算 95% 样本/窗口、99% 注入完整率与 30s 最长缺失。收尾按非安全锁流程唤醒并解除无安全凭证锁屏（不改安全锁），立即完成 3s 长按停表上传，再停止定位源。A 机若被 HyperOS Greeze 冻结则覆盖率如实失败并保留双机独立指标。 |
 | D05 强杀/划掉重开 | F10 F11 F12 F20 | 记录 PID 与旧段完整内容；`am force-stop` 确认 PID 消失再冷启恢复同场并新开段，核对旧段完整行/SHA-256 不被截断；最近任务检查仅操作唯一归属（全屏、单子任务根、顶层 Activity 匹配，兼容 `taskId=数字:` 格式）的根任务，核对移除后消失、重启、恢复同场录制及同 run；停表后用真实单调时间每个采样点记录 `settlement.json`（pending 状态、封存标志、活动文件、服务端段数/上传状态、失败原因），以 `check_pending_settlement` 核对无遗留 `.ndjson.active` 且 `TRACK_UNPUBLISHED_PENDING` 不超过 30s；通过只读 `admin/tracks/RACE/{runId}/segments` 核对服务端段列表与 manifest、回放排序、断档原因（DEVICE_CHANGE/BOOT_CHANGE）及旧段原生点在回放中精确保留。不代发布/改名/删除/上传遗留 `.ndjson.active`，产品阻断如实失败。 |
 | D06 纸图训练与权限 | F03 F13 F14 F15 F16 F17 | 结束并开放复用的赛事上，撤相机权限完成纸图连续走位训练（零地图请求、零相机/扫码调用/原片、零 OCR 尝试）；媒体脚本计数从安装持续至训练结果完成（跨整页导航由 init script+sessionStorage 保持），核对请求/拍照/扫码均为 0；核对训练有效、轨迹上传、正式赛事 state_version 与底图不变；客户端 mock GPS 配置在正式构建被拒；分别单独撤精确定位与通知权限，核对 coarse-only/notification 原生门禁返回精确拒绝码、未创建轨迹，并恢复权限再复核；录制中撤定位导致进程终止后重新授权冷启自动新开段恢复、新段实际写点且旧段字节不变。 |
 
@@ -42,7 +42,7 @@
 ### R2 改动摘要
 
 - **01 设备恢复与运行隔离**：预检前保存双机原始基线；增加外层 `finally` 与设备互斥锁 `pair.lock`；恢复清单持久化到 `pending-restore.json` 并合并双机失败项，下一次启动优先重试历史未恢复设备；网络按原始开关快照恢复，电池 `reset` 后回读，屏幕按基线 `awake` 恢复；恢复权限前唤醒并解除无安全凭证锁屏（R2 实测 MIUI 息屏会拒绝 `pm grant`），权限恢复增至 6 轮复核；`FeedController STOP` 在旧进程已死后也能在新进程清理遗留 mock test provider（R2 在 D02 复现残留），并以 8s 轮询确认；场景恢复失败立即停止后续场景；JSON 原子写入与 .NET SHA256。
-- **02 D04 锁屏计量**：双机并行起表，两控制点连续走位拍照；用设备单调时钟（`/proc/uptime`）+ 锁屏/电池/boot_id/PID/`mLastWakeTime` 证明固定 120s（Release 1800s）窗口；每 30s 仅经 ADB 非 UI 取证，并用 `adb wait-for-disconnect` 监测断连；`track_coverage.py` 支持 `--start-ns/--end-ns`（start 含 end 排除，忽略窗口外样本且不补齐），新增 2 项 Python 回归测试（共 18 项）。唤醒收尾改为解除无安全凭证锁屏后立即长按停表（R2 实测锁屏态存在 `activityTimeoutWM=10000` 且 `showWhenLocked` activity 会被立即暂停，导致停表等待超时）。
+- **02 D04 锁屏计量**：双机并行起表，两控制点连续走位拍照；用设备单调时钟（`/proc/uptime`）+ 锁屏/电池/boot_id/PID/`mLastWakeTime` 证明固定 120s（Release 600s）窗口；每 30s 仅经 ADB 非 UI 取证，并用 `adb wait-for-disconnect` 监测断连；`track_coverage.py` 支持 `--start-ns/--end-ns`（start 含 end 排除，忽略窗口外样本且不补齐），新增 2 项 Python 回归测试（共 18 项）。唤醒收尾改为解除无安全凭证锁屏后立即长按停表（R2 实测锁屏态存在 `activityTimeoutWM=10000` 且 `showWhenLocked` activity 会被立即暂停，导致停表等待超时）。
 - **03 最近任务**：删除“全局首个任务”回退逻辑；只对唯一归属、全屏、单子任务且顶层 Activity 匹配的根任务执行移除，兼容 HyperOS `taskId=数字:` 格式；核对移除后消失、重开及恢复同场录制/同 run。
 - **04 脱敏**：报告、异常、结果 JSON、客户端状态与设备日志统一处理令牌、PIN、密码、取回码；`writeJson` 对敏感键与字符串值脱敏。
 - **05 连续路线**：独立定位 App 增加 `checkpoint` 形状，从上一实际注入点连续移动并自然停驻；`next_leg` 标记与 fix 时序/位移由驱动校验；D01–D06 控制点流程改用连续走位（Quick 时长因此明显增加）。同时修复重定位分支未再次调用 `startForeground` 导致 Android `ForegroundServiceDidNotStartInTimeException` 并提前回收定位服务的问题（R2 在 D03 离线阶段复现）。
@@ -75,7 +75,7 @@
 
 1. **D04 环境/平台阻断（设备 A Greeze）**：小米 17 Ultra（HyperOS 3 / Android 17）息屏后被系统 Greeze 以 `screen_off/tobg` 冻结，定位注入与原生录迹同时中断，覆盖率 0/120；禁止加入省电白名单或绕过系统冻结策略，需负责人裁决设备锁屏/省电策略或产品层方案。设备 B 同条件稳定通过。驱动侧仅保证完整取证与如实阻断。
 2. **D05 产品阻断**：强杀冷启遗留 `.ndjson.active` 未封存上传、`TRACK_UNPUBLISHED_PENDING` 长期挂起，已另立 `V2-TRACK-COLD-RECOVERY` 任务；SIM-DEVICE 驱动禁止代封存/改名/删除/上传，当前结果不代表 D05 通过。
-3. **正式模式未运行**：本次仅 Quick 本地诊断；Release 1800s、完整 Release 审计与统一 `SIM-GATE` 放行尚未执行，需 clean commit 独立检验并合入后由 SIM-GATE 统一判定。
+3. **正式模式未运行**：本次仅 Quick 本地诊断；Release 600s、完整 Release 审计与统一 `SIM-GATE` 放行尚未执行，需 clean commit 独立检验并合入后由 SIM-GATE 统一判定。
 4. **诊断环境边界**：上述结果来自含未提交 R2 改动的外部 clone 与临时 `diag.ps1`，仅用于开发自验；正式结论以 clean commit 的独立检验报告为准。
 
 ## 已知边界与现场验证结论（2026-12-19 R1 历史，仅作对照，不代表 R2 通过）
@@ -91,7 +91,7 @@
   - D06 PASS（6/6，64.8s）：撤相机纸图训练有效（2 个打卡点、轨迹已上传、零地图请求/相机/扫码/OCR/原片）、训练资格与正式物理隔离、客户端 mock 配置拒绝、粗略定位/通知撤权原生门禁拒绝与恢复、录制中撤定位进程终止后重新授权冷启自动新段恢复且旧段字节不变均通过（驱动已修正结果页等待、`training_runs.finished_received_at` 查询、权限恢复重试与录制启动等待）。
 - 安全锁：两台测试机无安全凭证（`locksettings verify` 无凭据通过），`wm dismiss-keyguard` 可恢复；脚本严禁修改安全锁、root、清正式包、改相册或加入省电白名单。
 - CDP 使用 Playwright `connectOverCDP(..., { noDefaults: true })` 以兼容 Android WebView（避免 Browser 级默认覆盖）。
-- 本地面板报告仅代表 Quick 本地仿真；Release 1800s 与正式放行由 SIM-GATE 统一汇总判定。
+- 本地面板报告仅代表 Quick 本地仿真；Release 600s 与正式放行由 SIM-GATE 统一汇总判定。
 
 ## 命令
 

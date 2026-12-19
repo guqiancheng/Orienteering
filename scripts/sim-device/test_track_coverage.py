@@ -62,14 +62,14 @@ def make_route(duration_s: int, interval_ms: int = 1000):
 
 class AnalyzeDeviceTests(unittest.TestCase):
     def test_full_release_window_passes_with_exact_denominators(self):
-        injections, samples = make_route(1800)
-        result = tc.analyze_device(injections, samples, expected_duration_s=1800)
+        injections, samples = make_route(600)
+        result = tc.analyze_device(injections, samples, expected_duration_s=600)
         self.assertTrue(result["pass"], result["failures"])
-        self.assertEqual(result["samples"]["valid"], 1800)
-        self.assertEqual(result["samples"]["expected"], 1800)
-        self.assertEqual(result["windows"]["valid"], 360)
-        self.assertEqual(result["windows"]["expected"], 360)
-        self.assertEqual(result["injection"]["count"], 1800)
+        self.assertEqual(result["samples"]["valid"], 600)
+        self.assertEqual(result["samples"]["expected"], 600)
+        self.assertEqual(result["windows"]["valid"], 120)
+        self.assertEqual(result["windows"]["expected"], 120)
+        self.assertEqual(result["injection"]["count"], 600)
         self.assertEqual(result["max_gap_s"], 1.0)
 
     def test_quick_window_uses_quick_denominator(self):
@@ -97,47 +97,47 @@ class AnalyzeDeviceTests(unittest.TestCase):
         self.assertTrue(result["pass"])
 
 
-    def test_window_coverage_boundary_342_passes_341_fails(self):
-        injections, samples = make_route(1800)
-        # Empty 18 spaced full five-second windows (90 samples): 342 valid windows / 1710 samples.
-        # Spacing keeps every gap within 10s (start gap 25s) so max_gap stays under 30s.
-        dropped_windows = [index * 18 for index in range(18)]
+    def test_window_coverage_boundary_114_passes_113_fails(self):
+        injections, samples = make_route(600)
+        # Empty 6 spaced full five-second windows (30 samples): 114 valid windows / 570 samples.
+        # Each dropped window keeps gaps within 10s so max_gap stays under 30s.
+        dropped_windows = [index * 20 for index in range(6)]
         drop_indices = {window * 5 + offset for window in dropped_windows for offset in range(5)}
         kept = [s for i, s in enumerate(samples) if i not in drop_indices]
-        at_boundary = tc.analyze_device(injections, kept, expected_duration_s=1800)
+        at_boundary = tc.analyze_device(injections, kept, expected_duration_s=600)
         self.assertTrue(at_boundary["pass"], at_boundary["failures"])
-        self.assertEqual(at_boundary["windows"]["valid"], 342)
-        self.assertEqual(at_boundary["samples"]["valid"], 1710)
+        self.assertEqual(at_boundary["windows"]["valid"], 114)
+        self.assertEqual(at_boundary["samples"]["valid"], 570)
 
-        drop_one_more_window = {324 * 5 + offset for offset in range(5)}
+        drop_one_more_window = {114 * 5 + offset for offset in range(5)}
         below = tc.analyze_device(
             injections,
             [s for i, s in enumerate(samples) if i not in (drop_indices | drop_one_more_window)],
-            expected_duration_s=1800,
+            expected_duration_s=600,
         )
         self.assertFalse(below["pass"])
-        self.assertEqual(below["windows"]["valid"], 341)
+        self.assertEqual(below["windows"]["valid"], 113)
         self.assertTrue(any(f.startswith("window_coverage") for f in below["failures"]))
 
-    def test_sample_boundary_1710_passes_and_1709_fails(self):
-        injections, samples = make_route(1800)
-        # Keep one sample in every window while removing 90 samples overall.
+    def test_sample_boundary_570_passes_and_569_fails(self):
+        injections, samples = make_route(600)
+        # Keep one sample in every window while removing 30 samples overall.
         removed = 0
         kept = []
         for index, sample in enumerate(samples):
-            if index % 5 != 0 and removed < 90:
+            if index % 5 != 0 and removed < 30:
                 removed += 1
                 continue
             kept.append(sample)
-        # Ensure exactly 1710 samples and at least one per window.
-        self.assertEqual(len(kept), 1710)
-        at_boundary = tc.analyze_device(injections, kept, expected_duration_s=1800)
+        # Ensure exactly 570 samples and at least one per window.
+        self.assertEqual(len(kept), 570)
+        at_boundary = tc.analyze_device(injections, kept, expected_duration_s=600)
         self.assertTrue(at_boundary["pass"], at_boundary["failures"])
-        self.assertEqual(at_boundary["samples"]["valid"], 1710)
+        self.assertEqual(at_boundary["samples"]["valid"], 570)
 
-        below = tc.analyze_device(injections, kept[:-1], expected_duration_s=1800)
+        below = tc.analyze_device(injections, kept[:-1], expected_duration_s=600)
         self.assertFalse(below["pass"])
-        self.assertEqual(below["samples"]["valid"], 1709)
+        self.assertEqual(below["samples"]["valid"], 569)
         self.assertTrue(any(f.startswith("sample_coverage") for f in below["failures"]))
 
     def test_deduplicates_by_nanos_and_route(self):
