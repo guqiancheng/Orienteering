@@ -610,6 +610,51 @@ public class TrackRecorderControllerTest {
     }
 
     @Test
+    public void startPublishesOrphanedActiveSegmentBeforeOpeningANewOne() throws Exception {
+        File dataDir = temporaryFolder.newFolder("cold-recovery");
+        File tracksDir = TrackSegmentWriter.ensureDirectory(
+            new File(dataDir, TrackSegmentWriter.TRACKS_DIR_NAME)
+        );
+        File orphan = new File(tracksDir, "track-bc-7-1000000000-1700000000000.ndjson.active");
+        String oldPayload = "{\"bootId\":\"bc-7\",\"elapsedRealtimeNanos\":2000000000,"
+            + "\"lat\":39.9,\"lng\":116.4,\"accuracy\":5,\"timestamp\":1700000001000,"
+            + "\"provider\":\"gps\"}\n";
+        Files.write(orphan.toPath(), oldPayload.getBytes(StandardCharsets.UTF_8));
+
+        FakeScheduler scheduler = new FakeScheduler();
+        RecordingPlatform platform = new RecordingPlatform();
+        TrackRecorderController controller = new TrackRecorderController(
+            platform,
+            scheduler,
+            dataDir
+        );
+
+        assertTrue(controller.start("bc-7", 5_000_000_000L, 1_700_000_005_000L));
+
+        File oldPublished = new File(tracksDir, "track-bc-7-1000000000-1700000000000.ndjson");
+        assertFalse(orphan.exists());
+        assertTrue(oldPublished.isFile());
+        assertEquals(
+            oldPayload,
+            new String(Files.readAllBytes(oldPublished.toPath()), StandardCharsets.UTF_8)
+        );
+        String newActive = controller.snapshot().segmentFile;
+        assertNotNull(newActive);
+        assertTrue(newActive.endsWith(".ndjson.active"));
+        assertNotEquals("tracks/" + orphan.getName(), newActive);
+
+        assertTrue(controller.append(point(5_500_000_000L)));
+        assertTrue(controller.stop(TrackRecorderController.REASON_USER_STOP, null));
+        String newPublished = newActive.substring(0, newActive.length() - ".active".length());
+        assertTrue(oldPublished.isFile());
+        assertTrue(new File(dataDir, newPublished).isFile());
+        assertFalse(new File(dataDir, newActive).exists());
+        TrackSegmentWriter.StopRecord record = TrackSegmentWriter.readStopRecord(dataDir);
+        assertNotNull(record);
+        assertEquals(newPublished, record.segmentFile);
+    }
+
+    @Test
     public void rotatesSegmentByIntervalWithoutStoppingOrWritingStopRecord() throws Exception {
         File dataDir = temporaryFolder.newFolder("data");
         FakeScheduler scheduler = new FakeScheduler();

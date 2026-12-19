@@ -251,6 +251,37 @@ export function deleteTrackFileStrict(trackFile: string): Promise<void> {
   return deletePersistedPhotoStrict(trackFile);
 }
 
+/**
+ * Publishes an orphaned `.ndjson.active` segment (left by a hard-killed native
+ * recorder) by renaming it to its final `.ndjson` path. The bytes are preserved
+ * unchanged and an existing published target is never overwritten.
+ */
+export async function publishUnpublishedTrackFile(activeFile: string): Promise<string> {
+  if (!activeFile.endsWith(TRACK_ACTIVE_SUFFIX)) {
+    throw new Error(`Not an active track segment: ${activeFile}`);
+  }
+  const publishedFile = `${activeFile.slice(0, -TRACK_ACTIVE_SUFFIX.length)}${TRACK_PUBLISHED_SUFFIX}`;
+  let targetExists = false;
+  try {
+    await Filesystem.stat({ path: publishedFile, directory: Directory.Data });
+    targetExists = true;
+  } catch (error) {
+    if (!isFileNotFoundError(error)) {
+      throw error;
+    }
+  }
+  if (targetExists) {
+    throw new Error(`TRACK_PUBLISH_TARGET_EXISTS: ${publishedFile}`);
+  }
+  await Filesystem.rename({
+    from: activeFile,
+    to: publishedFile,
+    directory: Directory.Data,
+    toDirectory: Directory.Data,
+  });
+  return publishedFile;
+}
+
 export {
   DEFAULT_RETAINED_TRACK_MAX_AGE_MS,
   DEFAULT_RETAINED_TRACK_MAX_COUNT,
