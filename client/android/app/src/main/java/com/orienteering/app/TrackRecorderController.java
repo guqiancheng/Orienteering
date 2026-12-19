@@ -179,6 +179,10 @@ final class TrackRecorderController {
             if (state == State.RUNNING || state == State.STOPPING) {
                 return false;
             }
+            // Cold restart after force-stop/crash: finalize any orphaned active
+            // segment from the dead process before opening this session's file,
+            // so its points stay uploadable and no `.ndjson.active` hangs.
+            TrackSegmentWriter.recoverOrphanedActiveSegments(dataDir);
             TrackSegmentWriter newWriter = TrackSegmentWriter.open(
                 dataDir,
                 bootId,

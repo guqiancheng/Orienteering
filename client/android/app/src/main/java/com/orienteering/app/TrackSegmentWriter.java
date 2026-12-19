@@ -206,6 +206,47 @@ final class TrackSegmentWriter {
     }
 
     /**
+     * Finalizes orphaned {@code .ndjson.active} files left behind when a
+     * previous recording process was killed (force-stop or crash). It must only
+     * run before a new segment is opened, when no writer in this process owns an
+     * active file: a non-empty residue is published atomically as {@code .ndjson}
+     * with its bytes preserved, and an empty residue is removed. An existing
+     * published target is never overwritten.
+     */
+    static int recoverOrphanedActiveSegments(File dataDir) {
+        if (dataDir == null) {
+            return 0;
+        }
+        File[] files = new File(dataDir, TRACKS_DIR_NAME).listFiles();
+        if (files == null) {
+            return 0;
+        }
+        int recovered = 0;
+        for (File file : files) {
+            if (file == null || !file.isFile()) {
+                continue;
+            }
+            String name = file.getName();
+            if (!name.endsWith(ACTIVE_SUFFIX)) {
+                continue;
+            }
+            if (file.length() == 0L) {
+                if (file.delete()) {
+                    recovered++;
+                }
+                continue;
+            }
+            String publishedName = name.substring(0, name.length() - ACTIVE_SUFFIX.length())
+                + PUBLISHED_SUFFIX;
+            File published = new File(file.getParentFile(), publishedName);
+            if (!published.exists() && file.renameTo(published)) {
+                recovered++;
+            }
+        }
+        return recovered;
+    }
+
+    /**
      * Atomically replaces {@code tracks/last-stop.json}. The temporary file is
      * fsynced before the rename so a stop reason survives process death.
      */

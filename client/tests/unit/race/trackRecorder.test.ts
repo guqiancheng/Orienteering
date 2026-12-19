@@ -265,7 +265,46 @@ describe('TrackRecorder recoverable sealing failures', () => {
     ]);
   });
 
-  it('keeps seal pending and excludes .ndjson.active residues from upload queue when found after stop', async () => {
+  it('publishes a non-empty .ndjson.active residue after stop and seals it with current segments', async () => {
+    const handle = await createStore('MEMBER');
+    const secondLine = JSON.stringify({
+      bootId: 'boot-a',
+      elapsedRealtimeNanos: 6_000_000_000,
+      lng: 116.3001,
+      lat: 39.9,
+      accuracy: 4,
+      timestamp: T0 + 1000,
+    });
+    const files: Record<string, string> = {
+      'tracks/track-a.ndjson': `${NDJSON_LINE}\n`,
+      'tracks/crash-orphan.ndjson': `${secondLine}\n`,
+      'tracks/crash-orphan.ndjson.active': `${secondLine}\n`,
+    };
+    const publishFile = vi.fn(async (file: string) =>
+      file.replace(/\.ndjson\.active$/, '.ndjson'),
+    );
+    const sealed = await stopAndSealMemberTrackRecording(handle.store, {
+      stopProbe: async () => ({ stopped: true }),
+      listFiles: async () => ['tracks/track-a.ndjson'],
+      listUnpublishedFiles: async () => ['tracks/crash-orphan.ndjson.active'],
+      readText: async (file) => files[file] ?? '',
+      readLastStop: async () => null,
+      publishFile,
+    });
+    expect(publishFile).toHaveBeenCalledWith('tracks/crash-orphan.ndjson.active');
+    expect(sealed.files).toEqual(['tracks/crash-orphan.ndjson', 'tracks/track-a.ndjson']);
+    expect(sealed.keys).toHaveLength(2);
+    expect(handle.store.getState().pendingTrackFiles).toEqual([
+      'tracks/crash-orphan.ndjson',
+      'tracks/track-a.ndjson',
+    ]);
+    expect(handle.store.getState().expectedSegmentKeys).toEqual(sealed.keys);
+    expect(handle.store.getState().trackSealPending).toBe(false);
+    expect(handle.store.getState().trackSealError).toBeNull();
+    expect(handle.store.getState().trackUploadComplete).toBe(false);
+  });
+
+  it('keeps seal pending and excludes .ndjson.active residue when publishing fails', async () => {
     const handle = await createStore('MEMBER');
     const sealed = await stopAndSealMemberTrackRecording(handle.store, {
       stopProbe: async () => ({ stopped: true }),
@@ -273,6 +312,9 @@ describe('TrackRecorder recoverable sealing failures', () => {
       listUnpublishedFiles: async () => ['tracks/crash-orphan.ndjson.active'],
       readText: async () => `${NDJSON_LINE}\n`,
       readLastStop: async () => null,
+      publishFile: async () => {
+        throw new Error('rename denied');
+      },
     });
     expect(sealed.files).toEqual(['tracks/track-a.ndjson']);
     expect(handle.store.getState().pendingTrackFiles).toEqual(['tracks/track-a.ndjson']);

@@ -121,6 +121,40 @@ public class TrackSegmentWriterTest {
     }
 
     @Test
+    public void orphanedActiveSegmentsArePublishedPreservingBytesAndEmptyResidueRemoved() throws Exception {
+        File dataDir = temporaryFolder.newFolder("recover");
+        File tracksDir = new File(dataDir, TrackSegmentWriter.TRACKS_DIR_NAME);
+        assertTrue(tracksDir.mkdirs());
+        File orphan = new File(tracksDir, "track-bc-7-111-1000.ndjson.active");
+        String payload = "{\"bootId\":\"bc-7\",\"elapsedRealtimeNanos\":10,"
+            + "\"lat\":39.9,\"lng\":116.4,\"accuracy\":5,\"timestamp\":1000}\n";
+        Files.write(orphan.toPath(), payload.getBytes(StandardCharsets.UTF_8));
+        File empty = new File(tracksDir, "track-bc-7-222-2000.ndjson.active");
+        assertTrue(empty.createNewFile());
+        File alreadyPublished = new File(tracksDir, "track-bc-7-333-3000.ndjson");
+        Files.write(alreadyPublished.toPath(), "keep".getBytes(StandardCharsets.UTF_8));
+        File orphanWithTarget = new File(tracksDir, "track-bc-7-333-3000.ndjson.active");
+        Files.write(orphanWithTarget.toPath(), "new".getBytes(StandardCharsets.UTF_8));
+
+        assertEquals(2, TrackSegmentWriter.recoverOrphanedActiveSegments(dataDir));
+
+        File published = new File(tracksDir, "track-bc-7-111-1000.ndjson");
+        assertFalse(orphan.exists());
+        assertTrue(published.isFile());
+        assertEquals(
+            payload,
+            new String(Files.readAllBytes(published.toPath()), StandardCharsets.UTF_8)
+        );
+        assertFalse(empty.exists());
+        assertEquals(
+            "keep",
+            new String(Files.readAllBytes(alreadyPublished.toPath()), StandardCharsets.UTF_8)
+        );
+        assertTrue(orphanWithTarget.isFile());
+        assertEquals(0, TrackSegmentWriter.recoverOrphanedActiveSegments(dataDir));
+    }
+
+    @Test
     public void processRestartAlwaysAllocatesFreshSegmentEvenForSameBootAndTiming() throws Exception {
         File dataDir = temporaryFolder.newFolder("data");
         TrackSegmentWriter first = TrackSegmentWriter.open(dataDir, "bc-7", 111L, 1_000L);

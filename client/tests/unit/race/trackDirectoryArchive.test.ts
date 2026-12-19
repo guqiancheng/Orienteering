@@ -18,7 +18,10 @@ vi.mock('@capacitor/filesystem', () => ({
   Filesystem: { stat: fs.stat, rename: fs.rename },
 }));
 
-import { archiveStoppedTrackDirectory } from '../../../src/mobile/native/files';
+import {
+  archiveStoppedTrackDirectory,
+  publishUnpublishedTrackFile,
+} from '../../../src/mobile/native/files';
 
 describe('native track directory archive', () => {
   beforeEach(() => {
@@ -38,5 +41,22 @@ describe('native track directory archive', () => {
     expect(fs.directories.has('tracks')).toBe(true);
     await archiveStoppedTrackDirectory('run-b');
     expect([...fs.directories]).toEqual(['tracks-retained-run-a', 'tracks-retained-run-b']);
+  });
+
+  it('publishes an orphaned active segment and never overwrites an existing published file', async () => {
+    fs.directories.add('tracks/track-a.ndjson.active');
+    await expect(
+      publishUnpublishedTrackFile('tracks/track-a.ndjson.active'),
+    ).resolves.toBe('tracks/track-a.ndjson');
+    expect([...fs.directories]).toEqual(['tracks/track-a.ndjson']);
+
+    fs.directories.add('tracks/track-b.ndjson.active');
+    fs.directories.add('tracks/track-b.ndjson');
+    await expect(
+      publishUnpublishedTrackFile('tracks/track-b.ndjson.active'),
+    ).rejects.toThrow('TRACK_PUBLISH_TARGET_EXISTS');
+    expect(fs.directories.has('tracks/track-b.ndjson.active')).toBe(true);
+    expect(fs.directories.has('tracks/track-b.ndjson')).toBe(true);
+    expect(fs.rename).toHaveBeenCalledTimes(1);
   });
 });

@@ -6,6 +6,7 @@ import {
   listAllTrackFiles,
   listTrackSegmentFiles,
   listUnpublishedTrackFiles,
+  publishUnpublishedTrackFile,
   readLastStopRecordText,
   readTrackFileText,
 } from '../native/files';
@@ -23,6 +24,7 @@ export interface TrackRecorderDeps {
   readText?: (file: string) => Promise<string>;
   readLastStop?: () => Promise<string | null>;
   deleteFile?: (file: string) => Promise<void>;
+  publishFile?: (file: string) => Promise<string>;
   listAllFiles?: () => Promise<string[]>;
   archiveTracks?: (archiveId: string) => Promise<void>;
   getOwner?: () => Promise<string | null>;
@@ -408,10 +410,16 @@ export async function stopAndSealMemberTrackRecording(
               await (deps.deleteFile ?? deleteTrackFileStrict)(file);
               continue;
             }
+            // A non-empty residue belongs to a process that is no longer
+            // writing; publish it as a regular closed segment so it seals and
+            // uploads instead of leaving `.ndjson.active` pending forever.
+            const published = await (deps.publishFile ?? publishUnpublishedTrackFile)(file);
+            if (stale()) return { files: [], keys: [] };
+            listed = [...new Set([...listed, published])];
           } catch {
-            // An unreadable file or failed deletion remains pending.
+            // An unreadable file or failed publish/deletion remains pending.
+            unpublishedFiles.push(file);
           }
-          unpublishedFiles.push(file);
         }
       } catch (error) {
         unpublishedError = error;
