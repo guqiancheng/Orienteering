@@ -32,13 +32,19 @@ powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1 -Gates
 param(
     [string[]]$Gates = @(),
     [string]$RuntimeDir = '',
-    [string]$ReportDir = ''
+    [string]$ReportDir = '',
+    [string]$RepoRoot = ''
 )
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 
-$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
+    $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+} else {
+    $RepoRoot = [IO.Path]::GetFullPath($RepoRoot)
+}
+if (-not (Test-Path -LiteralPath $RepoRoot)) { throw "RepoRoot not found: $RepoRoot" }
 $ServerDir = Join-Path $RepoRoot 'server'
 $ClientDir = Join-Path $RepoRoot 'client'
 $AndroidDir = Join-Path $ClientDir 'android'
@@ -661,11 +667,11 @@ $gateSpecs = @(
         @{ type = 'pytest'; name = '后端零原片/训练流程'; selection = @('tests/unit/test_v2_training_backend.py::test_g13_g16_courses_prepare_fixed_window_and_mid_run_changes', 'tests/unit/test_v2_track_upload_pipeline.py::test_g16_track_upload_writes_no_media_or_photo_files') },
         @{ type = 'vitest'; name = '前端纯纸质训练流程'; files = @('tests/unit/training/trainingDomain.test.ts', 'tests/unit/training/trainingPages.test.tsx') }
     )},
-    @{ id = 'G17'; title = '原生服务状态机（PC 层）'; note = '真机/模拟器设备层由 GATE-V2.2-FIELD 人工验收覆盖'; steps = @(
+    @{ id = 'G17'; title = '原生服务状态机（PC+设备分层）'; note = '设备层启停、权限撤回与 D04 锁屏 30 分钟驻留由 SIM-DEVICE（SIM-GATE 统一放行）自动覆盖'; steps = @(
         @{ type = 'gradle'; name = 'Android 单测'; tasks = @('testDebugUnitTest'); run_tests = $true },
         @{ type = 'vitest'; name = '前端记录器/上传联动'; files = @('tests/unit/race/trackRecorder.test.ts', 'tests/unit/race/trackSegments.test.ts', 'tests/unit/race/trackUploadQueue.test.ts') }
     )},
-    @{ id = 'G18'; title = '原生分段与受控重启（PC 层）'; note = '设备层受控强杀/重启由 GATE-V2.2-FIELD 人工验收覆盖'; steps = @(
+    @{ id = 'G18'; title = '原生分段与受控重启（PC+设备分层）'; note = '设备层受控强杀/重启与最近任务重开由 SIM-DEVICE D05（SIM-GATE 统一放行）自动覆盖'; steps = @(
         @{ type = 'gradle'; name = 'Android 单测'; tasks = @('testDebugUnitTest'); run_tests = $true },
         @{ type = 'vitest'; name = '分段/清理/受控重启'; files = @('tests/unit/race/trackSegments.test.ts', 'tests/unit/race/trackUploadQueue.test.ts', 'tests/unit/settings/takeoverTrackRecording.test.ts', 'tests/unit/exit/trackExitCleanup.test.ts', 'tests/unit/exit/retainedTrackGc.test.ts') }
     )},
@@ -851,6 +857,11 @@ $summary = [ordered]@{
 }
 
 $report = [ordered]@{
+    schema_version = 1
+    kind = 'pre-device-gates-report'
+    runtime_dir = $RuntimeDir
+    report_dir = $ReportDir
+    repo_root = $RepoRoot
     summary = $summary
     gates = $gateResults
 }

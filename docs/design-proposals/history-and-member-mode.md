@@ -175,7 +175,7 @@ flowchart TD
 - **P4**：Android 14 `TrackRecorderService`、分段上传与 `PARTIAL`/`UPLOADED`、72h 补传、gzip 边界校验；
 - **P5**：`ENDED` 训练闭环（`training-setting`、`prepare`/`finish`/`track`、`expires_at` 72h 固定窗口与物理隔离）；
 - **P6**：教练分析台（热力图、叠图、懒加载完整段、`IMAGE` 像素配准、仲裁轨迹参考与战报含轨迹）；
-- **P7**：综合自动化 Gate 全绿通关 + 真机实地回归。
+- **P7**：综合自动化 Gate 全绿通关 + 双真机与 Release APK 统一无人值守验收（SIM-GATE）。
 
 ### 7.2 真机回归前自动化 Gate 清单（G01–G31，共 31 项）
 
@@ -197,8 +197,8 @@ flowchart TD
 | **G14** | 训练两步幂等 | pytest：重复 `finish` 200 幂等、异内容 `409 TRAINING_CONFLICT`、分段轨迹幂等与跨 boot `duration_ms=None` |
 | **G15** | 训练物理隔离 | pytest：对 `ENDED` 赛事跑 10 次训练并上传，原赛事榜单、人数与 `state_version` 前后全等 |
 | **G16** | 纸质图与零相机（含 F06） | Vitest + pytest：**正式赛与赛后训练全流程**零电子地图图片下载请求；训练零相机/OCR/原片写入 |
-| **G17** | 原生服务状态机（PC+设备分层） | PC 层 `client\android\gradlew.bat testDebugUnitTest` + Vitest：精细定位/通知前检、6h 自停、状态机；设备/模拟器层 `gradlew.bat connectedDebugAndroidTest` + ADB 验证 `TrackRecorderService` 启停与权限撤回 |
-| **G18** | 原生分段与受控重启（含 F07） | PC 层 `gradlew.bat testDebugUnitTest` + Vitest：跨 `bootId` 新段、停服务→flush→关句柄后再删文件；设备/模拟器层用**受控强杀/重启**（`adb shell am force-stop` 或 Instrumentation 进程终止 hook，先断言进程 PID 确已消失）重启后验证新段追加且旧段完好 |
+| **G17** | 原生服务状态机（PC+设备分层） | PC 层 `client\android\gradlew.bat testDebugUnitTest` + Vitest：精细定位/通知前检、6h 自停、状态机；设备层由 SIM-DEVICE `D01`/`D06` 与 `D04` 锁屏 30 分钟驻留自动验证 `TrackRecorderService` 启停与权限撤回（SIM-GATE 统一放行） |
+| **G18** | 原生分段与受控重启（含 F07） | PC 层 `gradlew.bat testDebugUnitTest` + Vitest：跨 `bootId` 新段、停服务→flush→关句柄后再删文件；设备层由 SIM-DEVICE `D05` 自动验证受控强杀/重启与最近任务重开后的新段追加与旧段完好（SIM-GATE 统一放行） |
 | **G19** | 媒体清理与时间注入（含 F06） | pytest：构造 `PunchAttempt` + `BaseImage`，向 `verification.recover(min_age_seconds=0)` 注入零等待阈值执行清理与重启恢复，断言原片删除而 `BaseImage`/产物/轨迹完整 |
 | **G20** | 鉴权五类凭证隔离 | pytest：互换 Admin/EventAdmin/Athlete/TrainingUpload/Run 五类 Token 全部 401/403，跨赛事仲裁轨迹拒绝 |
 | **G21** | 登录双维度限流 | pytest：先限流后 scrypt，按 `member_code` 规范化与 IP 触发 `429`，4096 LRU 上限 |
@@ -214,5 +214,6 @@ flowchart TD
 | **G31** | Web 核心交互 E2E（含 F07） | `pnpm exec playwright test -c tests/e2e/playwright.config.ts`：队员导入、历史全员筛选、开关复用、`IMAGE` 分析台叠图与分段懒加载回放 |
 
 ### 7.3 统一汇总入口与放行规则
-- 新增统一脚本 `scripts/run_pre_device_gates.ps1`，严格要求**退出码 0 且强制集 `skipped == 0`**，自动输出包含 `commit`、环境版本、逐 Gate 通过数/耗时/性能阈值的汇总报告；任一强制 Gate 失败或跳过均阻断放行。
-- 综合 Gate 通过后进入**真机实地回归**：两台国产机锁屏实跑 30 分钟（通过 `adb pull` 解析轨迹自动核算覆盖率 `≥95%`）、起/赛/终断网切换与 `am force-stop` 分段验证、纯纸质图训练实跑。
+- 分层入口：L0 由 `scripts/run_pre_device_gates.ps1` 执行，严格要求**退出码 0 且强制集 `skipped == 0`**，自动输出包含 `commit`、环境版本、逐 Gate 通过数/耗时/性能阈值的汇总报告；任一强制 Gate 失败或跳过均阻断。
+- 统一放行入口 `scripts/run_v2_acceptance.ps1` 在**同一干净候选提交**上串联 L0（`G01–G31`，`G27`/`G28` 单独运行）、L1（SIM-PC `S01–S06`）、L2（SIM-DEVICE `D01–D06`，`Quick`/`Diagnostic` 仅诊断、`Release` 正式双机各锁屏 1800s）与 R（Release APK 审计 `R01–R03`、无测试桥/素材/附加权限/导出组件/调试入口、签名与绑定）。落盘报告契约、退出码与三 Gate 判定见 [v2-simulation-acceptance.md](../../testing/v2-simulation-acceptance.md)。
+- 永久取消人工功能点测和户外人工跑测；`GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 均按自动化证据签收。`Release` 模式必须强制项全部通过、失败与 `skipped` 均为 0、双机覆盖率与采样完整率均 `≥95%`、签名验证通过且 `release_eligible = true`；人工仅按需审查 UI 视觉风格。

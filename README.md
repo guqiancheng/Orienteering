@@ -171,10 +171,18 @@ cd client && pnpm test:e2e --config tests/e2e/playwright.config.ts  # Playwright
 # v2 真机回归前自动化门禁统一汇总（G01–G31，严格要求退出码 0 且强制 skipped == 0）
 powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1
 # 聚焦排查可传 -Gates G27,G28,G31；报告输出到隔离根 pre-device-gates-report.md / .json
+
+# v2 统一无人值守验收（同一干净候选提交；仅 Release 可签收）
+powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Mode Quick      # 全链路快速诊断
+powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Mode Release    # 正式放行
+powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Mode Diagnostic -Scenario D05  # 聚焦排查
+# 报告写到外部运行根 reports/：acceptance.md、acceptance.json、coverage.json、release-audit.json、evidence.sha256
 ```
 
 - 统一门禁脚本会自动准备隔离运行根（默认 `%TEMP%\orienteering-pre-device-gates`），输出 commit、环境版本、逐 Gate 通过数 / 跳过数 / 耗时 / 性能阈值（含 G27 50 人混排并发、G28 90000 点分析 3 次采样 p95 < 1.5s 与 SQLite 原生内存探针）及失败步骤日志尾部。
 - v2 GATE-V2.2-AUTO 的 G27 / G28 / G31 重型用例已随仓库提供：`server/tests/heavy/test_g27_mixed_concurrency.py`、`server/tests/heavy/test_g28_analysis_perf.py`、`client/tests/e2e/v2-pre-device-gates.spec.ts`；G31 使用隔离 `IMAGE` 演示赛事，无需高德 Key。
+- 统一无人值守验收 `scripts/run_v2_acceptance.ps1` 在仓库外新建运行根，串联 L0 `G01–G31`（G27/G28 单独运行）、L1 SIM-PC `S01–S06`、L2 SIM-DEVICE 双真机 `D01–D06` 与 R Release APK 审计 `R01–R03`（applicationId、非调试、HTTPS/明文/混合内容、无测试桥/素材/附加权限/导出组件/调试入口、基线与签名/提交/版本/工具链绑定）；`Release` 模式要求强制项全部通过、失败与 `skipped = 0`、双机各锁屏 30 分钟且覆盖率/采样完整率 `≥95%`、`release_eligible = true`，无签名材料仅诊断并以 `BLOCKED_ENV` 阻断。退出码：`0 PASS / 1 NEEDS_FIX / 2 BLOCKED_ENV / 3 INVALID_EVIDENCE / 4 RESTORE_FAILED`。详见 `docs/testing/v2-simulation-acceptance.md`。
+- 汇总判定与 Release 审计的轻量单测：`python -B -m unittest scripts/sim-gate/test_report.py scripts/sim-gate/test_release_audit.py`。
 
 ## 已知限制与待办
 
@@ -185,4 +193,4 @@ powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1
 - App 离线采点集合仅保存在本机，不会自动联网上传；已上传集合为只读，如需修改需复制为新集合后编辑并重新上传。
 - Playwright 的旧版高德选点与出图用例（`admin-flow.spec.ts`）缺少高德配置时会跳过；v2 G31 用例（`v2-pre-device-gates.spec.ts`）使用隔离 `IMAGE` 赛事，不依赖高德。
 - 网页「清理本场过期原片」只覆盖服务器原片与逐点定位，个人轨迹清理只删除该队员的连续轨迹分段；已下载、转发或设备本地留存的副本仍需管理员人工清点回收。
-- G17 / G18 的原生设备层（真实启停与受控强杀/重启）无法在无设备/模拟器的 PC 自动门禁中覆盖，由人工真机验收 `GATE-V2.2-FIELD` 执行。
+- G17 / G18 的原生设备层已由 SIM-DEVICE 双真机场景自动覆盖（`D01`/`D06`/`D04` 锁屏驻留与 `D05` 受控强杀/重启），由 `scripts/run_v2_acceptance.ps1 -Mode Release` 统一汇总签收；不再设置人工功能点测或户外人工跑测，人工仅按需审查 UI 视觉风格。

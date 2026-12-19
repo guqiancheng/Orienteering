@@ -53,12 +53,14 @@ New-Item -ItemType Directory -Path $run -Force | Out-Null
 $src = Join-Path $run 'src'
 $runId = Split-Path -Leaf $run
 $summary = [ordered]@{
+    schema_version = 1
     run_id = $runId
     commit = $commit
     mode = $Mode
     kind = 'sim-device-run'
     release_eligible = $false
     generated_at = (Get-Date).ToString('o')
+    completed_at = ''
     runtime_dir = $run
     scenarios = @()
     preflight = $null
@@ -70,6 +72,7 @@ $overall = 2
 function Write-Summary {
     param([int]$ExitCode)
     $summary.exit_code = $ExitCode
+    $summary.completed_at = (Get-Date).ToString('o')
     $json = $summary | ConvertTo-Json -Depth 14
     [IO.File]::WriteAllText((Join-Path $run 'device.json'), $json + "`n", (New-Object System.Text.UTF8Encoding($false)))
 }

@@ -1,0 +1,158 @@
+{
+  "schema_version": 1,
+  "kind": "v2-acceptance-manifest",
+  "required": {
+    "gates": [
+      "G01", "G02", "G03", "G04", "G05", "G06", "G07", "G08", "G09", "G10",
+      "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20",
+      "G21", "G22", "G23", "G24", "G25", "G26", "G27", "G28", "G29", "G30", "G31"
+    ],
+    "stories": ["S01", "S02", "S03", "S04", "S05", "S06"],
+    "device_scenarios": ["D01", "D02", "D03", "D04", "D05", "D06"],
+    "release_checks": ["R01", "R02", "R03"]
+  },
+  "assertions": {
+    "S01": ["W01", "M01", "M02", "M03", "M04", "M06"],
+    "S02": ["M07", "M08", "M09", "M10", "M11", "F08"],
+    "S03": ["M12", "M13"],
+    "S04": ["W01", "W02", "W03", "W04", "M15"],
+    "S05": ["W05", "W06", "W07", "W08", "W09", "W10", "W11", "W12"],
+    "S06": ["F13", "F14", "F16", "F17", "F18", "F19", "F20"],
+    "D01": ["F01", "F02", "M03", "M04", "M05"],
+    "D02": ["M08", "M09", "M12", "M13", "M14"],
+    "D03": ["F07", "F08", "F09", "F21", "M10", "M11"],
+    "D04": ["F04", "F05", "F06"],
+    "D05": ["F10", "F11", "F12", "F20"],
+    "D06": ["F03", "F13", "F14", "F15", "F16", "F17"]
+  },
+  "requirements": {
+    "W": ["W01", "W02", "W03", "W04", "W05", "W06", "W07", "W08", "W09", "W10", "W11", "W12"],
+    "M": [
+      "M01", "M02", "M03", "M04", "M05", "M06", "M07", "M08", "M09", "M10",
+      "M11", "M12", "M13", "M14", "M15"
+    ],
+    "F": [
+      "F01", "F02", "F03", "F04", "F05", "F06", "F07", "F08", "F09", "F10",
+      "F11", "F12", "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20", "F21"
+    ]
+  },
+  "gate_criteria": {
+    "GATE-V2.0": {
+      "title": "Web 全栈仿真验收",
+      "auto_gates": ["G01", "G02", "G19", "G22", "G25", "G26", "G29", "G30"],
+      "stories": ["S01", "S04", "S05"],
+      "device_scenarios": [],
+      "release_checks": [],
+      "assertions": [
+        "W01", "W02", "W03", "W04", "W05", "W06",
+        "W07", "W08", "W09", "W10", "W11", "W12"
+      ],
+      "require_release_eligibility": false
+    },
+    "GATE-V2.1": {
+      "title": "正式赛全栈及双机仿真验收",
+      "auto_gates": [
+        "G03", "G04", "G05", "G06", "G07", "G08", "G09", "G10", "G11",
+        "G20", "G21", "G29"
+      ],
+      "stories": ["S01", "S02", "S03", "S04"],
+      "device_scenarios": ["D01", "D02", "D03"],
+      "release_checks": [],
+      "assertions": [
+        "M01", "M02", "M03", "M04", "M05", "M06", "M07", "M08", "M09", "M10",
+        "M11", "M12", "M13", "M14", "M15"
+      ],
+      "require_release_eligibility": false
+    },
+    "GATE-V2.2-FIELD": {
+      "title": "全套仿真与正式 APK 放行",
+      "auto_gates": [
+        "G01", "G02", "G03", "G04", "G05", "G06", "G07", "G08", "G09", "G10",
+        "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20",
+        "G21", "G22", "G23", "G24", "G25", "G26", "G27", "G28", "G29", "G30", "G31"
+      ],
+      "stories": ["S01", "S02", "S03", "S04", "S05", "S06"],
+      "device_scenarios": ["D01", "D02", "D03", "D04", "D05", "D06"],
+      "release_checks": ["R01", "R02", "R03"],
+      "assertions": [
+        "W01", "W02", "W03", "W04", "W05", "W06", "W07", "W08", "W09", "W10", "W11", "W12",
+        "M01", "M02", "M03", "M04", "M05", "M06", "M07", "M08", "M09", "M10",
+        "M11", "M12", "M13", "M14", "M15",
+        "F01", "F02", "F03", "F04", "F05", "F06", "F07", "F08", "F09", "F10",
+        "F11", "F12", "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20", "F21"
+      ],
+      "require_release_eligibility": true
+    }
+  },
+  "thresholds": {
+    "release_d04_duration_s": 1800,
+    "quick_d04_duration_s": 120,
+    "coverage_min_ratio": 0.95,
+    "injection_min_ratio": 0.99,
+    "max_gap_s": 30.0,
+    "release_expected_samples": 1800,
+    "release_required_samples": 1710,
+    "release_expected_windows": 360,
+    "release_required_windows": 342,
+    "g27_runners": 50,
+    "g28_p95_ms_max": 1500,
+    "g28_sqlite_native_peak_mb_max": 64
+  },
+  "release": {
+    "application_id": "com.orienteering.app",
+    "forbidden_application_suffix": ".sim",
+    "baseline": {
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.CAMERA",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.INTERNET",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.SCHEDULE_EXACT_ALARM"
+      ],
+      "exported_components": [
+        "com.orienteering.app.MainActivity"
+      ],
+      "plugins": [
+        "@capacitor/app",
+        "@capacitor/camera",
+        "@capacitor/filesystem",
+        "@capacitor/preferences"
+      ],
+      "native_libraries": [],
+      "required_assets": [
+        "assets/capacitor.config.json",
+        "assets/capacitor.plugins.json",
+        "assets/public/index.html"
+      ],
+      "allowed_asset_patterns": [
+        "assets/public/*",
+        "assets/capacitor.config.json",
+        "assets/capacitor.plugins.json"
+      ],
+      "forbidden_asset_patterns": [
+        "assets/sim/*",
+        "assets/sim/**",
+        "assets/public/sim/*",
+        "**/media-input.js"
+      ],
+      "forbidden_apk_patterns": [
+        "assets/sim/**",
+        "**/SimInputBridge*",
+        "**/SimInputInstaller*",
+        "**/SimTrackServiceTest*",
+        "**/media-input.js"
+      ],
+      "forbidden_dex_strings": [
+        "com/orienteering/app/sim/SimInputBridge",
+        "com/orienteering/app/sim/SimInputInstaller",
+        "com/orienteering/sim/location/",
+        "SimTrackServiceTest"
+      ],
+      "allowed_differences": []
+    }
+  }
+}
