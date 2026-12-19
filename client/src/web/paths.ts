@@ -8,6 +8,7 @@ export const WEB_ROUTES = {
   EVENT_NEW: '/events/new',
   EVENT_DETAIL: '/events/:eventId',
   EVENT_COURSE: '/events/:eventId/course',
+  COACH_ANALYSIS: '/events/:eventId/analysis',
   MAP_STUDIO: '/map-studio',
   EVENT_MAP_STUDIO: '/events/:eventId/map-studio',
   HISTORY: '/history',
@@ -23,6 +24,10 @@ export function eventDetailPath(eventId: number): string {
 
 export function eventCoursePath(eventId: number): string {
   return WEB_ROUTES.EVENT_COURSE.replace(':eventId', String(eventId));
+}
+
+export function eventCoachAnalysisPath(eventId: number): string {
+  return WEB_ROUTES.COACH_ANALYSIS.replace(':eventId', String(eventId));
 }
 
 export function eventMapStudioPath(

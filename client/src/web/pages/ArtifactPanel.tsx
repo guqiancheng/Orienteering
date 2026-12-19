@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Download, Globe, RefreshCw, Undo2 } from 'lucide-react';
+import { Download, Globe, Image as ImageIcon, RefreshCw, Undo2 } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import {
   downloadEventArtifact,
   publishEvent,
   renderEventArtifacts,
+  renderEventPosterWithHeatmap,
   unpublishEvent,
   isArtifactMockEnabled,
   type AdminEventDetail,
@@ -30,6 +31,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
   const [joinQrUrl, setJoinQrUrl] = useState<string | null>(null);
   const [joinQrLoading, setJoinQrLoading] = useState(false);
   const [joinQrError, setJoinQrError] = useState('');
+  const [includeTrackHeatmap, setIncludeTrackHeatmap] = useState(false);
   const mockEnabled = isArtifactMockEnabled();
 
   const artifacts = ARTIFACT_ORDER.flatMap((name) => {
@@ -159,6 +161,28 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
     setNotice('');
     try {
       await triggerDownload(name);
+    } catch (err) {
+      setError(reportFailure(err));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const downloadPoster = async () => {
+    setBusy('poster');
+    setError('');
+    setNotice('');
+    try {
+      const { blob, filename } = await renderEventPosterWithHeatmap(
+        event.id,
+        includeTrackHeatmap,
+      );
+      triggerBlobDownload(blob, filename);
+      setNotice(
+        includeTrackHeatmap
+          ? '已生成并下载战报长图 PNG（含轨迹热力缩略图）。'
+          : '已生成并下载战报长图 PNG。',
+      );
     } catch (err) {
       setError(reportFailure(err));
     } finally {
@@ -345,6 +369,41 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
           赛事已回到草稿状态，原赛事码 {event.join_code} 当前不可用于报名；重新发布后由后台恢复发布状态与二维码。
         </p>
       ) : null}
+
+      <div
+        data-testid="poster-panel"
+        className="grid gap-3 rounded-lg border border-tactical-border bg-tactical-surface-2 p-4"
+      >
+        <div>
+          <h3 className="text-base font-bold">战报长图</h3>
+          <p className="mt-1 text-xs leading-5 text-tactical-muted">
+            即时生成赛事摘要与排行榜 PNG（不写入 media/）；可勾选附带轨迹热力缩略图。
+          </p>
+        </div>
+        <label htmlFor="poster-include-track-heatmap" className="flex cursor-pointer items-center gap-2 text-sm">
+          <input
+            id="poster-include-track-heatmap"
+            data-testid="poster-include-heatmap"
+            type="checkbox"
+            checked={includeTrackHeatmap}
+            disabled={busy !== ''}
+            onChange={(eventTarget) => setIncludeTrackHeatmap(eventTarget.target.checked)}
+            className="h-4 w-4 accent-[var(--tactical-accent,#10B981)]"
+          />
+          <span>战报长图含轨迹热力缩略图</span>
+        </label>
+        <div>
+          <Button
+            variant="secondary"
+            data-testid="poster-generate"
+            disabled={busy !== ''}
+            onClick={() => void downloadPoster()}
+          >
+            <ImageIcon size={18} aria-hidden="true" />
+            {busy === 'poster' ? '正在生成…' : '生成战报长图'}
+          </Button>
+        </div>
+      </div>
 
       <div className="grid gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">

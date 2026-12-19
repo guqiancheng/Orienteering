@@ -39,6 +39,17 @@ export type AthleteImportRowStatus = components['schemas']['AthleteImportRowStat
 export type AthleteHistory = components['schemas']['AthleteHistoryResponse'];
 export type AthleteRunSummary = components['schemas']['AthleteRunSummary'];
 export type DeleteAthleteTracksResult = components['schemas']['DeleteAthleteTracksResponse'];
+export type AnalysisScope = components['schemas']['AnalysisScope'];
+export type EventAnalysis = components['schemas']['EventAnalysisResponse'];
+export type HeatmapGridData = components['schemas']['HeatmapGrid'];
+export type ImageRegistration = components['schemas']['ImageRegistrationResult'];
+export type LegDetourStat = components['schemas']['LegDetourStat'];
+export type StopHotspot = components['schemas']['StopHotspot'];
+export type TrackPreview = components['schemas']['TrackPreview'];
+export type TrackOwnerType = components['schemas']['TrackOwnerType'];
+export type TrackSegmentDetail = components['schemas']['TrackSegmentDetail'];
+export type TrackSegments = components['schemas']['TrackSegmentsResponse'];
+export type TrackPoint = components['schemas']['TrackPoint'];
 
 const TOKEN_KEY = 'orienteering.admin.token.v1';
 const TOKEN_EXPIRES_KEY = 'orienteering.admin.token_expires_at.v1';
@@ -510,6 +521,42 @@ export async function renderEventPoster(
   });
   if (!response.ok) throw await parseBinaryErrorResponse(response);
   return { blob: await response.blob(), filename: `event-${eventId}-poster.png` };
+}
+
+/** 战报长图可选附带轨迹热力缩略图（EventPosterRequest.include_track_heatmap）。 */
+export function renderEventPosterWithHeatmap(
+  eventId: number,
+  includeTrackHeatmap: boolean,
+): Promise<{ blob: Blob; filename: string }> {
+  const body: components['schemas']['EventPosterRequest'] = includeTrackHeatmap
+    ? { include_track_heatmap: true }
+    : {};
+  return renderEventPoster(eventId, body);
+}
+
+/** P6 教练分析聚合：按正式赛/训练/对比范围返回热力网格、配准、绕行与停顿热点。 */
+export function getEventAnalysis(
+  eventId: number,
+  scope: AnalysisScope = 'RACE',
+  signal?: AbortSignal,
+): Promise<EventAnalysis> {
+  return apiClient.request('get', '/api/v1/admin/events/{id}/analysis', {
+    pathParams: { id: eventId },
+    query: { scope },
+    signal,
+  });
+}
+
+/** P6 懒加载某一正式赛或训练归属的完整有序分段轨迹。 */
+export function getTrackSegments(
+  ownerType: TrackOwnerType,
+  ownerId: number,
+  signal?: AbortSignal,
+): Promise<TrackSegments> {
+  return apiClient.request('get', '/api/v1/admin/tracks/{owner_type}/{owner_id}/segments', {
+    pathParams: { owner_type: ownerType, owner_id: ownerId },
+    signal,
+  });
 }
 
 export function purgeEventMedia(eventId: number): Promise<PurgeMediaResult> {
