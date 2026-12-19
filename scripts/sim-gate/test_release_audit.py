@@ -40,15 +40,24 @@ BASE_PERMISSIONS = [
 ]
 
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
+PROFILE_INSTALLER_ACTIONS = [
+    "androidx.profileinstaller.action.INSTALL_PROFILE",
+    "androidx.profileinstaller.action.SKIP_FILE",
+    "androidx.profileinstaller.action.SAVE_PROFILE",
+    "androidx.profileinstaller.action.BENCHMARK",
+]
 
 
 def make_xmltree(permissions=None, extra_component=False, debuggable=False, cleartext=False, network_attr=True,
-                 min_sdk=22, implicit_exported_service=False, implicit_provider=False, legacy_prefix=False):
+                 min_sdk=22, implicit_exported_service=False, implicit_provider=False, legacy_prefix=False,
+                 profile_installer=True):
     """Build an aapt2 xmltree fixture.
 
     Defaults mirror real ``aapt2 dump xmltree`` output on build-tools 34/36, where
     namespaced attributes are printed with the full namespace URI. ``legacy_prefix``
-    keeps the shorter ``android:name`` form for compatibility coverage.
+    keeps the shorter ``android:name`` form for compatibility coverage. The default
+    manifest includes ``androidx.profileinstaller.ProfileInstallReceiver`` as it is
+    merged into real APKs via ``androidx.profileinstaller:profileinstaller``.
     """
     permissions = BASE_PERMISSIONS if permissions is None else permissions
     prefix = "android" if legacy_prefix else ANDROID_NS
@@ -93,6 +102,19 @@ def make_xmltree(permissions=None, extra_component=False, debuggable=False, clea
         "          E: action (line=46)",
         f"            {attr('name', '01010003', string('android.intent.action.MAIN'))}",
     ]
+    if profile_installer:
+        lines += [
+            "      E: receiver (line=48)",
+            f"        {attr('name', '01010003', string('androidx.profileinstaller.ProfileInstallReceiver'))}",
+            f"        {attr('exported', '01010010', flag(True))}",
+            f"        {attr('permission', '01010006', string('android.permission.DUMP'))}",
+        ]
+        for index, action in enumerate(PROFILE_INSTALLER_ACTIONS):
+            lines += [
+                f"        E: intent-filter (line={49 + index * 2})",
+                f"          E: action (line={50 + index * 2})",
+                f"            {attr('name', '01010003', string(action))}",
+            ]
     if extra_component:
         lines += [
             "      E: service (line=50)",
@@ -237,7 +259,10 @@ class ReleaseAuditTests(unittest.TestCase):
         self.assertEqual([checks[key]["status"] for key in ("R01", "R02", "R03")], ["PASS", "PASS", "PASS"])
         self.assertEqual(report["apk"]["application_id"], "com.orienteering.app")
         self.assertEqual(report["apk"]["version_code"], "1")
-        self.assertEqual(report["inventory"]["exported_components"], ["com.orienteering.app.MainActivity"])
+        self.assertEqual(
+            report["inventory"]["exported_components"],
+            ["androidx.profileinstaller.ProfileInstallReceiver", "com.orienteering.app.MainActivity"],
+        )
         self.assertIn("com.orienteering.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION", report["inventory"]["permissions"])
         self.assertEqual(
             report["inventory"]["plugins"],
@@ -335,7 +360,35 @@ class ReleaseAuditTests(unittest.TestCase):
         make_apk(self.apk)
         report = self.audit(runner=FakeRunner(xmltree=make_xmltree(legacy_prefix=True)))
         self.assertEqual(report["status"], "PASS")
-        self.assertEqual(report["inventory"]["exported_components"], ["com.orienteering.app.MainActivity"])
+        self.assertEqual(
+            report["inventory"]["exported_components"],
+            ["androidx.profileinstaller.ProfileInstallReceiver", "com.orienteering.app.MainActivity"],
+        )
+
+    def test_profile_installer_receiver_is_accepted_by_baseline(self):
+        make_apk(self.apk)
+        report = self.audit()
+        self.assertEqual(report["status"], "PASS")
+        components = [
+            component for component in report["inventory"]["components"]
+            if component["name"] == "androidx.profileinstaller.ProfileInstallReceiver"
+        ]
+        self.assertEqual(len(components), 1)
+        self.assertEqual(components[0]["tag"], "receiver")
+        self.assertTrue(components[0]["exported"])
+        self.assertEqual(self.checks(report)["R01"]["issues"], [])
+        self.assertEqual(self.checks(report)["R02"]["issues"], [])
+
+    def test_profile_installer_receiver_outside_custom_baseline_fails_r02(self):
+        make_apk(self.apk)
+        baseline = {"exported_components": ["com.orienteering.app.MainActivity"]}
+        report = self.audit(baseline=baseline)
+        self.assertEqual(self.checks(report)["R02"]["status"], "FAIL")
+        diffs = [
+            (diff["field"], diff["change"], diff["value"])
+            for diff in report["baseline"]["differences"]
+        ]
+        self.assertIn(("exported_components", "added", "androidx.profileinstaller.ProfileInstallReceiver"), diffs)
 
     def test_implicit_exported_service_fails_r01(self):
         make_apk(self.apk)

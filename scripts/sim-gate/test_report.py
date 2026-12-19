@@ -598,6 +598,38 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("RELEASE_BINDING_TAMPERED", {issue["code"] for issue in acceptance["issues"]})
 
+    def test_story_pass_with_missing_tests_json_excluded_from_passed_count(self):
+        build_fixture(self.root, mode="Release", now=self.now)
+        (self.root / "l1" / "pc" / "evidence" / "S02" / "tests.json").unlink()
+        acceptance, code = self.finalize()
+        self.assertEqual(acceptance["verdict"], "INVALID_EVIDENCE")
+        self.assertEqual(code, 3)
+        l1_counts = acceptance["sections"]["l1"]["counts"]
+        self.assertEqual(l1_counts["present"], 6)
+        self.assertEqual(l1_counts["passed"], 5)
+        self.assertEqual(acceptance["counts"]["stories"]["passed"], 5)
+        self.assertIn(
+            ("PC_TESTS_MISSING", "S02"),
+            {(issue["code"], issue.get("scenario")) for issue in acceptance["issues"]},
+        )
+
+    def test_story_pass_with_skipped_tests_json_excluded_from_passed_count(self):
+        build_fixture(self.root, mode="Release", now=self.now)
+        tests_path = self.root / "l1" / "pc" / "evidence" / "S03" / "tests.json"
+        tests_path.write_text(
+            json.dumps({"stats": {"expected": 1, "unexpected": 0, "skipped": 1, "flaky": 0}}),
+            encoding="utf8",
+        )
+        acceptance, code = self.finalize()
+        self.assertEqual(acceptance["verdict"], "INVALID_EVIDENCE")
+        self.assertEqual(code, 3)
+        self.assertEqual(acceptance["sections"]["l1"]["counts"]["passed"], 5)
+        self.assertEqual(acceptance["counts"]["stories"]["passed"], 5)
+        self.assertIn(
+            ("PC_SKIPPED_NOT_ZERO", "S03"),
+            {(issue["code"], issue.get("scenario")) for issue in acceptance["issues"]},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -115,6 +115,7 @@
         "com.orienteering.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
       ],
       "exported_components": [
+        "androidx.profileinstaller.ProfileInstallReceiver",
         "com.orienteering.app.MainActivity"
       ],
       "plugins": [

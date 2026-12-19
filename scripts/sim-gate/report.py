@@ -408,7 +408,7 @@ def _evaluate_single_gate(section: Section, manifest: dict[str, Any], gate: dict
 # ---------------------------------------------------------------------------
 def _validate_playwright_tests(section: Section, path: Path, label: str) -> None:
     if not path.is_file():
-        section.flag("INVALID_EVIDENCE", "PC_TESTS_MISSING", f"{label} tests.json missing", path=str(path))
+        section.flag("INVALID_EVIDENCE", "PC_TESTS_MISSING", f"{label} tests.json missing", path=str(path), scenario=label)
         return
     try:
         data = load_json(path)
@@ -420,14 +420,14 @@ def _validate_playwright_tests(section: Section, path: Path, label: str) -> None
         skipped = int(stats.get("skipped", 0))
         flaky = int(stats.get("flaky", 0))
     except (OSError, ValueError, TypeError) as exc:
-        section.flag("INVALID_EVIDENCE", "PC_TESTS_INVALID", f"{label} tests.json invalid: {exc}", path=str(path))
+        section.flag("INVALID_EVIDENCE", "PC_TESTS_INVALID", f"{label} tests.json invalid: {exc}", path=str(path), scenario=label)
         return
     if expected < 1:
-        section.flag("INVALID_EVIDENCE", "PC_TESTS_EMPTY", f"{label} has no expected tests")
+        section.flag("INVALID_EVIDENCE", "PC_TESTS_EMPTY", f"{label} has no expected tests", scenario=label)
     if unexpected != 0 or flaky != 0:
-        section.flag("NEEDS_FIX", "PC_TESTS_FAILED", f"{label} unexpected={unexpected} flaky={flaky}")
+        section.flag("NEEDS_FIX", "PC_TESTS_FAILED", f"{label} unexpected={unexpected} flaky={flaky}", scenario=label)
     if skipped != 0:
-        section.flag("INVALID_EVIDENCE", "PC_SKIPPED_NOT_ZERO", f"{label} skipped={skipped}")
+        section.flag("INVALID_EVIDENCE", "PC_SKIPPED_NOT_ZERO", f"{label} skipped={skipped}", scenario=label)
 
 
 def evaluate_l1(
