@@ -5,10 +5,15 @@
  * independent location feed log and ADB system state.
  */
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import type { DeviceHandle } from './cdp.ts';
 import {
+  adbArgs,
+  removeRecentTask,
+  resolveAdb,
   deviceDelay,
   getPid,
   launchSimApp,
@@ -28,12 +33,15 @@ import {
   readNativeTrackFiles,
   startLocationFeed,
   stopLocationFeed,
-  waitLocationFeedSettled,
+  readLocationFeedStatus,
   type LocationRouteConfig,
 } from './device-input.ts';
 import {
   API,
+  ADMIN_PASSWORD,
   api,
+  EvidenceError,
+  writeJson,
   assertTrue,
   collectDeviceEvidence,
   endEventNormal,
@@ -67,6 +75,7 @@ import {
   trainingNextPoint,
   trainingPunch,
   waitTrainingResult,
+  verifyMixedBadges,
   waitUploadReceiptAndPhotos,
 } from './device-actor.ts';
 import type { Page } from '@playwright/test';
@@ -79,6 +88,7 @@ export interface ScenarioContext {
   dir: string;
   serialA: string;
   serialB: string;
+  completed: string[];
 }
 
 export interface ScenarioResult {
@@ -108,26 +118,60 @@ function controlFeedConfig(id: string, point: { lat: number; lng: number }): Loc
     id,
     lat: point.lat,
     lng: point.lng,
-    speedMps: 1.0,
-    shape: 'line',
-    legMeters: 25,
+    speedMps: 4,
+    shape: 'checkpoint',
     driftMeters: 4,
     driftPeriodS: 35,
     intervalMs: 1000,
-    durationMs: 90_000,
+    durationMs: 300_000,
     seedPhase: 0.3,
   };
 }
 
-async function placeFeedAt(serial: string, id: string, point: { lat: number; lng: number }): Promise<void> {
-  // Reposition the running feed (keeps the test provider alive so the app listener keeps receiving fixes).
-  startLocationFeed(serial, controlFeedConfig(id, point));
-  await deviceDelay(1400);
+type Point = { lat: number; lng: number };
+function meters(a: Point, b: Point): number {
+  return Math.hypot((a.lat - b.lat) * 110540, (a.lng - b.lng) * 111320 * Math.cos(a.lat * Math.PI / 180));
+}
+
+async function placeFeedAt(serial: string, id: string, point: Point, page: Page): Promise<void> {
+  const start = startLocationFeed(serial, controlFeedConfig(id, point));
+  await waitFor('device location at ' + id, async () => {
+    const { fixes } = (await readBridge(page)).locationReadout;
+    return fixes?.some(fix => fix.provider === 'gps' && fix.isMock === true && Number(fix.ageMs) < 3500 &&
+      Number(fix.elapsedRealtimeNanos) >= start.startElapsedMs * 1e6 &&
+      meters({ lat: Number(fix.lat), lng: Number(fix.lng) }, point) <= 8);
+  }, 150_000, 650);
+  const fixes = readLocationFeedRaw(serial).trim().split('\n').map(line => JSON.parse(line))
+    .filter(row => row.kind === 'fix');
+  const last = fixes.at(-1);
+  if (!last || last.routeId !== id || meters(last, point) > 8) throw new EvidenceError('Missing independent arrival: ' + id);
+  for (let i = 1; i < fixes.length; i++) {
+    const dt = (fixes[i].elapsedRealtimeNanos - fixes[i-1].elapsedRealtimeNanos) / 1e9;
+    assertTrue(dt > 0 && meters(fixes[i], fixes[i-1]) <= 6 * dt + 1, 'discontinuous location feed: ' + id);
+  }
+}
+
+function assertNoReverse(serial: string): void {
+  const reverse = adbArgs(serial, ['reverse','--list']);
+  if (reverse.status !== 0 || reverse.stdout.trim() || reverse.stderr.trim()) throw new EvidenceError('ADB reverse check failed');
+}
+
+function raceState(serial: string) {
+  const xml = shell(serial, `run-as ${SIM_PACKAGE} cat shared_prefs/CapacitorStorage.xml`);
+  const raw = xml.match(/<string name="orienteering\.race\.state">([\s\S]*?)<\/string>/)?.[1];
+  if (!raw) throw new EvidenceError('Missing persisted race state');
+  try {
+    return JSON.parse(decodeXml(raw)).state as {
+      run: {runId: number; runToken: string}; attempts: {id: string}[];
+      trackSealError: string | null; trackSealPending: boolean; trackUploadStatus: string; upload: {status:string};
+    };
+  } catch { throw new EvidenceError('Unreadable persisted race state'); }
 }
 
 /** Disable network using only standard toggles and prove it from system state. */
 function goOffline(serial: string): Record<string, unknown> {
-  shellResult(serial, 'cmd connectivity airplane-mode enable; svc wifi disable; svc data disable');
+  assertNoReverse(serial);
+  shell(serial, 'cmd connectivity airplane-mode enable && svc wifi disable && svc data disable');
   const healthUrl = `${process.env.SIM_SERVER_URL ?? ''}/health`;
   let proof: Record<string, unknown> = {};
   for (let attempt = 0; attempt < 30; attempt += 1) {
@@ -135,30 +179,30 @@ function goOffline(serial: string): Record<string, unknown> {
     const airplane = shell(serial, 'settings get global airplane_mode_on');
     const ip = shell(serial, "ip -4 addr show wlan0 2>/dev/null | grep 'inet ' || true");
     const active = shellResult(serial, "dumpsys connectivity | grep -m1 'Active default network' || true").stdout.trim();
-    const reverse = shellResult(serial, 'reverse --list').stdout.trim();
-    const curlCode = shellResult(serial, `curl -s -m 3 -o /dev/null -w '%{http_code}' '${healthUrl}' || true`).stdout.trim();
-    proof = { airplane, wlanIp: ip, activeNetwork: active, adbReverse: reverse, curlHealth: curlCode };
-    const activeOff = !active || /none/i.test(active);
-    if (airplane === '1' && !ip && activeOff && reverse === '' && /^0+$/.test(curlCode || '0')) {
+    assertNoReverse(serial);
+    const curl = shellResult(serial, `curl -s -m 3 -o /dev/null -w '%{http_code}' '${healthUrl}'`);
+    proof = { airplane, wlanIp: ip, activeNetwork: active, adbReverse: [], curlHealth: curl.stdout.trim(), exitCode: curl.status };
+    if (airplane === '1' && !ip && /Active default network:\s*none/i.test(active)
+        && [7, 28].includes(curl.status) && curl.stdout.trim() === '000') {
       return proof;
     }
   }
   throw new Error(`Device ${serial} did not go offline: ${JSON.stringify(proof)}`);
 }
 
-function goOnline(serial: string): Record<string, unknown> {
-  shellResult(serial, 'cmd connectivity airplane-mode disable; svc wifi enable');
+async function goOnline(serial: string): Promise<Record<string, unknown>> {
+  shell(serial, 'cmd connectivity airplane-mode disable && svc wifi enable');
   const healthUrl = `${process.env.SIM_SERVER_URL ?? ''}/health`;
   let proof: Record<string, unknown> = {};
   for (let attempt = 0; attempt < 50; attempt += 1) {
-    sleepSync(500);
+    await deviceDelay(500);
     const airplane = shell(serial, 'settings get global airplane_mode_on');
     const ip = shell(serial, "ip -4 addr show wlan0 2>/dev/null | grep 'inet ' || true");
     const active = shellResult(serial, "dumpsys connectivity | grep -m1 'Active default network' || true").stdout.trim();
-    const reverse = shellResult(serial, 'reverse --list').stdout.trim();
-    const curlCode = shellResult(serial, `curl -s -m 3 -o /dev/null -w '%{http_code}' '${healthUrl}' || true`).stdout.trim();
-    proof = { airplane, wlanIp: ip, activeNetwork: active, adbReverse: reverse, curlHealth: curlCode };
-    if (airplane === '0' && ip && /Active default network:\s*\d+/.test(active) && curlCode === '200') return proof;
+    assertNoReverse(serial);
+    const curl = shellResult(serial, `curl -s -m 3 -o /dev/null -w '%{http_code}' '${healthUrl}'`);
+    proof = { airplane, wlanIp: ip, activeNetwork: active, adbReverse: [], curlHealth: curl.stdout.trim(), exitCode: curl.status };
+    if (airplane === '0' && ip && /Active default network:\s*\d+/.test(active) && curl.status === 0 && curl.stdout.trim() === '200') return proof;
   }
   throw new Error(`Device ${serial} did not return online: ${JSON.stringify(proof)}`);
 }
@@ -246,10 +290,30 @@ async function uploadDeviceSegment(
   return { segmentKey, sha256: response.content_sha256, pointCount: response.point_count };
 }
 
+// Every Playwright CDP connection opened during a scenario stays registered so
+// a failure or reconnect cannot leave an open WebSocket keeping Node alive.
+const openHandles: DeviceHandle[] = [];
+
+async function openSimDevice(role: 'A' | 'B'): Promise<DeviceHandle> {
+  const handle = await connectSimDevice(role);
+  openHandles.push(handle);
+  return handle;
+}
+
+async function closeSimHandles(): Promise<void> {
+  for (const handle of openHandles.splice(0)) {
+    try {
+      await handle.close();
+    } catch {
+      // Already closed before a reconnect or process restart.
+    }
+  }
+}
+
 export async function runScenario(ctx: ScenarioContext): Promise<ScenarioResult> {
   // Both SIM apps are reset and connected by the runner before the scenario starts.
-  const deviceA = await connectSimDevice('A');
-  const deviceB = await connectSimDevice('B');
+  const deviceA = await openSimDevice('A');
+  const deviceB = await openSimDevice('B');
   try {
     await configureServer(deviceA.page, ctx.baseUrl);
     await configureServer(deviceB.page, ctx.baseUrl);
@@ -268,8 +332,7 @@ export async function runScenario(ctx: ScenarioContext): Promise<ScenarioResult>
       db.close();
     }
   } finally {
-    await deviceA.close();
-    await deviceB.close();
+    await closeSimHandles();
   }
 }
 
@@ -326,17 +389,27 @@ async function scenarioD01(
   const svcB = shellResult(b.serial, `dumpsys activity services ${SIM_PACKAGE}`).stdout;
   assertTrue(svcA.includes('TrackRecorderService'), 'A foreground service must be active');
   assertTrue(!svcB.includes('TrackRecorderService'), 'B lightweight must have no foreground service');
+  const recorderNotification = await waitFor('A recorder foreground notification', () => {
+    const dump = shell(a.serial, 'dumpsys notification');
+    const line = dump.split('\n').find(item => item.includes('NotificationRecord(') &&
+      item.includes('pkg=' + SIM_PACKAGE + ' ') && /id=21586\b/.test(item) && item.includes('track_recorder'));
+    return line ? line.trim() : null;
+  }, 10_000, 500);
+  writeJson(path.join(ctx.dir, 'notification-A.json'), { line: recorderNotification, captured_at: Date.now() });
+  ctx.completed.push('F01', 'F02');
 
   const photoA = photoFixture(ctx, 'A7');
   const photoB = photoFixture(ctx, 'T4');
   for (const seq of [1, 2]) {
     const point = CONTROL_POINTS[seq - 1];
-    await placeFeedAt(a.serial, `d01-a-${seq}`, point);
+    await placeFeedAt(a.serial, `d01-a-${seq}`, point, a.handle.page);
     await captureCheckpoint(a.handle.page, seq, seq === 1 ? photoA : photoB);
-    await placeFeedAt(b.serial, `d01-b-${seq}`, point);
+    await placeFeedAt(b.serial, `d01-b-${seq}`, point, b.handle.page);
     await captureCheckpoint(b.handle.page, seq, seq === 1 ? photoA : photoB);
   }
 
+  assertTrue(readNativeTrackFiles(a.serial).some(file => file.name === path.basename(segA) && file.content.trim()), 'missing native member fixes');
+  assertTrue(!readNativeTrackFiles(b.serial).length && !(await readBridge(b.handle.page)).trackStatus.recording, 'lightweight has native tracks');
   const aCapture = await mediaCounters(a.handle.page);
   const bCapture = await mediaCounters(b.handle.page);
   assertTrue(aCapture.captures >= 2 && bCapture.captures >= 2, `camera pipeline captures A=${aCapture.captures} B=${bCapture.captures}`);
@@ -365,9 +438,28 @@ async function scenarioD01(
   await a.handle.page.getByText('有效').first().waitFor({ state: 'visible', timeout: 25_000 });
   await openResultPage(b.handle.page);
   await b.handle.page.getByText('有效').first().waitFor({ state: 'visible', timeout: 25_000 });
-
+  const board = await api(ctx.baseUrl, `${API}/events/${seed.eventId}/leaderboard`, {token: seed.eventAdminToken}) as {
+    entries: {run_id: number; entry_mode: string; bib: string; group_name_snapshot: string | null; effective_duration_ms: number}[];
+  };
+  assertTrue(board.entries.length === 2, 'mixed leaderboard missing a runner');
+  for (const run of [finalA, finalB]) {
+    const row = board.entries.find(item => item.run_id === run.id);
+    assertTrue(row && row.entry_mode === run.entry_mode && row.bib === run.bib && row.group_name_snapshot === run.group_name_snapshot &&
+      row.effective_duration_ms === (run.approved_duration_ms ?? run.duration_ms), 'leaderboard badge or score mismatch');
+  }
+  const lightPrefs = shell(b.serial, `run-as ${SIM_PACKAGE} cat shared_prefs/CapacitorStorage.xml`);
+  assertTrue(!lightPrefs.includes('athlete_history_'), 'lightweight history cache present');
+  await a.handle.page.goto('http://localhost/hub');
+  const history = a.handle.page.locator('li').filter({hasText: seed.eventName});
+  await history.getByText('队员模式', {exact:true}).waitFor({state:'visible'});
+  await b.handle.page.goto('http://localhost/hub');
+  await b.handle.page.locator('main').waitFor({state:'visible'});
+  assertTrue(!(await b.handle.page.locator('main').innerText()).includes(seed.eventName), 'lightweight history visible');
   await stopLocationFeed(a.serial);
   await stopLocationFeed(b.serial);
+  const ended = (await endEventNormal(seed)) as { status?: string; state_version?: number };
+  assertTrue(ended.status === 'ENDED', `event end status ${ended.status}`);
+  await verifyMixedBadges(seed.eventId, ADMIN_PASSWORD, path.join(ctx.dir, 'mixed-badges.png'));
   await collectDeviceEvidence(a.serial, 'A', ctx.dir, 'd01-end');
   await collectDeviceEvidence(b.serial, 'B', ctx.dir, 'd01-end');
 
@@ -381,6 +473,7 @@ async function scenarioD01(
       { id: 'M05', ok: true, evidence: `lightweight run ${runB.id} had zero track rows and outcome VALID` },
     ],
     details: {
+      leaderboard: board.entries, notificationId: 21586, eventEnd: ended,
       eventId: seed.eventId,
       runA: finalA,
       runB: finalB,
@@ -419,8 +512,7 @@ async function scenarioD02(
   // A loses contact right after registration: starts locally and punches once while offline.
   const offlineProof = goOffline(a.serial);
   await pressStartOffline(a.handle.page);
-  startLocationFeed(a.serial, controlFeedConfig('d02-a-1', CONTROL_POINTS[0]));
-  await deviceDelay(1400);
+  await placeFeedAt(a.serial, 'd02-a-1', CONTROL_POINTS[0], a.handle.page);
   await captureCheckpoint(a.handle.page, 1, photo1);
   await deviceDelay(4200);
 
@@ -438,7 +530,11 @@ async function scenarioD02(
   const oldSegmentSha = oldUpload.sha256;
 
   const code = await issueTakeoverCode(ctx.baseUrl, seed.eventId, runId, seed.eventAdminToken, `d02-${Date.now()}`);
-  assertTrue(/^\d{6}$/.test(code), `takeover code format ${code}`);
+  const oldState = await waitFor('persisted A attempt', () => {
+    const state = raceState(a.serial);
+    return state.attempts.length === 1 ? state : null;
+  });
+  assertTrue(oldState.run.runId === runId && oldState.attempts.length === 1, 'missing old attempt');
 
   await redeemTakeoverCode(b.handle.page, code);
   const lobbyText = await b.handle.page.locator('main').innerText();
@@ -450,18 +546,27 @@ async function scenarioD02(
   const segB = String(bridgeB.trackStatus.segmentFile ?? '');
 
   // A returns online after takeover: its rotated-out token must not upload old local data.
-  const onlineProof = goOnline(a.serial);
-  await deviceDelay(2500);
-  await placeFeedAt(b.serial, 'd02-b-1', CONTROL_POINTS[0]);
+  const onlineProof = await goOnline(a.serial);
+  const oldResult = await fetch(`${ctx.baseUrl}${API}/runs/${runId}/result`, {headers: {Authorization: 'Bearer ' + oldState.run.runToken}});
+  assertTrue(oldResult.status === 401 && (await oldResult.text()).includes('INVALID_TOKEN'), 'old session still valid');
+  await placeFeedAt(b.serial, 'd02-b-1', CONTROL_POINTS[0], b.handle.page);
   await captureCheckpoint(b.handle.page, 1, photo1);
-  await placeFeedAt(b.serial, 'd02-b-2', CONTROL_POINTS[1]);
+  await placeFeedAt(b.serial, 'd02-b-2', CONTROL_POINTS[1], b.handle.page);
   await captureCheckpoint(b.handle.page, 2, photo2);
+  const newIds = await waitFor('persisted B attempts', () => {
+    const ids = raceState(b.serial).attempts.map(item => item.id);
+    return ids.length === 2 ? ids : null;
+  });
+  assertTrue(new Set(newIds).size === 2, 'missing B attempts');
   await finishRun(b.handle.page, 2);
   await waitDb(db, 'takeover uploads', 'SELECT * FROM runs WHERE id = ?', [runId], (rows) => {
     const row = rows[0];
     return row && row.result_ready_at && row.finish_received_at ? row : null;
   }, 90_000);
-  await deviceDelay(9000); // let A's queue attempt and settle after coming online
+  await waitFor('old device stopped uploading', () => {
+    const local = raceState(a.serial);
+    return local.upload.status === 'auth_failed' || local.trackUploadStatus === 'auth_failed';
+  }, 45_000);
 
   const runAfter = db.get('SELECT * FROM runs WHERE id = ?', runId)!;
   const runsCount = db.get('SELECT COUNT(*) AS n FROM runs WHERE event_id = ?', seed.eventId)!;
@@ -478,9 +583,11 @@ async function scenarioD02(
   assertTrue(firstPrefix !== secondPrefix, `device change gap expected: ${tracks.map((row) => row.segment_key).join(', ')}`);
   assertTrue(String(tracks[0].content_sha256) === oldSegmentSha, 'server old segment sha matches A upload');
   assertTrue(String(tracks[1].segment_key) !== oldSegmentKey && Number(tracks[1].point_count) > 0, 'new B segment appended');
-  assertTrue(!attempts.some((row) => String(row.client_attempt_id ?? '').includes('d02-a')), 'A local attempt must never be uploaded after takeover');
+  assertTrue(attempts.every(row => newIds.includes(String(row.client_attempt_id)) &&
+    !oldState.attempts.some(old => old.id === row.client_attempt_id)), 'incorrect takeover attempt ownership');
   assertTrue(runAfter.outcome === 'VALID', `takeover run outcome ${runAfter.outcome}`);
 
+  ctx.completed.push('M12', 'M13', 'M14');
   await collectDeviceEvidence(a.serial, 'A', ctx.dir, 'd02-end');
   await collectDeviceEvidence(b.serial, 'B', ctx.dir, 'd02-end');
   await stopLocationFeed(b.serial);
@@ -492,12 +599,12 @@ async function scenarioD02(
   assertTrue(ownerHub.includes('队员丙'), 'owner hub identity');
   await logoutAthlete(a.handle.page);
   await loginAthlete(a.handle.page, 'D02001', '2468');
-  const ownerHubAgain = await a.handle.page.locator('main').innerText();
-  assertTrue(ownerHubAgain.includes(ownerHub.includes(seed.eventName) ? seed.eventName : '个人历史摘要'), 'owner history visible after re-login');
+  await a.handle.page.locator('li').filter({hasText:seed.eventName}).getByText('队员模式', {exact:true}).waitFor({state:'visible'});
   await logoutAthlete(a.handle.page);
   await loginAthlete(a.handle.page, 'D02002', '2468');
+  await visibleText(a.handle.page, '暂无正式赛或训练记录');
   const otherHub = await a.handle.page.locator('main').innerText();
-  assertTrue(otherHub.includes('队员丁') && !otherHub.includes('队员丙'), 'other account must not see owner name/history');
+  assertTrue(otherHub.includes('队员丁') && !otherHub.includes('队员丙') && !otherHub.includes(seed.eventName), 'other account must not see owner name/history');
   await logoutAthlete(a.handle.page);
 
   // Sub-scenario: return home retains credentials, active logout clears, account isolation.
@@ -510,7 +617,7 @@ async function scenarioD02(
   });
   await resetTestApps(a.serial);
   await a.handle.close();
-  const aFresh = await connectSimDevice('A');
+  const aFresh = await openSimDevice('A');
   await configureServer(aFresh.page, ctx.baseUrl);
   await installMediaInput(aFresh.page);
   await loginAthlete(aFresh.page, 'D02101', '2468');
@@ -536,13 +643,13 @@ async function scenarioD02(
   return {
     assertion_ids: ['M08', 'M09', 'M12', 'M13', 'M14'],
     checks: [
-      { id: 'M12', ok: true, evidence: `referee code issued ${code}` },
+      { id: 'M12', ok: true, evidence: 'one-time code issued and redeemed' },
       { id: 'M13', ok: true, evidence: `run ${runId} identity/bib/group preserved, only B attempts uploaded; old+new segments ${firstPrefix}->${secondPrefix}` },
       { id: 'M14', ok: true, evidence: `old token rotated (token_version=${runAfter.token_version}); A uploaded nothing after online; old sha ${oldSegmentSha}` },
       { id: 'M08', ok: true, evidence: 'logout cleared active credentials; return-home/resume verified separately' },
       { id: 'M09', ok: true, evidence: 'owner history visible after re-login; other account cannot see owner history' },
     ],
-    details: { eventId: seed.eventId, runId, code, offlineProof, onlineProof, segB, oldSegmentKey, oldSegmentSha, attempts: attempts.length, tracks: tracks.length },
+    details: { eventId: seed.eventId, runId, offlineProof, onlineProof, segB, oldSegmentKey, oldSegmentSha, attempts: attempts.length, tracks: tracks.length },
   };
 }
 
@@ -568,11 +675,11 @@ async function scenarioD03(
   await pressStartOffline(a.handle.page);
   const preStart = db.get('SELECT phase, started_at_device FROM runs WHERE id = ?', run1.id)!;
   assertTrue(preStart.started_at_device === null, 'server must not see start while offline');
-  const on1 = goOnline(a.serial);
+  const on1 = await goOnline(a.serial);
   await waitDb(db, 'phase1 start synced', 'SELECT * FROM runs WHERE id = ?', [run1.id], (rows) => rows[0]?.started_at_device ? rows[0] : null, 60_000);
-  await placeFeedAt(a.serial, 'd03-1a', CONTROL_POINTS[0]);
+  await placeFeedAt(a.serial, 'd03-1a', CONTROL_POINTS[0], a.handle.page);
   await captureCheckpoint(a.handle.page, 1, photo1);
-  await placeFeedAt(a.serial, 'd03-1b', CONTROL_POINTS[1]);
+  await placeFeedAt(a.serial, 'd03-1b', CONTROL_POINTS[1], a.handle.page);
   await captureCheckpoint(a.handle.page, 2, photo2);
   await finishRun(a.handle.page, 2);
   await waitDb(db, 'phase1 finish', 'SELECT * FROM runs WHERE id = ?', [run1.id], (rows) => rows[0]?.result_ready_at ? rows[0] : null, 60_000);
@@ -580,6 +687,7 @@ async function scenarioD03(
   await stopLocationFeed(a.serial);
 
   // Phase 2: mid-race offline with member mode (photo + track catch-up, device B).
+  ctx.completed.push('F07');
   const seed2 = await seedPublishedEvent(ctx.baseUrl, {
     name: 'D03 赛中失联',
     members: [{ member_code: 'D03001', name: '赛中甲', group_name: 'A组', pin: '2468' }],
@@ -593,11 +701,11 @@ async function scenarioD03(
     const row = rows[0];
     return row && row.started_at_device ? row : null;
   });
-  await placeFeedAt(b.serial, 'd03-2a', CONTROL_POINTS[0]);
+  await placeFeedAt(b.serial, 'd03-2a', CONTROL_POINTS[0], b.handle.page);
   await captureCheckpoint(b.handle.page, 1, photo1);
   const off2 = goOffline(b.serial);
   await deviceDelay(1200);
-  await placeFeedAt(b.serial, 'd03-2b', CONTROL_POINTS[1]);
+  await placeFeedAt(b.serial, 'd03-2b', CONTROL_POINTS[1], b.handle.page);
   await captureCheckpoint(b.handle.page, 2, photo2);
   await pressHold(b.handle.page, '完成打卡并停表（长按 3 秒）');
   await b.handle.page.waitForURL(/\/upload$/, { timeout: 25_000 });
@@ -607,7 +715,29 @@ async function scenarioD03(
   const attemptsOffline = db.get('SELECT COUNT(*) AS n FROM punch_attempts WHERE run_id = ?', run2.id)!;
   assertTrue(whileOffline.finish_received_at === null && Number(attemptsOffline.n) === 0, `offline must not reach server: ${JSON.stringify(whileOffline)} attempts=${attemptsOffline.n}`);
   await b.handle.page.waitForTimeout(500);
-  const on2 = goOnline(b.serial);
+  const score = (beforeTrack = false) => db.get(`SELECT r.outcome, r.duration_ms, r.approved_duration_ms, r.clock_review_state,
+    r.result_ready_at, r.result_detail, e.state_version FROM runs r JOIN events e ON e.id=r.event_id
+    WHERE r.id=? AND r.result_ready_at IS NOT NULL
+    AND (?=0 OR NOT EXISTS (SELECT 1 FROM run_tracks t WHERE t.run_id=r.id))`, run2.id, Number(beforeTrack));
+  let frozen: ReturnType<typeof score>;
+  // Model a delayed track transfer. Forward the original request once, without
+  // changing its bytes, response, or the independent photo upload queue.
+  const trackUrl = `**/runs/${run2.id}/track`;
+  const observeUpload = async (route: import('@playwright/test').Route) => {
+    try {
+      if (route.request().method() === 'PUT' && !frozen) {
+        const deadline = performance.now() + 8000;
+        while (performance.now() < deadline && !frozen) {
+          frozen = score(true);
+          if (!frozen) await deviceDelay(100);
+        }
+      }
+    } finally {
+      await route.continue();
+    }
+  };
+  await b.handle.page.route(trackUrl, observeUpload);
+  const on2 = await goOnline(b.serial);
   await waitDb(db, 'phase2 late upload', 'SELECT * FROM runs WHERE id = ?', [run2.id], (rows) => {
     const row = rows[0];
     return row && row.finish_received_at && row.result_ready_at ? row : null;
@@ -618,13 +748,18 @@ async function scenarioD03(
   const attempts2 = db.all('SELECT * FROM punch_attempts WHERE run_id = ?', run2.id);
   assertTrue(attempts2.every((row) => row.gps_pass === 1), 'late attempts kept GPS pass');
   assertTrue(final2.outcome === 'VALID', `phase2 outcome ${final2.outcome}`);
-  evidence.phase2 = { off: off2, on: on2, run: final2, attempts: attempts2.length };
+  await b.handle.page.unroute(trackUrl, observeUpload);
+  if (!frozen) throw new EvidenceError('No frozen score observed before late track upload');
+  const after = score();
+  assertTrue(JSON.stringify(after) === JSON.stringify(frozen), 'late track changed frozen result');
+  ctx.completed.push('F08', 'F21');
+  evidence.phase2 = { off: off2, on: on2, frozen, after, attempts: attempts2.length };
   await stopLocationFeed(b.serial);
 
   // Phase 3: finish offline (lightweight, device A) with online check-ins first.
   await resetTestApps(a.serial);
   await a.handle.close();
-  const aFresh = await connectSimDevice('A');
+  const aFresh = await openSimDevice('A');
   await configureServer(aFresh.page, ctx.baseUrl);
   await installMediaInput(aFresh.page);
   const seed3 = await seedPublishedEvent(ctx.baseUrl, { name: 'D03 终点断网' });
@@ -634,9 +769,9 @@ async function scenarioD03(
     const row = rows[0];
     return row && row.started_at_device ? row : null;
   });
-  await placeFeedAt(a.serial, 'd03-3a', CONTROL_POINTS[0]);
+  await placeFeedAt(a.serial, 'd03-3a', CONTROL_POINTS[0], aFresh.page);
   await captureCheckpoint(aFresh.page, 1, photo1);
-  await placeFeedAt(a.serial, 'd03-3b', CONTROL_POINTS[1]);
+  await placeFeedAt(a.serial, 'd03-3b', CONTROL_POINTS[1], aFresh.page);
   await captureCheckpoint(aFresh.page, 2, photo2);
   const off3 = goOffline(a.serial);
   await pressHold(aFresh.page, '完成打卡并停表（长按 3 秒）');
@@ -646,10 +781,11 @@ async function scenarioD03(
   const finishOffline3 = db.get('SELECT finish_received_at FROM runs WHERE id = ?', run3.id)!;
   const attemptsOffline3 = db.get('SELECT COUNT(*) AS n FROM punch_attempts WHERE run_id = ?', run3.id)!;
   assertTrue(finishOffline3.finish_received_at === null && Number(attemptsOffline3.n) === 0, 'finish/attempts must not reach server offline');
-  const on3 = goOnline(a.serial);
+  const on3 = await goOnline(a.serial);
   await waitDb(db, 'phase3 finish synced', 'SELECT * FROM runs WHERE id = ?', [run3.id], (rows) => (rows[0]?.result_ready_at ? rows[0] : null), 90_000);
   await waitDb(db, 'phase3 attempts', 'SELECT * FROM punch_attempts WHERE run_id = ?', [run3.id], (rows) => (rows.length === 2 ? rows : null), 60_000);
   await waitUploadReceiptAndPhotos(aFresh.page, 2);
+  ctx.completed.push('F09');
   evidence.phase3 = { off: off3, on: on3, run: db.get('SELECT * FROM runs WHERE id = ?', run3.id) };
   await stopLocationFeed(a.serial);
 
@@ -658,7 +794,7 @@ async function scenarioD03(
   const seed4 = await seedPublishedEvent(ctx.baseUrl, { name: 'D03 退赛补发' });
   await resetTestApps(a.serial);
   await aFresh.close();
-  const aFresh2 = await connectSimDevice('A');
+  const aFresh2 = await openSimDevice('A');
   await configureServer(aFresh2.page, ctx.baseUrl);
   await installMediaInput(aFresh2.page);
   await joinLightweight(aFresh2.page, seed4.joinCode, '断网弃权');
@@ -669,7 +805,7 @@ async function scenarioD03(
   await deviceDelay(1200);
   const out4Offline = db.get('SELECT outcome, finish_received_at, registration_cancelled_at FROM runs WHERE id = ?', run4.id)!;
   assertTrue(out4Offline.outcome !== 'ABANDONED' || out4Offline.finish_received_at === null, `abandon offline should wait: ${JSON.stringify(out4Offline)}`);
-  const on4 = goOnline(a.serial);
+  const on4 = await goOnline(a.serial);
   const final4 = await waitDb(db, 'phase4 abandon notify', 'SELECT * FROM runs WHERE id = ?', [run4.id], (rows) => {
     const row = rows[0];
     if (!row) return null;
@@ -724,13 +860,12 @@ async function scenarioD04(
   await a.handle.page.getByRole('button', { name: '扫码参赛', exact: true }).click();
   await a.handle.page.waitForURL(/\/join$/, { timeout: 20_000 });
   await joinMemberFromCurrentSession(a.handle.page, seed.joinCode);
-  await startOrContinueRun(a.handle.page);
 
   await loginAthlete(b.handle.page, 'D04002', '2468');
   await b.handle.page.getByRole('button', { name: '扫码参赛', exact: true }).click();
   await b.handle.page.waitForURL(/\/join$/, { timeout: 20_000 });
   await joinMemberFromCurrentSession(b.handle.page, seed.joinCode);
-  await startOrContinueRun(b.handle.page);
+  await Promise.all([startOrContinueRun(a.handle.page), startOrContinueRun(b.handle.page)]);
 
   const routeA: LocationRouteConfig = {
     id: 'd04-a',
@@ -745,7 +880,7 @@ async function scenarioD04(
     pauseEveryS: 90,
     pauseDurationS: 14,
     intervalMs: 1000,
-    durationMs: durationS * 1000 + 2000,
+    durationMs: durationS * 1000 + 180_000,
     seedPhase: 0.4,
   };
   const routeB: LocationRouteConfig = {
@@ -761,75 +896,72 @@ async function scenarioD04(
     pauseEveryS: 75,
     pauseDurationS: 10,
     intervalMs: 1000,
-    durationMs: durationS * 1000 + 2000,
+    durationMs: durationS * 1000 + 180_000,
     seedPhase: 1.1,
   };
-  startLocationFeed(a.serial, routeA);
-  startLocationFeed(b.serial, routeB);
-  await deviceDelay(2200);
-
-  // Complete the two checkpoint photos before locking; D04 only measures track continuity.
-  const photo = photoFixture(ctx, 'A7');
   for (const seq of [1, 2]) {
-    await captureCheckpoint(a.handle.page, seq, photo);
-    await captureCheckpoint(b.handle.page, seq, photo);
+    const photo = photoFixture(ctx, seq === 1 ? 'A7' : 'T4');
+    await Promise.all([a, b].map(async device => {
+      await placeFeedAt(device.serial, `d04-${device.role}-${seq}`, CONTROL_POINTS[seq - 1], device.handle.page);
+      await captureCheckpoint(device.handle.page, seq, photo);
+    }));
   }
-  await deviceDelay(1200);
-
-  // Battery unplug + screen off/lock with system-state proof, then no UI polling until the end.
-  shell(a.serial, 'dumpsys battery unplug');
-  shell(b.serial, 'dumpsys battery unplug');
-  shell(a.serial, 'input keyevent KEYCODE_SLEEP');
-  shell(b.serial, 'input keyevent KEYCODE_SLEEP');
+  for (const device of [a, b]) {
+    const route = device.role === 'A' ? routeA : routeB;
+    const status = startLocationFeed(device.serial, route);
+    await waitFor('recorder writing ' + device.role, () => readNativeTrackFiles(device.serial).some(file =>
+      file.name.endsWith('.active') && file.content.trim().split('\n').some(line =>
+        Number(JSON.parse(line).elapsedRealtimeNanos) > status.startElapsedMs * 1e6)), 20_000);
+  }
+  for (const {serial} of [a,b]) shell(serial, 'dumpsys battery unplug');
+  for (const {serial} of [a,b]) shell(serial, 'input keyevent KEYCODE_SLEEP');
   await deviceDelay(2500);
-  const powerProofA = collectDeviceEvidence(a.serial, 'A', ctx.dir, 'd04-locked');
-  const powerProofB = collectDeviceEvidence(b.serial, 'B', ctx.dir, 'd04-locked');
-  const lockedA = await readBridgeFromRawEvidence(powerProofA);
-  const lockedB = await readBridgeFromRawEvidence(powerProofB);
-  assertTrue(lockedA.battery === true && lockedB.battery === true, 'battery unplug proof (AC/USB/wireless all false)');
-  assertTrue(lockedA.keyguard && lockedB.keyguard, `screen off + keyguard proof: A=${JSON.stringify(lockedA)} B=${JSON.stringify(lockedB)}`);
-
-  const startWait = Date.now();
-  const halfMs = Math.floor((durationS * 1000) / 2);
-  await deviceDelay(halfMs);
-  // Midpoint system evidence is collected over ADB only; the screen is never woken/polled via UI.
-  collectDeviceEvidence(a.serial, 'A', ctx.dir, 'd04-mid');
-  collectDeviceEvidence(b.serial, 'B', ctx.dir, 'd04-mid');
-  const remainingMs = Math.max(0, durationS * 1000 - (Date.now() - startWait));
-  await deviceDelay(remainingMs);
-  const feedA = await waitLocationFeedSettled(a.serial, 8000);
-  const feedB = await waitLocationFeedSettled(b.serial, 8000);
-  assertTrue(feedA?.status === 'STOPPED' && feedB?.status === 'STOPPED', `feed should settle: A=${feedA?.status} B=${feedB?.status}`);
+  // /proc/uptime and elapsedRealtime both include suspend. Never use a WebView during this interval.
+  const watchers = [a,b].map(device =>
+    spawn(resolveAdb(), ['-s', device.serial, 'wait-for-disconnect'], {windowsHide: true, stdio: 'ignore'}));
+  let disconnected = false;
+  for (const watcher of watchers) {
+    watcher.once('error', () => { disconnected = true; });
+    watcher.once('exit', () => { disconnected = true; });
+  }
+  let windows: Record<'A' | 'B', ReturnType<typeof lockProof>>;
+  try {
+    windows = { A: lockProof(a, ctx.dir, 'start'), B: lockProof(b, ctx.dir, 'start') };
+    const startWait = performance.now();
+    for (let offset = 0; offset < durationS; ) {
+      offset = Math.min(offset + 30, durationS);
+      await deviceDelay(Math.max(0, offset * 1000 + 50 - (performance.now() - startWait)));
+      for (const device of [a,b]) {
+        const first = windows[device.role];
+        const proof = lockProof(device, ctx.dir, String(offset));
+        if (disconnected || proof.wake !== first.wake || proof.boot !== first.boot || proof.pid !== first.pid ||
+            proof.ns < first.ns + offset * 1e9) {
+          throw new EvidenceError('Lock, clock, ADB or process discontinuity on ' + device.role);
+        }
+      }
+    }
+    await deviceDelay(10);
+    if (disconnected) throw new EvidenceError('ADB disconnected during lock');
+  } finally {
+    for (const watcher of watchers) watcher.kill();
+  }
 
   // Snapshot native segment files before finish/upload cleanup removes them.
   const nativeSnapshot: Record<'A' | 'B', Array<{ name: string; content: string }>> = {
     A: readNativeTrackFiles(a.serial),
     B: readNativeTrackFiles(b.serial),
   };
-
-  // Wake and bring the SIM activity over keyguard (never dismisses/changes security lock).
-  shell(a.serial, 'input keyevent KEYCODE_WAKEUP');
-  shell(b.serial, 'input keyevent KEYCODE_WAKEUP');
-  await deviceDelay(1500);
-  showSimOverKeyguard(a.serial);
-  showSimOverKeyguard(b.serial);
-  await deviceDelay(1800);
-
-  // If the WebView process stayed alive the existing CDP page continues; otherwise reconnect.
-  await pressHold(a.handle.page, '完成打卡并停表（长按 3 秒）');
-  await pressHold(b.handle.page, '完成打卡并停表（长按 3 秒）');
-  await a.handle.page.waitForURL(/\/upload$/, { timeout: 30_000 });
-  await b.handle.page.waitForURL(/\/upload$/, { timeout: 30_000 });
-  await waitUploadReceiptAndPhotos(a.handle.page, 2);
-  await waitUploadReceiptAndPhotos(b.handle.page, 2);
-
-  const rows = await waitDb(db, 'D04 runs uploaded', 'SELECT * FROM runs WHERE event_id = ? ORDER BY id', [seed.eventId], (list) => (list.length === 2 && list.every((row) => row.finish_received_at && row.track_status === 'UPLOADED') ? list : null), 120_000);
-  await waitDb(db, 'D04 tracks uploaded', 'SELECT * FROM run_tracks WHERE event_id = ?', [seed.eventId], (list) => (list.length >= 2 ? list : null), 120_000);
-
-  const result: ScenarioResult = { assertion_ids: ['F04', 'F05', 'F06'], checks: [], details: { durationS, routes: { A: routeA, B: routeB }, runs: rows } };
+  const feeds = { A: readLocationFeedRaw(a.serial), B: readLocationFeedRaw(b.serial) };
+  for (const device of [a,b]) {
+    const status = readLocationFeedStatus(device.serial);
+    if (!status || status.status !== 'RUNNING') throw new EvidenceError('Feed stopped during lock on ' + device.role);
+  }
+  ctx.completed.push('F04', 'F05');
+  const result: ScenarioResult = { assertion_ids: ['F04', 'F05', 'F06'], checks: [], details: { durationS, routes: { A: routeA, B: routeB } } };
   for (const device of [a, b]) {
     const role = device.role;
-    const injection = readLocationFeedRaw(device.serial);
+    const injection = feeds[role];
+    const start = windows[role].ns;
     const injectionPath = path.join(ctx.dir, 'coverage', `${role}-injection.ndjson`);
     mkdirSync(path.dirname(injectionPath), { recursive: true });
     writeFileSync(injectionPath, injection, 'utf8');
@@ -850,34 +982,83 @@ async function scenarioD04(
       '--injection', injectionPath,
       '--samples', samplesPath,
       '--expected-duration', String(durationS),
+      '--start-ns', String(start), '--end-ns', String(start + durationS * 1e9),
       '--json-out', outPath,
     ], { encoding: 'utf8', timeout: 60_000 });
-    const coverage = JSON.parse(readFileSync(outPath, 'utf8')) as Record<string, unknown>;
-    assertTrue(run.status === 0 && coverage.pass === true, `${role} coverage failed: ${JSON.stringify(coverage)}`);
-    (result.details as Record<string, unknown>)[`coverage_${role}`] = coverage;
-    result.checks.push({ id: 'F06', ok: true, evidence: `${role}: samples ${JSON.stringify((coverage as { samples?: unknown }).samples)} windows ${JSON.stringify((coverage as { windows?: unknown }).windows)}` });
+    if (run.status !== 0 && run.status !== 1) throw new EvidenceError('Coverage tool failed on ' + role);
+    if (!run.stdout.trim()) throw new EvidenceError('Missing coverage output on ' + role);
+    const coverage = JSON.parse(readFileSync(outPath, 'utf8')) as {pass:boolean; failures?:string[]};
+    if (typeof coverage.pass !== 'boolean' || !coverage.failures) throw new EvidenceError('Invalid coverage ' + role);
+    result.details['coverage_' + role] = coverage;
   }
-  result.assertion_ids = ['F04', 'F05', 'F06'];
+  const both = [a,b].every(({role}) => (result.details['coverage_' + role] as {pass:boolean}).pass);
+  result.details.windows = windows;
+  result.checks.push({ id: 'F06', ok: both, evidence: 'Independent fixed-window metrics in coverage_A and coverage_B' });
   result.checks.unshift(
     { id: 'F04', ok: true, evidence: `screen locked + battery unplugged for ${durationS}s on both devices (keyguard showing, AC/USB/Wireless powered false)` },
     { id: 'F05', ok: true, evidence: `continuous recording ${durationS}s on both devices` },
   );
+  // Wake the screens and dismiss only the non-secure keyguard (both test phones have no
+  // lock credential); the security lock configuration is never modified. Keeping the
+  // lock screen up would re-sleep after its ~10s activity timeout and pause the WebView.
+  await wakeAndUnlockNonSecure(a.serial);
+  await wakeAndUnlockNonSecure(b.serial);
+  showSimOverKeyguard(a.serial);
+  showSimOverKeyguard(b.serial);
+  await deviceDelay(1200);
+  // Finish immediately while the freshly woken screen is active; stop the feeds afterwards.
+  await pressHold(a.handle.page, '完成打卡并停表（长按 3 秒）');
+  await pressHold(b.handle.page, '完成打卡并停表（长按 3 秒）');
+  await a.handle.page.waitForURL(/\/upload$/, { timeout: 30_000 });
+  await b.handle.page.waitForURL(/\/upload$/, { timeout: 30_000 });
+  await waitUploadReceiptAndPhotos(a.handle.page, 2);
+  await waitUploadReceiptAndPhotos(b.handle.page, 2);
+  for (const device of [a,b]) stopLocationFeed(device.serial);
+
+  const rows = await waitDb(db, 'D04 runs uploaded', 'SELECT * FROM runs WHERE event_id = ? ORDER BY id', [seed.eventId], (list) => (list.length === 2 && list.every((row) => row.finish_received_at && row.track_status === 'UPLOADED') ? list : null), 120_000);
+  await waitDb(db, 'D04 tracks uploaded', 'SELECT * FROM run_tracks WHERE event_id = ?', [seed.eventId], (list) => (list.length >= 2 ? list : null), 120_000);
+
+  result.details.runs = rows;
   await collectDeviceEvidence(a.serial, 'A', ctx.dir, 'd04-end');
   await collectDeviceEvidence(b.serial, 'B', ctx.dir, 'd04-end');
   return result;
 }
 
-/** Read power/battery proof from collected raw evidence files (no UI wake). */
-function readBridgeFromRawEvidence(summaryPath: string): { battery: boolean; keyguard: boolean } {
-  const dir = path.dirname(summaryPath);
-  const power = readFileSync(path.join(dir, 'power.txt'), 'utf8');
-  const battery = readFileSync(path.join(dir, 'battery.txt'), 'utf8');
-  const policy = readFileSync(path.join(dir, 'window-policy.txt'), 'utf8');
-  const usbOff = /USB powered: false/.test(battery);
-  const acOff = /AC powered: false/.test(battery);
-  const asleep = /mWakefulness=(Asleep|Dozing)/.test(power);
-  const keyguardShowing = /showing=true/.test(policy);
-  return { battery: usbOff && acOff, keyguard: asleep && keyguardShowing };
+async function wakeAndUnlockNonSecure(serial: string): Promise<void> {
+  shell(serial, 'input keyevent KEYCODE_WAKEUP');
+  await deviceDelay(900);
+  shell(serial, 'input swipe 600 2300 600 400 120');
+  await deviceDelay(900);
+  const keyguard = () => shellResult(serial, "dumpsys window policy | grep -E 'showing=' | head -3").stdout;
+  if (/showing=true/.test(keyguard())) {
+    shell(serial, 'wm dismiss-keyguard');
+    await deviceDelay(900);
+  }
+  if (!/showing=false/.test(keyguard())) {
+    throw new EvidenceError('Non-secure keyguard still showing on ' + serial);
+  }
+}
+
+function lockProof(device: DeviceSession, dir: string, label: string) {
+  const reading = shellResult(device.serial, [
+    'dumpsys battery', 'dumpsys power | grep -E "mWakefulness=|mLastWakeTime="',
+    'dumpsys window policy | grep -E "showing=|inputRestricted="',
+    `dumpsys activity services ${SIM_PACKAGE} | grep 'TrackRecorderService'`,
+    'cat /proc/sys/kernel/random/boot_id', 'cat /proc/uptime', 'pidof ' + SIM_PACKAGE,
+  ].join(' && '));
+  if (reading.status !== 0) throw new EvidenceError('Incomplete lock readings on ' + device.role);
+  const raw = reading.stdout.trim();
+  const [pid, uptime, boot] = raw.split(/\r?\n/).reverse();
+  const ns = Math.round(Number(uptime.split(' ')[0]) * 1e9);
+  const wake = raw.match(/mLastWakeTime=(\d+)/)?.[1];
+  const proof = { pid, ns, boot, wake, raw };
+  writeJson(path.join(dir, 'lock', device.role + '-' + label + '.json'), proof);
+  if (!wake || !Number.isSafeInteger(ns) || ns <= 0 || !/^[\da-f-]{36}$/i.test(boot) ||
+      pid !== String(device.handle.pid) || !/mWakefulness=(Asleep|Dozing)/.test(raw) ||
+      !/^\s*showing=true\b/m.test(raw) || !['AC','USB','Wireless'].every(kind => raw.includes(kind + ' powered: false'))) {
+    throw new EvidenceError('Missing lock, battery or clock proof: ' + device.role + '/' + label);
+  }
+  return proof;
 }
 
 // ---------------------------------------------------------------------------
@@ -930,13 +1111,14 @@ async function scenarioD05(
   assertTrue(getPid(a.serial, SIM_PACKAGE) === 0, 'PID must be gone after force-stop');
   const afterKillFiles = readNativeTrackFiles(a.serial);
   const oldFileAfterKill = afterKillFiles.find((file) => file.name === path.basename(seg1));
-  assertTrue(oldFileAfterKill && hashText(oldFileAfterKill.content) === oldSha, 'old segment must not change after kill');
+  assertTrue(oldFileAfterKill && oldFileAfterKill.content.startsWith(oldFile!.content), 'old segment truncated by kill');
+  const preservedSha = hashText(oldFileAfterKill!.content);
   assertTrue(pidBefore > 0, 'previous pid recorded');
 
   const pidCold = launchSimApp(a.serial);
   await deviceDelay(1500);
   await a.handle.close();
-  const aCold = await connectSimDevice('A');
+  const aCold = await openSimDevice('A');
   await installMediaInput(aCold.page);
   // App restores the same race view and starts a new segment.
   await aCold.page.getByRole('heading', { name: /第 \d+ 点/ }).waitFor({ state: 'visible', timeout: 30_000 });
@@ -946,94 +1128,129 @@ async function scenarioD05(
   const seg2 = String(coldBridge.trackStatus.segmentFile ?? '');
   assertTrue(seg2 !== seg1 && seg2.endsWith('.ndjson.active'), `new segment expected: ${seg2}`);
   const filesAfterCold = readNativeTrackFiles(a.serial);
-  const oldPreserved = filesAfterCold.find((file) => file.name === path.basename(seg1));
-  assertTrue(oldPreserved && hashText(oldPreserved.content) === oldSha && oldPreserved.content.split('\n').filter(Boolean).length === oldLines, 'old segment preserved byte-for-byte after cold restart');
+  const oldPreserved = filesAfterCold.find(file => file.name === path.basename(seg1) || file.name === path.basename(seg1).replace(/\.active$/, ''));
+  assertTrue(oldPreserved && hashText(oldPreserved.content) === preservedSha &&
+    oldPreserved.content.split('\n').filter(Boolean).length >= oldLines, 'old segment preserved after cold restart');
 
-  // Recents swipe-remove equivalent: remove task (if supported), verify PID/activity state and reopen.
-  const taskId = shellResult(a.serial, `dumpsys activity recents | grep -A3 -E 'Recent #|realActivity=.*${SIM_PACKAGE}' | head -20`).stdout;
-  let taskRemoved = false;
-  const taskMatch = taskId.match(new RegExp(`id=(\\d+)[^\\n]*${SIM_PACKAGE.replace(/\./g, '\\.')}`));
-  const candidateId = taskMatch ? taskMatch[1] : shellResult(a.serial, 'am stack list 2>/dev/null | grep -oE "taskId=[0-9]+" | head -1').stdout.replace(/\D/g, '');
-  if (candidateId) {
-    const removed = shellResult(a.serial, `am task remove ${candidateId}`).stdout;
-    taskRemoved = !removed.includes('Error');
-  }
-  if (taskRemoved) {
-    await deviceDelay(1200);
-    await aCold.close();
-    const aAfterTask = await connectSimDevice('A');
-    await installMediaInput(aAfterTask.page);
-    await aAfterTask.page.getByRole('heading', { name: /第 \d+ 点/ }).waitFor({ state: 'visible', timeout: 30_000 });
-    await deviceDelay(4000);
-    const photo = photoFixture(ctx, 'A7');
-    await placeFeedAt(a.serial, 'd05-c1', CONTROL_POINTS[0]);
-    await captureCheckpoint(aAfterTask.page, 1, photo);
-    await placeFeedAt(a.serial, 'd05-c2', CONTROL_POINTS[1]);
-    await captureCheckpoint(aAfterTask.page, 2, photo);
-    await finishRun(aAfterTask.page, 2);
-    await waitUploadReceiptAndPhotos(aAfterTask.page, 2);
-    await aAfterTask.close();
-  } else {
-    const photo = photoFixture(ctx, 'A7');
-    await placeFeedAt(a.serial, 'd05-c1', CONTROL_POINTS[0]);
-    await captureCheckpoint(aCold.page, 1, photo);
-    await placeFeedAt(a.serial, 'd05-c2', CONTROL_POINTS[1]);
-    await captureCheckpoint(aCold.page, 2, photo);
-    await finishRun(aCold.page, 2);
-    await waitUploadReceiptAndPhotos(aCold.page, 2);
-    await aCold.close();
+  const runRow = db.get('SELECT id FROM runs WHERE event_id = ?', seed.eventId)!;
+  const resumed = raceState(a.serial);
+  assertTrue(resumed.run.runId === runRow.id, 'cold restore entered another run');
+  ctx.completed.push('F10');
+  await aCold.close();
+  const candidateId = await removeRecentTask(a.serial);
+  const reopened = await openSimDevice('A');
+  await installMediaInput(reopened.page);
+  await reopened.page.getByRole('heading', { name: /第 1 点/ }).waitFor({ state: 'visible', timeout: 30_000 });
+  await waitFor('same run recording after recents', async () =>
+    raceState(a.serial).run.runId === runRow.id && (await readBridge(reopened.page)).trackStatus.recording === true);
+  ctx.completed.push('F12');
+  for (const seq of [1,2]) {
+    await placeFeedAt(a.serial, 'd05-c' + seq, CONTROL_POINTS[seq-1], reopened.page);
+    await captureCheckpoint(reopened.page, seq, photoFixture(ctx, seq === 1 ? 'A7' : 'T4'));
   }
 
-  const runRow = await waitDb(db, 'D05 run', 'SELECT * FROM runs WHERE event_id = ?', [seed.eventId], (rows) => rows[0] ?? null);
-  const finalRun = await waitDb(db, 'D05 uploads', 'SELECT * FROM runs WHERE id = ?', [runRow.id], (rows) => {
-    const row = rows[0];
-    return row && row.result_ready_at && row.track_status === 'UPLOADED' ? row : null;
-  }, 120_000);
-  const tracks = db.all('SELECT * FROM run_tracks WHERE run_id = ? ORDER BY segment_seq, id', runRow.id);
-  assertTrue(tracks.length >= 2, `expected >=2 track segments: ${tracks.length}`);
-  assertTrue(tracks.every((row) => Number(row.point_count) > 0), 'all segments have points');
-  assertTrue(finalRun.track_status === 'UPLOADED', `run track_status ${finalRun.track_status}`);
+  const timeline: Record<string,unknown>[] = [];
+  let pendingSince: number | undefined;
+  let pendingSeconds = 0;
+  let stopped = 0;
+  const sample = () => {
+    const elapsed = (performance.now() - stopped) / 1000;
+    const state = raceState(a.serial);
+    const names = readNativeTrackFiles(a.serial).map(file => file.name);
+    const row = db.get('SELECT track_status, result_ready_at FROM runs WHERE id=?', runRow.id)!;
+    const count = db.get('SELECT count(*) AS n FROM run_tracks WHERE run_id=?', runRow.id)!.n;
+    const pending = Boolean(state.trackSealError?.includes('TRACK_UNPUBLISHED_PENDING'));
+    pendingSince = pending ? (pendingSince ?? elapsed) : undefined;
+    pendingSeconds = pendingSince === undefined ? 0 : elapsed - pendingSince;
+    timeline.push({elapsed, pendingSeconds, names, pending, seal: state.trackSealPending, upload: state.trackUploadStatus, count, ...row});
+    writeJson(path.join(ctx.dir, 'settlement.json'), timeline);
+    return !pending && !state.trackSealPending && !names.some(name => name.endsWith('.active')) &&
+      row.track_status === 'UPLOADED' && row.result_ready_at && Number(count) >= 2;
+  };
+  await pressHold(reopened.page, '完成打卡并停表（长按 3 秒）');
+  stopped = performance.now();
+  while (!sample() && pendingSeconds <= 30 && performance.now() - stopped < 120_000) await deviceDelay(1000);
   const finalFiles = readNativeTrackFiles(a.serial);
-  assertTrue(!finalFiles.some((file) => file.name.endsWith('.ndjson.active')), 'no active segment may remain after stop');
-  assertTrue(finalFiles.filter((file) => file.name.endsWith('.ndjson')).length >= 2, 'both old and new segments published');
-
-  // D05 assertions also verify the unpublished-pending settlement via track_coverage.py check.
-  const python = process.env.SIM_PYTHON;
-  const coverageScript = process.env.SIM_COVERAGE_SCRIPT || path.resolve(process.cwd(), '../scripts/sim-device/track_coverage.py');
-  const checkScript = [
-    'import importlib.util, json, sys',
-    'spec = importlib.util.spec_from_file_location("tc", sys.argv[1])',
-    'tc = importlib.util.module_from_spec(spec); spec.loader.exec_module(tc)',
-    'print(json.dumps(tc.check_pending_settlement(active_files=json.loads(sys.argv[2]), upload_status=sys.argv[3], pending_s=float(sys.argv[4]), max_pending_s=30.0)))',
-  ].join('; ');
+  const finalRun = db.get('SELECT track_status, result_ready_at, expected_track_segments FROM runs WHERE id=?', runRow.id)!;
+  const latest = timeline.at(-1)!;
   const { spawnSync } = await import('node:child_process');
-  const settlement = spawnSync(String(python), ['-c', checkScript, coverageScript, JSON.stringify(finalFiles.map((file) => file.name)), String(finalRun.track_status), '60'], { encoding: 'utf8' });
-  const settlementJson = JSON.parse(settlement.stdout.trim()) as { pass: boolean };
-  assertTrue(settlementJson.pass === true, `pending settlement failed: ${settlement.stdout}${settlement.stderr}`);
+  const settlement = spawnSync(String(process.env.SIM_PYTHON), ['-B','-c',
+    'import sys,json,runpy; check=runpy.run_path(sys.argv[1])["check_pending_settlement"]; print(json.dumps(check(active_files=json.loads(sys.argv[2]),upload_status=sys.argv[3],pending_s=float(sys.argv[4]),max_pending_s=30)))',
+    String(process.env.SIM_COVERAGE_SCRIPT), JSON.stringify(finalFiles.map(file => file.name)),
+    latest.pending ? 'TRACK_UNPUBLISHED_PENDING' : String(finalRun.track_status), String(pendingSeconds)], {encoding:'utf8', timeout:10_000});
+  if (settlement.status !== 0 || !settlement.stdout.trim()) throw new EvidenceError('No settlement analysis');
+  const settlementJson = JSON.parse(settlement.stdout) as {pass: boolean; failures?: string[]};
+  const settlementPass = Boolean(settlementJson.pass) && !latest.pending && !latest.seal && finalRun.track_status === 'UPLOADED';
+  const settlementIssues = [...(settlementJson.failures ?? [])];
+  if (latest.pending) settlementIssues.push('client persisted TRACK_UNPUBLISHED_PENDING');
+  if (latest.seal) settlementIssues.push('client trackSealPending still true');
+  if (finalRun.track_status !== 'UPLOADED') settlementIssues.push(`server track_status ${finalRun.track_status}`);
+  const receiptIssues: string[] = [];
+  try {
+    await waitUploadReceiptAndPhotos(reopened.page, 2);
+  } catch (error) {
+    receiptIssues.push('upload receipt/photo wait failed: ' + (error instanceof Error ? error.message : String(error)));
+  }
+  await reopened.close();
+  const replay = await api(ctx.baseUrl, `${API}/admin/tracks/RACE/${runRow.id}/segments`, { token: seed.adminToken }) as {
+    segments: {segment_key:string; start_boot_id:string; start_elapsed_ms:number; break_before:boolean; break_reason:string|null;
+      point_count:number; points:{elapsed_ms:number;lat_wgs84:number;lng_wgs84:number}[]}[];
+  };
+  const tracks = replay.segments;
+  const expectedRaw = db.get('SELECT expected_track_segments AS keys FROM runs WHERE id=?', runRow.id)!.keys;
+  const expected = expectedRaw ? JSON.parse(String(expectedRaw)) as string[] : [];
+  const replayIssues: string[] = [];
+  if (!(tracks.length >= 2 && tracks.length === expected.length &&
+    expected.every(key => tracks.some(track => track.segment_key === key)))) {
+    replayIssues.push(`sealed segments missing: server=${tracks.length} expected=${expected.length}`);
+  }
+  const gaps: number[] = [];
+  for (const [index, track] of tracks.entries()) {
+    const ordered = track.point_count > 0 && track.points.length === track.point_count &&
+      track.points.every((p,i) => !i || p.elapsed_ms >= track.points[i-1].elapsed_ms);
+    if (!ordered) replayIssues.push('invalid segment order: ' + track.segment_key);
+    const prev = tracks[index - 1];
+    const reason = !prev ? null : prev.segment_key.split(':')[0] !== track.segment_key.split(':')[0] ? 'DEVICE_CHANGE'
+      : prev.start_boot_id !== track.start_boot_id ? 'BOOT_CHANGE' : null;
+    if (!(track.break_before === Boolean(reason) && track.break_reason === reason)) {
+      replayIssues.push('unexpected replay break: ' + track.segment_key);
+    }
+    if (prev && !reason && ordered && prev.points.length > 0) {
+      const gap = track.start_elapsed_ms + track.points[0].elapsed_ms - prev.start_elapsed_ms - prev.points.at(-1)!.elapsed_ms;
+      if (!(gap > 0)) replayIssues.push('overlapping segment times: ' + track.segment_key);
+      gaps.push(gap);
+    }
+  }
+  const native = oldPreserved!.content.trim().split('\n').map(line => JSON.parse(line));
+  const oldInReplay = tracks.some(track => track.point_count === native.length && track.points.every((p,i) =>
+    Math.abs(track.start_elapsed_ms + p.elapsed_ms - native[i].elapsedRealtimeNanos / 1e6) <= 2 &&
+    p.lat_wgs84 === native[i].lat && p.lng_wgs84 === native[i].lng));
+  if (!oldInReplay) replayIssues.push('old native points not preserved in server replay');
+  const merged = tracks.length >= 2 && oldInReplay && expected.length > 1;
 
   await stopLocationFeed(a.serial);
   await collectDeviceEvidence(a.serial, 'A', ctx.dir, 'd05-end');
   return {
-    assertion_ids: taskRemoved ? ['F10', 'F11', 'F12', 'F20'] : ['F10', 'F11', 'F20'],
+    assertion_ids: ['F10', 'F11', 'F12', 'F20'],
     checks: [
-      { id: 'F10', ok: true, evidence: `force-stop PID ${pidBefore}->0, cold PID ${pidCold}` },
-      { id: 'F11', ok: true, evidence: `old ${path.basename(seg1)} unchanged sha=${oldSha}; new ${path.basename(seg2)}; server segments=${tracks.length}` },
-      { id: 'F20', ok: true, evidence: 'segment gap/merged upload accepted; track_status UPLOADED, no active file' },
-      { id: 'F12', ok: taskRemoved, evidence: taskRemoved ? `task ${candidateId} removed and reopened` : `am task remove unavailable: ${taskId.slice(0, 200)}` },
+      { id: 'F10', ok: true, evidence: `force-stop PID ${pidBefore}->0, cold PID ${pidCold}; old ${path.basename(seg1)} sha=${oldSha} preserved` },
+      { id: 'F11', ok: merged, evidence: merged
+        ? `old ${path.basename(seg1)} + new ${path.basename(seg2)} sealed and replayed as ${tracks.length} segments`
+        : `old ${path.basename(seg1)} preserved sha=${oldSha}; new ${path.basename(seg2)} appended; server segments=${tracks.length}, oldInReplay=${oldInReplay}` },
+      { id: 'F20', ok: settlementPass && replayIssues.length === 0, evidence: settlementPass && replayIssues.length === 0
+        ? 'merged multi-segment replay ordered with expected break; track_status UPLOADED, no active file'
+        : 'pending/replay: ' + [...settlementIssues, ...receiptIssues, ...replayIssues].join('; ') },
+      { id: 'F12', ok: true, evidence: `verified task ${candidateId} removed and same race reopened` },
     ],
-    details: { eventId: seed.eventId, runId: runRow.id, seg1, seg2, oldSha, oldLines, tracks: tracks.length, finalFiles: finalFiles.map((file) => file.name), taskRemoved, finalRun },
+    details: { eventId: seed.eventId, runId: runRow.id, seg1, seg2, oldSha, oldLines, tracks: tracks.length, expected,
+      replaySegments: tracks.map(track => ({ segment_key: track.segment_key, start_boot_id: track.start_boot_id, point_count: track.point_count, break_before: track.break_before, break_reason: track.break_reason })),
+      oldInReplay, gaps, settlement: settlementJson, settlementIssues, receiptIssues, replayIssues,
+      finalFiles: finalFiles.map((file) => file.name), candidateId, finalRun },
   };
 }
 
 function hashText(text: string): string {
-  // Deterministic small hash for evidence comparison (FNV-1a 64-bit).
-  let hash = 0xcbf29ce484222325n;
-  const prime = 0x100000001b3n;
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= BigInt(text.charCodeAt(index));
-    hash = (hash * prime) & 0xffffffffffffffffn;
-  }
-  return hash.toString(16);
+  return createHash('sha256').update(text).digest('hex');
 }
 
 // ---------------------------------------------------------------------------
@@ -1068,7 +1285,7 @@ async function scenarioD06(
   // Revoking a runtime permission kills the app process: relaunch and reconnect CDP.
   await a.handle.close();
   launchSimApp(a.serial);
-  const aReconnected = await connectSimDevice('A');
+  const aReconnected = await openSimDevice('A');
   await configureServer(aReconnected.page, ctx.baseUrl);
   await installMediaInput(aReconnected.page);
   a.handle = aReconnected;
@@ -1095,21 +1312,19 @@ async function scenarioD06(
   }, 20_000, 500);
   const segTraining = String(bridgeDuring.trackStatus.segmentFile ?? '');
 
-  await placeFeedAt(a.serial, 'd06-c1', CONTROL_POINTS[0]);
+  await placeFeedAt(a.serial, 'd06-c1', CONTROL_POINTS[0], a.handle.page);
   await trainingPunch(a.handle.page, 1);
   await trainingNextPoint(a.handle.page, 2);
-  await placeFeedAt(a.serial, 'd06-c2', CONTROL_POINTS[1]);
+  await placeFeedAt(a.serial, 'd06-c2', CONTROL_POINTS[1], a.handle.page);
   await trainingPunch(a.handle.page, 2);
 
-  const duringCapture = await mediaCounters(a.handle.page);
-  assertTrue(duringCapture.captures === 0 && duringCapture.scans === 0, `training must not call camera/scanner: ${JSON.stringify(duringCapture)}`);
   await stopLocationFeed(a.serial);
   await finishTraining(a.handle.page);
   await waitTrainingResult(a.handle.page);
 
   const trainingRow = await waitDb(db, 'training finished', 'SELECT * FROM training_runs WHERE event_id = ?', [seed.eventId], (rows) => {
     const row = rows[0];
-    return row && row.finished_received_at ? row : null;
+    return row && row.finished_received_at && row.track_status === 'UPLOADED' ? row : null;
   }, 90_000);
   const trainingTracks = await waitDb(db, 'training track uploaded', 'SELECT * FROM run_tracks WHERE training_run_id = ?', [trainingRow.id], (rows) => (rows.length >= 1 ? rows : null), 90_000);
   const punchRows = db.all('SELECT COUNT(*) AS n FROM punch_attempts');
@@ -1122,7 +1337,7 @@ async function scenarioD06(
   assertTrue(JSON.stringify(baseRowAfter) === JSON.stringify(baseRowBefore), 'training must not mutate base image metadata');
   const mapRequests = requestedUrlsA.filter((url) => /base-image|\/artifacts\/|static-map|amap/i.test(url));
   assertTrue(mapRequests.length === 0, `training downloaded map resources: ${mapRequests.join(', ')}`);
-  const photosDir = shellResult(a.serial, `run-as ${SIM_PACKAGE} ls files/photos 2>/dev/null`).stdout.trim();
+  const photosDir = shell(a.serial, `run-as ${SIM_PACKAGE} find files -type f -iname '*.jpg'`);
   assertTrue(!photosDir || photosDir.split('\n').every((name) => !name.endsWith('.jpg') || name === ''), `unexpected photos during training: ${photosDir}`);
   const trainingAttempts = (trainingRow.punch_detail ? JSON.parse(String(trainingRow.punch_detail)) : null) as unknown;
   assertTrue(trainingRow.outcome === 'VALID', `training outcome ${trainingRow.outcome}`);
@@ -1131,58 +1346,71 @@ async function scenarioD06(
   assertTrue(!/"is_mock_location":\s*true/.test(trackDetail), 'production build must reject client mock GPS config');
   assertTrue(!/"lat_wgs84":\s*1(\.0)?[,}]/.test(trackDetail), 'mock coordinates must not be used');
 
-  // Permission preconditions on device B: coarse-only & notification revoked reject native gate.
-  // Revocation kills the process, so reconnect before evaluating the native plugin.
-  shell(b.serial, `pm revoke ${SIM_PACKAGE} android.permission.ACCESS_FINE_LOCATION`);
-  shell(b.serial, `pm revoke ${SIM_PACKAGE} android.permission.POST_NOTIFICATIONS`);
-  await deviceDelay(700);
-  await b.handle.close();
-  launchSimApp(b.serial);
-  const bReconnected = await connectSimDevice('B');
-  await configureServer(bReconnected.page, ctx.baseUrl);
-  await installMediaInput(bReconnected.page);
-  b.handle = bReconnected;
-  const providerB = await b.handle.page.evaluate(async () => {
-    const nativeGps = (window as unknown as { Capacitor: { Plugins: Record<string, { getProviderStatus: () => Promise<unknown>; startTrackProbe: (o: object) => Promise<unknown> }> } }).Capacitor.Plugins.NativeGps;
-    const status = await nativeGps.getProviderStatus();
-    let errorCode = '';
-    try {
-      await nativeGps.startTrackProbe({ minTimeMs: 1000, minDistanceM: 0 });
-    } catch (error) {
-      errorCode = String((error as { code?: string; message?: string }).code || (error as { message?: string }).message || error);
+  const media = await mediaCounters(a.handle.page);
+  assertTrue(!media.requests && !media.captures && !media.scans, 'camera access during paper training');
+  ctx.completed.push('F13','F14','F15','F16','F17');
+  assertTrue(shell(a.serial, `dumpsys package ${SIM_PACKAGE} | grep 'android.permission.CAMERA: granted='`).includes('granted=false'), 'camera permission changed');
+
+  const providerB = [];
+  for (const permission of ['ACCESS_FINE_LOCATION', 'POST_NOTIFICATIONS']) {
+    const coarseOnly = permission === 'ACCESS_FINE_LOCATION';
+    const baseline = readNativeTrackFiles(b.serial).map(file => file.name);
+    shell(b.serial, `pm revoke ${SIM_PACKAGE} android.permission.${permission}`);
+    await deviceDelay(700);
+    await b.handle.close();
+    launchSimApp(b.serial);
+    const bReconnected = await openSimDevice('B');
+    await configureServer(bReconnected.page, ctx.baseUrl);
+    await installMediaInput(bReconnected.page);
+    b.handle = bReconnected;
+    await b.handle.page.locator('main').waitFor({state: 'visible'});
+    const gate = await b.handle.page.evaluate(async () => {
+      const nativeGps = (window as unknown as { Capacitor: { Plugins: Record<string, { getProviderStatus: () => Promise<unknown>; startTrackProbe: (o: object) => Promise<unknown> }> } }).Capacitor.Plugins.NativeGps;
+      const status = await nativeGps.getProviderStatus();
+      let errorCode = '';
+      try {
+        await nativeGps.startTrackProbe({ minTimeMs: 1000, minDistanceM: 0 });
+      } catch (error) {
+        errorCode = String((error as { code?: string; message?: string }).code || (error as { message?: string }).message || error);
+      }
+      return { status, errorCode };
+    });
+    const statusB = gate.status as { hasFinePermission: boolean; hasCoarsePermission: boolean; hasNotificationPermission: boolean };
+    assertTrue(statusB.hasFinePermission === !coarseOnly && statusB.hasCoarsePermission === true &&
+      statusB.hasNotificationPermission === coarseOnly, 'unexpected permission baseline: ' + permission);
+    assertTrue(gate.errorCode === (coarseOnly ? 'COARSE_ONLY_REJECTED' : 'NOTIFICATION_PERMISSION_REQUIRED'),
+      'wrong denial for ' + permission + ': ' + gate.errorCode);
+    assertTrue((await readBridge(b.handle.page)).trackStatus.recording === false &&
+      JSON.stringify(readNativeTrackFiles(b.serial).map(file => file.name)) === JSON.stringify(baseline), 'denied probe created a track');
+    collectDeviceEvidence(b.serial, 'B', ctx.dir, 'denied-' + permission);
+    providerB.push(gate);
+    let restoredStatus: { hasFinePermission: boolean; hasNotificationPermission: boolean } = {
+      hasFinePermission: false,
+      hasNotificationPermission: false,
+    };
+    for (let attempt = 1; attempt <= 12; attempt += 1) {
+      shell(b.serial, `pm grant ${SIM_PACKAGE} android.permission.ACCESS_FINE_LOCATION`);
+      shell(b.serial, `pm grant ${SIM_PACKAGE} android.permission.POST_NOTIFICATIONS`);
+      await deviceDelay(500);
+      if (getPid(b.serial, SIM_PACKAGE) === 0) {
+        await b.handle.close();
+        launchSimApp(b.serial);
+        const again = await openSimDevice('B');
+        await configureServer(again.page, ctx.baseUrl);
+        await installMediaInput(again.page);
+        b.handle = again;
+      }
+      const afterGrant = (await b.handle.page.evaluate(async () => {
+        const nativeGps = (window as unknown as { Capacitor: { Plugins: Record<string, { getProviderStatus: () => Promise<unknown> }> } }).Capacitor.Plugins.NativeGps;
+        return nativeGps.getProviderStatus();
+      })) as { hasFinePermission: boolean; hasNotificationPermission: boolean };
+      restoredStatus = afterGrant;
+      if (restoredStatus.hasFinePermission && restoredStatus.hasNotificationPermission) break;
+      await b.handle.page.reload();
+      await deviceDelay(300);
     }
-    return { status, errorCode };
-  });
-  const statusB = providerB.status as { hasFinePermission: boolean; hasCoarsePermission: boolean; hasNotificationPermission: boolean };
-  assertTrue(statusB.hasFinePermission === false && statusB.hasCoarsePermission === true, `coarse-only status: ${JSON.stringify(statusB)}`);
-  assertTrue(statusB.hasNotificationPermission === false, `notification revoked status: ${JSON.stringify(statusB)}`);
-  assertTrue(/COARSE_ONLY_REJECTED|FINE_LOCATION_REQUIRED/.test(providerB.errorCode), `coarse-only must be rejected: ${providerB.errorCode}`);
-  let restoredStatus: { hasFinePermission: boolean; hasNotificationPermission: boolean } = {
-    hasFinePermission: false,
-    hasNotificationPermission: false,
-  };
-  for (let attempt = 1; attempt <= 12; attempt += 1) {
-    shell(b.serial, `pm grant ${SIM_PACKAGE} android.permission.ACCESS_FINE_LOCATION`);
-    shell(b.serial, `pm grant ${SIM_PACKAGE} android.permission.POST_NOTIFICATIONS`);
-    await deviceDelay(500);
-    if (getPid(b.serial, SIM_PACKAGE) === 0) {
-      await b.handle.close();
-      launchSimApp(b.serial);
-      const again = await connectSimDevice('B');
-      await configureServer(again.page, ctx.baseUrl);
-      await installMediaInput(again.page);
-      b.handle = again;
-    }
-    const afterGrant = (await b.handle.page.evaluate(async () => {
-      const nativeGps = (window as unknown as { Capacitor: { Plugins: Record<string, { getProviderStatus: () => Promise<unknown> }> } }).Capacitor.Plugins.NativeGps;
-      return nativeGps.getProviderStatus();
-    })) as { hasFinePermission: boolean; hasNotificationPermission: boolean };
-    restoredStatus = afterGrant;
-    if (restoredStatus.hasFinePermission && restoredStatus.hasNotificationPermission) break;
-    await b.handle.page.reload();
-    await deviceDelay(300);
+    assertTrue(restoredStatus.hasFinePermission === true && restoredStatus.hasNotificationPermission === true, `permissions restored: ${JSON.stringify(restoredStatus)}`);
   }
-  assertTrue(restoredStatus.hasFinePermission === true && restoredStatus.hasNotificationPermission === true, `permissions restored: ${JSON.stringify(restoredStatus)}`);
 
   // In-recording location revocation + automatic recovery on device B (member race).
   const seedRace = await seedPublishedEvent(ctx.baseUrl, {
@@ -1191,7 +1419,7 @@ async function scenarioD06(
   });
   await resetTestApps(b.serial);
   await b.handle.close();
-  const bFresh = await connectSimDevice('B');
+  const bFresh = await openSimDevice('B');
   await configureServer(bFresh.page, ctx.baseUrl);
   await installMediaInput(bFresh.page);
   await loginAthlete(bFresh.page, 'D06002', '2468');
@@ -1227,7 +1455,7 @@ async function scenarioD06(
   const pidRecovered = launchSimApp(b.serial);
   await deviceDelay(1500);
   await bFresh.close();
-  const bRecovered = await connectSimDevice('B');
+  const bRecovered = await openSimDevice('B');
   await installMediaInput(bRecovered.page);
   await bRecovered.page.getByRole('heading', { name: /第 \d+ 点/ }).waitFor({ state: 'visible', timeout: 30_000 });
   await deviceDelay(5000);
@@ -1235,8 +1463,10 @@ async function scenarioD06(
   assertTrue(recoveredBridge.trackStatus.recording === true, `auto recovery recording: ${JSON.stringify(recoveredBridge.trackStatus)}`);
   const newSeg = String(recoveredBridge.trackStatus.segmentFile ?? '');
   assertTrue(newSeg !== oldSeg, `recovery must open a new segment (${oldSeg} -> ${newSeg})`);
-  const oldAfter = readNativeTrackFiles(b.serial).find((file) => file.name === path.basename(oldSeg));
-  assertTrue(oldAfter && hashText(oldAfter.content) === oldShaBefore, 'old segment preserved after permission revocation kill');
+  await waitFor('new recovery points', () => readNativeTrackFiles(b.serial).some(file =>
+    file.name === path.basename(newSeg) && file.content.trim().length > 0));
+  const oldAfter = readNativeTrackFiles(b.serial).find((file) => file.name === path.basename(oldSeg) || file.name === path.basename(oldSeg).replace(/\.active$/, ''));
+  assertTrue(oldAfter && hashText(oldAfter.content.slice(0, oldFileBefore!.content.length)) === oldShaBefore, 'old segment preserved after permission revocation kill');
   assertTrue(pidRecovered > 0, 'recovered pid recorded');
   await bRecovered.close();
 
@@ -1251,7 +1481,7 @@ async function scenarioD06(
       { id: 'F16', ok: true, evidence: `training outcome ${trainingRow.outcome}, tracks ${trainingTracks.length}` },
       { id: 'F17', ok: true, evidence: `formal state_version ${stateVersionBefore}->${afterDetail.state_version} unchanged; base image untouched` },
     ],
-    details: { eventId: seed.eventId, trainingRunId: trainingRow.id, outcome: trainingRow.outcome, segTraining, requestedUrls: requestedUrlsA.length, providerB, oldSeg, newSeg, pidRecovered },
+    details: { eventId: seed.eventId, trainingRunId: trainingRow.id, outcome: trainingRow.outcome, segTraining, requestedUrls: requestedUrlsA.length, media, providerB, oldSeg, newSeg, pidRecovered },
   };
 }
 

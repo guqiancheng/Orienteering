@@ -42,6 +42,8 @@ public final class LocationFeedService extends Service {
         int injected;
         int routeSeq;
         long lastNanos;
+        Location origin;
+        Location lastFix;
         int lastSeq;
         boolean finished;
 
@@ -72,24 +74,31 @@ public final class LocationFeedService extends Service {
             if (state != null) {
                 finish("STOP_REQUESTED");
             } else {
+                // A hard-killed previous run can leave its test provider registered;
+                // STOP in a fresh process removes it with this package's mock app-op.
+                if (manager == null) {
+                    manager = getSystemService(LocationManager.class);
+                }
+                cleanupProvider();
                 stopSelfResult(startId);
             }
             return START_NOT_STICKY;
         }
         if (registered && state != null) {
-            // Reposition the running feed without removing the test provider so the
-            // runner app's LocationManager listener keeps receiving fresh fixes.
+            // Continue from the previous injected position, keeping the provider alive.
             if (ACTION_START.equals(action) && intent != null) {
                 try {
                     FeedController.Config next = FeedController.Config.fromBase64(
                         intent.getStringExtra(EXTRA_CONFIG_B64)
                     );
                     String previousRouteId = state.config.routeId;
+                    if (state.lastFix == null) throw new IllegalStateException("No origin fix");
+                    state.origin = state.lastFix;
                     state.config = next;
                     state.routeStartElapsedMs = SystemClock.elapsedRealtime();
                     state.routeSeq = 0;
                     JSONObject marker = new JSONObject();
-                    marker.put("kind", "reposition");
+                    marker.put("kind", "next_leg");
                     marker.put("source", "sim-location");
                     marker.put("routeId", next.routeId);
                     marker.put("previousRouteId", previousRouteId);
@@ -98,8 +107,11 @@ public final class LocationFeedService extends Service {
                     state.log.println(marker.toString());
                     state.log.flush();
                     writeStatus("RUNNING", null);
+                    // Every START arrives through startForegroundService(); satisfy the
+                    // contract again on reposition so Android never tears the service down.
+                    startFeedForeground(next);
                     timer.removeCallbacks(tickRunnable);
-                    timer.post(tickRunnable);
+                    timer.postDelayed(tickRunnable, next.intervalMs);
                 } catch (Exception ex) {
                     android.util.Log.e("SimFeed", "Reposition failed", ex);
                 }
@@ -113,24 +125,7 @@ public final class LocationFeedService extends Service {
             FeedController.Config config = FeedController.Config.fromBase64(
                 intent != null ? intent.getStringExtra(EXTRA_CONFIG_B64) : null
             );
-            String channelName = "SIM GPS";
-            NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, channelName, NotificationManager.IMPORTANCE_HIGH
-            );
-            channel.setShowBadge(false);
-            getSystemService(NotificationManager.class).createNotificationChannel(channel);
-            startForeground(
-                NOTIFICATION_ID,
-                new Notification.Builder(this, CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-                    .setContentTitle("SIM GPS")
-                    .setContentText("route " + config.routeId)
-                    .setOngoing(true)
-                    .setOnlyAlertOnce(true)
-                    .setCategory(Notification.CATEGORY_SERVICE)
-                    .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-                    .build()
-            );
+            startFeedForeground(config);
             // Software GPS source must keep its 1 Hz timer running while the screen is off,
             // analogous to GNSS hardware waking the AP for each fix (bounded to 4h).
             PowerManager powerManager = getSystemService(PowerManager.class);
@@ -172,6 +167,27 @@ public final class LocationFeedService extends Service {
         return START_NOT_STICKY;
     }
 
+    private void startFeedForeground(FeedController.Config config) {
+        String channelName = "SIM GPS";
+        NotificationChannel channel = new NotificationChannel(
+            CHANNEL_ID, channelName, NotificationManager.IMPORTANCE_HIGH
+        );
+        channel.setShowBadge(false);
+        getSystemService(NotificationManager.class).createNotificationChannel(channel);
+        startForeground(
+            NOTIFICATION_ID,
+            new Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setContentTitle("SIM GPS")
+                .setContentText("route " + config.routeId)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+                .build()
+        );
+    }
+
     private void tick() {
         RunState run = state;
         if (run == null || run.finished) {
@@ -180,12 +196,13 @@ public final class LocationFeedService extends Service {
         try {
             long nowElapsed = SystemClock.elapsedRealtime();
             double tSeconds = (nowElapsed - run.routeStartElapsedMs) / 1000.0;
-            RoutePlayer.Sample sample = RoutePlayer.sample(run.config, tSeconds);
+            RoutePlayer.Sample sample = RoutePlayer.sample(run.config, tSeconds, run.origin);
             Location fix = sample.location;
             manager.setTestProviderLocation(LocationManager.GPS_PROVIDER, fix);
             run.injected++;
             run.routeSeq++;
             run.lastNanos = fix.getElapsedRealtimeNanos();
+            run.lastFix = fix;
             run.lastSeq = run.injected;
             JSONObject line = new JSONObject();
             line.put("kind", "fix");
@@ -209,7 +226,7 @@ public final class LocationFeedService extends Service {
                 finish("DURATION_REACHED");
                 return;
             }
-            long due = run.routeStartElapsedMs + (long) run.routeSeq * run.config.intervalMs;
+            long due = nowElapsed + run.config.intervalMs;
             long delay = Math.max(0L, due - SystemClock.elapsedRealtime());
             timer.postDelayed(tickRunnable, delay);
         } catch (Exception ex) {
@@ -295,10 +312,12 @@ public final class LocationFeedService extends Service {
     }
 
     private void cleanupProvider() {
-        if (manager != null && registered) {
-            try {
-                manager.setTestProviderEnabled(LocationManager.GPS_PROVIDER, false);
-            } catch (RuntimeException ignored) {}
+        if (manager != null) {
+            if (registered) {
+                try {
+                    manager.setTestProviderEnabled(LocationManager.GPS_PROVIDER, false);
+                } catch (RuntimeException ignored) {}
+            }
             try {
                 manager.removeTestProvider(LocationManager.GPS_PROVIDER);
             } catch (RuntimeException ignored) {}

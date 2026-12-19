@@ -6,6 +6,35 @@
 import type { Locator, Page } from '@playwright/test';
 import { mediaCounters, setMediaInputs } from './device-input.ts';
 
+/** Check the actual mixed rows rendered by the existing web history page. */
+export async function verifyMixedBadges(eventId: number, password: string, screenshot: string): Promise<void> {
+  const { createServer } = await import('vite');
+  const { chromium } = await import('@playwright/test');
+  const server = await createServer({
+    mode: 'web', logLevel: 'error',
+    server: { host: '127.0.0.1', port: 15663, strictPort: true,
+      proxy: { '/api': { target: 'http://127.0.0.1:18663', changeOrigin: true } } },
+  });
+  try {
+    await server.listen();
+    const browser = await chromium.launch({headless:true});
+    try {
+      const page = await browser.newPage({baseURL:'http://127.0.0.1:15663'});
+      await page.goto('/login');
+      await page.locator('#admin-password').fill(password);
+      await page.getByRole('button', {name:'登录', exact:true}).click();
+      await page.waitForURL('**/events');
+      await page.goto('/history/' + eventId);
+      for (const [name, badge] of [['队员甲','队员模式'], ['轻量乙','轻量模式']]) {
+        const row = page.locator('tr').filter({hasText:name}).filter({hasText:badge}).first();
+        await row.getByText(badge, {exact:true}).waitFor({state:'visible'});
+      }
+      await page.screenshot({path:screenshot});
+    } finally { await browser.close(); }
+  } finally { await server.close(); }
+}
+
+
 export const APP_ORIGIN = 'http://localhost';
 const DEFAULT_TIMEOUT = 30_000;
 

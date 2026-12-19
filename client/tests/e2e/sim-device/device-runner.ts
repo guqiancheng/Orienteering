@@ -6,13 +6,34 @@
  *   SIM_SERIAL_A, SIM_SERIAL_B, SIM_RUN_ID, SIM_COMMIT.
  * Exit codes: 0 PASS, 1 NEEDS_FIX, 2 BLOCKED_ENV, 3 INVALID_EVIDENCE.
  */
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
-import { collectDeviceEvidence, writeJson } from './device-observer.ts';
+import { collectDeviceEvidence, writeJson, EvidenceError, redact } from './device-observer.ts';
 import { resetTestApps } from './cdp.ts';
 import { runScenario, type ScenarioContext, type ScenarioResult } from './device-scenarios.ts';
 
 const SCENARIOS = ['D01', 'D02', 'D03', 'D04', 'D05', 'D06'] as const;
 type ScenarioId = (typeof SCENARIOS)[number];
+
+const expected: Record<ScenarioId, string[]> = {
+  D01: ['F01','F02','M03','M04','M05'],
+  D02: ['M08','M09','M12','M13','M14'],
+  D03: ['F07','F08','F09','F21','M10','M11'],
+  D04: ['F04','F05','F06'],
+  D05: ['F10','F11','F12','F20'],
+  D06: ['F03','F13','F14','F15','F16','F17'],
+};
+
+export function validChecks(id: ScenarioId, result: ScenarioResult): boolean {
+  const exact = (ids: string[]) => ids.length === expected[id].length && expected[id].every(key => ids.includes(key));
+  return exact(result.assertion_ids) && exact(result.checks.map(check => check.id)) &&
+    result.checks.every(check => typeof check.ok === 'boolean' && Boolean(check.evidence.trim())) &&
+    (id !== 'D04' || ['A','B'].every(role => {
+      const coverage = result.details['coverage_' + role] as {pass?:boolean; samples?:object; windows?:object; injection?:object};
+      return typeof coverage?.pass === 'boolean' && coverage.samples && coverage.windows && coverage.injection &&
+        (coverage.pass || !result.checks.find(check => check.id === 'F06')?.ok);
+    }));
+}
 
 class EnvBlockedError extends Error {}
 
@@ -53,7 +74,7 @@ async function main(): Promise<number> {
     passed: 0,
     failed: 0,
     skipped: 0,
-    assertion_ids: [],
+    assertion_ids: expected[scenario],
     duration_s: 0,
     evidence: dir,
     details: {},
@@ -69,6 +90,7 @@ async function main(): Promise<number> {
     dir,
     serialA,
     serialB,
+    completed: [],
   };
 
   try {
@@ -82,6 +104,7 @@ async function main(): Promise<number> {
     try {
       outcome = await runScenario(ctx);
     } catch (error) {
+      if (error instanceof EvidenceError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       if (/ENOTFOUND|ECONNREFUSED|fetch failed|adb|WebView|Failed to launch|not found|timed out waiting for/i.test(message) && /CDP|WebView|adb|launch|ENOTFOUND|ECONNREFUSED/.test(message)) {
         // Connection-layer failures are environment blockers unless they clearly come from product assertions.
@@ -92,8 +115,6 @@ async function main(): Promise<number> {
       throw error;
     }
     const assertionIds = outcome.assertion_ids;
-    const checkIds = new Set(outcome.checks.map((check) => check.id));
-    const missing = assertionIds.filter((id) => !checkIds.has(id));
     const passed = outcome.checks.filter((check) => check.ok).length;
     const failed = outcome.checks.filter((check) => !check.ok).length;
     report.assertion_ids = assertionIds;
@@ -102,9 +123,10 @@ async function main(): Promise<number> {
     report.passed = passed;
     report.failed = failed;
     report.skipped = 0;
-    if (assertionIds.length === 0 || missing.length > 0 || passed + failed !== outcome.checks.length) {
+    if (!validChecks(scenario, outcome)) {
       report.status = 'INVALID_EVIDENCE';
-      report.error = `Assertion evidence incomplete: missing ${missing.join(', ')}`;
+      report.error = 'Missing, duplicate, unknown or empty assertion evidence';
+      report.passed = 0;
       exitCode = 3;
     } else if (failed > 0 || passed === 0) {
       report.status = 'NEEDS_FIX';
@@ -116,7 +138,13 @@ async function main(): Promise<number> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     report.error = message;
-    if (error instanceof EnvBlockedError) {
+    report.completed_before_failure = ctx.completed;
+    report.passed = ctx.completed.length;
+    report.failed_step = scenario + ': ' + message.split('\n')[0];
+    if (error instanceof EvidenceError) {
+      report.status = 'INVALID_EVIDENCE';
+      exitCode = 3;
+    } else if (error instanceof EnvBlockedError) {
       report.status = 'BLOCKED_ENV';
       exitCode = 2;
     } else {
@@ -130,21 +158,28 @@ async function main(): Promise<number> {
         report[`evidence_${role}`] = summary;
       } catch (error) {
         report[`evidence_${role}_error`] = error instanceof Error ? error.message : String(error);
+        if (exitCode !== 2) {
+          report.status = 'INVALID_EVIDENCE';
+          report.failed_step = 'runner-end/' + role;
+          exitCode = 3;
+        }
       }
     }
   }
+  if (exitCode !== 0 && !report.failed) report.failed = 1;
+  if (exitCode !== 0 && !report.failed_step) report.failed_step = scenario + ': ' + (report.error ?? 'failed checks');
   report.duration_s = elapsedSeconds(started);
   writeJson(path.join(dir, 'result.json'), report);
   writeJson(path.join(dir, 'tests.json'), report);
-  console.log(JSON.stringify({ scenario, mode, status: report.status, passed: report.passed, failed: report.failed, assertion_ids: report.assertion_ids, duration_s: report.duration_s, error: report.error ?? null }));
+  console.log(JSON.stringify({ scenario, mode, status: report.status, passed: report.passed, failed: report.failed, assertion_ids: report.assertion_ids, duration_s: report.duration_s, error: redact(String(report.error ?? report.failed_step ?? '')) || null }));
   return exitCode;
 }
 
-main()
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) main()
   .then((code) => {
     process.exitCode = code;
   })
   .catch((error) => {
-    console.error(error instanceof Error ? error.stack ?? error.message : String(error));
+    console.error(redact(error instanceof Error ? error.stack ?? error.message : String(error)));
     process.exitCode = 2;
   });

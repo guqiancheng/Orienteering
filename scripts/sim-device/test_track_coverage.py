@@ -79,6 +79,24 @@ class AnalyzeDeviceTests(unittest.TestCase):
         self.assertEqual(result["samples"]["expected"], 120)
         self.assertEqual(result["windows"]["expected"], 24)
 
+    def test_lock_window_excludes_setup_and_missing_tail(self):
+        injections, samples = make_route(122)
+        start = 11_000_000_000
+        result = tc.analyze_device(injections, samples, expected_duration_s=120,
+                                   start_ns=start, end_ns=start + 120_000_000_000)
+        self.assertFalse(result["pass"])
+        self.assertEqual(result["samples"]["valid"], 112)
+        self.assertEqual(result["injection"]["count"], 112)
+
+    def test_long_feed_cannot_pad_or_exceed_window(self):
+        injections, samples = make_route(135)
+        result = tc.analyze_device(injections, samples, expected_duration_s=120,
+                                   start_ns=1_000_000_000, end_ns=136_000_000_000)
+        self.assertEqual(result["injection"]["count"], 120)
+        self.assertEqual(result["samples"]["valid"], 120)
+        self.assertTrue(result["pass"])
+
+
     def test_window_coverage_boundary_342_passes_341_fails(self):
         injections, samples = make_route(1800)
         # Empty 18 spaced full five-second windows (90 samples): 342 valid windows / 1710 samples.

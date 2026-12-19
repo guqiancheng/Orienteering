@@ -23,6 +23,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'adb.ps1')
+# Standalone diagnostics must not change the devices.
+$managed = $Install -and $ExpectedSerialA -and $ExpectedSerialB -and
+    (Test-Path -LiteralPath (Join-Path $SimDir '../restore-manifest.json'))
+if (-not $managed) {
+    if ($Install -or $ForceInstall) { throw 'Use run_sim_device.ps1 for managed installation' }
+    $NoGrant = $true
+}
 
 if ([string]::IsNullOrWhiteSpace($SimDir)) {
     $SimDir = Join-Path $env:TEMP ('orienteering-sim-device\preflight-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -131,12 +138,12 @@ if ($null -ne $pair) {
 
             # MIUI can reject pm grant while the device is asleep/locked: wake and dismiss a non-secure keyguard first.
             $prePower = Get-SimDevicePowerState -Serial $device.Serial
-            if (-not $prePower.Awake) {
+            if ($managed -and -not $prePower.Awake) {
                 [void](Invoke-SimAdbShell -Serial $device.Serial -Command "input keyevent KEYCODE_WAKEUP" -AllowFail)
                 Start-Sleep -Milliseconds 800
                 $prePower = Get-SimDevicePowerState -Serial $device.Serial
             }
-            if ($prePower.Awake -and $prePower.KeyguardShowing) {
+            if ($managed -and $prePower.Awake -and $prePower.KeyguardShowing) {
                 [void](Invoke-SimAdbShell -Serial $device.Serial -Command "input swipe 540 1900 540 600 250" -AllowFail)
                 Start-Sleep -Milliseconds 900
             }
@@ -160,7 +167,7 @@ if ($null -ne $pair) {
                 $needInstall = (-not $before.Installed) -or $ForceInstall -or ($Install -and $expectedSha -and ($before.Sha256 -ne $expectedSha))
                 $installedNow = $false
                 $installOutput = ''
-                if ($needInstall) {
+                if ($managed -and $needInstall) {
                     if (-not $spec.Apk -or -not (Test-Path -LiteralPath $spec.Apk)) {
                         Add-PreflightBlocker $dev 'APK_REQUIRED' "$pkg is missing on device and no APK was supplied"
                     } else {
@@ -288,12 +295,12 @@ if ($null -ne $pair) {
 
             # Screen/keyguard preconditions: wake via keyevent and swipe non-secure keyguard only.
             $power = Get-SimDevicePowerState -Serial $device.Serial
-            if (-not $power.Awake) {
+            if ($managed -and -not $power.Awake) {
                 [void](Invoke-SimAdbShell -Serial $device.Serial -Command "input keyevent KEYCODE_WAKEUP" -AllowFail)
                 Start-Sleep -Milliseconds 800
                 $power = Get-SimDevicePowerState -Serial $device.Serial
             }
-            if ($power.Awake -and $power.KeyguardShowing) {
+            if ($managed -and $power.Awake -and $power.KeyguardShowing) {
                 [void](Invoke-SimAdbShell -Serial $device.Serial -Command "input swipe 540 1900 540 600 250" -AllowFail)
                 Start-Sleep -Milliseconds 900
                 $power = Get-SimDevicePowerState -Serial $device.Serial

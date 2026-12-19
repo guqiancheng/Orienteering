@@ -19,11 +19,17 @@ function Normalize-SimAppOpMode {
 
 function Save-SimDeviceState {
     param([string]$Serial, [string]$Role, [string]$Path)
+    $apps = @{}
+    foreach ($pkg in @($script:SimPackageName, $script:SimLocationPackageName)) {
+        $apps[$pkg] = (Invoke-SimAdbShell $Serial "pm list packages $pkg").StdOut.Trim() -split "`r?`n" -contains "package:$pkg"
+    }
     $state = [ordered]@{
         kind = 'device-state'
         role = $Role
         serial = $Serial
         saved_at = (Get-Date).ToString('o')
+        installed = $apps
+        location_enabled = (Invoke-SimAdbShell $Serial 'cmd location is-location-enabled').StdOut.Trim()
         permissions = [ordered]@{
             sim = Get-SimPermissionStates -Serial $Serial -Package $script:SimPackageName
             location = Get-SimPermissionStates -Serial $Serial -Package $script:SimLocationPackageName
@@ -36,7 +42,21 @@ function Save-SimDeviceState {
         network = Get-SimNetworkSnapshot -Serial $Serial
         power = Get-SimPowerSnapshot -Serial $Serial
         adb_reverse = @(Get-SimAdbReverseEntries -Serial $Serial)
-        adb_forward = @((Invoke-SimAdb -Serial $Serial -Arguments @('forward', '--list') -AllowFail).StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -like "$Serial*" })
+        adb_forward = @((Invoke-SimAdb -Serial $Serial -Arguments @('forward', '--list')).StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -like "$Serial*" })
+    }
+    foreach ($key in @('sim','location')) {
+        $pkg = if ($key -eq 'sim') { $script:SimPackageName } else { $script:SimLocationPackageName }
+        if (-not $apps[$pkg]) {
+            $state.permissions[$key] = $null
+            foreach ($op in @($state.appops.Keys)) {
+                if ($op.StartsWith($key + '_')) { $state.appops[$op] = $null }
+            }
+        }
+    }
+    if ($state.appops.Values -contains 'unknown' -or $state.location_enabled -notin @('true','false') -or
+        $null -eq $state.network.mobile_data -or $null -eq $state.network.airplane_mode_on -or $null -eq $state.network.wifi_on -or
+        $null -eq $state.power.battery.usb_powered -or $state.power.battery.raw -match 'UPDATES STOPPED') {
+        throw "Incomplete or simulated baseline for $Role"
     }
     Write-SimJson -Path $Path -Object $state
     return $state
@@ -46,7 +66,7 @@ function Restore-SimPermissionMap {
     param([string]$Serial, [string]$Package, $SavedPermissions)
     $results = @()
     if ($null -eq $SavedPermissions) { return $results }
-    for ($pass = 1; $pass -le 3; $pass++) {
+    for ($pass = 1; $pass -le 6; $pass++) {
         $current = Get-SimPermissionStates -Serial $Serial -Package $Package
         $pending = $false
         foreach ($prop in $SavedPermissions.PSObject.Properties) {
@@ -62,7 +82,7 @@ function Restore-SimPermissionMap {
                 [void](Invoke-SimAdbShell -Serial $Serial -Command "pm revoke $Package $fullPerm" -AllowFail)
             }
         }
-        Start-Sleep -Milliseconds 450
+        Start-Sleep -Milliseconds 600
         if (-not $pending) { break }
     }
     $final = Get-SimPermissionStates -Serial $Serial -Package $Package
@@ -102,7 +122,7 @@ function Restore-SimAppOps {
 
 function Restore-SimAdbForwards {
     param([string]$Serial, $SavedForwardLines)
-    $current = @((Invoke-SimAdb -Serial $Serial -Arguments @('forward', '--list') -AllowFail).StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -like "$Serial*" })
+    $current = @((Invoke-SimAdb -Serial $Serial -Arguments @('forward', '--list')).StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -like "$Serial*" })
     foreach ($line in $current) {
         if ($SavedForwardLines -contains $line) { continue }
         $parts = $line -split '\s+'
@@ -117,7 +137,7 @@ function Restore-SimAdbForwards {
             [void](Invoke-SimAdb -Serial $Serial -Arguments @('forward', $parts[1], $parts[2]) -AllowFail)
         }
     }
-    $after = @((Invoke-SimAdb -Serial $Serial -Arguments @('forward', '--list') -AllowFail).StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -like "$Serial*" })
+    $after = @((Invoke-SimAdb -Serial $Serial -Arguments @('forward', '--list')).StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -like "$Serial*" })
     $ok = (($after -join "`n") -eq (@($SavedForwardLines) -join "`n"))
     return [ordered]@{ ok = $ok; expected = @($SavedForwardLines); actual = $after }
 }
@@ -146,22 +166,53 @@ function Restore-SimDeviceState {
         [switch]$SkipDataClear
     )
     $state = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json
+    if ($state.serial -ne $Serial -or $state.role -ne $Role -or $state.kind -ne 'device-state') { throw 'Baseline identity mismatch' }
+    if ((Invoke-SimAdb -Serial $Serial -Arguments @('get-state')).StdOut.Trim() -ne 'device') { throw 'Device disconnected' }
     $steps = @()
     $blockers = @()
 
     # 1. Stop independent feed gracefully (removes its test provider) and terminate both test apps.
     [void](Invoke-SimAdbShell -Serial $Serial -Command "am start -n $($script:SimLocationPackageName)/.FeedController -a $($script:SimLocationPackageName).STOP" -AllowFail)
-    Start-Sleep -Milliseconds 900
+    Start-Sleep -Milliseconds 1200
     [void](Invoke-SimAdbShell -Serial $Serial -Command "am force-stop $($script:SimLocationPackageName); am force-stop $($script:SimPackageName)" -AllowFail)
     Start-Sleep -Milliseconds 400
     $pids = (Invoke-SimAdbShell -Serial $Serial -Command "printf 'sim='; pidof $($script:SimPackageName); printf 'location='; pidof $($script:SimLocationPackageName); true" -AllowFail).Output.Trim()
-    $stopped = ($pids -notmatch 'sim=\d' -and $pids -notmatch 'location=\d')
+    $stopped = $pids -match '^sim=location=$'
     $steps += [ordered]@{ step = 'stop_services'; ok = $stopped; detail = $pids }
     if (-not $stopped) { $blockers += 'test_services_still_running' }
+
+    # MIUI rejects pm grant/revoke while the screen is off or locked. Wake and clear any
+    # non-secure keyguard before restoring permissions; Restore-SimPowerState reapplies the
+    # saved screen and battery baseline afterwards.
+    $preRestorePower = Get-SimDevicePowerState -Serial $Serial
+    if (-not $preRestorePower.Awake) {
+        [void](Invoke-SimAdbShell -Serial $Serial -Command 'input keyevent KEYCODE_WAKEUP' -AllowFail)
+        Start-Sleep -Milliseconds 900
+    }
+    if ($Serial) {
+        $preRestoreKeyguard = Get-SimKeyguardState -Serial $Serial
+        if ($preRestoreKeyguard.Showing) {
+            [void](Invoke-SimAdbShell -Serial $Serial -Command 'input swipe 600 2300 600 400 120' -AllowFail)
+            Start-Sleep -Milliseconds 900
+            $preRestoreKeyguard = Get-SimKeyguardState -Serial $Serial
+        }
+        if ($preRestoreKeyguard.Showing) {
+            [void](Invoke-SimAdbShell -Serial $Serial -Command 'wm dismiss-keyguard' -AllowFail)
+            Start-Sleep -Milliseconds 900
+        }
+    }
 
     # 2. Clear isolated test data, then restore runtime permissions and app-ops to the saved baseline.
     if (-not $SkipDataClear) {
         foreach ($pkg in @($script:SimPackageName, $script:SimLocationPackageName)) {
+            if ($state.installed.$pkg -eq $false) {
+                # Only remove an isolated package installed by this run.
+                if ((Invoke-SimAdbShell $Serial "pm list packages $pkg").StdOut -match "(?m)^package:$([regex]::Escape($pkg))\s*$") {
+                    [void](Invoke-SimAdb -Serial $Serial -Arguments @('uninstall', $pkg))
+                    if ((Invoke-SimAdbShell $Serial "pm list packages $pkg").StdOut.Trim()) { $blockers += "remove_failed:$pkg" }
+                }
+                continue
+            }
             $clear = Invoke-SimAdbShell -Serial $Serial -Command "pm clear $pkg" -AllowFail
             $ok = ($clear.Output -match 'Success')
             $steps += [ordered]@{ step = "clear_$pkg"; ok = $ok; detail = $clear.Output.Trim() }
@@ -202,9 +253,15 @@ function Restore-SimDeviceState {
     foreach ($entry in $power.steps) { $steps += $entry }
     foreach ($b in $power.blockers) { $blockers += $b }
 
-    # 6. Verify no lingering mock test provider label.
-    $locDump = (Invoke-SimAdbShell -Serial $Serial -Command "dumpsys location | grep -c 'gps provider \[mock\]'" -AllowFail).StdOut.Trim()
-    $providerClear = ($locDump -eq '0')
+    # 6. Verify no lingering mock test provider label (LocationManager may clear it asynchronously).
+    $locDump = '1'
+    $providerDeadline = (Get-Date).AddSeconds(8)
+    do {
+        $locDump = (Invoke-SimAdbShell -Serial $Serial -Command "dumpsys location | grep -c 'gps provider \[mock\]'" -AllowFail).StdOut.Trim()
+        if ($locDump -eq '0') { break }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $providerDeadline)
+    $providerClear = ($locDump -eq '0') -and ((Invoke-SimAdbShell $Serial 'cmd location is-location-enabled').StdOut.Trim() -eq $state.location_enabled)
     $steps += [ordered]@{ step = 'mock_provider_cleared'; ok = $providerClear; detail = $locDump }
     if (-not $providerClear) { $blockers += 'mock_provider_still_registered' }
 
@@ -219,13 +276,25 @@ function Restore-SimDeviceState {
         steps = $steps
     }
     Write-SimJson -Path (Join-Path $SimDir ("restore-$Role.json")) -Object $report
-    if (-not $ok) {
-        Write-SimJson -Path (Join-Path $SimDir 'restore-manifest.json') -Object ([ordered]@{
-            kind = 'restore-manifest'
-            generated_at = (Get-Date).ToString('o')
-            complete = $false
-            pending = @($blockers | ForEach-Object { [ordered]@{ role = $Role; serial = $Serial; item = $_ } })
-        })
-    }
     return $report
+}
+
+# A durable pointer is written before preflight. A new invocation replays both
+# original snapshots, even after process death or a disconnected second phone.
+function Restore-SimPair {
+    param([string]$Directory, $Pair, [string]$Journal)
+    $pending = @()
+    foreach ($device in $Pair) {
+        $role = $device.Role
+        try {
+            $report = Restore-SimDeviceState -Serial $device.Serial -Role $role -StatePath (Join-Path $Directory "state-$role.json") -SimDir $Directory
+            if ($report.ok) { continue }
+            $items = @($report.blockers)
+        } catch { $items = @($_.Exception.Message) }
+        $pending += [ordered]@{ role = $role; serial = $device.Serial; items = $items }
+    }
+    $result = [ordered]@{ kind = 'restore-manifest'; directory = $Directory; complete = ($pending.Count -eq 0); pending = $pending }
+    Write-SimJson (Join-Path $Directory 'restore-manifest.json') $result
+    if ($Journal) { Write-SimJson $Journal $result }
+    return $result
 }

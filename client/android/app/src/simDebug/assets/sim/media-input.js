@@ -2,16 +2,44 @@
 // The real scanner component (getUserMedia + ZXing) and the real Capacitor
 // Camera plugin call path are preserved; only the raw frame/JPEG bytes come
 // from the driver-provided fixtures. Provenance is recorded on window.simMedia.
+// Call counters persist in sessionStorage so full-page navigations inside the
+// WebView keep one continuous observation from install until the final check.
 (() => {
   if (window.simMedia) return;
+  const STORE_KEY = 'sim.media.counters.v1';
+  const readCounters = () => {
+    try {
+      const parsed = JSON.parse(sessionStorage.getItem(STORE_KEY) || 'null');
+      if (parsed && ['captures', 'scans', 'requests'].every((key) => Number.isInteger(parsed[key]))) {
+        return { captures: parsed.captures, scans: parsed.scans, requests: parsed.requests };
+      }
+    } catch (error) {
+      // Storage unavailable or malformed: start from zero for this document.
+    }
+    return { captures: 0, scans: 0, requests: 0 };
+  };
+  const counters = readCounters();
   const state = (window.simMedia = {
     source: 'sim-debug-cdp-media-input',
     installedAt: Date.now(),
-    captures: 0,
-    scans: 0,
+    captures: counters.captures,
+    scans: counters.scans,
+    requests: counters.requests,
     qr: null,
     jpeg: null,
   });
+  const bump = (name) => {
+    state[name]++;
+    try {
+      sessionStorage.setItem(STORE_KEY, JSON.stringify({
+        captures: state.captures,
+        scans: state.scans,
+        requests: state.requests,
+      }));
+    } catch (error) {
+      // Storage unavailable: counters remain in memory for this document.
+    }
+  };
 
   const install = () => {
     const cap = window.Capacitor;
@@ -20,13 +48,14 @@
       cap.__simMediaPatched = true;
       const native = cap.nativePromise.bind(cap);
       cap.nativePromise = async (plugin, method, args) => {
+        if (plugin === 'Camera' && method === 'requestPermissions') bump('requests');
         if (plugin !== 'Camera' || method !== 'getPhoto') {
           return native(plugin, method, args);
         }
+        bump('captures');
         if (!String(state.jpeg || '').startsWith('data:image/jpeg;base64,')) {
           throw new Error('SIM_PHOTO_NOT_SET');
         }
-        state.captures++;
         return {
           webPath: state.jpeg,
           format: 'jpeg',
@@ -40,10 +69,10 @@
       media.getUserMedia = async (constraints) => {
         const wantsVideo = Boolean(constraints && constraints.video);
         if (!wantsVideo) throw new Error('SIM_AUDIO_UNSUPPORTED');
+        bump('scans');
         if (!String(state.qr || '').startsWith('data:image/png;base64,')) {
           throw new Error('SIM_QR_NOT_SET');
         }
-        state.scans++;
         const image = new Image();
         image.src = state.qr;
         await image.decode();

@@ -297,7 +297,10 @@ function Get-SimDevicePowerState {
 function Get-SimFileSha256 {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return '' }
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToUpperInvariant()
+    $stream = [IO.File]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+    finally { $stream.Dispose(); $sha.Dispose() }
 }
 
 function Write-SimJson {
@@ -305,5 +308,8 @@ function Write-SimJson {
     $dir = Split-Path -Parent $Path
     if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $json = $Object | ConvertTo-Json -Depth 12
-    [IO.File]::WriteAllText($Path, $json + "`n", (New-Object System.Text.UTF8Encoding($false)))
+    $part = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    [IO.File]::WriteAllText($part, $json + "`n", (New-Object System.Text.UTF8Encoding($false)))
+    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($part, $Path, ($part + '.bak')); [IO.File]::Delete($part + '.bak') }
+    else { [IO.File]::Move($part, $Path) }
 }

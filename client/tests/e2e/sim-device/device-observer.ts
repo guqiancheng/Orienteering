@@ -64,8 +64,7 @@ export async function api(baseUrl: string, urlPath: string, options: ApiOptions 
     body,
   });
   if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`API ${options.method ?? 'GET'} ${urlPath} failed (${response.status}): ${text}`);
+    throw new Error(`API ${options.method ?? 'GET'} ${urlPath} failed (${response.status})`);
   }
   if (options.raw) return response;
   const text = await response.text();
@@ -130,6 +129,7 @@ function pixelCenter(lng: number, lat: number): { x: number; y: number } {
 
 export async function adminLogin(baseUrl: string, password = ADMIN_PASSWORD): Promise<string> {
   const response = (await api(baseUrl, `${API}/admin/login`, { body: { password } })) as { token: string };
+  privateValues.add(response.token);
   return response.token;
 }
 
@@ -145,6 +145,8 @@ export interface EventOptions {
 export async function seedPublishedEvent(baseUrl: string, options: EventOptions): Promise<EventSeed> {
   const adminToken = await adminLogin(baseUrl, options.adminPassword ?? ADMIN_PASSWORD);
   const pin = options.pin ?? EVENT_PIN;
+  privateValues.add(pin);
+  for (const member of options.members ?? []) privateValues.add(member.pin);
   const created = (await api(baseUrl, `${API}/admin/events`, {
     method: 'POST',
     token: adminToken,
@@ -159,12 +161,13 @@ export async function seedPublishedEvent(baseUrl: string, options: EventOptions)
     headers: { Authorization: `Bearer ${adminToken}` },
     body: form,
   });
-  if (!upload.ok) throw new Error(`base image upload failed: ${await upload.text()}`);
+  if (!upload.ok) throw new Error(`base image upload failed: ${upload.status}`);
   const session = (await api(baseUrl, `${API}/events/${eventId}/admin-session`, {
     method: 'POST',
     body: { pin },
   })) as { admin_token: string };
   const eventAdminToken = session.admin_token;
+  privateValues.add(eventAdminToken);
   const codes = options.controlCodes ?? ROUTE.controls.map((item) => item.code);
   const points = [
     { client_point_id: 'pt-start', seq: 0, lng_wgs84: ROUTE.start.lng, lat_wgs84: ROUTE.start.lat, accuracy_m: 5, captured_at_device: Date.now() - 300_000, note: '起点' },
@@ -213,6 +216,7 @@ export async function seedPublishedEvent(baseUrl: string, options: EventOptions)
         method: 'POST',
         body: { member_code: member.member_code, pin: member.pin },
       })) as { athlete: { id: number; member_code: string; name: string; group_name: string | null }; token: string };
+      privateValues.add(login.token);
       members.push({
         id: login.athlete.id,
         memberCode: login.athlete.member_code,
@@ -258,17 +262,59 @@ export async function issueTakeoverCode(
     token: eventAdminToken,
     body: { request_id: requestId },
   })) as { code: string };
+  if (!/^\d{6}$/.test(response.code)) throw new Error('Invalid takeover code format');
+  privateValues.add(response.code);
   return response.code;
 }
 
-export async function endEventNormal(seed: EventSeed): Promise<void> {
-  const detail = await fetchEventDetail(seed.baseUrl, seed.eventId, seed.adminToken);
-  const version = Number(detail.state_version ?? 0);
-  await api(seed.baseUrl, `${API}/events/${seed.eventId}/end`, {
-    method: 'POST',
-    token: seed.eventAdminToken,
-    body: { expected_state_version: version, mode: 'NORMAL' },
-  });
+interface EndPreview {
+  state_version: number;
+  can_normal_end: boolean;
+  can_force_end: boolean;
+  not_finished: Array<{ run_id: number }>;
+  incomplete_upload: Array<{ run_id: number }>;
+  pending_appeals: Array<{ run_id: number }>;
+  pending_clock_reviews: Array<{ run_id: number }>;
+  in_review_window: Array<{ run_id: number }>;
+}
+
+/**
+ * Real admin end flow: read the server-side end preview, then end with the
+ * matching mode and explicit confirmations the preview requires. Runs that
+ * just finished inside the review window are confirmed by their real run ids.
+ */
+export async function endEventNormal(seed: EventSeed): Promise<Record<string, unknown>> {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const preview = (await api(seed.baseUrl, `${API}/events/${seed.eventId}/end-preview`, {
+      token: seed.eventAdminToken,
+    })) as EndPreview;
+    if (preview.can_normal_end) {
+      return (await api(seed.baseUrl, `${API}/events/${seed.eventId}/end`, {
+        method: 'POST',
+        token: seed.eventAdminToken,
+        body: { expected_state_version: preview.state_version, mode: 'NORMAL' },
+      })) as Record<string, unknown>;
+    }
+    if (preview.can_force_end) {
+      const pendingClockReviews = preview.pending_clock_reviews.length > 0;
+      return (await api(seed.baseUrl, `${API}/events/${seed.eventId}/end`, {
+        method: 'POST',
+        token: seed.eventAdminToken,
+        body: {
+          expected_state_version: preview.state_version,
+          mode: 'FORCE',
+          confirm_dnf_run_ids: preview.not_finished.map((item) => item.run_id),
+          confirm_incomplete_upload_run_ids: preview.incomplete_upload.map((item) => item.run_id),
+          confirm_keep_appealed_run_ids: preview.pending_appeals.map((item) => item.run_id),
+          confirm_in_review_window_run_ids: preview.in_review_window.map((item) => item.run_id),
+          reject_pending_clock_reviews: pendingClockReviews,
+          ...(pendingClockReviews ? { reject_clock_review_note: 'SIM-DEVICE 关赛确认：待核时记录按规则拒绝' } : {}),
+        },
+      })) as Record<string, unknown>;
+    }
+    await deviceDelay(500);
+  }
+  throw new EvidenceError('Event end preview stayed blocked');
 }
 
 export async function setTrainingEnabled(seed: EventSeed, enabled: boolean): Promise<void> {
@@ -335,9 +381,25 @@ export function outputDir(): string {
   return dir;
 }
 
+export class EvidenceError extends Error {}
+const privateValues = new Set([ADMIN_PASSWORD, EVENT_PIN]);
+
+export function redact(text: string): string {
+  for (const value of privateValues) {
+    if (/^\d+$/.test(value)) text = text.replace(new RegExp('(?<!\\w)' + value + '(?!\\w)', 'g'), '[redacted]');
+    else if (value) text = text.split(value).join('[redacted]');
+  }
+  return text.replace(/Bearer\s+[^\s"']+/gi, 'Bearer [redacted]')
+    .replace(/((?:token|password|secret|pin|takeover.code)["']?\s*[:=]\s*["']?)[^"'\s,}]+/gi, '$1[redacted]');
+}
+
 export function writeJson(file: string, payload: unknown): void {
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+  const json = JSON.stringify(payload, (key, value) => {
+    if (/(?:token|token_hash|secret|password|pin|takeover_code|authorization)$/i.test(key)) return '[redacted]';
+    return typeof value === 'string' ? redact(value) : value;
+  }, 2);
+  writeFileSync(file, json + '\n', 'utf8');
 }
 
 export function readJson<T>(file: string): T {
@@ -346,15 +408,23 @@ export function readJson<T>(file: string): T {
 
 export function collectDeviceEvidence(serial: string, role: 'A' | 'B', dir: string, label: string): string {
   const evidenceScript = fileURLToPath(new URL('../../../../scripts/sim-device/evidence.ps1', import.meta.url));
-  const command = `. '${evidenceScript}'; Collect-SimDeviceEvidence -Serial '${serial}' -Role '${role}' -SimDir '${dir}' -Label '${label}' | Out-Null`;
+  const quote = (value: string) => "'" + value.replaceAll("'", "''") + "'";
+  const command = `$ErrorActionPreference='Stop'; . ${quote(evidenceScript)}; Collect-SimDeviceEvidence -Serial ${quote(serial)} -Role ${quote(role)} -SimDir ${quote(dir)} -Label ${quote(label)} | Out-Null`;
   const result = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
     encoding: 'utf8',
     timeout: 120_000,
   });
   if (result.status !== 0) {
-    throw new Error(`evidence collection failed: ${result.stdout}${result.stderr}`);
+    throw new EvidenceError(`evidence collection failed: ${result.stdout}${result.stderr}`);
   }
-  return path.join(dir, 'evidence', `${role}-${label}`, 'summary.json');
+  const summary = path.join(dir, 'evidence', `${role}-${label}`, 'summary.json');
+  try {
+    const item = readJson<{ serial: string; role: string; label: string; files: {name:string;size:number}[] }>(summary);
+    if (item.serial !== serial || item.role !== role || item.label !== label ||
+        !['power.txt','battery.txt','window-policy.txt','connectivity.txt','package-sim.txt','package-location.txt']
+          .every(name => item.files.some(file => file.name === name && file.size > 0))) throw new Error();
+  } catch { throw new EvidenceError(`Invalid device evidence ${role}/${label}`); }
+  return summary;
 }
 
 export async function waitFor<T>(

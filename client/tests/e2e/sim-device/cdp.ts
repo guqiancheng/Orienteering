@@ -190,6 +190,50 @@ export function resetTestApps(serial: string): void {
   }
 }
 
+export function recentSimTasks(dump: string): number[] {
+  const headers = dump.split('\n').filter(line => /Recent #\d+:\s+Task\{/.test(line));
+  if (!headers.length) throw new Error('Unrecognized recent task list');
+  const owned = headers.filter(line => /\b(?:A|I)=(?:\d+:)?com\.orienteering\.app\.sim(?:\/| |\})/.test(line));
+  return owned.map(line => {
+    const id = line.match(/Task\{\S+ #(\d+)\b/)?.[1];
+    if (!id || !line.includes('type=standard')) throw new Error('Ambiguous SIM task');
+    return Number(id);
+  });
+}
+
+export async function removeRecentTask(serial: string): Promise<number> {
+  const list = () => shell(serial, 'dumpsys activity recents');
+  const tasks = recentSimTasks(list());
+  if (tasks.length !== 1) throw new Error('Expected exactly one SIM task');
+  const id = tasks[0];
+  // Android exposes root-task removal. Only remove a fullscreen, single-app root
+  // whose id, child task and foreground component all match the isolated APK.
+  const roots = shell(serial, 'am stack list').split(/(?=^RootTask id=)/m);
+  const root = roots.find(block => block.startsWith(`RootTask id=${id} `));
+  const children = root?.match(/taskId=\d+[^\n]*/g) ?? [];
+  const fullscreen = shell(serial, 'dumpsys activity activities').split('\n').some(line =>
+    line.includes(` #${id} type=standard `) && line.includes('mode=fullscreen') && line.includes(SIM_PACKAGE));
+  if (!root || !fullscreen || children.length !== 1 ||
+      !(children[0].startsWith(`taskId=${id}: ${SIM_PACKAGE}/`) || children[0].startsWith(`taskId=${id} ${SIM_PACKAGE}/`)) ||
+      !root.includes('topActivity=ComponentInfo{' + SIM_PACKAGE + '/')) {
+    throw new Error('Cannot prove isolated fullscreen SIM root task');
+  }
+  const result = shellResult(serial, `am stack remove ${id}`);
+  if (result.status !== 0 || result.stderr.trim() || /error|exception|unknown/i.test(result.stdout)) {
+    throw new Error('SIM task removal failed');
+  }
+  for (let n = 0; n < 20; n++) {
+    const dump = list();
+    if (!recentSimTasks(dump).length && !dump.includes(` #${id} `)) {
+      const reopened = shell(serial, `am start -W -n ${SIM_COMPONENT}`);
+      if (!reopened.includes('Status: ok') || recentSimTasks(list()).length !== 1) throw new Error('Task did not reopen');
+      return id;
+    }
+    await deviceDelay(250);
+  }
+  throw new Error('SIM task still present');
+}
+
 export function launchSimApp(serial: string): number {
   shellResult(serial, `am force-stop ${SIM_PACKAGE}`);
   const result = shellResult(serial, `am start -W -n ${SIM_COMPONENT}`, 30_000);

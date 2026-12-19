@@ -44,7 +44,7 @@ foreach ($id in $ids) {
         exit 2
     }
 }
-if ($ids.Count -ne @($ids | Select-Object -Unique).Count) {
+if (-not $ids.Count -or $ids.Count -ne @($ids | Select-Object -Unique).Count) {
     Write-Host 'BLOCKED_ENV: duplicate scenario selection'
     exit 2
 }
@@ -129,8 +129,26 @@ function Start-SimBackend {
     return $proc
 }
 
+$journalDir = Join-Path $env:USERPROFILE '.codex/tmp/orienteering-sim/device'
+$journal = Join-Path $journalDir 'pending-restore.json'
+$lease = $null
+$armed = $false
 try {
     New-Item -ItemType Directory -Path $run -Force | Out-Null
+    . (Join-Path $PSScriptRoot 'sim-device/restoration.ps1')
+    [void][IO.Directory]::CreateDirectory($journalDir)
+    $lease = [IO.File]::Open((Join-Path $journalDir 'pair.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    if (Test-Path -LiteralPath $journal) {
+        $overall = 4
+        $summary.restore_complete = $false
+        $previous = Get-Content -LiteralPath $journal -Encoding UTF8 -Raw | ConvertFrom-Json
+        if (-not $previous.complete) {
+            $recovery = Restore-SimPair $previous.directory @(Get-SimDevicePair) $journal
+            if (-not $recovery.complete) { throw 'Pending restoration failed' }
+        }
+        $summary.restore_complete = $true
+        $overall = 2
+    }
     & git clone --quiet --local --no-hardlinks --no-checkout $root $src
     if ($LASTEXITCODE -ne 0) { throw 'git clone failed' }
     & git -C $src checkout --detach --quiet $commit
@@ -182,11 +200,19 @@ try {
 
     # Preflight: match both Xiaomi phones, install/verify APKs, grant & re-verify permissions.
     $preflightDir = Join-Path $run 'preflight'
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $src 'scripts\sim-device\preflight.ps1') -SimDir $preflightDir -ApkSim $apkSim -ApkLocation $apkLocation -Install -JsonOnly | Out-Null
+    $pair = @(Get-SimDevicePair)
+    foreach ($phone in $pair) {
+        [void](Save-SimDeviceState $phone.Serial $phone.Role (Join-Path $run "state-$($phone.Role).json"))
+    }
+    $initial = @{ kind = 'restore-manifest'; directory = $run; complete = $false; pending = @($pair | Select-Object Role,Serial) }
+    Write-SimJson (Join-Path $run 'restore-manifest.json') $initial
+    Write-SimJson $journal $initial
+    $armed = $true
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $src 'scripts\sim-device\preflight.ps1') -SimDir $preflightDir -ApkSim $apkSim -ApkLocation $apkLocation -Install -ExpectedSerialA $pair[0].Serial -ExpectedSerialB $pair[1].Serial -JsonOnly | Out-Null
     $preflightCode = $LASTEXITCODE
     $preflightJsonPath = Join-Path $preflightDir 'preflight.json'
     if (Test-Path $preflightJsonPath) {
-        $summary.preflight = Get-Content -LiteralPath $preflightJsonPath -Raw | ConvertFrom-Json
+        $summary.preflight = Get-Content -LiteralPath $preflightJsonPath -Encoding UTF8 -Raw | ConvertFrom-Json
     }
     if ($preflightCode -ne 0) { $overall = 2; throw 'Preflight blocked (see preflight.json)' }
     $lanIp = [string]$summary.preflight.host_lan_ip
@@ -218,25 +244,25 @@ try {
 
         $stateA = Join-Path $scenarioDir 'state-A.json'
         $stateB = Join-Path $scenarioDir 'state-B.json'
-        $savedA = $null
-        $savedB = $null
         $backend = $null
         $nodeCode = 3
         $runnerResult = $null
-        $restoreA = $null
-        $restoreB = $null
         $errorText = ''
         try {
-            $savedA = Save-SimDeviceState -Serial $serialA -Role 'A' -Path $stateA
-            $savedB = Save-SimDeviceState -Serial $serialB -Role 'B' -Path $stateB
+            $null = Save-SimDeviceState -Serial $serialA -Role 'A' -Path $stateA
+            $null = Save-SimDeviceState -Serial $serialB -Role 'B' -Path $stateB
             $backend = Start-SimBackend -Python $python -ServerDir $serverDir -DataDir $dataDir -DbPath $dbPath -PublicBaseUrl $baseUrl -AdminPassword $adminPassword -LogPrefix (Join-Path $scenarioDir 'backend')
             if (-not (Wait-BackendHealth -Url "http://127.0.0.1:18663" -TimeoutSec 45)) {
                 throw 'Backend did not become healthy'
             }
-            $lanProbe = Invoke-SimAdbShell -Serial $serialA -Command "curl -s -m 5 '$baseUrl/health'" -AllowFail
-            if ($lanProbe.Output -notmatch '"status":"ok"') {
-                throw "Device $serialA cannot reach LAN backend $baseUrl; allow inbound TCP 18663 on the host firewall and verify LAN isolation (this is an environment precondition; firewall rules are not auto-modified)"
+            foreach ($serial in @($serialA, $serialB)) {
+                $lanProbe = Invoke-SimAdbShell -Serial $serial -Command "curl -s -m 5 '$baseUrl/health'" -AllowFail
+                if ($lanProbe.ExitCode -ne 0 -or $lanProbe.Output -notmatch '"status":"ok"') {
+                    throw "Device $serial cannot reach LAN backend $baseUrl; check TCP 18663 and LAN isolation"
+                }
             }
+            $env:VITE_TARGET = 'web'
+            $env:VITE_API_PROXY_TARGET = 'http://127.0.0.1:18663'
             $env:SIM_SCENARIO_DIR = $scenarioDir
             $env:SIM_DB_PATH = $dbPath
             $env:SIM_SERVER_URL = $baseUrl
@@ -267,25 +293,23 @@ try {
                     }
                 } catch {}
             }
-            try {
-                $restoreA = Restore-SimDeviceState -Serial $serialA -Role 'A' -StatePath $stateA -SimDir $scenarioDir
-            } catch {
-                $restoreA = [pscustomobject]@{ ok = $false; blockers = @('restore_exception:' + $_.Exception.Message) }
-            }
-            try {
-                $restoreB = Restore-SimDeviceState -Serial $serialB -Role 'B' -StatePath $stateB -SimDir $scenarioDir
-            } catch {
-                $restoreB = [pscustomobject]@{ ok = $false; blockers = @('restore_exception:' + $_.Exception.Message) }
-            }
+            $recovery = Restore-SimPair $scenarioDir $pair
         }
 
         $resultPath = Join-Path $scenarioDir 'result.json'
         if (Test-Path -LiteralPath $resultPath) {
-            try { $runnerResult = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json } catch { $runnerResult = $null }
+            try { $runnerResult = Get-Content -LiteralPath $resultPath -Encoding UTF8 -Raw | ConvertFrom-Json } catch { $runnerResult = $null }
         }
-        $restoreOk = ($null -ne $restoreA -and $restoreA.ok -and $null -ne $restoreB -and $restoreB.ok)
+        $restoreOk = $recovery.complete
         $status = 'INVALID_EVIDENCE'
-        if ($runnerResult) { $status = [string]$runnerResult.status }
+        if ($runnerResult) {
+            $codes = @('PASS','NEEDS_FIX','BLOCKED_ENV','INVALID_EVIDENCE')
+            if ($nodeCode -in 0,1,2,3 -and $codes[$nodeCode] -eq $runnerResult.status -and
+                $runnerResult.commit -eq $commit -and $runnerResult.scenario -eq $id -and
+                $runnerResult.mode -eq $Mode -and $runnerResult.run_id -eq $env:SIM_RUN_ID) {
+                $status = [string]$runnerResult.status
+            }
+        }
         elseif ($nodeCode -eq 2) { $status = 'BLOCKED_ENV' }
         if (-not $restoreOk) {
             $status = 'RESTORE_FAILED'
@@ -301,19 +325,20 @@ try {
             mode = $Mode
             status = $status
             passed = $(if ($runnerResult) { [int]$runnerResult.passed } else { 0 })
-            failed = $(if ($runnerResult) { [int]$runnerResult.failed } else { 1 })
+            failed = $(if ($status -eq 'PASS') { 0 } else { [Math]::Max(1, [int]$runnerResult.failed) })
             skipped = $(if ($runnerResult) { [int]$runnerResult.skipped } else { 0 })
             assertion_ids = $(if ($runnerResult) { @($runnerResult.assertion_ids) } else { @() })
             duration_s = $(if ($runnerResult) { $runnerResult.duration_s } else { 0 })
             evidence = $scenarioDir
             error = $(if ($runnerResult -and $runnerResult.error) { [string]$runnerResult.error } elseif ($errorText) { $errorText } else { $null })
             restore_ok = $restoreOk
-            restore_blockers = @(@($restoreA.blockers) + @($restoreB.blockers))
+            restore_blockers = @($recovery.pending)
         }
         $scenarioSummaries += [pscustomobject]$entry
         $summary.scenarios = $scenarioSummaries
         Write-Summary -ExitCode 4
         Write-Host ("{0} {1} passed={2} failed={3} duration_s={4} restore={5}" -f $id, $status, $entry.passed, $entry.failed, $entry.duration_s, $restoreOk)
+        if (-not $restoreOk) { break }
     }
 
     if ($anyRestoreFailed) { $overall = 4 }
@@ -321,13 +346,23 @@ try {
     elseif ($anyBlocked) { $overall = 2 }
     elseif ($anyInvalid) { $overall = 3 }
     else { $overall = 0 }
-    Write-Summary -ExitCode $overall
-    exit $overall
 } catch {
     $msg = $_.Exception.Message
     $summary | Add-Member -NotePropertyName error -NotePropertyValue $msg -Force
     if ($overall -eq 0 -or $overall -eq 2) { $overall = 2 }
-    Write-Host "BLOCKED_ENV: $msg"
+    Write-Host "Run blocked: $msg"
+} finally {
+    if ($armed) {
+        try {
+            $finalRestore = Restore-SimPair $run $pair $journal
+            if (-not $finalRestore.complete) { throw 'Original device state not restored' }
+        } catch {
+            $summary.restore_complete = $false
+            $summary['restore_error'] = $_.Exception.Message
+            $overall = 4
+        }
+    }
+    if ($lease) { $lease.Dispose() }
     Write-Summary -ExitCode $overall
-    exit $overall
 }
+exit $overall

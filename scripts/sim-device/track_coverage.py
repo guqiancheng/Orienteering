@@ -137,6 +137,9 @@ def analyze_device(
     interval_ns = int(expected_interval_ms) * 1_000_000
     window_ns = int(window_s * 1_000_000_000)
     start, end = _resolve_window(injection_rows, start_ns, end_ns)
+    # Ignore setup/tail fixes even when the feed outlives the planned lock interval.
+    planned_end = start + round(expected_duration_s * 1_000_000_000)
+    end = min(end, planned_end)
     span_s = (end - start) / 1_000_000_000.0
 
     # Denominators come from the planned window, never from the measured sample count.
@@ -154,7 +157,7 @@ def analyze_device(
 
     injections = _injection_fixes(injection_rows)
     injections_in_window = [
-        item for item in injections if start <= int(item["elapsedRealtimeNanos"]) <= end
+        item for item in injections if start <= int(item["elapsedRealtimeNanos"]) < end
     ]
     injection_count = len(injections_in_window)
     injection_ratio = injection_count / expected_samples
@@ -181,7 +184,7 @@ def analyze_device(
         if not isinstance(nanos, (int, float)):
             continue
         nanos_i = int(nanos)
-        if nanos_i < start or nanos_i > end:
+        if nanos_i < start or nanos_i >= end:
             continue
         try:
             lat = float(row["lat"])

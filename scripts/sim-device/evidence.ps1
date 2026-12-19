@@ -1,6 +1,7 @@
 #requires -Version 5.1
 # Device evidence collection for SIM-DEVICE. Writes only under SIM_DIR.
 . (Join-Path $PSScriptRoot 'adb.ps1')
+. (Join-Path $PSScriptRoot 'power.ps1')
 
 function Invoke-SimAdbBinary {
     param([string]$Serial, [string[]]$Arguments, [string]$OutFile)
@@ -53,19 +54,30 @@ function Collect-SimDeviceEvidence {
         @{ Name = 'pid.txt'; Cmd = 'printf "sim="; pidof com.orienteering.app.sim; printf "location="; pidof com.orienteering.sim.location; true' },
         @{ Name = 'deviceidle.txt'; Cmd = 'dumpsys deviceidle | head -80' },
         @{ Name = 'proc-sim.txt'; Cmd = 'dumpsys activity processes | grep -E "ProcessRecord.*com.orienteering.app.sim|curProcState|frozen|mFrozen" | head -20; true' },
-        @{ Name = 'logcat-tail.txt'; Cmd = 'logcat -d -t 400 | grep -E "SimFeed|TrackRecorder|Capacitor|orienteering|NativeGps" | tail -200' },
+        @{ Name = 'logcat-tail.txt'; Cmd = 'logcat -d -t 400 | grep -E "SimFeed|TrackRecorder|NativeGps" | tail -200' },
         @{ Name = 'tracks-ls.txt'; Cmd = 'run-as com.orienteering.app.sim ls -l files/tracks 2>&1; true' }
     )
     foreach ($dump in $textDumps) {
         $res = Invoke-SimAdbShell -Serial $Serial -Command $dump.Cmd -AllowFail
         $path = Join-Path $dir $dump.Name
-        [IO.File]::WriteAllText($path, $res.StdOut, (New-Object System.Text.UTF8Encoding($false)))
+        $content = $res.StdOut
+        if ($dump.Name -in @('battery.txt','power.txt','window-policy.txt','connectivity.txt','package-sim.txt','package-location.txt') -and
+            ($res.ExitCode -ne 0 -or -not $content.Trim() -or $content -match 'Permission Denial|Unable to find package|Can.t find service')) {
+            throw "Missing required $Role evidence: $($dump.Name)"
+        }
+        # Do not retain log messages containing credentials or form inputs.
+        if ($dump.Name -eq 'logcat-tail.txt') {
+            $content = ($content -split "`n" | Where-Object { $_ -notmatch 'token|bearer|authorization|password|pin|secret|takeover|\b\d{4,6}\b' }) -join "`n"
+        }
+        [IO.File]::WriteAllText($path, $content, (New-Object System.Text.UTF8Encoding($false)))
         $files += [ordered]@{ name = $dump.Name; size = (Get-Item $path).Length; sha256 = Get-SimFileSha256 -Path $path }
     }
 
     $shot = Join-Path $dir 'screenshot.png'
     $shotRes = Invoke-SimAdbBinary -Serial $Serial -Arguments @('exec-out', 'screencap', '-p') -OutFile $shot
-    if ($shotRes.ExitCode -eq 0 -and (Test-Path $shot)) {
+    if ($shotRes.ExitCode -ne 0 -or -not (Test-Path $shot) -or (Get-Item $shot).Length -lt 8) {
+        throw "Missing device screenshot: $Role/$Label"
+    } else {
         $files += [ordered]@{ name = 'screenshot.png'; size = (Get-Item $shot).Length; sha256 = Get-SimFileSha256 -Path $shot }
     }
 

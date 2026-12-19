@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
-import { deviceDelay, LOCATION_PACKAGE, shellResult, SIM_PACKAGE, sleepSync } from './cdp.ts';
+import { deviceDelay, LOCATION_PACKAGE, shell, shellResult, SIM_PACKAGE, sleepSync } from './cdp.ts';
 
 const MEDIA_SCRIPT_PATH = fileURLToPath(
   new URL('../../../android/app/src/simDebug/assets/sim/media-input.js', import.meta.url),
@@ -20,6 +20,9 @@ export const MEDIA_SCRIPT = readFileSync(MEDIA_SCRIPT_PATH, 'utf8');
 
 /** Explicitly install the simDebug media script into the current SIM WebView via CDP. */
 export async function installMediaInput(page: Page): Promise<{ source: string }> {
+  // Also register the script for every new document so full-page navigations
+  // inside the WebView keep the call observation (counters persist in sessionStorage).
+  await page.addInitScript(MEDIA_SCRIPT);
   await page.evaluate(MEDIA_SCRIPT);
   const result = await page.evaluate(() => {
     const media = (window as unknown as { simMedia?: { source?: string } }).simMedia;
@@ -45,10 +48,13 @@ export async function setMediaInputs(
   }, inputs);
 }
 
-export async function mediaCounters(page: Page): Promise<{ captures: number; scans: number }> {
+export async function mediaCounters(page: Page) {
   return page.evaluate(() => {
-    const media = (window as unknown as { simMedia?: { captures: number; scans: number } }).simMedia;
-    return { captures: media?.captures ?? 0, scans: media?.scans ?? 0 };
+    const media = (window as unknown as { simMedia?: { captures: number; scans: number; requests: number } }).simMedia;
+    if (!media || ![media.captures, media.scans, media.requests].every(Number.isInteger)) {
+      throw new Error('Missing camera observation');
+    }
+    return { captures: media.captures, scans: media.scans, requests: media.requests };
   });
 }
 
@@ -90,7 +96,7 @@ export interface LocationRouteConfig {
   lng: number;
   speedMps?: number;
   headingDeg?: number;
-  shape?: 'loop' | 'out-back' | 'line';
+  shape?: 'loop' | 'out-back' | 'line' | 'checkpoint';
   legMeters?: number;
   driftMeters?: number;
   driftPeriodS?: number;
@@ -177,13 +183,14 @@ export async function waitLocationFeedSettled(serial: string, timeoutMs: number)
 }
 
 export function readNativeTrackFiles(serial: string): Array<{ name: string; content: string }> {
-  const listing = shellResult(serial, `run-as ${SIM_PACKAGE} ls -1 files/tracks 2>/dev/null`);
+  const listing = shell(serial, `run-as ${SIM_PACKAGE} sh -c 'if [ -d files/tracks ]; then ls -1 files/tracks; fi'`);
   const files: Array<{ name: string; content: string }> = [];
-  for (const line of listing.stdout.split('\n')) {
+  for (const line of listing.split('\n')) {
     const name = line.trim();
     if (!name) continue;
     const result = shellResult(serial, `run-as ${SIM_PACKAGE} cat files/tracks/${name} 2>/dev/null`, 60_000);
-    if (result.status === 0) files.push({ name, content: result.stdout });
+    if (result.status !== 0) throw new Error('Native track read failed');
+    files.push({ name, content: result.stdout });
   }
   return files;
 }

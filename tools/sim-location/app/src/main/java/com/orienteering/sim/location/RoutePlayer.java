@@ -41,7 +41,7 @@ final class RoutePlayer {
 
     private RoutePlayer() {}
 
-    static Sample sample(FeedController.Config c, double seconds) {
+    static Sample sample(FeedController.Config c, double seconds, Location origin) {
         double t = Math.max(0.0, seconds);
         double movingSeconds;
         boolean moving;
@@ -60,7 +60,18 @@ final class RoutePlayer {
         double east;
         double north;
         double headingRad = Math.toRadians(c.headingDeg);
-        if (FeedController.Config.SHAPE_OUT_BACK.equals(c.shape)) {
+        double startLat = origin == null ? c.lat : origin.getLatitude();
+        double startLng = origin == null ? c.lng : origin.getLongitude();
+        if (FeedController.Config.SHAPE_CHECKPOINT.equals(c.shape)) {
+            double dx = (c.lng - startLng) * 111320.0 * Math.cos(Math.toRadians(startLat));
+            double dy = (c.lat - startLat) * 110540.0;
+            double length = Math.hypot(dx, dy);
+            moving = distance < length;
+            distance = Math.min(distance, length);
+            double fraction = length == 0 ? 1 : distance / length;
+            east = dx * fraction;
+            north = dy * fraction;
+        } else if (FeedController.Config.SHAPE_OUT_BACK.equals(c.shape)) {
             double leg = Math.max(10.0, c.legMeters);
             double period = 2.0 * leg;
             double phase = distance % period;
@@ -86,11 +97,12 @@ final class RoutePlayer {
         double driftNorth = c.driftMeters * 0.45 * Math.sin(
             2.0 * Math.PI * t / (c.driftPeriodS * 1.37) + 0.7 + c.seedPhase * 0.5
         );
-        east += driftEast;
-        north += driftNorth;
-
-        double lat = c.lat + north / 110540.0;
-        double lng = c.lng + east / (111320.0 * Math.cos(Math.toRadians(c.lat)));
+        // Blend in drift from the previous actual fix; never jump at a leg boundary.
+        double ramp = Math.min(1.0, t / 10.0);
+        east += driftEast * ramp;
+        north += driftNorth * ramp;
+        double lat = startLat + north / 110540.0;
+        double lng = startLng + east / (111320.0 * Math.cos(Math.toRadians(startLat)));
         // Constant accuracy keeps the newest fix preferred over stale cached fixes in the app.
         double accuracy = 4.0;
 

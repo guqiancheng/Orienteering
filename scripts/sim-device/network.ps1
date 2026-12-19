@@ -4,7 +4,7 @@
 
 function Get-SimAdbReverseEntries {
     param([string]$Serial)
-    $res = Invoke-SimAdb -Serial $Serial -Arguments @('reverse', '--list') -AllowFail
+    $res = Invoke-SimAdb -Serial $Serial -Arguments @('reverse', '--list')
     return @($res.StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 }
 
@@ -77,9 +77,10 @@ function Set-SimDeviceOnline {
         if ($null -ne $Snapshot.wifi_on) { $wifiWanted = [bool]$Snapshot.wifi_on }
         if ($null -ne $Snapshot.mobile_data) { $dataWanted = [bool]$Snapshot.mobile_data }
     }
-    $commands = @('cmd connectivity airplane-mode disable')
-    if ($wifiWanted) { $commands += 'svc wifi enable' }
-    if ($dataWanted) { $commands += 'svc data enable' }
+    $airplane = $null -ne $Snapshot -and $Snapshot.airplane_mode_on
+    $commands = @('cmd connectivity airplane-mode ' + $(if ($airplane) { 'enable' } else { 'disable' }))
+    $commands += 'svc wifi ' + $(if ($wifiWanted) { 'enable' } else { 'disable' })
+    $commands += 'svc data ' + $(if ($dataWanted) { 'enable' } else { 'disable' })
     [void](Invoke-SimAdbShell -Serial $Serial -Command ($commands -join '; ') -AllowFail)
     $deadline = (Get-Date).AddSeconds(25)
     $after = $null
@@ -91,8 +92,10 @@ function Set-SimDeviceOnline {
         $activeLine = (Invoke-SimAdbShell -Serial $Serial -Command "dumpsys connectivity | grep -m1 'Active default network' || true" -AllowFail).Output.Trim()
         $after.active_network = $activeLine
         $routeCount = $(if ($activeLine -match 'Active default network:\s*(\d+)') { [int]$Matches[1] } else { 0 })
-        $wifiOk = (-not $wifiWanted) -or ($after.wifi_on -eq $true -and [bool]$after.wlan_ip)
-        $online = ($after.airplane_mode_on -eq $false) -and $wifiOk -and ($activeLine -match 'Active default network:\s*\d+')
+        $wifiOk = ($after.wifi_on -eq $wifiWanted) -and (-not $wifiWanted -or -not $Snapshot.wlan_ip -or [bool]$after.wlan_ip)
+        $needRoute = $null -eq $Snapshot -or $Snapshot.active_network -match 'Active default network:\s*\d+'
+        $online = ($after.airplane_mode_on -eq $airplane) -and $wifiOk -and ($after.mobile_data -eq $dataWanted) -and
+            (-not $needRoute -or $activeLine -match 'Active default network:\s*\d+')
     } while (-not $online -and (Get-Date) -lt $deadline)
     return [ordered]@{
         ok = $online

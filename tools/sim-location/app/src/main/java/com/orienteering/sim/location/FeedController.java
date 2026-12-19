@@ -26,6 +26,7 @@ public final class FeedController extends Activity {
         static final String SHAPE_LOOP = "loop";
         static final String SHAPE_OUT_BACK = "out-back";
         static final String SHAPE_LINE = "line";
+        static final String SHAPE_CHECKPOINT = "checkpoint";
 
         final String routeId;
         final double lat;
@@ -50,7 +51,7 @@ public final class FeedController extends Activity {
             speedMps = requireRange(o, "speedMps", 0.5, 8.0, 3.5);
             headingDeg = o.optDouble("headingDeg", 0.0);
             String rawShape = o.optString("shape", SHAPE_LOOP);
-            if (!SHAPE_LOOP.equals(rawShape) && !SHAPE_OUT_BACK.equals(rawShape) && !SHAPE_LINE.equals(rawShape)) {
+            if (!SHAPE_CHECKPOINT.equals(rawShape) && !SHAPE_LOOP.equals(rawShape) && !SHAPE_OUT_BACK.equals(rawShape) && !SHAPE_LINE.equals(rawShape)) {
                 throw new IllegalArgumentException("Unsupported shape: " + rawShape);
             }
             shape = rawShape;
