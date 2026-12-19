@@ -1027,18 +1027,28 @@ async function scenarioD04(
 }
 
 async function wakeAndUnlockNonSecure(serial: string): Promise<void> {
-  shell(serial, 'input keyevent KEYCODE_WAKEUP');
-  await deviceDelay(900);
-  shell(serial, 'input swipe 600 2300 600 400 120');
-  await deviceDelay(900);
-  const keyguard = () => shellResult(serial, "dumpsys window policy | grep -E 'showing=' | head -3").stdout;
-  if (/showing=true/.test(keyguard())) {
-    shell(serial, 'wm dismiss-keyguard');
-    await deviceDelay(900);
+  // 小米机型解锁动画与安全锁重绘存在数秒延迟，单轮 wake+swipe 偶发仍显示锁屏；限次重试后再判定。
+  const keyguardShowing = () => /^\s*showing=true\b/m.test(
+    shellResult(serial, "dumpsys window policy | grep -E 'showing=' | head -3").stdout);
+  const asleep = () => /mWakefulness=(Asleep|Dozing)/.test(
+    shellResult(serial, "dumpsys power | grep -E 'mWakefulness=' | head -1").stdout);
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    if (asleep()) {
+      shell(serial, 'input keyevent KEYCODE_WAKEUP');
+      await deviceDelay(1200);
+    }
+    if (!asleep() && !keyguardShowing()) return;
+    if (keyguardShowing()) {
+      shell(serial, 'input swipe 600 2300 600 400 120');
+      await deviceDelay(1000);
+    }
+    if (keyguardShowing()) {
+      shell(serial, 'wm dismiss-keyguard');
+      await deviceDelay(1500);
+    }
+    if (!asleep() && !keyguardShowing()) return;
   }
-  if (!/showing=false/.test(keyguard())) {
-    throw new EvidenceError('Non-secure keyguard still showing on ' + serial);
-  }
+  throw new EvidenceError('Non-secure keyguard still showing on ' + serial);
 }
 
 /**
