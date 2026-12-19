@@ -19,8 +19,8 @@
 
 ## 当前记录
 
-收口记录（2026-12-18～2026-12-19）：`V2-CONTRACTS-DB` R2（`43b326c`）、`V2-ANDROID-FGS-SPIKE` R3（`918b8b1`）、`V2-HISTORY-WEB` R2（`83c8213`）、`V2-HISTORY-BACKEND` R2（`ac63971`）、`API-SYNC-3` R1（`6aaac0d`）、`V2-ATHLETE-BACKEND` R2（`f6e863e`）、`V2-ATHLETE-WEB` R1（`080fa71`）、`V2-ATHLETE-APP-HUB` R2（`e901a95`）、`V2-MEMBER-RACE-FLOW` R4（`4ac382a`）、`V2-TRACK-UPLOAD-PIPELINE` R7（`d96ca6f`）、`V2-TRAINING-BACKEND` R3（`ffd799d`）、`V2-TRACK-RETAINED-GC` R4（`f9daec5`）、`V2-COACH-ANALYSIS-BACKEND` R3（`e28d857`）、`V2-TRAINING-APP` R3（`efdd231`）均已合入且清理复核完成；`V2-COACH-ANALYSIS-APP` R1 已合入 master（`0b87e1c`，merge `1541d01`，快速合入，待清理）；`V2-COACH-ANALYSIS-WEB` R2 已合入 master（两轮提交 `da4010c`→`b535ed7`，采纳报告 `V2-COACH-ANALYSIS-WEB-R2-Codex-125900.md` PASS，merge `d2e9dc3`，快速合入，待清理）。更早收口记录见 Git 历史。
+收口记录（2026-12-18～2026-12-19）：`V2-CONTRACTS-DB` R2（`43b326c`）、`V2-ANDROID-FGS-SPIKE` R3（`918b8b1`）、`V2-HISTORY-WEB` R2（`83c8213`）、`V2-HISTORY-BACKEND` R2（`ac63971`）、`API-SYNC-3` R1（`6aaac0d`）、`V2-ATHLETE-BACKEND` R2（`f6e863e`）、`V2-ATHLETE-WEB` R1（`080fa71`）、`V2-ATHLETE-APP-HUB` R2（`e901a95`）、`V2-MEMBER-RACE-FLOW` R4（`4ac382a`）、`V2-TRACK-UPLOAD-PIPELINE` R7（`d96ca6f`）、`V2-TRAINING-BACKEND` R3（`ffd799d`）、`V2-TRACK-RETAINED-GC` R4（`f9daec5`）、`V2-COACH-ANALYSIS-BACKEND` R3（`e28d857`）、`V2-TRAINING-APP` R3（`efdd231`）均已合入且清理复核完成；`V2-COACH-ANALYSIS-APP` R1（`1541d01`，待清理）、`V2-COACH-ANALYSIS-WEB` R2（`d2e9dc3`，待清理）、`V2-PRE-DEVICE-GATES` R2（两轮提交 `d933d94`→`b00b9b6`，采纳报告 `V2-PRE-DEVICE-GATES-R2-Gemini-143843.md` PASS，merge `e7eb193`，快速合入，待清理）均已合入 master。更早收口记录见 Git 历史。
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| V2-PRE-DEVICE-GATES | feat/v2-pre-device-gates | C:/Users/Administrator/.codex/worktrees/v2-pre-device-gates/Orienteering | e25f865 | R1 | 已派发开发窗口 | — | — | 等待开发完成并回报模板 2 | 2026-12-19 |
+| — | — | — | — | — | 当前无在途任务（全仓 114/114 开发任务已合入） | — | — | 进入自动化 Gate 与真机验收阶段 | 2026-12-19 |
