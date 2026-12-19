@@ -1,0 +1,285 @@
+"""Unit tests for track_coverage.py: coverage boundaries, dedup, window, gaps."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import track_coverage as tc
+
+
+def make_route(duration_s: int, interval_ms: int = 1000):
+    interval_ns = interval_ms * 1_000_000
+    start = 1_000_000_000
+    injections = [
+        {
+            "kind": "start",
+            "source": "sim-location",
+            "elapsedRealtimeNanos": start - 10_000_000,
+            "routeId": "unit",
+        }
+    ]
+    samples = []
+    for index in range(0, int(duration_s * 1000 / interval_ms)):
+        nanos = start + index * interval_ns
+        lat = 40.0 + index * 0.00001
+        lng = 116.3 + index * 0.00001
+        injections.append(
+            {
+                "kind": "fix",
+                "source": "sim-location",
+                "routeId": "unit",
+                "elapsedRealtimeNanos": nanos,
+                "lat": lat,
+                "lng": lng,
+                "accuracy": 6.0,
+            }
+        )
+        samples.append(
+            {
+                "bootId": "b1",
+                "elapsedRealtimeNanos": nanos + 120_000_000,
+                "lat": lat + 0.00002,
+                "lng": lng + 0.00002,
+                "accuracy": 6.0,
+                "provider": "gps",
+                "timestamp": 1_700_000_000_000 + index * 1000,
+            }
+        )
+    injections.append(
+        {
+            "kind": "stop",
+            "source": "sim-location",
+            "routeId": "unit",
+            "elapsedRealtimeNanos": start + int(duration_s * 1_000_000_000),
+            "reason": "DURATION_REACHED",
+        }
+    )
+    return injections, samples
+
+
+class AnalyzeDeviceTests(unittest.TestCase):
+    def test_full_release_window_passes_with_exact_denominators(self):
+        injections, samples = make_route(1800)
+        result = tc.analyze_device(injections, samples, expected_duration_s=1800)
+        self.assertTrue(result["pass"], result["failures"])
+        self.assertEqual(result["samples"]["valid"], 1800)
+        self.assertEqual(result["samples"]["expected"], 1800)
+        self.assertEqual(result["windows"]["valid"], 360)
+        self.assertEqual(result["windows"]["expected"], 360)
+        self.assertEqual(result["injection"]["count"], 1800)
+        self.assertEqual(result["max_gap_s"], 1.0)
+
+    def test_quick_window_uses_quick_denominator(self):
+        injections, samples = make_route(120)
+        result = tc.analyze_device(injections, samples, expected_duration_s=120)
+        self.assertTrue(result["pass"], result["failures"])
+        self.assertEqual(result["samples"]["expected"], 120)
+        self.assertEqual(result["windows"]["expected"], 24)
+
+    def test_window_coverage_boundary_342_passes_341_fails(self):
+        injections, samples = make_route(1800)
+        # Empty 18 spaced full five-second windows (90 samples): 342 valid windows / 1710 samples.
+        # Spacing keeps every gap within 10s (start gap 25s) so max_gap stays under 30s.
+        dropped_windows = [index * 18 for index in range(18)]
+        drop_indices = {window * 5 + offset for window in dropped_windows for offset in range(5)}
+        kept = [s for i, s in enumerate(samples) if i not in drop_indices]
+        at_boundary = tc.analyze_device(injections, kept, expected_duration_s=1800)
+        self.assertTrue(at_boundary["pass"], at_boundary["failures"])
+        self.assertEqual(at_boundary["windows"]["valid"], 342)
+        self.assertEqual(at_boundary["samples"]["valid"], 1710)
+
+        drop_one_more_window = {324 * 5 + offset for offset in range(5)}
+        below = tc.analyze_device(
+            injections,
+            [s for i, s in enumerate(samples) if i not in (drop_indices | drop_one_more_window)],
+            expected_duration_s=1800,
+        )
+        self.assertFalse(below["pass"])
+        self.assertEqual(below["windows"]["valid"], 341)
+        self.assertTrue(any(f.startswith("window_coverage") for f in below["failures"]))
+
+    def test_sample_boundary_1710_passes_and_1709_fails(self):
+        injections, samples = make_route(1800)
+        # Keep one sample in every window while removing 90 samples overall.
+        removed = 0
+        kept = []
+        for index, sample in enumerate(samples):
+            if index % 5 != 0 and removed < 90:
+                removed += 1
+                continue
+            kept.append(sample)
+        # Ensure exactly 1710 samples and at least one per window.
+        self.assertEqual(len(kept), 1710)
+        at_boundary = tc.analyze_device(injections, kept, expected_duration_s=1800)
+        self.assertTrue(at_boundary["pass"], at_boundary["failures"])
+        self.assertEqual(at_boundary["samples"]["valid"], 1710)
+
+        below = tc.analyze_device(injections, kept[:-1], expected_duration_s=1800)
+        self.assertFalse(below["pass"])
+        self.assertEqual(below["samples"]["valid"], 1709)
+        self.assertTrue(any(f.startswith("sample_coverage") for f in below["failures"]))
+
+    def test_deduplicates_by_nanos_and_route(self):
+        injections, samples = make_route(120)
+        duplicated = []
+        for sample in samples:
+            duplicated.append(sample)
+            duplicated.append(dict(sample))  # exact elapsedRealtimeNanos duplicate
+            near = dict(sample)
+            near["elapsedRealtimeNanos"] = sample["elapsedRealtimeNanos"] + 150_000_000
+            near["lat"] = sample["lat"] + 0.000001
+            near["lng"] = sample["lng"] + 0.000001
+            duplicated.append(near)
+        result = tc.analyze_device(
+            injections,
+            duplicated,
+            expected_duration_s=120,
+            route_tolerance_m=100.0,
+        )
+        self.assertTrue(result["pass"], result["failures"])
+        self.assertEqual(result["samples"]["valid"], 120)
+        self.assertEqual(result["samples"]["duplicates_removed"], 240)
+        self.assertEqual(result["samples"]["raw_in_window"], 360)
+
+    def test_out_of_window_samples_are_excluded(self):
+        injections, samples = make_route(120)
+        start = injections[0]["elapsedRealtimeNanos"] + 10_000_000
+        end = int(injections[-1]["elapsedRealtimeNanos"])
+        outside = [
+            {"elapsedRealtimeNanos": start - 1_000_000_000, "lat": 40.0, "lng": 116.3, "provider": "gps"},
+            {"elapsedRealtimeNanos": end + 1_000_000_000, "lat": 40.0, "lng": 116.3, "provider": "gps"},
+        ]
+        result = tc.analyze_device(injections, samples + outside, expected_duration_s=120)
+        self.assertTrue(result["pass"], result["failures"])
+        self.assertEqual(result["samples"]["raw_in_window"], 120)
+        self.assertEqual(result["samples"]["valid"], 120)
+
+    def test_short_window_cannot_shrink_denominator(self):
+        injections, samples = make_route(120)
+        start = int(injections[0]["elapsedRealtimeNanos"]) + 10_000_000
+        short_end = start + 100_000_000_000  # 100s measured for a 180s plan
+        result = tc.analyze_device(
+            injections,
+            samples,
+            expected_duration_s=180,
+            start_ns=start,
+            end_ns=short_end,
+        )
+        self.assertFalse(result["pass"])
+        self.assertTrue(any(f.startswith("window_short") for f in result["failures"]))
+        self.assertEqual(result["samples"]["expected"], 180)
+
+    def test_gap_longer_than_30s_fails(self):
+        injections, samples = make_route(120)
+        gap_start_ns = samples[40]["elapsedRealtimeNanos"]
+        gap_end_ns = samples[80]["elapsedRealtimeNanos"]
+        kept = [s for s in samples if not (gap_start_ns < s["elapsedRealtimeNanos"] <= gap_end_ns)]
+        result = tc.analyze_device(injections, kept, expected_duration_s=120)
+        self.assertFalse(result["pass"])
+        self.assertTrue(any(f.startswith("max_gap") for f in result["failures"]))
+
+    def test_injection_interruption_fails(self):
+        injections, samples = make_route(120)
+        injections[1:] = [item for item in injections[1:] if item["kind"] == "stop"] + [
+            item for item in injections[1:60]
+        ]
+        # Re-sort by time so stop marker stays last.
+        injections = sorted(injections, key=lambda item: item["elapsedRealtimeNanos"])
+        result = tc.analyze_device(injections, samples, expected_duration_s=120)
+        self.assertFalse(result["pass"])
+        self.assertTrue(any(f.startswith("injection_") for f in result["failures"]))
+
+    def test_off_route_samples_are_excluded_from_coverage(self):
+        injections, samples = make_route(120)
+        for sample in samples:
+            sample["lat"] += 0.01  # ~1.1 km away
+        result = tc.analyze_device(injections, samples, expected_duration_s=120)
+        self.assertFalse(result["pass"])
+        self.assertEqual(result["samples"]["off_route"], 120)
+        self.assertEqual(result["samples"]["valid"], 0)
+        self.assertTrue(any(f.startswith("sample_coverage") for f in result["failures"]))
+
+    def test_some_off_route_samples_do_not_block_route_coverage(self):
+        injections, samples = make_route(120)
+        extra = [
+            {"elapsedRealtimeNanos": sample["elapsedRealtimeNanos"] + 500_000_000,
+             "lat": 22.87, "lng": 113.87, "provider": "network"}
+            for sample in samples[::4]
+        ]
+        result = tc.analyze_device(injections, samples + extra, expected_duration_s=120)
+        self.assertTrue(result["pass"], result["failures"])
+        self.assertEqual(result["samples"]["off_route"], 30)
+        self.assertEqual(result["samples"]["valid"], 120)
+
+    def test_malformed_ndjson_reports_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bad.ndjson"
+            path.write_text('{"ok":1}\nnot-json\n', encoding="utf8")
+            with self.assertRaises(ValueError):
+                tc.load_ndjson(path)
+            out = Path(tmp) / "out.json"
+            code = tc.main(
+                [
+                    "--device-label",
+                    "A",
+                    "--injection",
+                    str(path),
+                    "--samples",
+                    str(path),
+                    "--expected-duration",
+                    "120",
+                    "--json-out",
+                    str(out),
+                ]
+            )
+            self.assertEqual(code, 1)
+            payload = json.loads(out.read_text(encoding="utf8"))
+            self.assertFalse(payload["pass"])
+            self.assertIn("error", payload)
+
+
+class PendingSettlementTests(unittest.TestCase):
+    def test_unresolved_active_segment_fails(self):
+        result = tc.check_pending_settlement(
+            active_files=["track-bc-1-123.ndjson.active"],
+            upload_status="TRACK_UNPUBLISHED_PENDING",
+            pending_s=120,
+            max_pending_s=60,
+        )
+        self.assertFalse(result["pass"])
+        self.assertEqual(len(result["failures"]), 2)
+
+    def test_long_pending_status_fails_even_without_active_file(self):
+        result = tc.check_pending_settlement(
+            active_files=[],
+            upload_status="TRACK_UNPUBLISHED_PENDING",
+            pending_s=61,
+            max_pending_s=60,
+        )
+        self.assertFalse(result["pass"])
+        self.assertTrue(any("persisted" in f for f in result["failures"]))
+
+    def test_recording_active_file_is_allowed(self):
+        result = tc.check_pending_settlement(
+            active_files=["track-bc-1-123.ndjson.active"],
+            upload_status="UPLOADING",
+            pending_s=5,
+            recording=True,
+        )
+        self.assertTrue(result["pass"])
+
+    def test_settled_upload_passes(self):
+        result = tc.check_pending_settlement(
+            active_files=[],
+            upload_status="UPLOADED",
+            pending_s=30,
+            max_pending_s=60,
+        )
+        self.assertTrue(result["pass"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,309 @@
+#requires -Version 5.1
+# Shared ADB helpers for SIM-DEVICE. Dot-source from sibling scripts:
+#   . (Join-Path $PSScriptRoot 'adb.ps1')
+# All helpers are read-mostly and never modify the formal package data.
+
+$script:SimDeviceSpecs = @(
+    @{ Role = 'A'; Label = 'Xiaomi 17 Ultra'; Models = @('25128PNA1C'); Products = @('nezha') },
+    @{ Role = 'B'; Label = 'Xiaomi 12 Ultra'; Models = @('2203121C'); Products = @('thor') }
+)
+
+function Resolve-SimAdb {
+    if ($env:SIM_ADB -and (Test-Path -LiteralPath $env:SIM_ADB)) { return $env:SIM_ADB }
+    $roots = @()
+    if ($env:ANDROID_HOME) { $roots += $env:ANDROID_HOME }
+    if ($env:ANDROID_SDK_ROOT) { $roots += $env:ANDROID_SDK_ROOT }
+    if ($env:LOCALAPPDATA) { $roots += (Join-Path $env:LOCALAPPDATA 'Android\Sdk') }
+    foreach ($root in $roots) {
+        if ([string]::IsNullOrWhiteSpace($root)) { continue }
+        $candidate = Join-Path $root 'platform-tools\adb.exe'
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+    $cmd = Get-Command adb.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    throw 'adb not found: set SIM_ADB or ANDROID_HOME'
+}
+
+function ConvertTo-SimProcessArg {
+    param([string]$Value)
+    if ($null -eq $Value) { return '""' }
+    if ($Value.Length -gt 0 -and $Value -notmatch '[\s"]') { return $Value }
+    $escaped = $Value -replace '(\\*)"', '$1$1\"'
+    $escaped = $escaped -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+}
+
+function Invoke-SimAdb {
+    param(
+        [string[]]$Arguments = @(),
+        [string]$Serial = '',
+        [int]$TimeoutMs = 120000,
+        [switch]$AllowFail
+    )
+    $exe = Resolve-SimAdb
+    $full = @()
+    if ($Serial) { $full += @('-s', $Serial) }
+    $full += $Arguments
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = (($full | ForEach-Object { ConvertTo-SimProcessArg $_ }) -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $p = New-Object System.Diagnostics.Process
+    $p.StartInfo = $psi
+    [void]$p.Start()
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($TimeoutMs)) {
+        try { $p.Kill() } catch {}
+        if (-not $AllowFail) { throw "adb timed out ($TimeoutMs ms): $($full -join ' ')" }
+        return [pscustomobject]@{ ExitCode = -1; StdOut = ''; StdErr = 'timeout'; Output = 'timeout' }
+    }
+    $p.WaitForExit()
+    $stdout = $outTask.Result
+    $stderr = $errTask.Result
+    $code = $p.ExitCode
+    $text = (($stdout + $stderr) -replace "`r`n", "`n").Trim()
+    if ($code -ne 0 -and -not $AllowFail) {
+        throw "adb failed ($code): $($full -join ' ')`n$text"
+    }
+    return [pscustomobject]@{
+        ExitCode = $code
+        StdOut = (($stdout -replace "`r`n", "`n"))
+        StdErr = (($stderr -replace "`r`n", "`n"))
+        Output = $text
+    }
+}
+
+function Invoke-SimAdbShell {
+    param(
+        [Parameter(Mandatory = $true)][string]$Serial,
+        [Parameter(Mandatory = $true)][string]$Command,
+        [int]$TimeoutMs = 60000,
+        [switch]$AllowFail
+    )
+    return Invoke-SimAdb -Serial $Serial -Arguments @('shell', $Command) -TimeoutMs $TimeoutMs -AllowFail:$AllowFail
+}
+
+function Get-SimDeviceInventory {
+    $listing = Invoke-SimAdb -Arguments @('devices', '-l') -TimeoutMs 30000
+    $devices = @()
+    foreach ($line in ($listing.StdOut -split "`n")) {
+        $trimmed = $line.Trim()
+        if (-not $trimmed -or $trimmed.StartsWith('List of devices') -or $trimmed.StartsWith('*')) { continue }
+        $parts = $trimmed -split '\s+'
+        if ($parts.Count -lt 2) { continue }
+        $serial = $parts[0]
+        $state = $parts[1]
+        $meta = @{}
+        for ($i = 2; $i -lt $parts.Count; $i++) {
+            $kv = $parts[$i] -split ':', 2
+            if ($kv.Count -eq 2) { $meta[$kv[0]] = $kv[1] }
+        }
+        $entry = [ordered]@{
+            Serial = $serial
+            AdbState = $state
+            Product = $(if ($meta.ContainsKey('product')) { $meta['product'] } else { '' })
+            Model = $(if ($meta.ContainsKey('model')) { $meta['model'] } else { '' })
+            Device = $(if ($meta.ContainsKey('device')) { $meta['device'] } else { '' })
+            Role = ''
+            Label = ''
+            AndroidRelease = ''
+            Sdk = ''
+            BootId = ''
+        }
+        if ($state -eq 'device') {
+            $props = Invoke-SimAdbShell -Serial $serial -Command 'getprop ro.product.model; getprop ro.product.name; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.boot.bootreason; getprop ro.build.display.id'
+            $lines = @($props.StdOut -split "`n" | ForEach-Object { $_.Trim() })
+            if ($lines.Count -ge 4) {
+                if ($lines[0]) { $entry.Model = $lines[0] }
+                if ($lines[1]) { $entry.Product = $lines[1] }
+                $entry.AndroidRelease = $lines[2]
+                $entry.Sdk = $lines[3]
+                if ($lines.Count -ge 6) { $entry.BootId = $lines[5] }
+            }
+            foreach ($spec in $script:SimDeviceSpecs) {
+                if (($spec.Models -contains $entry.Model) -or ($spec.Products -contains $entry.Product)) {
+                    $entry.Role = $spec.Role
+                    $entry.Label = $spec.Label
+                    break
+                }
+            }
+        }
+        $devices += [pscustomobject]$entry
+    }
+    return $devices
+}
+
+function Get-SimDevicePair {
+    param(
+        [string]$ExpectedSerialA = '',
+        [string]$ExpectedSerialB = ''
+    )
+    $inventory = @(Get-SimDeviceInventory)
+    $online = @($inventory | Where-Object { $_.AdbState -eq 'device' })
+    $roleA = @($online | Where-Object { $_.Role -eq 'A' })
+    $roleB = @($online | Where-Object { $_.Role -eq 'B' })
+    if ($roleA.Count -ne 1 -or $roleB.Count -ne 1) {
+        $desc = ($inventory | ForEach-Object { "$($_.Serial):$($_.Model)[$($_.AdbState)]" }) -join ', '
+        throw "Expected exactly one Xiaomi 17 Ultra and one Xiaomi 12 Ultra online; found: $desc"
+    }
+    if ($ExpectedSerialA -and $roleA[0].Serial -ne $ExpectedSerialA) {
+        throw "Device A serial mismatch: expected $ExpectedSerialA, got $($roleA[0].Serial)"
+    }
+    if ($ExpectedSerialB -and $roleB[0].Serial -ne $ExpectedSerialB) {
+        throw "Device B serial mismatch: expected $ExpectedSerialB, got $($roleB[0].Serial)"
+    }
+    return @($roleA[0], $roleB[0])
+}
+
+function Get-SimHostLanIp {
+    $virtualPattern = 'Mihomo|WSL|vEthernet|Hyper-V|Loopback|VPN|Tailscale|ZeroTier|Clash|Meta|VirtualBox|VMware|Docker|Npcap'
+    $routes = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
+        Where-Object { $_.NextHop -and $_.NextHop -ne '0.0.0.0' } |
+        Sort-Object { $_.RouteMetric + $_.InterfaceMetric }
+    foreach ($route in $routes) {
+        $addrs = Get-NetIPAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
+        foreach ($addr in $addrs) {
+            if ($addr.IPAddress -like '127.*' -or $addr.IPAddress -like '169.254.*') { continue }
+            if ($addr.IPAddress -like '198.18.*' -or $addr.IPAddress -like '198.19.*') { continue }
+            if ($addr.InterfaceAlias -match $virtualPattern) { continue }
+            return $addr.IPAddress
+        }
+    }
+    $fallback = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and
+            $_.IPAddress -notlike '198.18.*' -and $_.IPAddress -notlike '198.19.*' -and
+            $_.InterfaceAlias -notmatch $virtualPattern
+        } |
+        Select-Object -First 1
+    if ($fallback) { return $fallback.IPAddress }
+    throw 'Unable to determine host LAN IPv4 address'
+}
+
+function Get-SimPackageDump {
+    param([string]$Serial, [string]$Package)
+    return (Invoke-SimAdbShell -Serial $Serial -Command "dumpsys package $Package" -TimeoutMs 60000).StdOut
+}
+
+function Get-SimPermissionStates {
+    param([string]$Serial, [string]$Package)
+    $dump = Get-SimPackageDump -Serial $Serial -Package $Package
+    $declared = @{}
+    $states = @{}
+    $inRequested = $false
+    foreach ($line in ($dump -split "`n")) {
+        if ($line -match '^\s*requested permissions:') { $inRequested = $true; continue }
+        if ($inRequested) {
+            if ($line -match '^\s*install permissions:') { $inRequested = $false }
+            elseif ($line -match '^\s+(android\.permission\.[A-Z0-9_]+)(:.*)?$') {
+                $declared[$Matches[1]] = $true
+            }
+        }
+        if ($line -match '^\s+(android\.permission\.[A-Z0-9_]+): granted=(true|false)') {
+            $perm = $Matches[1]
+            $granted = ($Matches[2] -eq 'true')
+            $states[$perm] = $granted
+            if (-not $declared.ContainsKey($perm)) { $declared[$perm] = $true }
+        }
+    }
+    $result = [ordered]@{}
+    foreach ($perm in ($declared.Keys | Sort-Object)) {
+        $result[$perm] = [ordered]@{
+            Declared = $true
+            Granted = $(if ($states.ContainsKey($perm)) { [bool]$states[$perm] } else { $false })
+        }
+    }
+    return $result
+}
+
+function Get-SimInstalledApk {
+    param([string]$Serial, [string]$Package)
+    $pathRes = Invoke-SimAdbShell -Serial $Serial -Command "pm path $Package" -AllowFail
+    $path = ''
+    foreach ($line in ($pathRes.StdOut -split "`n")) {
+        $t = $line.Trim()
+        if ($t.StartsWith('package:')) { $path = $t.Substring(8); break }
+    }
+    $info = [ordered]@{
+        Package = $Package
+        Installed = [bool]($path -and $pathRes.ExitCode -eq 0)
+        Path = $path
+        Sha256 = ''
+        VersionName = ''
+        VersionCode = ''
+        FirstInstallTime = ''
+        LastUpdateTime = ''
+    }
+    if (-not $info.Installed) { return [pscustomobject]$info }
+    $hashRes = Invoke-SimAdbShell -Serial $Serial -Command "sha256sum '$path'" -AllowFail
+    if ($hashRes.ExitCode -eq 0 -and $hashRes.StdOut -match '([0-9a-fA-F]{64})') {
+        $info.Sha256 = $Matches[1].ToUpperInvariant()
+    }
+    $dump = Get-SimPackageDump -Serial $Serial -Package $Package
+    if ($dump -match 'versionCode=(\d+)') { $info.VersionCode = $Matches[1] }
+    if ($dump -match 'versionName=([^\s]+)') { $info.VersionName = $Matches[1] }
+    if ($dump -match 'firstInstallTime=([^\n]+)') { $info.FirstInstallTime = $Matches[1].Trim() }
+    if ($dump -match 'lastUpdateTime=([^\n]+)') { $info.LastUpdateTime = $Matches[1].Trim() }
+    return [pscustomobject]$info
+}
+
+function Get-SimAppOpMode {
+    param([string]$Serial, [string]$Package, [string]$Op)
+    $res = Invoke-SimAdbShell -Serial $Serial -Command "appops get $Package $Op" -AllowFail
+    $text = $res.Output
+    foreach ($line in ($text -split "`n")) {
+        if ($line -match '^[A-Z0-9_]+:\s*(allow|deny|ignore|foreground|default|errored)') {
+            return $Matches[1]
+        }
+        if ($line -match 'Default mode:\s*(\w+)') {
+            return ('default:' + $Matches[1])
+        }
+    }
+    if ($text -match 'No operations') { return 'default:default' }
+    return 'unknown'
+}
+
+function Get-SimDeviceNetworkState {
+    param([string]$Serial)
+    $res = Invoke-SimAdbShell -Serial $Serial -Command "printf 'wifi=%s\n' `$(settings get global wifi_on); printf 'airplane=%s\n' `$(settings get global airplane_mode_on); printf 'data=%s\n' `$(settings get global mobile_data); ip -4 addr show wlan0 2>/dev/null | grep 'inet ' || true; dumpsys connectivity | grep -m1 'Active default network' || true" -AllowFail
+    $state = [ordered]@{ WifiOn = $null; AirplaneMode = $null; MobileData = $null; WlanIp = ''; ActiveNetwork = ''; Raw = $res.Output.Trim() }
+    foreach ($line in ($res.Output -split "`n")) {
+        if ($line -match '^wifi=(\d)') { $state.WifiOn = ($Matches[1] -eq '1') }
+        elseif ($line -match '^airplane=(\d)') { $state.AirplaneMode = ($Matches[1] -eq '1') }
+        elseif ($line -match '^data=(\d)') { $state.MobileData = ($Matches[1] -eq '1') }
+        elseif ($line -match 'inet (\d+\.\d+\.\d+\.\d+)/') { $state.WlanIp = $Matches[1] }
+        elseif ($line -match 'Active default network') { $state.ActiveNetwork = $line.Trim() }
+    }
+    return [pscustomobject]$state
+}
+
+function Get-SimDevicePowerState {
+    param([string]$Serial)
+    $res = Invoke-SimAdbShell -Serial $Serial -Command "dumpsys power | grep -E 'mWakefulness=|Display Power: state=' | head -4; dumpsys window | grep -E 'mDreamingLockscreen=|mShowingLockscreen=|isStatusBarKeyguard=' | head -6" -AllowFail
+    $state = [ordered]@{ Awake = $false; DisplayState = ''; KeyguardShowing = $false; Raw = $res.Output.Trim() }
+    foreach ($line in ($res.Output -split "`n")) {
+        $t = $line.Trim()
+        if ($t -match 'mWakefulness=(Awake|Asleep|Dozing|Dreaming)') { $state.Awake = ($Matches[1] -eq 'Awake') }
+        if ($t -match 'Display Power: state=(\w+)') { $state.DisplayState = $Matches[1] }
+        if ($t -match 'mDreamingLockscreen=true|mShowingLockscreen=true|isStatusBarKeyguard=true') { $state.KeyguardShowing = $true }
+    }
+    return [pscustomobject]$state
+}
+
+function Get-SimFileSha256 {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return '' }
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToUpperInvariant()
+}
+
+function Write-SimJson {
+    param([string]$Path, $Object)
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $json = $Object | ConvertTo-Json -Depth 12
+    [IO.File]::WriteAllText($Path, $json + "`n", (New-Object System.Text.UTF8Encoding($false)))
+}

@@ -47,6 +47,11 @@ android {
         }
     }
     buildTypes {
+        simDebug {
+            initWith debug
+            applicationIdSuffix ".sim"
+            matchingFallbacks = ['debug']
+        }
         release {
             if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
@@ -55,6 +60,8 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
+    // Instrumentation tests target only the isolated simDebug package.
+    testBuildType "simDebug"
 }
 
 repositories {
