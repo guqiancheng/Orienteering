@@ -321,16 +321,26 @@ if ($null -ne $pair) {
             }
 
             # Screen/keyguard preconditions: wake via keyevent and swipe non-secure keyguard only.
+            # 小米机型从息屏恢复可能耗时数秒，单次 KEYCODE_WAKEUP 会误报 DEVICE_ASLEEP，改为限时轮询。
             $power = Get-SimDevicePowerState -Serial $device.Serial
             if ($managed -and -not $power.Awake) {
-                [void](Invoke-SimAdbShell -Serial $device.Serial -Command "input keyevent KEYCODE_WAKEUP" -AllowFail)
-                Start-Sleep -Milliseconds 800
-                $power = Get-SimDevicePowerState -Serial $device.Serial
+                $wakeDeadline = (Get-Date).AddSeconds(10)
+                do {
+                    [void](Invoke-SimAdbShell -Serial $device.Serial -Command "input keyevent KEYCODE_WAKEUP" -AllowFail)
+                    Start-Sleep -Milliseconds 900
+                    $power = Get-SimDevicePowerState -Serial $device.Serial
+                } while (-not $power.Awake -and (Get-Date) -lt $wakeDeadline)
             }
             if ($managed -and $power.Awake -and $power.KeyguardShowing) {
                 [void](Invoke-SimAdbShell -Serial $device.Serial -Command "input swipe 540 1900 540 600 250" -AllowFail)
                 Start-Sleep -Milliseconds 900
                 $power = Get-SimDevicePowerState -Serial $device.Serial
+                if ($power.KeyguardShowing) {
+                    # 仅解除无安全锁的锁屏；设置过安全锁的设备仍由下方 DEVICE_LOCKED 阻断，口令不会被改动。
+                    [void](Invoke-SimAdbShell -Serial $device.Serial -Command "wm dismiss-keyguard" -AllowFail)
+                    Start-Sleep -Milliseconds 900
+                    $power = Get-SimDevicePowerState -Serial $device.Serial
+                }
             }
             $dev.power = $power
             $orig.power = $power

@@ -315,6 +315,8 @@ export async function runScenario(ctx: ScenarioContext): Promise<ScenarioResult>
   const deviceA = await openSimDevice('A');
   const deviceB = await openSimDevice('B');
   try {
+    await ensureScreenAwake(deviceA.serial);
+    await ensureScreenAwake(deviceB.serial);
     await configureServer(deviceA.page, ctx.baseUrl);
     await configureServer(deviceB.page, ctx.baseUrl);
     const a: DeviceSession = { handle: deviceA, serial: deviceA.serial, role: 'A' };
@@ -1037,6 +1039,25 @@ async function wakeAndUnlockNonSecure(serial: string): Promise<void> {
   if (!/showing=false/.test(keyguard())) {
     throw new EvidenceError('Non-secure keyguard still showing on ' + serial);
   }
+}
+
+/**
+ * 小米机型会在息屏或锁屏状态下暂停 WebView 渲染，CDP 点击会卡在可见性/稳定性判定上。
+ * 每个场景的首个 UI 动作前确认亮屏并解除无安全锁的锁屏；安全锁配置始终不变。
+ */
+async function ensureScreenAwake(serial: string): Promise<void> {
+  const asleep = () => /mWakefulness=(Asleep|Dozing)/.test(
+    shellResult(serial, "dumpsys power | grep -E 'mWakefulness=' | head -1").stdout);
+  const keyguardShowing = () => /^\s*showing=true\b/m.test(
+    shellResult(serial, "dumpsys window policy | grep -E 'showing=' | head -3").stdout);
+  const wakeDeadline = Date.now() + 10_000;
+  while (asleep() && Date.now() < wakeDeadline) {
+    shell(serial, 'input keyevent KEYCODE_WAKEUP');
+    await deviceDelay(900);
+  }
+  if (asleep()) throw new EvidenceError('Screen did not wake on ' + serial);
+  if (!keyguardShowing()) return;
+  await wakeAndUnlockNonSecure(serial);
 }
 
 function lockProof(device: DeviceSession, dir: string, label: string) {
