@@ -199,6 +199,21 @@ function Resolve-SimGateAndroidHome {
     return ''
 }
 
+function Get-SimGateCommandFirstLine {
+    param([Parameter(Mandatory = $true)][string]$Exe, [string[]]$Arguments = @())
+    $previousErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $lines = @(& $Exe @Arguments 2>&1 | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+        if ($lines.Count -gt 0) { return [string]$lines[0] }
+    } catch {
+        return ''
+    } finally {
+        $ErrorActionPreference = $previousErrorAction
+    }
+    return ''
+}
+
 function Get-SimGateToolchain {
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
@@ -212,25 +227,25 @@ function Get-SimGateToolchain {
     if ($JavaHome) {
         $javaExe = Join-Path $JavaHome 'bin\java.exe'
         if (Test-Path -LiteralPath $javaExe) {
-            $java = ((& $javaExe -version 2>&1 | Select-Object -First 1) -as [string]).Trim()
+            $java = Get-SimGateCommandFirstLine -Exe $javaExe -Arguments @('-version')
         }
     }
     $pythonVersion = ''
     if ($python) {
-        $pythonVersion = ((& $python --version 2>&1 | Select-Object -First 1) -as [string]).Trim()
+        $pythonVersion = Get-SimGateCommandFirstLine -Exe $python -Arguments @('--version')
     }
     $pnpmVersion = ''
     if ($pnpm) {
-        $pnpmVersion = ((& $pnpm --version 2>&1 | Select-Object -First 1) -as [string]).Trim()
+        $pnpmVersion = Get-SimGateCommandFirstLine -Exe $pnpm -Arguments @('--version')
     }
     $nodeVersion = ''
     if ($node) {
-        $nodeVersion = ((& $node --version 2>&1 | Select-Object -First 1) -as [string]).Trim()
+        $nodeVersion = Get-SimGateCommandFirstLine -Exe $node -Arguments @('--version')
     }
     $gitVersion = ''
     $git = Resolve-SimGateCommand -Name 'git.exe'
     if ($git) {
-        $gitVersion = ((& $git --version 2>&1 | Select-Object -First 1) -as [string]).Trim()
+        $gitVersion = Get-SimGateCommandFirstLine -Exe $git -Arguments @('--version')
     }
     $adbFallback = @()
     if ($AndroidHome) { $adbFallback += (Join-Path $AndroidHome 'platform-tools\adb.exe') }
