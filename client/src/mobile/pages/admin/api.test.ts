@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '../../../shared/api';
-import { loginEventAdmin } from './api';
+import { fetchRunTrackReference, loginEventAdmin } from './api';
 import { getSurveySessionDestination } from './session';
 
 const SERVER_A = 'http://server-a.test:8000';
@@ -85,5 +85,43 @@ describe('administrator login destination', () => {
     expect(getSurveySessionDestination(session, `${SERVER_A}/teama`)).toBeNull();
     expect(getSurveySessionDestination({ ...session, serverKey: `${SERVER_A}/teama` }, `${SERVER_A}/TeamA`))
       .toBeNull();
+  });
+});
+
+describe('run track reference', () => {
+  it('reads one run track reference from the shared endpoint with the admin token', async () => {
+    const body = {
+      run_id: 55,
+      event_id: 9,
+      entry_mode: 'LIGHTWEIGHT',
+      track_status: 'NONE',
+      segments: [],
+      registration: null,
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json(body));
+    vi.stubGlobal('fetch', fetch);
+
+    const result = await fetchRunTrackReference(55, 'fixture-admin-token');
+
+    expect(result).toEqual(body);
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe(`${SERVER_A}/api/v1/admin/runs/55/track-reference`);
+    expect(init?.method).toBe('GET');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-admin-token');
+  });
+
+  it('surfaces the shared error contract when the run is unavailable', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
+      Response.json(
+        { code: 'RUN_NOT_FOUND', message: '未找到对应的参赛记录。' },
+        { status: 404 },
+      ),
+    );
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(fetchRunTrackReference(999999, 'fixture-admin-token')).rejects.toMatchObject({
+      status: 404,
+      code: 'RUN_NOT_FOUND',
+    });
   });
 });
