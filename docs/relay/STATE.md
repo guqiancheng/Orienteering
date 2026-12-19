@@ -23,4 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | — | — | — | — | 当前无在途任务 | — | — | 待派发 `SIM-GATE` | 2026-12-19 |
+| SIM-GATE | feat/sim-gate | C:/Users/Administrator/.codex/worktrees/sim-gate/Orienteering | 7cda733f3fa6dd8fe5131a7062a62c53ac15ad1f | R1 | 已派发开发窗口（待负责人发送模板 1） | — | — | 交付后独立检验，勿重复派发 | 2026-12-19 |
