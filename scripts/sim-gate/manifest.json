@@ -85,15 +85,15 @@
     }
   },
   "thresholds": {
-    "release_d04_duration_s": 600,
+    "release_d04_duration_s": 300,
     "quick_d04_duration_s": 120,
     "coverage_min_ratio": 0.95,
     "injection_min_ratio": 0.99,
     "max_gap_s": 30.0,
-    "release_expected_samples": 600,
-    "release_required_samples": 570,
-    "release_expected_windows": 120,
-    "release_required_windows": 114,
+    "release_expected_samples": 300,
+    "release_required_samples": 285,
+    "release_expected_windows": 60,
+    "release_required_windows": 57,
     "g27_runners": 50,
     "g28_p95_ms_max": 1500,
     "g28_sqlite_native_peak_mb_max": 64

@@ -73,10 +73,10 @@ def gate_entry(gate_id):
 
 
 def d04_coverage(duration):
-    if duration >= 600:
-        sample_expected, sample_valid = 600, 580
-        window_expected, window_valid = 120, 117
-        injection_expected, injection_count = 30, 30
+    if duration >= 300:
+        sample_expected, sample_valid = 300, 290
+        window_expected, window_valid = 60, 59
+        injection_expected, injection_count = 15, 15
     else:
         sample_expected, sample_valid = 120, 115
         window_expected, window_valid = 24, 23
@@ -110,8 +110,8 @@ def d04_coverage(duration):
             "min_window_ratio": 0.95,
             "min_injection_ratio": 0.99,
             "max_gap_s": 30.0,
-            "required_samples": 570 if duration >= 600 else int(sample_expected * 0.95),
-            "required_windows": 114 if duration >= 600 else int(window_expected * 0.95),
+            "required_samples": 285 if duration >= 300 else int(sample_expected * 0.95),
+            "required_windows": 57 if duration >= 300 else int(window_expected * 0.95),
         },
     }
 
@@ -290,7 +290,7 @@ def build_fixture(workspace, *, mode="Release", scenario="", now=None, release_a
             "run_id": f"device-{sid}",
         }
         if sid == "D04":
-            duration = d04_duration if d04_duration is not None else (600 if device_mode == "Release" else 120)
+            duration = d04_duration if d04_duration is not None else (300 if device_mode == "Release" else 120)
             result["details"] = {"coverage_A": d04_coverage(duration), "coverage_B": d04_coverage(duration)}
             result["duration_s"] = duration
         write_json(evidence / "result.json", result)

@@ -37,7 +37,13 @@ function Save-SimDeviceState {
         appops = [ordered]@{
             sim_mock_location = Get-SimAppOpMode -Serial $Serial -Package $script:SimPackageName -Op 'android:mock_location'
             sim_schedule_exact_alarm = Get-SimAppOpMode -Serial $Serial -Package $script:SimPackageName -Op 'SCHEDULE_EXACT_ALARM'
+            sim_run_any_in_background = Get-SimAppOpMode -Serial $Serial -Package $script:SimPackageName -Op 'RUN_ANY_IN_BACKGROUND'
             location_mock_location = Get-SimAppOpMode -Serial $Serial -Package $script:SimLocationPackageName -Op 'android:mock_location'
+            location_run_any_in_background = Get-SimAppOpMode -Serial $Serial -Package $script:SimLocationPackageName -Op 'RUN_ANY_IN_BACKGROUND'
+        }
+        deviceidle = [ordered]@{
+            sim = [bool]((Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output -match "(?m)^(?:user,)?$([regex]::Escape($script:SimPackageName)),")
+            location = [bool]((Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output -match "(?m)^(?:user,)?$([regex]::Escape($script:SimLocationPackageName)),")
         }
         network = Get-SimNetworkSnapshot -Serial $Serial
         power = Get-SimPowerSnapshot -Serial $Serial
@@ -102,7 +108,9 @@ function Restore-SimAppOps {
     $specs = @(
         @{ Key = 'sim_mock_location'; Package = $script:SimPackageName; Op = 'android:mock_location' },
         @{ Key = 'sim_schedule_exact_alarm'; Package = $script:SimPackageName; Op = 'SCHEDULE_EXACT_ALARM' },
-        @{ Key = 'location_mock_location'; Package = $script:SimLocationPackageName; Op = 'android:mock_location' }
+        @{ Key = 'sim_run_any_in_background'; Package = $script:SimPackageName; Op = 'RUN_ANY_IN_BACKGROUND' },
+        @{ Key = 'location_mock_location'; Package = $script:SimLocationPackageName; Op = 'android:mock_location' },
+        @{ Key = 'location_run_any_in_background'; Package = $script:SimLocationPackageName; Op = 'RUN_ANY_IN_BACKGROUND' }
     )
     foreach ($spec in $specs) {
         $wantRaw = ''
@@ -233,6 +241,23 @@ function Restore-SimDeviceState {
     foreach ($entry in $appOps) {
         $steps += [ordered]@{ step = "appop:$($entry.key)"; ok = $entry.ok; expected = $entry.expected; actual = $entry.actual }
         if (-not $entry.ok) { $blockers += "appop_restore_failed:$($entry.key)" }
+    }
+    foreach ($key in @('sim', 'location')) {
+        $pkg = if ($key -eq 'sim') { $script:SimPackageName } else { $script:SimLocationPackageName }
+        if ($state.installed.$pkg -eq $false) { continue }
+        $wantWhitelisted = $false
+        if ($null -ne $state.deviceidle) { $wantWhitelisted = [bool]$state.deviceidle.$key }
+        $wlNow = (Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output
+        $isWhitelisted = [bool]($wlNow -match "(?m)^(?:user,)?$([regex]::Escape($pkg)),")
+        if ($isWhitelisted -ne $wantWhitelisted) {
+            $verb = if ($wantWhitelisted) { '+' } else { '-' }
+            [void](Invoke-SimAdbShell $Serial "dumpsys deviceidle whitelist $verb$pkg" -AllowFail)
+            Start-Sleep -Milliseconds 250
+        }
+        $wlAfter = (Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output
+        $isAfter = [bool]($wlAfter -match "(?m)^(?:user,)?$([regex]::Escape($pkg)),")
+        $steps += [ordered]@{ step = "deviceidle_whitelist:$key"; ok = ($isAfter -eq $wantWhitelisted); expected = $wantWhitelisted; actual = $isAfter }
+        if ($isAfter -ne $wantWhitelisted) { $blockers += "deviceidle_whitelist_restore_failed:$key" }
     }
 
     # 3. Remove test forwards/reverses and keep only the saved baseline.

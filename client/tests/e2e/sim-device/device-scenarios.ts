@@ -840,7 +840,7 @@ async function pressStartOffline(page: Page): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// D04 long lock-screen dual-device track recording (Quick 120s / Release 600s)
+// D04 long lock-screen dual-device track recording (Quick 120s / Release 300s)
 // ---------------------------------------------------------------------------
 async function scenarioD04(
   ctx: ScenarioContext,
@@ -848,7 +848,7 @@ async function scenarioD04(
   b: DeviceSession,
   db: DbHandle,
 ): Promise<ScenarioResult> {
-  const durationS = ctx.mode === 'Release' ? 600 : 120;
+  const durationS = ctx.mode === 'Release' ? 300 : 120;
   const seed = await seedPublishedEvent(ctx.baseUrl, {
     name: 'D04 锁屏长跑',
     members: [

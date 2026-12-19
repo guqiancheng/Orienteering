@@ -285,6 +285,33 @@ if ($null -ne $pair) {
                 Add-PreflightBlocker $dev 'SIM_APP_IS_MOCK_PROVIDER' "$SimPackage unexpectedly holds mock_location=allow"
             }
 
+            # Battery unrestricted for both test packages (equivalent to MIUI "无限制"):
+            # allow background activity and keep them in the Doze whitelist. Re-applied after
+            # every install because MIUI resets per-app battery policy on reinstall.
+            foreach ($pkg in @($SimPackage, $LocationPackage)) {
+                $key = if ($pkg -eq $SimPackage) { 'sim' } else { 'location' }
+                $orig.appops["${key}_run_any_in_background"] = Get-SimAppOpMode -Serial $device.Serial -Package $pkg -Op 'RUN_ANY_IN_BACKGROUND'
+                $wlBefore = (Invoke-SimAdbShell -Serial $device.Serial -Command 'dumpsys deviceidle whitelist' -AllowFail).Output
+                $orig.appops["${key}_deviceidle_whitelist"] = [bool]($wlBefore -match "(?m)^(?:user,)?$([regex]::Escape($pkg)),")
+            }
+            if (-not $NoGrant) {
+                foreach ($pkg in @($SimPackage, $LocationPackage)) {
+                    [void](Invoke-SimAdbShell -Serial $device.Serial -Command "appops set $pkg RUN_ANY_IN_BACKGROUND allow" -AllowFail)
+                    [void](Invoke-SimAdbShell -Serial $device.Serial -Command "dumpsys deviceidle whitelist +$pkg" -AllowFail)
+                }
+                Start-Sleep -Milliseconds 250
+            }
+            $wlAfter = (Invoke-SimAdbShell -Serial $device.Serial -Command 'dumpsys deviceidle whitelist' -AllowFail).Output
+            $dev.battery_unrestricted = [ordered]@{
+                sim_run_any_in_background = Get-SimAppOpMode -Serial $device.Serial -Package $SimPackage -Op 'RUN_ANY_IN_BACKGROUND'
+                location_run_any_in_background = Get-SimAppOpMode -Serial $device.Serial -Package $LocationPackage -Op 'RUN_ANY_IN_BACKGROUND'
+                sim_deviceidle_whitelisted = [bool]($wlAfter -match "(?m)^(?:user,)?$([regex]::Escape($SimPackage)),")
+                location_deviceidle_whitelisted = [bool]($wlAfter -match "(?m)^(?:user,)?$([regex]::Escape($LocationPackage)),")
+            }
+            if ($dev.battery_unrestricted.sim_run_any_in_background -ne 'allow' -or -not $dev.battery_unrestricted.sim_deviceidle_whitelisted) {
+                Add-PreflightBlocker $dev 'BATTERY_UNRESTRICTED_FAILED' "Unable to set battery unrestricted for ${SimPackage}: appop=$($dev.battery_unrestricted.sim_run_any_in_background) whitelist=$($dev.battery_unrestricted.sim_deviceidle_whitelisted)"
+            }
+
             # No adb reverse tunnel: business traffic must use the real LAN.
             $reverseRes = Invoke-SimAdb -Serial $device.Serial -Arguments @('reverse', '--list') -AllowFail
             $reverseEntries = @($reverseRes.StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })

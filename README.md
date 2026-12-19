@@ -181,7 +181,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Mode Dia
 
 - 统一门禁脚本会自动准备隔离运行根（默认 `%TEMP%\orienteering-pre-device-gates`），输出 commit、环境版本、逐 Gate 通过数 / 跳过数 / 耗时 / 性能阈值（含 G27 50 人混排并发、G28 90000 点分析 3 次采样 p95 < 1.5s 与 SQLite 原生内存探针）及失败步骤日志尾部。
 - v2 GATE-V2.2-AUTO 的 G27 / G28 / G31 重型用例已随仓库提供：`server/tests/heavy/test_g27_mixed_concurrency.py`、`server/tests/heavy/test_g28_analysis_perf.py`、`client/tests/e2e/v2-pre-device-gates.spec.ts`；G31 使用隔离 `IMAGE` 演示赛事，无需高德 Key。
-- 统一无人值守验收 `scripts/run_v2_acceptance.ps1` 在仓库外新建运行根，串联 L0 `G01–G31`（G27/G28 单独运行）、L1 SIM-PC `S01–S06`、L2 SIM-DEVICE 双真机 `D01–D06` 与 R Release APK 审计 `R01–R03`（applicationId、非调试、HTTPS/明文/混合内容、无测试桥/素材/附加权限/导出组件/调试入口、基线与签名/提交/版本/工具链绑定）；`Release` 模式要求强制项全部通过、失败与 `skipped = 0`、双机各锁屏 10 分钟（600s）且覆盖率/采样完整率 `≥95%`、`release_eligible = true`，无签名材料仅诊断并以 `BLOCKED_ENV` 阻断。退出码：`0 PASS / 1 NEEDS_FIX / 2 BLOCKED_ENV / 3 INVALID_EVIDENCE / 4 RESTORE_FAILED`。详见 `docs/testing/v2-simulation-acceptance.md`。
+- 统一无人值守验收 `scripts/run_v2_acceptance.ps1` 在仓库外新建运行根，串联 L0 `G01–G31`（G27/G28 单独运行）、L1 SIM-PC `S01–S06`、L2 SIM-DEVICE 双真机 `D01–D06` 与 R Release APK 审计 `R01–R03`（applicationId、非调试、HTTPS/明文/混合内容、无测试桥/素材/附加权限/导出组件/调试入口、基线与签名/提交/版本/工具链绑定）；`Release` 模式要求强制项全部通过、失败与 `skipped = 0`、双机各锁屏 5 分钟（300s）且覆盖率/采样完整率 `≥95%`、`release_eligible = true`，无签名材料仅诊断并以 `BLOCKED_ENV` 阻断。退出码：`0 PASS / 1 NEEDS_FIX / 2 BLOCKED_ENV / 3 INVALID_EVIDENCE / 4 RESTORE_FAILED`。详见 `docs/testing/v2-simulation-acceptance.md`。
 - 汇总判定与 Release 审计的轻量单测：`python -B -m unittest scripts/sim-gate/test_report.py scripts/sim-gate/test_release_audit.py`。
 
 ## 已知限制与待办

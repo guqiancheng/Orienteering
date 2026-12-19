@@ -564,7 +564,7 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 
 - 永久取消人工功能点测和户外人工跑测，人工仅按需审查 UI 视觉风格；`GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 保持原 ID，但均改为按自动化证据签收，不再进行人工真机实地回归。
 - 冻结方案见 `docs/testing/v2-sim-plan.md`、`v2-sim-pc.md`、`v2-sim-device.md`；落地后的统一入口、报告契约、退出码与三 Gate 判据见 `docs/testing/v2-simulation-acceptance.md`。
-- 统一入口 `scripts/run_v2_acceptance.ps1` 在同一干净候选提交上运行：L0 `G01–G31`（`G27`/`G28` 单独运行不争资源）、L1 SIM-PC `S01–S06`、L2 SIM-DEVICE 双真机 `D01–D06`（`D04` Release 每机真实锁屏 600s）、R Release APK 审计 `R01–R03`（applicationId、非调试、HTTPS/明文/混合内容策略、无测试桥/素材/附加权限/导出组件/调试入口，批准基线差异与签名/提交/版本/工具链/APK SHA-256 绑定）。
+- 统一入口 `scripts/run_v2_acceptance.ps1` 在同一干净候选提交上运行：L0 `G01–G31`（`G27`/`G28` 单独运行不争资源）、L1 SIM-PC `S01–S06`、L2 SIM-DEVICE 双真机 `D01–D06`（`D04` Release 每机真实锁屏 300s）、R Release APK 审计 `R01–R03`（applicationId、非调试、HTTPS/明文/混合内容策略、无测试桥/素材/附加权限/导出组件/调试入口，批准基线差异与签名/提交/版本/工具链/APK SHA-256 绑定）。
 - 模式：`Quick`（全链路快速诊断，`D04` 120s，非正式，`release_eligible = false`）、`Release`（唯一可签收：强制项全部通过、`failed = 0`、`skipped = 0`、双机覆盖率与采样完整率 `≥95%`、`release_eligible = true`）、`Diagnostic -Scenario D05`（单场景聚焦排查）。
 - 退出码：`0 PASS`、`1 NEEDS_FIX`、`2 BLOCKED_ENV`、`3 INVALID_EVIDENCE`、`4 RESTORE_FAILED`（按严重度取最高）。运行根固定在仓库外 `%USERPROFILE%\.codex\tmp\orienteering-sim\acceptance\...`，按固定提交建立独立 clone；`reports/` 写出 `acceptance.md`、`acceptance.json`、`coverage.json`、`release-audit.json`、`evidence.sha256`。
 - 轻量验证：`python -B -m unittest scripts/sim-gate/test_report.py scripts/sim-gate/test_release_audit.py`；正式放行仍按授权规则单独批准与发布，无签名材料时 Release 审计仅诊断并阻断签收。

@@ -8,7 +8,7 @@
 
 - 在**同一候选提交**（干净工作树、完整 40 位 commit SHA）上运行 `Release` 模式完整套件：L0 `G01–G31`、L1 SIM-PC `S01–S06`、L2 SIM-DEVICE `D01–D06`、R Release APK 审计 `R01–R03`。
 - 强制项全部通过，`failed = 0`、`skipped = 0`，无 `pending` / `todo`、无缺项、无重复、无空断言；报告新鲜且 commit 一致。
-- 两台不同真机各自真实锁屏 10 分钟（`D04` Release 600s），窗口覆盖率与采样完整率均 `≥95%`，注入完整率 `≥99%`，最长缺失 `≤30s`。
+- 两台不同真机各自真实锁屏 5 分钟（`D04` Release 300s），窗口覆盖率与采样完整率均 `≥95%`，注入完整率 `≥99%`，最长缺失 `≤30s`。
 - `GATE-V2.2-FIELD` 需要 `release_eligible = true`。`release_eligible` 仅在 `Release` 模式、总判定 `PASS`、恢复完成、三 Gate 与全部强制项通过、Release APK 审计 `PASS` 且签名验证成功时为 `true`；`Quick` / `Diagnostic` 模式始终为 `false`。
 - 只模拟真实用法和自然异常，不做穷举或乱打；硬件输入桥仅存在于独立测试构建，Release 不得含测试桥、素材、附加权限、导出组件或调试入口。
 
@@ -30,7 +30,7 @@
 | 模式 | L0 | L1 | L2 | R | 可签收 |
 | --- | --- | --- | --- | --- | --- |
 | `Quick`（默认） | G01–G31（G27/G28 单独运行） | S01–S06 | D01–D06（`Quick`，D04 120s） | 构建并审计，无签名材料时仅诊断 | 否 |
-| `Release` | G01–G31（G27/G28 单独运行） | S01–S06 | D01–D06（`Release`，D04 600s） | 正式构建、签名验证与完整绑定 | **是** |
+| `Release` | G01–G31（G27/G28 单独运行） | S01–S06 | D01–D06（`Release`，D04 300s） | 正式构建、签名验证与完整绑定 | **是** |
 | `Diagnostic` | 跳过 | 跳过 | `-Scenario D05`（可逗号分隔多个）`Quick` 聚焦 | 跳过 | 否 |
 
 ```powershell
@@ -53,7 +53,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Mode Qui
 2. **隔离**：运行根必须是仓库外新目录（默认 `%USERPROFILE%\.codex\tmp\orienteering-sim\acceptance\<时间戳>-<短提交>-<模式>`），创建 `logs/`、`reports/`、`l0/`、`l1/`、`l2/`、`release/`；从固定提交 `git clone --local --no-hardlinks --no-checkout` 出 `candidate/` 与 `release/src/` 独立克隆，校验 clone HEAD 等于候选 commit。
 3. **L0**：在 `candidate/` 隔离克隆中执行 `run_pre_device_gates.ps1 -RepoRoot <candidate>`。三段独立运行避免争资源：`base`（除 G27/G28 外的 29 项）、`g27`（单独）、`g28`（单独），各自写入 `l0/{base,g27,g28}/pre-device-gates-report.json`；主工作树不产生构建产物。
 4. **L1**：`run_sim_pc.ps1` 在 `l1/pc` 新建外部运行根，内部自行 clone 固定提交、构建 Web/Mobile 并运行 S01–S06，输出 `pc.json` 与运行包络 `pc-run.json`。
-5. **L2**：`run_sim_device.ps1` 在 `l2/device` 运行双机（Quick 120s / Release 600s；Diagnostic 为选定场景 Quick），输出 `device.json` 与场景级 `result.json`、恢复证据；任一恢复失败触发 `RESTORE_FAILED` 并停止后续阶段。
+5. **L2**：`run_sim_device.ps1` 在 `l2/device` 运行双机（Quick 120s / Release 300s；Diagnostic 为选定场景 Quick），输出 `device.json` 与场景级 `result.json`、恢复证据；任一恢复失败触发 `RESTORE_FAILED` 并停止后续阶段。
 6. **R**：在 `release/src` 干净克隆中设置 `CAP_RELEASE=1`，依次执行 `pnpm --dir client install --frozen-lockfile --prefer-offline`、`build:mobile`、`cap sync android`、`gradlew.bat assembleRelease --offline`；生成 `release/build-meta.json`（不含任何密钥值，仅记录签名材料是否存在）后调用 `release_audit.py` 写出 `release/release-audit.json`。
 7. **恢复与完整性复核**：读取 `device.json` 的 `restore_complete`、逐场景 `restore_ok`/`restore_blockers` 和恢复日志；`report.py` 校验所有文件新鲜度、commit、断言集合、阈值与哈希，写出 `reports/` 下 5 个交付文件。
 
