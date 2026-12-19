@@ -11,6 +11,8 @@ import {
   downloadEventArtifact,
   getAdminAthleteHistory,
   getAdminEvent,
+  getEventAnalysis,
+  getTrackSegments,
   importAdminAthletes,
   isArtifactMockEnabled,
   isDraftEventStatus,
@@ -21,6 +23,7 @@ import {
   publishEvent,
   readImageDraftIntent,
   renderEventArtifacts,
+  renderEventPosterWithHeatmap,
   saveImageDraftIntent,
   unpublishEvent,
   updateAdminAthlete,
@@ -345,6 +348,72 @@ describe('real artifact endpoints', () => {
       message: '高德底图暂时不可用',
     });
     await expect(publishEvent(event)).rejects.toMatchObject({ status: 503 });
+  });
+});
+
+describe('coach analysis endpoints', () => {
+  it('loads event analysis with the scope query and admin bearer token', async () => {
+    const fixture = {
+      event_id: 9,
+      scope: 'TRAINING' as const,
+      generated_at: 1_700_000_000_000,
+      cache_key: 'analysis:v1:9:TRAINING:10:2',
+      track_count: 1,
+      segment_count: 2,
+      point_count: 120,
+    };
+    const fetchImpl = fetchMock().mockResolvedValue(jsonResponse(fixture));
+
+    await expect(getEventAnalysis(9, 'TRAINING')).resolves.toEqual(fixture);
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe('/api/v1/admin/events/9/analysis?scope=TRAINING');
+    expect(init?.method).toBe('GET');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer unit-test-token');
+  });
+
+  it('lazily loads ordered segments for one owner', async () => {
+    const fixture = {
+      owner_type: 'RACE' as const,
+      owner_id: 11,
+      event_id: 9,
+      track_status: 'UPLOADED' as const,
+      segments: [],
+    };
+    const fetchImpl = fetchMock().mockResolvedValue(jsonResponse(fixture));
+
+    await expect(getTrackSegments('RACE', 11)).resolves.toEqual(fixture);
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe('/api/v1/admin/tracks/RACE/11/segments');
+    expect(init?.method).toBe('GET');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer unit-test-token');
+  });
+
+  it('passes include_track_heatmap to the poster request only when requested', async () => {
+    const fetchImpl = fetchMock()
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        }),
+      );
+
+    await renderEventPosterWithHeatmap(9, true);
+    await renderEventPosterWithHeatmap(9, false);
+
+    expect(fetchImpl.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      ['/api/v1/admin/events/9/poster', 'POST'],
+      ['/api/v1/admin/events/9/poster', 'POST'],
+    ]);
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
+      include_track_heatmap: true,
+    });
+    expect(JSON.parse(String(fetchImpl.mock.calls[1][1]?.body))).toEqual({});
   });
 });
 

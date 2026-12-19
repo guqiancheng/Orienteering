@@ -5,7 +5,7 @@ import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, StatusPulse } from '../ui';
 import { TelemetryBento } from './TelemetryBento';
 import { RoutePreview } from './RoutePreview';
-import { WEB_ROUTES, eventCoursePath, eventMapStudioPath } from '../paths';
+import { WEB_ROUTES, eventCoachAnalysisPath, eventCoursePath, eventMapStudioPath } from '../paths';
 import {
   clearImageDraftIntent,
   deleteAdminEvent,
@@ -263,6 +263,26 @@ export function EventDetailPage() {
                     }
                   >
                     查看历史详情
+                  </Button>
+                </div>
+              </Card>
+            ) : null}
+
+            {event.status !== 'DRAFT' ? (
+              <Card className="grid gap-3" aria-labelledby="event-coach-analysis-title">
+                <h2 id="event-coach-analysis-title" className="text-xl font-bold">
+                  教练分析台
+                </h2>
+                <p className="text-sm leading-6 text-tactical-muted">
+                  查看正式赛/训练/对比轨迹热力叠图、IMAGE 配准精度、分段绕行系数与停顿热点，并按需懒加载完整分段回放。
+                </p>
+                <div>
+                  <Button
+                    variant="secondary"
+                    data-testid="event-coach-analysis-entry"
+                    onClick={() => navigate(eventCoachAnalysisPath(event.id))}
+                  >
+                    进入教练分析台
                   </Button>
                 </div>
               </Card>

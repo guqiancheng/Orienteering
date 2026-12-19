@@ -15,6 +15,7 @@ import { WEB_ROUTES } from './paths';
 export {
   WEB_ROUTES,
   athleteHistoryPath,
+  eventCoachAnalysisPath,
   eventCoursePath,
   eventDetailPath,
   eventMapStudioPath,
@@ -23,6 +24,11 @@ export {
 // Web-OCAD 制图工作台（Paper.js 矢量引擎）单独成块，按需加载，不影响既有页面首屏。
 const MapStudioPage = lazy(() =>
   import('./map-studio/MapStudioPage').then((module) => ({ default: module.MapStudioPage })),
+);
+
+// 教练分析台单独成块，按需加载，不影响既有页面首屏。
+const CoachAnalysisPage = lazy(() =>
+  import('./pages/CoachAnalysisPage').then((module) => ({ default: module.CoachAnalysisPage })),
 );
 
 function MapStudioFallback() {
@@ -42,6 +48,7 @@ export interface WebRouteElements {
   eventNew?: ReactNode;
   eventDetail?: ReactNode;
   eventCourse?: ReactNode;
+  eventAnalysis?: ReactNode;
   mapStudio?: ReactNode;
   eventMapStudio?: ReactNode;
   history?: ReactNode;
@@ -95,6 +102,16 @@ function WebRoutes({ elements = {} }: { elements?: WebRouteElements }) {
       <Route
         path={WEB_ROUTES.EVENT_COURSE}
         element={elements.eventCourse ?? <EventCoursePage />}
+      />
+      <Route
+        path={WEB_ROUTES.COACH_ANALYSIS}
+        element={
+          elements.eventAnalysis ?? (
+            <Suspense fallback={<MapStudioFallback />}>
+              <CoachAnalysisPage />
+            </Suspense>
+          )
+        }
       />
       <Route
         path={WEB_ROUTES.MAP_STUDIO}
