@@ -24,3 +24,4 @@
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | SIM-PC | feat/sim-pc | C:/Users/Administrator/.codex/worktrees/sim-pc/Orienteering | 482b27f725a91fb5c668e73eaa91d7976537b73d | R1 | 负责人指定当前代办会话直接开发 | — | — | 交付后独立检验，勿重复派发 | 2026-12-19 |
+| V2-TRACK-COLD-RECOVERY | feat/v2-track-cold-recovery | C:/Users/Administrator/.codex/worktrees/v2-track-cold-recovery/Orienteering | 80afc48771be01abdc90153a06d8cb6379f662a7 | R1 | 已派发开发窗口（待负责人发送模板 1） | — | — | 交付后独立检验，勿重复派发 | 2026-12-19 |
