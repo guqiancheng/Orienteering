@@ -502,12 +502,60 @@ export function previewKey(preview: Pick<TrackPreview, 'owner_type' | 'owner_id'
   return `${preview.owner_type}:${preview.owner_id}`;
 }
 
+export const REPLAY_GAP_PAUSE_MS = 1_000;
+export const REPLAY_SPEED_OPTIONS = [1, 4, 16, 64] as const;
+export type ReplaySpeed = (typeof REPLAY_SPEED_OPTIONS)[number];
+
+export const REPLAY_GAP_REASON_LABELS: Record<string, string> = {
+  BOOT_CHANGE: '跨开机周期',
+  DEVICE_CHANGE: '跨设备切换',
+  MISSING_SEGMENT: '缺失分段',
+};
+
+export function replayGapReasonLabel(reason?: string | null): string {
+  if (!reason) return '断档';
+  return REPLAY_GAP_REASON_LABELS[reason] ?? reason;
+}
+
 export interface ReplayPoint {
   lngWgs84: number;
   latWgs84: number;
+  /** 分段内相对该段起点的原始时间（毫秒）。 */
   elapsedMs: number;
+  /** start_elapsed_ms + elapsed_ms，仅同一开机周期内可比。 */
+  sourceAbsoluteMs: number;
+  /** 连续可比较区间序号（同设备同开机周期且中间不缺段）。 */
+  chainIndex: number;
+  /** 当前连续区间内相对该链首点的有效计时。 */
+  chainElapsedMs: number;
+  /** 全局回放时间轴位置（含断档示意停留占位）。 */
+  timelineMs: number;
   segmentIndex: number;
+  segmentKey: string;
+  startBootId: string;
   gapBefore: boolean;
+  gapReason: string | null;
+  missingKeysBefore: string[];
+}
+
+export interface ReplayGap {
+  pointIndex: number;
+  segmentIndex: number;
+  reason: string;
+  missingKeys: string[];
+  /** 断档示意停留结束、新连续链首点所在的时间轴位置。 */
+  timelineMs: number;
+}
+
+export interface ReplayChain {
+  chainIndex: number;
+  startPointIndex: number;
+  endPointIndex: number;
+  startTimelineMs: number;
+  endTimelineMs: number;
+  durationMs: number;
+  startBootId: string;
+  gapReason: string | null;
 }
 
 export interface ReplayTrack {
@@ -516,8 +564,14 @@ export interface ReplayTrack {
   expectedCount: number;
   uploadedKeys: string[];
   missingKeys: string[];
+  leadingMissingKeys: string[];
   gaps: number[];
+  gapDetails: ReplayGap[];
+  chains: ReplayChain[];
+  /** 所有连续区间有效时长之和，不含断档示意停留。 */
   durationMs: number;
+  /** 完整回放时间轴长度（含断档示意停留）。 */
+  playbackDurationMs: number;
   totalDistanceM: number;
 }
 
@@ -530,51 +584,271 @@ export function findMissingSegmentKeys(
   return expected.filter((key) => !uploaded.has(key));
 }
 
+function segmentDeviceId(segmentKey: string): string {
+  return segmentKey.split(':', 1)[0];
+}
+
+function expectedMissingKeysBetween(
+  expected: string[] | null | undefined,
+  uploadedSet: Set<string>,
+  previousKey: string | null,
+  currentKey: string,
+): string[] {
+  if (!expected || expected.length === 0) return [];
+  const currentIndex = expected.indexOf(currentKey);
+  if (currentIndex < 0) return [];
+  if (previousKey === null) {
+    return expected.slice(0, currentIndex).filter((key) => !uploadedSet.has(key));
+  }
+  const previousIndex = expected.indexOf(previousKey);
+  if (previousIndex < 0 || currentIndex <= previousIndex) return [];
+  return expected
+    .slice(previousIndex + 1, currentIndex)
+    .filter((key) => !uploadedSet.has(key));
+}
+
 export function buildReplayTrack(response?: TrackSegments | null): ReplayTrack {
   const segments = response?.segments ?? [];
+  const expected = response?.expected_track_segments ?? null;
+  const uploadedKeys = segments.map((segment) => segment.segment_key);
+  const uploadedSet = new Set(uploadedKeys);
+  const missingKeys = findMissingSegmentKeys(expected, segments);
   const points: ReplayPoint[] = [];
   const gaps: number[] = [];
-  let durationMs = 0;
+  const gapDetails: ReplayGap[] = [];
+  const chains: ReplayChain[] = [];
   let totalDistanceM = 0;
+  let leadingMissingKeys: string[] = [];
+  let currentChain: ReplayChain | null = null;
+  let chainStartSourceMs = 0;
+  let chainOffsetTimelineMs = 0;
+  let previousTimelineMs = 0;
+  let previousChainElapsedMs = 0;
+  let previousBootId: string | null = null;
+  let previousDeviceId: string | null = null;
+  let previousSegmentKey: string | null = null;
+
   segments.forEach((segment, segmentIndex) => {
     const segmentPoints = segment.points ?? [];
     if (isFiniteNumber(segment.total_distance_m)) totalDistanceM += segment.total_distance_m;
-    let minElapsed = Number.POSITIVE_INFINITY;
-    let maxElapsed = Number.NEGATIVE_INFINITY;
+    const bootId = segment.start_boot_id;
+    const deviceId = segmentDeviceId(segment.segment_key);
+    if (segmentIndex === 0) {
+      leadingMissingKeys = expectedMissingKeysBetween(
+        expected,
+        uploadedSet,
+        null,
+        segment.segment_key,
+      );
+    }
+    const missingKeysBefore =
+      segmentIndex > 0
+        ? expectedMissingKeysBetween(
+            expected,
+            uploadedSet,
+            previousSegmentKey,
+            segment.segment_key,
+          )
+        : [];
+    let gapReason: string | null = null;
+    if (segmentIndex > 0) {
+      if (segment.break_before) {
+        gapReason =
+          segment.break_reason ??
+          (bootId !== previousBootId
+            ? 'BOOT_CHANGE'
+            : deviceId !== previousDeviceId
+              ? 'DEVICE_CHANGE'
+              : 'BOOT_CHANGE');
+      } else if (bootId !== previousBootId) {
+        gapReason = 'BOOT_CHANGE';
+      } else if (deviceId !== previousDeviceId) {
+        gapReason = 'DEVICE_CHANGE';
+      }
+      if (missingKeysBefore.length > 0 && gapReason === null) {
+        gapReason = 'MISSING_SEGMENT';
+      }
+    }
+
     segmentPoints.forEach((point, pointIndex) => {
-      const gapBefore =
-        pointIndex === 0 && segmentIndex > 0 && Boolean(segment.break_before);
-      if (gapBefore) gaps.push(points.length);
+      const sourceAbsoluteMs = segment.start_elapsed_ms + point.elapsed_ms;
+      const startsNewChain =
+        currentChain === null || (pointIndex === 0 && segmentIndex > 0 && gapReason !== null);
+      let activeChain = currentChain;
+      if (startsNewChain) {
+        if (activeChain !== null) {
+          chainOffsetTimelineMs = previousTimelineMs + REPLAY_GAP_PAUSE_MS;
+        } else {
+          chainOffsetTimelineMs = 0;
+        }
+        chainStartSourceMs = sourceAbsoluteMs;
+        previousChainElapsedMs = 0;
+        const createdChain: ReplayChain = {
+          chainIndex: chains.length,
+          startPointIndex: points.length,
+          endPointIndex: points.length,
+          startTimelineMs: chainOffsetTimelineMs,
+          endTimelineMs: chainOffsetTimelineMs,
+          durationMs: 0,
+          startBootId: bootId,
+          gapReason: chains.length > 0 ? (gapReason ?? 'BOOT_CHANGE') : null,
+        };
+        chains.push(createdChain);
+        activeChain = createdChain;
+        currentChain = createdChain;
+        if (chains.length > 1) {
+          gaps.push(points.length);
+          gapDetails.push({
+            pointIndex: points.length,
+            segmentIndex,
+            reason: gapReason ?? 'BOOT_CHANGE',
+            missingKeys: [...missingKeysBefore],
+            timelineMs: chainOffsetTimelineMs,
+          });
+        }
+      }
+      if (activeChain === null) return;
+      const chainElapsedMs = Math.max(previousChainElapsedMs, sourceAbsoluteMs - chainStartSourceMs);
+      const timelineMs = chainOffsetTimelineMs + chainElapsedMs;
+      const pointGapBefore = startsNewChain && chains.length > 1;
       points.push({
         lngWgs84: point.lng_wgs84,
         latWgs84: point.lat_wgs84,
         elapsedMs: point.elapsed_ms,
+        sourceAbsoluteMs,
+        chainIndex: activeChain.chainIndex,
+        chainElapsedMs,
+        timelineMs,
         segmentIndex,
-        gapBefore,
+        segmentKey: segment.segment_key,
+        startBootId: bootId,
+        gapBefore: pointGapBefore,
+        gapReason: pointGapBefore ? (gapReason ?? 'BOOT_CHANGE') : null,
+        missingKeysBefore: pointGapBefore ? [...missingKeysBefore] : [],
       });
-      if (isFiniteNumber(point.elapsed_ms)) {
-        if (point.elapsed_ms < minElapsed) minElapsed = point.elapsed_ms;
-        if (point.elapsed_ms > maxElapsed) maxElapsed = point.elapsed_ms;
-      }
+      activeChain.endPointIndex = points.length - 1;
+      activeChain.endTimelineMs = timelineMs;
+      activeChain.durationMs = timelineMs - activeChain.startTimelineMs;
+      previousTimelineMs = timelineMs;
+      previousChainElapsedMs = chainElapsedMs;
     });
-    if (Number.isFinite(minElapsed) && Number.isFinite(maxElapsed) && maxElapsed >= minElapsed) {
-      durationMs += maxElapsed - minElapsed;
-    }
+    previousBootId = bootId;
+    previousDeviceId = deviceId;
+    previousSegmentKey = segment.segment_key;
   });
-  const uploadedKeys = segments.map((segment) => segment.segment_key);
+
+  const durationMs = chains.reduce((sum, chain) => sum + chain.durationMs, 0);
+  const playbackDurationMs = points.length > 0 ? points[points.length - 1].timelineMs : 0;
   return {
     points,
     segmentCount: segments.length,
-    expectedCount: response?.expected_track_segments?.length ?? 0,
+    expectedCount: expected?.length ?? 0,
     uploadedKeys,
-    missingKeys: findMissingSegmentKeys(response?.expected_track_segments, segments),
+    missingKeys,
+    leadingMissingKeys,
     gaps,
+    gapDetails,
+    chains,
     durationMs,
+    playbackDurationMs,
     totalDistanceM,
   };
 }
 
-/** 连续段合并为一条折线；break_before 处断开为新组以标出断档。 */
+export interface ReplayFrame {
+  timelineMs: number;
+  pointIndex: number;
+  chainIndex: number;
+  chainElapsedMs: number;
+  lngWgs84: number;
+  latWgs84: number;
+  inGap: boolean;
+  upcomingGap: ReplayGap | null;
+}
+
+/** 按全局回放时间轴取帧：同一连续链内按真实时间线性插值，断档示意区间保持上一链末点。 */
+export function replayFrameAt(track: ReplayTrack, timelineMs: number): ReplayFrame | null {
+  const points = track.points;
+  if (points.length === 0) return null;
+  const maxTimeline = track.playbackDurationMs;
+  const clamped = Math.max(
+    0,
+    Math.min(isFiniteNumber(timelineMs) ? timelineMs : 0, maxTimeline),
+  );
+  let index = 0;
+  for (let cursor = 0; cursor < points.length; cursor += 1) {
+    if (points[cursor].timelineMs <= clamped) index = cursor;
+    else break;
+  }
+  const current = points[index];
+  const next = points[index + 1];
+  if (!next) {
+    return {
+      timelineMs: clamped,
+      pointIndex: index,
+      chainIndex: current.chainIndex,
+      chainElapsedMs: current.chainElapsedMs,
+      lngWgs84: current.lngWgs84,
+      latWgs84: current.latWgs84,
+      inGap: false,
+      upcomingGap: null,
+    };
+  }
+  const upcomingGap = next.gapBefore
+    ? (track.gapDetails.find((gap) => gap.pointIndex === index + 1) ?? {
+        pointIndex: index + 1,
+        segmentIndex: next.segmentIndex,
+        reason: next.gapReason ?? 'BOOT_CHANGE',
+        missingKeys: [...next.missingKeysBefore],
+        timelineMs: next.timelineMs,
+      })
+    : null;
+  if (upcomingGap && clamped < next.timelineMs) {
+    return {
+      timelineMs: clamped,
+      pointIndex: index,
+      chainIndex: current.chainIndex,
+      chainElapsedMs: current.chainElapsedMs,
+      lngWgs84: current.lngWgs84,
+      latWgs84: current.latWgs84,
+      inGap: true,
+      upcomingGap,
+    };
+  }
+  const span = next.timelineMs - current.timelineMs;
+  const fraction = span > 0 ? Math.max(0, Math.min(1, (clamped - current.timelineMs) / span)) : 1;
+  return {
+    timelineMs: clamped,
+    pointIndex: index,
+    chainIndex: current.chainIndex,
+    chainElapsedMs:
+      current.chainElapsedMs + (next.chainElapsedMs - current.chainElapsedMs) * fraction,
+    lngWgs84: current.lngWgs84 + (next.lngWgs84 - current.lngWgs84) * fraction,
+    latWgs84: current.latWgs84 + (next.latWgs84 - current.latWgs84) * fraction,
+    inGap: false,
+    upcomingGap: null,
+  };
+}
+
+/** 按真实墙钟增量与倍速推进时间轴，并钳制到播放终点。 */
+export function advanceReplayTimeline(
+  track: ReplayTrack,
+  currentMs: number,
+  wallDeltaMs: number,
+  speed = 1,
+): { timelineMs: number; ended: boolean } {
+  const max = track.playbackDurationMs;
+  const safeCurrent = Math.max(
+    0,
+    Math.min(isFiniteNumber(currentMs) ? currentMs : 0, max),
+  );
+  const safeDelta = isFiniteNumber(wallDeltaMs) && wallDeltaMs > 0 ? wallDeltaMs : 0;
+  const safeSpeed = isFiniteNumber(speed) && speed > 0 ? speed : 1;
+  const next = Math.min(max, safeCurrent + safeDelta * safeSpeed);
+  return { timelineMs: next, ended: max <= 0 || next >= max };
+}
+
+/** 连续段合并为一条折线；break_before（跨开机/跨设备/缺段）处断开为新组以标出断档。 */
 export function groupReplaySegments(track: ReplayTrack): ReplayPoint[][] {
   const groups: ReplayPoint[][] = [];
   for (const point of track.points) {

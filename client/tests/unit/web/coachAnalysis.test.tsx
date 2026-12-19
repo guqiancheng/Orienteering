@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
   ANALYSIS_SCOPE_OPTIONS,
+  REPLAY_GAP_PAUSE_MS,
+  advanceReplayTimeline,
   buildHeatmapCells,
   buildReplayTrack,
   createImageProjector,
@@ -19,6 +21,8 @@ import {
   heatmapCellQuad,
   normalizeAnalysisScope,
   previewKey,
+  replayFrameAt,
+  replayGapReasonLabel,
   wgs84ToGcj02,
   type Checkpoint,
   type EventAnalysis,
@@ -30,7 +34,7 @@ import { CoachAnalysisMap } from '../../../src/web/analysis/CoachAnalysisMap';
 import { RegistrationPanel } from '../../../src/web/analysis/RegistrationPanel';
 import { LegDetourTable } from '../../../src/web/analysis/LegDetourTable';
 import { StopHotspotPanel } from '../../../src/web/analysis/StopHotspotPanel';
-import { SegmentReplayPanel } from '../../../src/web/analysis/SegmentReplayPanel';
+import { ReplayStage, SegmentReplayPanel } from '../../../src/web/analysis/SegmentReplayPanel';
 import { CoachAnalysisPage } from '../../../src/web/pages/CoachAnalysisPage';
 import { ArtifactPanel } from '../../../src/web/pages/ArtifactPanel';
 import { WEB_ROUTES, eventCoachAnalysisPath } from '../../../src/web/paths';
@@ -400,81 +404,431 @@ describe('WGS-84 to GCJ-02 and IMAGE pixel projector', () => {
 });
 
 describe('lazy replay track building', () => {
-  const segments: TrackSegmentDetail[] = [
-    {
-      id: 1,
+  function makeSegment(
+    overrides: Partial<TrackSegmentDetail> & Pick<TrackSegmentDetail, 'id' | 'segment_key' | 'segment_seq'>,
+  ): TrackSegmentDetail {
+    return {
       owner_type: 'RACE',
       owner_id: 11,
       event_id: 9,
+      start_boot_id: 'boot-1',
+      start_elapsed_ms: 0,
+      content_sha256: `sha-${overrides.id}`,
+      point_count: overrides.points?.length ?? 0,
+      cleaned_point_count: overrides.points?.length ?? 0,
+      total_distance_m: 10,
+      uploaded_at: 1_000,
+      break_before: false,
+      break_reason: null,
+      ...overrides,
+    };
+  }
+
+  const sameBootSegments: TrackSegmentDetail[] = [
+    makeSegment({
+      id: 1,
+      segment_key: 'devA:1:1',
+      segment_seq: 1,
+      start_boot_id: 'boot-1',
+      start_elapsed_ms: 100,
+      total_distance_m: 20,
+      points: [
+        { lng_wgs84: 116.39, lat_wgs84: 39.9, elapsed_ms: 0 },
+        { lng_wgs84: 116.391, lat_wgs84: 39.9, elapsed_ms: 1_000 },
+        { lng_wgs84: 116.392, lat_wgs84: 39.9, elapsed_ms: 5_000 },
+      ],
+    }),
+    makeSegment({
+      id: 2,
+      segment_key: 'devA:1:2',
+      segment_seq: 2,
+      start_boot_id: 'boot-1',
+      start_elapsed_ms: 6_100,
+      total_distance_m: 10,
+      points: [
+        { lng_wgs84: 116.393, lat_wgs84: 39.9, elapsed_ms: 0 },
+        { lng_wgs84: 116.394, lat_wgs84: 39.9, elapsed_ms: 3_000 },
+      ],
+    }),
+  ];
+
+  const sameBootResponse: TrackSegments = {
+    owner_type: 'RACE',
+    owner_id: 11,
+    event_id: 9,
+    track_status: 'UPLOADED',
+    expected_track_segments: ['devA:1:1', 'devA:1:2'],
+    segments: sameBootSegments,
+  };
+
+  const crossBootSegments: TrackSegmentDetail[] = [
+    makeSegment({
+      id: 1,
       segment_key: 'dev:1:1',
       segment_seq: 1,
       start_boot_id: 'boot-1',
       start_elapsed_ms: 100,
-      content_sha256: 'a',
-      point_count: 2,
-      cleaned_point_count: 2,
       total_distance_m: 20,
-      uploaded_at: 1000,
-      break_before: false,
-      break_reason: null,
       points: [
         { lng_wgs84: 116.39, lat_wgs84: 39.9, elapsed_ms: 0 },
         { lng_wgs84: 116.391, lat_wgs84: 39.901, elapsed_ms: 5_000 },
       ],
-    },
-    {
+    }),
+    makeSegment({
       id: 2,
-      owner_type: 'RACE',
-      owner_id: 11,
-      event_id: 9,
       segment_key: 'dev:2:1',
       segment_seq: 2,
       start_boot_id: 'boot-2',
       start_elapsed_ms: 0,
-      content_sha256: 'b',
-      point_count: 1,
-      cleaned_point_count: 1,
       total_distance_m: 10,
-      uploaded_at: 2000,
       break_before: true,
       break_reason: 'BOOT_CHANGE',
-      points: [{ lng_wgs84: 116.392, lat_wgs84: 39.902, elapsed_ms: 0 }],
-    },
+      points: [
+        { lng_wgs84: 116.392, lat_wgs84: 39.902, elapsed_ms: 0 },
+        { lng_wgs84: 116.393, lat_wgs84: 39.902, elapsed_ms: 1_000 },
+      ],
+    }),
   ];
 
-  const response: TrackSegments = {
+  const crossBootResponse: TrackSegments = {
     owner_type: 'RACE',
     owner_id: 11,
     event_id: 9,
     track_status: 'PARTIAL',
     expected_track_segments: ['dev:1:1', 'dev:2:1', 'dev:3:1'],
-    segments,
+    segments: crossBootSegments,
   };
 
-  it('flattens ordered segments, marks boot gaps and lists missing expected keys', () => {
+  it('builds a continuous absolute-time chain across segments in the same boot cycle', () => {
+    const replay = buildReplayTrack(sameBootResponse);
+    expect(replay.points).toHaveLength(5);
+    expect(replay.points.map((point) => point.sourceAbsoluteMs)).toEqual([
+      100, 1_100, 5_100, 6_100, 9_100,
+    ]);
+    expect(replay.points.map((point) => point.chainElapsedMs)).toEqual([
+      0, 1_000, 5_000, 6_000, 9_000,
+    ]);
+    expect(replay.points.map((point) => point.timelineMs)).toEqual([
+      0, 1_000, 5_000, 6_000, 9_000,
+    ]);
+    expect(replay.points.every((point) => point.chainIndex === 0)).toBe(true);
+    expect(replay.points[3].gapBefore).toBe(false);
+    expect(replay.gaps).toEqual([]);
+    expect(replay.gapDetails).toEqual([]);
+    expect(replay.chains).toHaveLength(1);
+    expect(replay.durationMs).toBe(9_000);
+    expect(replay.playbackDurationMs).toBe(9_000);
+    expect(replay.missingKeys).toEqual([]);
+    expect(replay.leadingMissingKeys).toEqual([]);
+    expect(groupReplaySegments(replay)).toHaveLength(1);
+    expect(replay.totalDistanceM).toBe(30);
+
+    const secondSegmentStart = replayFrameAt(replay, 6_000);
+    expect(secondSegmentStart).toMatchObject({
+      pointIndex: 3,
+      chainIndex: 0,
+      chainElapsedMs: 6_000,
+      inGap: false,
+    });
+    expect(formatReplayClock(secondSegmentStart?.chainElapsedMs ?? 0)).toBe('00:06.0');
+
+    const midpoint = replayFrameAt(replay, 5_500);
+    expect(midpoint).toMatchObject({
+      pointIndex: 2,
+      chainIndex: 0,
+      chainElapsedMs: 5_500,
+      inGap: false,
+    });
+    expect(midpoint?.lngWgs84).toBeCloseTo(116.3925, 6);
+  });
+
+  it('advances by real elapsed time for unequal sampling intervals and long stops', () => {
+    const response: TrackSegments = {
+      owner_type: 'RACE',
+      owner_id: 11,
+      event_id: 9,
+      track_status: 'UPLOADED',
+      expected_track_segments: ['devA:1:1'],
+      segments: [
+        makeSegment({
+          id: 1,
+          segment_key: 'devA:1:1',
+          segment_seq: 1,
+          start_elapsed_ms: 0,
+          points: [
+            { lng_wgs84: 116.39, lat_wgs84: 39.9, elapsed_ms: 0 },
+            { lng_wgs84: 116.391, lat_wgs84: 39.9, elapsed_ms: 1_000 },
+            { lng_wgs84: 116.392, lat_wgs84: 39.9, elapsed_ms: 2_000 },
+            { lng_wgs84: 116.402, lat_wgs84: 39.9, elapsed_ms: 12_000 },
+          ],
+        }),
+      ],
+    };
     const replay = buildReplayTrack(response);
-    expect(replay.points).toHaveLength(3);
+    expect(replay.durationMs).toBe(12_000);
+
+    // 1500ms 位于 1000ms 与 2000ms 两点中间，按时间比例插值。
+    const halfway = replayFrameAt(replay, 1_500);
+    expect(halfway).toMatchObject({ pointIndex: 1, chainElapsedMs: 1_500, inGap: false });
+    expect(halfway?.lngWgs84).toBeCloseTo(116.3915, 6);
+
+    // 2500ms 距离上一采样点仅过去 500ms，仍应停留在 10 秒长区间的前 5%。
+    const justAfterStopStart = replayFrameAt(replay, 2_500);
+    expect(justAfterStopStart?.pointIndex).toBe(2);
+    expect(justAfterStopStart?.lngWgs84).toBeCloseTo(116.3925, 6);
+    expect(justAfterStopStart?.chainElapsedMs).toBeCloseTo(2_500, 6);
+
+    // 7000ms 时 10 秒区间过了 50%，位置与计时一致。
+    const middleOfLongSpan = replayFrameAt(replay, 7_000);
+    expect(middleOfLongSpan?.chainElapsedMs).toBeCloseTo(7_000, 6);
+    expect(middleOfLongSpan?.lngWgs84).toBeCloseTo(116.397, 6);
+
+    const end = replayFrameAt(replay, 12_000);
+    expect(end).toMatchObject({ pointIndex: 3, chainElapsedMs: 12_000, inGap: false });
+  });
+
+  it('interpolates dense >500 point tracks instead of skipping positions per tick', () => {
+    const densePoints = Array.from({ length: 600 }, (_, index) => ({
+      lng_wgs84: 116.39 + index * 0.00001,
+      lat_wgs84: 39.9,
+      elapsed_ms: index * 100,
+    }));
+    const replay = buildReplayTrack({
+      owner_type: 'RACE',
+      owner_id: 11,
+      event_id: 9,
+      track_status: 'UPLOADED',
+      segments: [
+        makeSegment({
+          id: 1,
+          segment_key: 'devA:1:1',
+          segment_seq: 1,
+          points: densePoints,
+        }),
+      ],
+    });
+    expect(replay.points).toHaveLength(600);
+    const frame = replayFrameAt(replay, 555);
+    expect(frame?.pointIndex).toBe(5);
+    expect(frame?.chainElapsedMs).toBeCloseTo(555, 6);
+    expect(frame?.lngWgs84).toBeCloseTo(116.39 + 5.55 * 0.00001, 9);
+  });
+
+  it('marks cross-boot gaps, holds the marker during the symbolic pause and resets the chain clock', () => {
+    const replay = buildReplayTrack(crossBootResponse);
+    expect(replay.points).toHaveLength(4);
     expect(replay.gaps).toEqual([2]);
+    expect(replay.gapDetails).toEqual([
+      {
+        pointIndex: 2,
+        segmentIndex: 1,
+        reason: 'BOOT_CHANGE',
+        missingKeys: [],
+        timelineMs: 5_000 + REPLAY_GAP_PAUSE_MS,
+      },
+    ]);
+    expect(replay.points.map((point) => point.chainIndex)).toEqual([0, 0, 1, 1]);
+    expect(replay.points.map((point) => point.chainElapsedMs)).toEqual([0, 5_000, 0, 1_000]);
+    expect(replay.points.map((point) => point.timelineMs)).toEqual([
+      0,
+      5_000,
+      6_000,
+      7_000,
+    ]);
+    expect(replay.points[2]).toMatchObject({
+      gapBefore: true,
+      gapReason: 'BOOT_CHANGE',
+      missingKeysBefore: [],
+      startBootId: 'boot-2',
+    });
+    expect(replay.chains).toHaveLength(2);
+    expect(replay.chains[1]).toMatchObject({
+      chainIndex: 1,
+      gapReason: 'BOOT_CHANGE',
+      durationMs: 1_000,
+    });
+    expect(replay.durationMs).toBe(6_000);
+    expect(replay.playbackDurationMs).toBe(7_000);
     expect(replay.missingKeys).toEqual(['dev:3:1']);
     expect(replay.uploadedKeys).toEqual(['dev:1:1', 'dev:2:1']);
     expect(replay.segmentCount).toBe(2);
     expect(replay.expectedCount).toBe(3);
     expect(replay.totalDistanceM).toBe(30);
-    expect(replay.durationMs).toBe(5_000);
 
     const groups = groupReplaySegments(replay);
     expect(groups).toHaveLength(2);
     expect(groups[0]).toHaveLength(2);
-    expect(groups[1]).toHaveLength(1);
+    expect(groups[1]).toHaveLength(2);
     expect(groups[1][0].gapBefore).toBe(true);
+
+    const inGap = replayFrameAt(replay, 5_500);
+    expect(inGap).toMatchObject({
+      pointIndex: 1,
+      chainIndex: 0,
+      inGap: true,
+      lngWgs84: 116.391,
+    });
+    expect(inGap?.upcomingGap).toMatchObject({
+      reason: 'BOOT_CHANGE',
+      missingKeys: [],
+      timelineMs: 6_000,
+    });
+
+    const afterGap = replayFrameAt(replay, 6_000);
+    expect(afterGap).toMatchObject({
+      pointIndex: 2,
+      chainIndex: 1,
+      chainElapsedMs: 0,
+      inGap: false,
+    });
+    expect(formatReplayClock(afterGap?.chainElapsedMs ?? 0)).toBe('00:00.0');
+    const afterGapMid = replayFrameAt(replay, 6_500);
+    expect(afterGapMid).toMatchObject({ pointIndex: 2, chainIndex: 1, chainElapsedMs: 500 });
+    expect(afterGapMid?.lngWgs84).toBeCloseTo(116.3925, 6);
+  });
+
+  it('breaks the timeline when an expected segment is missing between uploaded segments', () => {
+    const response: TrackSegments = {
+      owner_type: 'RACE',
+      owner_id: 11,
+      event_id: 9,
+      track_status: 'PARTIAL',
+      expected_track_segments: ['devA:1:1', 'devA:1:2', 'devA:1:3'],
+      segments: [
+        makeSegment({
+          id: 1,
+          segment_key: 'devA:1:1',
+          segment_seq: 1,
+          start_boot_id: 'boot-1',
+          start_elapsed_ms: 100,
+          points: [
+            { lng_wgs84: 116.39, lat_wgs84: 39.9, elapsed_ms: 0 },
+            { lng_wgs84: 116.391, lat_wgs84: 39.9, elapsed_ms: 1_000 },
+          ],
+        }),
+        makeSegment({
+          id: 3,
+          segment_key: 'devA:1:3',
+          segment_seq: 2,
+          start_boot_id: 'boot-1',
+          start_elapsed_ms: 6_100,
+          break_before: false,
+          points: [
+            { lng_wgs84: 116.393, lat_wgs84: 39.9, elapsed_ms: 0 },
+            { lng_wgs84: 116.394, lat_wgs84: 39.9, elapsed_ms: 500 },
+          ],
+        }),
+      ],
+    };
+    const replay = buildReplayTrack(response);
+    expect(replay.missingKeys).toEqual(['devA:1:2']);
+    expect(replay.points).toHaveLength(4);
+    expect(replay.gaps).toEqual([2]);
+    expect(replay.points[2]).toMatchObject({
+      gapBefore: true,
+      gapReason: 'MISSING_SEGMENT',
+      missingKeysBefore: ['devA:1:2'],
+      chainIndex: 1,
+      chainElapsedMs: 0,
+      timelineMs: 1_000 + REPLAY_GAP_PAUSE_MS,
+    });
+    expect(replay.gapDetails[0]).toMatchObject({
+      reason: 'MISSING_SEGMENT',
+      missingKeys: ['devA:1:2'],
+    });
+    expect(replay.chains).toHaveLength(2);
+    expect(replay.durationMs).toBe(1_000 + 500);
+    expect(groupReplaySegments(replay)).toHaveLength(2);
+
+    const gapFrame = replayFrameAt(replay, 1_500);
+    expect(gapFrame?.inGap).toBe(true);
+    expect(gapFrame?.upcomingGap).toMatchObject({
+      reason: 'MISSING_SEGMENT',
+      missingKeys: ['devA:1:2'],
+    });
+  });
+
+  it('detects defensive boot/device changes and leading missing keys', () => {
+    const replay = buildReplayTrack({
+      owner_type: 'RACE',
+      owner_id: 11,
+      event_id: 9,
+      track_status: 'PARTIAL',
+      expected_track_segments: ['devA:1:0', 'devA:1:1', 'devB:1:1'],
+      segments: [
+        makeSegment({
+          id: 1,
+          segment_key: 'devA:1:1',
+          segment_seq: 1,
+          start_boot_id: 'boot-1',
+          start_elapsed_ms: 0,
+          points: [{ lng_wgs84: 116.39, lat_wgs84: 39.9, elapsed_ms: 0 }],
+        }),
+        makeSegment({
+          id: 2,
+          segment_key: 'devB:1:1',
+          segment_seq: 2,
+          start_boot_id: 'boot-1',
+          start_elapsed_ms: 1_000,
+          break_before: false,
+          points: [{ lng_wgs84: 116.391, lat_wgs84: 39.9, elapsed_ms: 0 }],
+        }),
+      ],
+    });
+    expect(replay.leadingMissingKeys).toEqual(['devA:1:0']);
+    expect(replay.gapDetails[0]).toMatchObject({
+      reason: 'DEVICE_CHANGE',
+      missingKeys: [],
+    });
+    expect(replayGapReasonLabel('BOOT_CHANGE')).toBe('跨开机周期');
+    expect(replayGapReasonLabel('DEVICE_CHANGE')).toBe('跨设备切换');
+    expect(replayGapReasonLabel('MISSING_SEGMENT')).toBe('缺失分段');
+    expect(replayGapReasonLabel(null)).toBe('断档');
+  });
+
+  it('advances the timeline by wall delta and speed and clamps at the end', () => {
+    const replay = buildReplayTrack(sameBootResponse);
+    expect(advanceReplayTimeline(replay, 0, 100, 1)).toEqual({
+      timelineMs: 100,
+      ended: false,
+    });
+    expect(advanceReplayTimeline(replay, 100, 100, 4)).toEqual({
+      timelineMs: 500,
+      ended: false,
+    });
+    expect(advanceReplayTimeline(replay, 8_900, 100, 1)).toEqual({
+      timelineMs: 9_000,
+      ended: true,
+    });
+    expect(advanceReplayTimeline(replay, 9_000, 100, 4)).toEqual({
+      timelineMs: 9_000,
+      ended: true,
+    });
+    expect(advanceReplayTimeline(replay, 500, -50, 4)).toEqual({
+      timelineMs: 500,
+      ended: false,
+    });
+    expect(advanceReplayTimeline(replay, 500, Number.NaN, 0)).toEqual({
+      timelineMs: 500,
+      ended: false,
+    });
   });
 
   it('handles an empty response safely', () => {
     const replay = buildReplayTrack(null);
     expect(replay.points).toEqual([]);
     expect(replay.missingKeys).toEqual([]);
+    expect(replay.leadingMissingKeys).toEqual([]);
+    expect(replay.gapDetails).toEqual([]);
+    expect(replay.chains).toEqual([]);
     expect(replay.durationMs).toBe(0);
+    expect(replay.playbackDurationMs).toBe(0);
+    expect(replayFrameAt(replay, 0)).toBeNull();
     expect(groupReplaySegments(replay)).toEqual([]);
+    expect(advanceReplayTimeline(replay, 0, 100, 1)).toEqual({
+      timelineMs: 0,
+      ended: true,
+    });
     expect(previewKey({ owner_type: 'TRAINING', owner_id: 4 })).toBe('TRAINING:4');
   });
 });
@@ -573,6 +927,112 @@ describe('coach analysis components', () => {
     expect(renderToStaticMarkup(<SegmentReplayPanel preview={null} />)).toContain(
       '当前筛选下暂无可回放的轨迹预览',
     );
+  });
+
+  it('renders real-time replay clock, speed selector and gap notice in ReplayStage', () => {
+    const segments = [
+      {
+        id: 1,
+        owner_type: 'RACE' as const,
+        owner_id: 11,
+        event_id: 9,
+        segment_key: 'dev:1:1',
+        segment_seq: 1,
+        start_boot_id: 'boot-1',
+        start_elapsed_ms: 100,
+        content_sha256: 'a',
+        point_count: 2,
+        cleaned_point_count: 2,
+        total_distance_m: 20,
+        uploaded_at: 1_000,
+        break_before: false,
+        break_reason: null,
+        points: [
+          { lng_wgs84: 116.39, lat_wgs84: 39.9, elapsed_ms: 0 },
+          { lng_wgs84: 116.391, lat_wgs84: 39.9, elapsed_ms: 5_000 },
+        ],
+      },
+      {
+        id: 2,
+        owner_type: 'RACE' as const,
+        owner_id: 11,
+        event_id: 9,
+        segment_key: 'dev:2:1',
+        segment_seq: 2,
+        start_boot_id: 'boot-1',
+        start_elapsed_ms: 6_100,
+        content_sha256: 'b',
+        point_count: 2,
+        cleaned_point_count: 2,
+        total_distance_m: 10,
+        uploaded_at: 2_000,
+        break_before: false,
+        break_reason: null,
+        points: [
+          { lng_wgs84: 116.392, lat_wgs84: 39.9, elapsed_ms: 0 },
+          { lng_wgs84: 116.393, lat_wgs84: 39.9, elapsed_ms: 1_000 },
+        ],
+      },
+      {
+        id: 3,
+        owner_type: 'RACE' as const,
+        owner_id: 11,
+        event_id: 9,
+        segment_key: 'dev:3:1',
+        segment_seq: 3,
+        start_boot_id: 'boot-2',
+        start_elapsed_ms: 0,
+        content_sha256: 'c',
+        point_count: 1,
+        cleaned_point_count: 1,
+        total_distance_m: 5,
+        uploaded_at: 3_000,
+        break_before: true,
+        break_reason: 'BOOT_CHANGE',
+        points: [{ lng_wgs84: 116.394, lat_wgs84: 39.9, elapsed_ms: 0 }],
+      },
+    ];
+    const segmentsResponse: TrackSegments = {
+      owner_type: 'RACE',
+      owner_id: 11,
+      event_id: 9,
+      track_status: 'UPLOADED',
+      expected_track_segments: ['dev:1:1', 'dev:2:1', 'dev:3:1'],
+      segments,
+    };
+    const replay = buildReplayTrack(segmentsResponse);
+    const stageProps = {
+      replay,
+      playing: false,
+      speed: 4 as const,
+      onToggle: () => undefined,
+      onReset: () => undefined,
+      onSpeedChange: () => undefined,
+      onScrub: () => undefined,
+    };
+
+    const html = renderToStaticMarkup(
+      <ReplayStage {...stageProps} frame={replayFrameAt(replay, 6_000)} playbackMs={6_000} />,
+    );
+    expect(html).toContain('data-testid="analysis-replay-stage"');
+    expect(html).toContain('data-testid="analysis-replay-marker"');
+    expect(html).toContain('data-in-gap="false"');
+    expect(html).toContain('区间计时 00:06.0');
+    expect(html).toContain('连续区间 1/2');
+    expect(html).toContain('data-testid="analysis-replay-speed"');
+    expect(html).toContain('1×');
+    expect(html).toContain('64×');
+    expect(html).toContain('max="8000"');
+    expect(html).not.toContain('analysis-replay-gap-notice');
+
+    // 连续链末点为 7_000ms；断档示意停留区间为 7_000ms 之后 1 秒。
+    const gapHtml = renderToStaticMarkup(
+      <ReplayStage {...stageProps} frame={replayFrameAt(replay, 7_500)} playbackMs={7_500} />,
+    );
+    expect(gapHtml).toContain('analysis-replay-gap-notice');
+    expect(gapHtml).toContain('跨开机周期');
+    expect(gapHtml).toContain('断档示意停留');
+    expect(gapHtml).toContain('data-in-gap="true"');
   });
 
   it('renders the coach analysis page shell with scope filters and active query scope', () => {
