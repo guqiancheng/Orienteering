@@ -1,6 +1,6 @@
 # v2 自动化 Gate 清单（G01–G31）
 
-> 来源：[history-and-member-mode.md](../design-proposals/history-and-member-mode.md) §7.2–§7.3（v2.3 定稿版）。`docs/TASKS.csv` 仅保留按里程碑聚合的门禁行，本文件保留 G01–G31 细则与里程碑归属，供派发、检验与门禁汇总引用。更新日期：2026-12-19（P7 补齐实测映射）。
+> 来源：[history-and-member-mode.md](../design-proposals/history-and-member-mode.md) §7.2–§7.3（v2.3 定稿版）。`docs/TASKS.csv` 仅保留按里程碑聚合的门禁行，本文件保留 G01–G31 细则与里程碑归属，供派发、检验与门禁汇总引用。统一无人值守入口与报告契约见 [v2-simulation-acceptance.md](v2-simulation-acceptance.md)。更新日期：2026-12-19（SIM-GATE 统一入口与设备层自动分层）。
 
 ## 里程碑聚合门禁映射
 
@@ -30,8 +30,8 @@
 | G14 | 训练两步幂等 | pytest：重复 `finish` 200 幂等、异内容 `409 TRAINING_CONFLICT`、分段轨迹幂等与跨 boot `duration_ms=None` | GATE-V2.2-AUTO |
 | G15 | 训练物理隔离 | pytest：对 `ENDED` 赛事跑 10 次训练并上传，原赛事榜单、人数与 `state_version` 前后全等 | GATE-V2.2-AUTO |
 | G16 | 纸质图与零相机（含 F06） | Vitest + pytest：正式赛与赛后训练全流程零电子地图图片下载请求；训练零相机/OCR/原片写入 | GATE-V2.2-AUTO |
-| G17 | 原生服务状态机（PC+设备分层） | PC 层 `client\android\gradlew.bat testDebugUnitTest` + Vitest：精细定位/通知前检、6h 自停、状态机；设备/模拟器层 `gradlew.bat connectedDebugAndroidTest` + ADB 验证 `TrackRecorderService` 启停与权限撤回 | GATE-V2.2-AUTO |
-| G18 | 原生分段与受控重启（含 F07） | PC 层 `gradlew.bat testDebugUnitTest` + Vitest：跨 `bootId` 新段、停服务→flush→关句柄后再删文件；设备/模拟器层用受控强杀/重启（`adb shell am force-stop` 或 Instrumentation 进程终止 hook，先断言进程 PID 确已消失）重启后验证新段追加且旧段完好 | GATE-V2.2-AUTO |
+| G17 | 原生服务状态机（PC+设备分层） | PC 层 `client\android\gradlew.bat testDebugUnitTest` + Vitest：精细定位/通知前检、6h 自停、状态机；设备层由 SIM-DEVICE `D01`/`D06` 与 `D04` 锁屏 30 分钟驻留自动覆盖 `TrackRecorderService` 启停与权限撤回 | GATE-V2.2-AUTO |
+| G18 | 原生分段与受控重启（含 F07） | PC 层 `gradlew.bat testDebugUnitTest` + Vitest：跨 `bootId` 新段、停服务→flush→关句柄后再删文件；设备层由 SIM-DEVICE `D05` 自动覆盖受控强杀/重启与最近任务重开后的新段追加与旧段完好 | GATE-V2.2-AUTO |
 | G19 | 媒体清理与时间注入（含 F06） | pytest：构造 `PunchAttempt` + `BaseImage`，向 `verification.recover(min_age_seconds=0)` 注入零等待阈值执行清理与重启恢复，断言原片删除而 `BaseImage`/产物/轨迹完整 | GATE-V2.0-AUTO |
 | G20 | 鉴权五类凭证隔离 | pytest：互换 Admin/EventAdmin/Athlete/TrainingUpload/Run 五类 Token 全部 401/403，跨赛事仲裁轨迹拒绝 | GATE-V2.1-AUTO |
 | G21 | 登录双维度限流 | pytest：先限流后 scrypt，按 `member_code` 规范化与 IP 触发 `429`，4096 LRU 上限 | GATE-V2.1-AUTO |
@@ -68,8 +68,8 @@
 | G14 | `pytest tests/unit/test_v2_training_backend.py::test_g14_finish_idempotency_scoring_clock_anomaly_and_poster` | finish 两步幂等 |
 | G15 | `pytest tests/unit/test_v2_training_backend.py::test_g15_physical_isolation_across_10_training_runs` | 10 次训练物理隔离 |
 | G16 | pytest G13/G16 训练测试 + `test_g16_track_upload_writes_no_media_or_photo_files`；Vitest `trainingDomain`、`trainingPages` | 纸质图零相机/零原片 |
-| G17 | PC 层：`gradlew.bat testDebugUnitTest` + Vitest `trackRecorder`、`trackSegments`、`trackUploadQueue` | 设备/模拟器层由 GATE-V2.2-FIELD 人工验收覆盖，不纳入本脚本自动跳过集 |
-| G18 | PC 层：`gradlew.bat testDebugUnitTest` + Vitest `trackSegments`、`trackUploadQueue`、`takeoverTrackRecording`、`trackExitCleanup`、`retainedTrackGc` | 设备层受控强杀/重启由 GATE-V2.2-FIELD 人工验收覆盖 |
+| G17 | PC 层：`gradlew.bat testDebugUnitTest` + Vitest `trackRecorder`、`trackSegments`、`trackUploadQueue` | 设备层由 SIM-DEVICE `D01`/`D06` 与 `D04` 锁屏 30 分钟驻留自动验收（由 SIM-GATE 统一汇总，不再人工覆盖） |
+| G18 | PC 层：`gradlew.bat testDebugUnitTest` + Vitest `trackSegments`、`trackUploadQueue`、`takeoverTrackRecording`、`trackExitCleanup`、`retainedTrackGc` | 设备层受控强杀/重启由 SIM-DEVICE `D05` 自动验收（由 SIM-GATE 统一汇总，不再人工覆盖） |
 | G19 | `pytest tests/unit/test_v2_history_backend.py::test_recover_time_injection_cleans_orphans_and_protects_pictures` | 时间注入清理与图片保护 |
 | G20 | pytest `test_g20_five_token_class_isolation` + `test_g20_analysis_segments_and_arbitration_token_isolation` | 五类凭证隔离 |
 | G21 | pytest `test_v2_athlete_backend.py` 6 项（限流 3 项、令牌隔离、待核验隐藏、核时投影）+ Vitest `athleteHistoryView.test.tsx` | 登录双维度限流与隐藏待核验时长 |
@@ -110,5 +110,5 @@ powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1 -Gates
 
 ## 放行规则
 
-- 统一汇总入口 `scripts/run_pre_device_gates.ps1` 严格要求**退出码 0 且强制集 `skipped == 0`**，自动输出包含 `commit`、环境版本、逐 Gate 通过数/耗时/性能阈值的汇总报告；任一强制 Gate 失败或跳过均阻断放行。
-- 各里程碑自动化 Gate（`GATE-V2.0-AUTO`、`GATE-V2.1-AUTO`、`GATE-V2.2-AUTO`）通过后，进入对应人工验收闸门（`GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD`）。
+- 分层入口：L0 仍由 `scripts/run_pre_device_gates.ps1` 执行（严格要求**退出码 0 且强制集 `skipped == 0`**）；统一无人值守放行入口为 `scripts/run_v2_acceptance.ps1`，在干净候选提交上串联 L0（`G01–G31`，其中 `G27`/`G28` 单独运行不争资源）、L1（SIM-PC `S01–S06`）、L2（SIM-DEVICE `D01–D06`）与 R（Release APK 审计 `R01–R03`），统一写出 `reports/acceptance.md`、`acceptance.json`、`coverage.json`、`release-audit.json`、`evidence.sha256`，报告契约见 [v2-simulation-acceptance.md](v2-simulation-acceptance.md)。
+- `GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 均按自动化证据签收，不再设置人工功能点测或户外跑测：`GATE-V2.0` / `GATE-V2.1` 按对应 AUTO 集、故事与 W/M 断言判定；`GATE-V2.2-FIELD` 要求全套 `G01–G31`、`S01–S06`、`D01–D06`、`R01–R03`、全部 W/M/F 断言与 `Release` 模式 `release_eligible = true`（强制项全过、`failed = 0`、`skipped = 0`、双机各锁屏 30 分钟覆盖与采样 `≥95%`、Release APK 无测试桥/素材/附加权限/导出组件/调试入口且签名验证通过）。仅 `Release` 模式可签收，人工仅保留 UI 视觉风格审查。

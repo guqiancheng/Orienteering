@@ -556,9 +556,18 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 | API 端到端：建赛、发布、选手报名、停表回执和续传、按需 OCR、申诉、仲裁、核时、关赛与排行榜 | `uv run pytest tests/heavy/test_e2e_flow.py` |
 | 网页端到端（Playwright）：登录 → 选点 → 出图 → 下载 | `pnpm test:e2e --config tests/e2e/playwright.config.ts` |
 | 并发回归及 50 人仿真压测 | 验证 finish-intent / end、confirm / appeal、重复上传、后台核验和关赛竞争 |
-| Android 双包及真机清单 | `assembleDebug` 与 Gate 5 私用真机赛；分发 release 包时另验 `assembleRelease` |
+| Android 双包、双机自动化验收与 release 审计 | `assembleDebug` + `scripts/run_sim_device.ps1` 双真机 `D01–D06`；分发 release 包由 `scripts/run_v2_acceptance.ps1 -Mode Release` 构建并执行 `release_audit.py` 隔离审计 |
 
 **明确不写的测试**：按钮文案、DTO 字段赋值、纯样式渲染、对第三方库行为的重复验证。
+
+**自动化验收与设备替代（v2 及后续，全无人值守）**
+
+- 永久取消人工功能点测和户外人工跑测，人工仅按需审查 UI 视觉风格；`GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 保持原 ID，但均改为按自动化证据签收，不再进行人工真机实地回归。
+- 冻结方案见 `docs/testing/v2-sim-plan.md`、`v2-sim-pc.md`、`v2-sim-device.md`；落地后的统一入口、报告契约、退出码与三 Gate 判据见 `docs/testing/v2-simulation-acceptance.md`。
+- 统一入口 `scripts/run_v2_acceptance.ps1` 在同一干净候选提交上运行：L0 `G01–G31`（`G27`/`G28` 单独运行不争资源）、L1 SIM-PC `S01–S06`、L2 SIM-DEVICE 双真机 `D01–D06`（`D04` Release 每机真实锁屏 1800s）、R Release APK 审计 `R01–R03`（applicationId、非调试、HTTPS/明文/混合内容策略、无测试桥/素材/附加权限/导出组件/调试入口，批准基线差异与签名/提交/版本/工具链/APK SHA-256 绑定）。
+- 模式：`Quick`（全链路快速诊断，`D04` 120s，非正式，`release_eligible = false`）、`Release`（唯一可签收：强制项全部通过、`failed = 0`、`skipped = 0`、双机覆盖率与采样完整率 `≥95%`、`release_eligible = true`）、`Diagnostic -Scenario D05`（单场景聚焦排查）。
+- 退出码：`0 PASS`、`1 NEEDS_FIX`、`2 BLOCKED_ENV`、`3 INVALID_EVIDENCE`、`4 RESTORE_FAILED`（按严重度取最高）。运行根固定在仓库外 `%USERPROFILE%\.codex\tmp\orienteering-sim\acceptance\...`，按固定提交建立独立 clone；`reports/` 写出 `acceptance.md`、`acceptance.json`、`coverage.json`、`release-audit.json`、`evidence.sha256`。
+- 轻量验证：`python -B -m unittest scripts/sim-gate/test_report.py scripts/sim-gate/test_release_audit.py`；正式放行仍按授权规则单独批准与发布，无签名材料时 Release 审计仅诊断并阻断签收。
 
 ---
 
@@ -569,9 +578,9 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 | 阶段 | 构建与网络 |
 | --- | --- |
 | 家庭宽带 PC 室内演示 | `assembleDebug` 生成 LAN 调试包。允许局域网明文 HTTP、`server.androidScheme: 'http'`、`cleartext`、调试 CORS 及模拟 GPS。Windows 演示步骤包含端口 8000 的入站放行。 |
-| 可选 release 构建 | `assembleRelease` 生成正式签名包。只允许固定可信 HTTPS，禁用明文 HTTP、混合内容与模拟 GPS。M5-1 覆盖现有 Android 主构建的明文网络设置，并验证 release 合并后的 Manifest 与网络安全配置。高德 JS 安全密钥经生产代理。采用独立公网部署时，核对手机联通和数据持久化。 |
+| 可选 release 构建 | `assembleRelease` 生成正式签名包。只允许固定可信 HTTPS，禁用明文 HTTP、混合内容与模拟 GPS。M5-1 覆盖现有 Android 主构建的明文网络设置；`scripts/run_v2_acceptance.ps1 -Mode Release` 在隔离克隆中设置 `CAP_RELEASE=1` 构建并由 `scripts/sim-gate/release_audit.py` 复核 release 合并后的 Manifest、网络安全配置、批准基线、签名与报告绑定。高德 JS 安全密钥经生产代理。采用独立公网部署时，核对手机联通和数据持久化。 |
 
-两包均使用原生 `LocationManager` 和纯 JS 扫码，覆盖无 GMS 设备。相机回收、拒权与磁盘写入故障遵循 §4.5，定位缺失由 OCR 补判。媒体鉴权、清理与令牌接管见 §5。源码发布验收按实际私人部署完成小规模真机赛。
+两包均使用原生 `LocationManager` 和纯 JS 扫码，覆盖无 GMS 设备。相机回收、拒权与磁盘写入故障遵循 §4.5，定位缺失由 OCR 补判。媒体鉴权、清理与令牌接管见 §5。源码发布验收由 `scripts/run_v2_acceptance.ps1 -Mode Release` 全无人值守完成（仿真业务 + 双真机自动场景 + Release APK 审计），不再安排人工功能点测或户外人工跑测；物理镜头、户外卫星条件及续航边界不另设人工闸门。
 
 私人部署、可选公网 HTTPS、release 签名和隐私清理见 [README.md](../README.md)。
 
