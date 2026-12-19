@@ -1,8 +1,9 @@
 import { test, expect, done } from './observations';
 import { artifact, fixture, otherBackend, verify } from './observations';
-import { launchActor, finishRace, hold, punchControl, type Actor } from './browser-device';
+import { actorLauncher, finishRace, hold, punchControl, type Actor } from './browser-device';
 import * as ui from './actors';
 import { seedOpenEvent, seedPeerServer } from './scenario-data';
+import type { APIRequestContext } from '@playwright/test';
 
 async function runGuestValid(actor: Actor) {
   await ui.startRace(actor);
@@ -13,12 +14,21 @@ async function runGuestValid(actor: Actor) {
 }
 
 test('s02 未关赛返主页/注销失效/历史隔离/离线退赛', async ({ request }) => {
+  const actors: Actor[] = [];
+  try {
+    await runExitScenario(request, actorLauncher(actors));
+  } finally {
+    for (const actor of actors) await actor.close();
+  }
+});
+
+async function runExitScenario(request: APIRequestContext, launch: ReturnType<typeof actorLauncher>) {
   fixture('photo');
   const seed = await seedOpenEvent(request);
   await seedPeerServer(request);
 
   // --- A (member 陈晨): finish -> return home -> resume -> confirm -----------------
-  const A = await launchActor('A');
+  const A = await launch('A');
   await ui.loginAthlete(A, 'S01001', '2468');
   await ui.joinByCode(A, seed.joinCode);
   await ui.joinAsMember(A, '陈晨', 'S01001');
@@ -59,7 +69,7 @@ test('s02 未关赛返主页/注销失效/历史隔离/离线退赛', async ({ r
   await expect(A.page.getByText('S02 异服赛事')).toHaveCount(0);
 
   // --- B (member 林晓): other account cannot see A; logout clears operation rights ----
-  const B = await launchActor('B');
+  const B = await launch('B');
   await ui.loginAthlete(B, 'S01002', '2468');
   await expect(B.page.getByText('林晓').first()).toBeVisible();
   await expect(B.page.getByText('0 条')).toBeVisible();
@@ -92,7 +102,7 @@ test('s02 未关赛返主页/注销失效/历史隔离/离线退赛', async ({ r
   await expect(B.page.getByRole('button', { name: '提交申诉', exact: true })).toHaveCount(0);
 
   // --- D (guest 周杰): payload-complete leave never sends exit ------------------------
-  const D = await launchActor('D');
+  const D = await launch('D');
   await ui.joinByCode(D, seed.joinCode);
   await ui.joinAsGuest(D, '周杰');
   await runGuestValid(D);
@@ -100,11 +110,17 @@ test('s02 未关赛返主页/注销失效/历史隔离/离线退赛', async ({ r
   await D.page.getByRole('button', { name: '重跑或退出比赛' }).click();
   await expect(D.page.getByRole('dialog')).toBeVisible();
   await expect(D.page.getByRole('dialog')).toContainText('确认重跑或退出比赛？');
+  // Releasing before the full 3 s must cancel the hold without leaving or calling exit.
+  await hold(D.page, '确认退出（长按 3 秒）', 1_000);
+  await expect(D.page.getByRole('dialog')).toBeVisible();
+  expect(D.page.url()).not.toMatch(/\/join$/);
   await hold(D.page, '确认退出（长按 3 秒）');
   await D.page.waitForURL('**/join', { timeout: 20_000 });
+  await D.page.waitForTimeout(500);
+  expect(D.requests.filter((url) => url.includes('/exit'))).toEqual([]);
 
   // --- C (guest 孙浩): offline abandon -> cold open stays -> back online auto dequeues -
-  const C = await launchActor('C');
+  const C = await launch('C');
   await ui.joinByCode(C, seed.joinCode);
   await ui.joinAsGuest(C, '孙浩');
   await ui.startRace(C);
@@ -141,8 +157,4 @@ test('s02 未关赛返主页/注销失效/历史隔离/离线退赛', async ({ r
     event: seed.eventId, confirmed: '陈晨', logged_out: '林晓', abandoned: '孙浩',
     payload_complete_leave: '周杰', other_server: 'S02 异服赛事',
   });
-  await A.close();
-  await B.close();
-  await C.close();
-  await D.close();
-});
+}

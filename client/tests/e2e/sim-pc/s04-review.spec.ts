@@ -1,6 +1,6 @@
 import { test, expect, done } from './observations';
 import { artifact, fixture, verify } from './observations';
-import { launchActor, finishRace, punchControl } from './browser-device';
+import { actorLauncher, finishRace, punchControl, type Actor } from './browser-device';
 import * as ui from './actors';
 import { seedOpenEvent, auth } from './scenario-data';
 import { API, ROUTE, buildTrackBody } from '../v2-pre-device-gates.fixtures';
@@ -38,13 +38,22 @@ async function waitSettled(request: APIRequestContext, run: GuestRun): Promise<a
 }
 
 test('s04 核验申诉核时关赛与独立统计', async ({ request }) => {
+  const actors: Actor[] = [];
+  try {
+    await runReviewScenario(request, actorLauncher(actors));
+  } finally {
+    for (const actor of actors) await actor.close();
+  }
+});
+
+async function runReviewScenario(request: APIRequestContext, launch: ReturnType<typeof actorLauncher>) {
   fixture('photo');
   const seed = await seedOpenEvent(request, '', 'S04 核验申诉赛');
   const eventId = seed.eventId;
   const base = Date.now() - 300_000;
 
   // --- A (member 陈晨, real UI): blurred first shot then retake (补拍采纳) --------
-  const A = await launchActor('A');
+  const A = await launch('A');
   await ui.loginAthlete(A, 'S01001', '2468');
   await ui.joinByCode(A, seed.joinCode);
   await ui.joinAsMember(A, '陈晨', 'S01001');
@@ -61,7 +70,7 @@ test('s04 核验申诉核时关赛与独立统计', async ({ request }) => {
   await ui.confirmResult(A);
 
   // --- B (member 林晓, real UI): blurred original -> invalid -> submits appeal -----
-  const B = await launchActor('B');
+  const B = await launch('B');
   await ui.loginAthlete(B, 'S01002', '2468');
   await ui.joinByCode(B, seed.joinCode);
   await ui.joinAsMember(B, '林晓', 'S01002');
@@ -195,7 +204,7 @@ test('s04 核验申诉核时关赛与独立统计', async ({ request }) => {
   expect(missingResult.controls[0].failure_reason).toBe('MISSING');
 
   // --- R (referee): review card is read-only, pending items block normal end ------
-  const R = await launchActor('R');
+  const R = await launch('R');
   await ui.loginEventAdmin(R, { ref: String(eventId), pin: '2468' });
   const reviewUrl = `http://127.0.0.1:15662/admin/events/${eventId}/runs/${bSession.runId}/review`;
   await R.page.goto(reviewUrl);
@@ -254,7 +263,7 @@ test('s04 核验申诉核时关赛与独立统计', async ({ request }) => {
   await expect(R.page.getByText('赛事已结束，排行榜已锁定。')).toBeVisible({ timeout: 20_000 });
 
   // --- W (coach web): history stats + mixed-mode filter ---------------------------
-  const W = await launchActor('W');
+  const W = await launch('W');
   await ui.loginWebAdmin(W);
   const historyResponse = W.page.waitForResponse((response) =>
     response.url().includes(`/admin/events/${eventId}/history`) && response.ok());
@@ -297,8 +306,4 @@ test('s04 核验申诉核时关赛与独立统计', async ({ request }) => {
     event: eventId, retake: '陈晨', appealed: '林晓', clock_reviewed: '周杰',
     natural_drift: '吴瑶', missing: '孙浩', track_segments: 2, track_break: 1,
   });
-  await A.close();
-  await B.close();
-  await R.close();
-  await W.close();
-});
+}

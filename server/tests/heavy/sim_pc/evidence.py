@@ -27,6 +27,27 @@ def rows(root, sql, params=()):
         con.close()
 
 
+# Poster layout constants mirrored from app.services.poster.render_event_poster;
+# the heat thumbnail card sits between the summary tiles and the leaderboard.
+POSTER_PAD = 56
+TILE_HEIGHT = 118
+HEATMAP_HEIGHT = 300
+HEATMAP_CARD_PAD = 22
+
+
+def _heat_band():
+    tiles_y = POSTER_PAD + 44 + 74 + 66
+    heat_box_top = tiles_y + TILE_HEIGHT + 34 + 60
+    return (POSTER_PAD + HEATMAP_CARD_PAD, heat_box_top + HEATMAP_CARD_PAD,
+            1080 - POSTER_PAD - HEATMAP_CARD_PAD, heat_box_top + HEATMAP_HEIGHT - HEATMAP_CARD_PAD)
+
+
+def _heat_pixels(image):
+    band = image.crop(_heat_band())
+    # Heat cells blend card fill (17, 26, 46) toward the accent colour (166, 38, 170).
+    return sum(1 for r, g, b in band.getdata() if r > g + 20 and b > g + 40)
+
+
 def downloads(root):
     raw = (root / "results.csv").read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf")
@@ -35,6 +56,7 @@ def downloads(root):
     assert all(None not in row and row["effective_duration_ms"] == "180000" for row in parsed)
     assert {row["player_name"] for row in parsed} == {"张明", "李华", "'+小林", '王"强,甲'}
     assert sorted(row["entry_mode"] for row in parsed) == ["LIGHTWEIGHT"] * 2 + ["MEMBER"] * 2
+    images = {}
     heights = []
     for name in ["plain.png", "heat.png"]:
         path = root / name
@@ -42,9 +64,14 @@ def downloads(root):
         with Image.open(path) as image:
             image.load()
             assert image.width == 1080 and 500 < image.height <= 12000000 // 1080
-            assert max(ImageStat.Stat(image.convert("RGB")).stddev) > 10
+            rgb = image.convert("RGB")
+            assert max(ImageStat.Stat(rgb).stddev) > 10
             heights.append(image.height)
+            images[name] = rgb
     assert heights[1] >= heights[0] + 300, heights
+    assert heights[0] > _heat_band()[3], heights
+    assert _heat_pixels(images["heat.png"]) > 0, "heat poster must draw heat cells"
+    assert _heat_pixels(images["plain.png"]) == 0, "plain poster must not draw heat cells"
 
 
 def snapshot(root, event, purged):

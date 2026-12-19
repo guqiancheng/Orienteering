@@ -1,6 +1,6 @@
 import { test, expect, done } from './observations';
 import { artifact, dir, verify } from './observations';
-import { launchActor, setSensor, hold } from './browser-device';
+import { actorLauncher, setSensor, hold, type Actor } from './browser-device';
 import * as ui from './actors';
 import { auth } from './scenario-data';
 import { API, ROUTE, buildTrackBody, seedV2Scenario } from '../v2-pre-device-gates.fixtures';
@@ -62,6 +62,15 @@ async function trainingRunIdFromStorage(page: Page): Promise<number> {
 }
 
 test('s06 纸质图训练与教练分析台', async ({ request }) => {
+  const actors: Actor[] = [];
+  try {
+    await runTrainingScenario(request, actorLauncher(actors));
+  } finally {
+    for (const actor of actors) await actor.close();
+  }
+});
+
+async function runTrainingScenario(request: APIRequestContext, launch: ReturnType<typeof actorLauncher>) {
   const seed = await seedV2Scenario(request);
   const eventId = seed.eventId;
   const beforeFacts = await eventFacts(request, seed);
@@ -109,7 +118,7 @@ test('s06 纸质图训练与教练分析台', async ({ request }) => {
   }
 
   // --- A (member 张明): paper-map training with virtual sensor replay --------------
-  const A = await launchActor('A', { sensor: true });
+  const A = await launch('A', { sensor: true });
   let fileChoosers = 0;
   A.page.on('filechooser', () => { fileChoosers += 1; });
   await ui.loginAthlete(A, member.member_code, '2468');
@@ -172,7 +181,7 @@ test('s06 纸质图训练与教练分析台', async ({ request }) => {
   expect(hubText).toContain('训练有效');
 
   // --- M (member 李华): explicit mock configuration must be rejected ----------------
-  const M = await launchActor('M');
+  const M = await launch('M');
   await ui.loginAthlete(M, seed.members[1].member_code, '2468');
   await expect(M.page.getByText('李华').first()).toBeVisible();
   await M.page.goto('http://127.0.0.1:15662/training/courses');
@@ -201,7 +210,7 @@ test('s06 纸质图训练与教练分析台', async ({ request }) => {
   writeFileSync(artifact('s06-after.json'), JSON.stringify(afterFacts));
 
   // --- W (coach web): reuse switch, then analysis scopes and lazy replay ----------
-  const W = await launchActor('W');
+  const W = await launch('W');
   await ui.loginWebAdmin(W);
   await W.page.goto(`http://127.0.0.1:15661/history/${eventId}`);
   const toggle = W.page.locator('#allow-post-event-training');
@@ -275,7 +284,4 @@ test('s06 纸质图训练与教练分析台', async ({ request }) => {
     event: eventId, training_run: trainingRunId, mock_run: mockRunId, gap_training: gapRunId,
     scopes: ['RACE', 'TRAINING', 'COMPARE'], no_camera_or_ocr: true,
   });
-  await A.close();
-  await M.close();
-  await W.close();
-});
+}

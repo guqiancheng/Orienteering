@@ -27,24 +27,73 @@ def test_coordinator_rejects_bad_selection(tmp_path: Path) -> None:
         coordinator.main(tmp_path / "dup", ["S01", "S01"])
 
 
+CSV_ROWS = [
+    "run_id,player_name,entry_mode,effective_duration_ms",
+    "1,张明,MEMBER,180000",
+    "2,李华,MEMBER,180000",
+    "3,'+小林,LIGHTWEIGHT,180000",
+    '4,"王""强,甲",LIGHTWEIGHT,180000',
+]
+
+
+def _write_csv(root: Path, rows: list[str] | None = None) -> None:
+    (root / "results.csv").write_bytes(("\ufeff" + "\n".join(rows or CSV_ROWS) + "\n").encode("utf-8"))
+
+
+def _heat_banner(path: Path, width: int, height: int, offset: int) -> None:
+    _chart_png(path, width, height, offset)
+    with Image.open(path) as image:
+        draw = ImageDraw.Draw(image)
+        left, top, right, bottom = evidence._heat_band()
+        draw.rectangle([left + 120, top + 60, right - 120, bottom - 60], fill=(166, 38, 170))
+        image.save(path)
+
+
 def test_downloads_accepts_valid_bundle_and_rejects_tampering(tmp_path: Path) -> None:
-    rows = [
-        "run_id,player_name,entry_mode,effective_duration_ms",
-        "1,张明,MEMBER,180000",
-        "2,李华,MEMBER,180000",
-        "3,'+小林,LIGHTWEIGHT,180000",
-        '4,"王""强,甲",LIGHTWEIGHT,180000',
-    ]
-    (tmp_path / "results.csv").write_bytes(("\ufeff" + "\n".join(rows) + "\n").encode("utf-8"))
-    _chart_png(tmp_path / "plain.png", 1080, 520, 40)
-    _chart_png(tmp_path / "heat.png", 1080, 900, 70)
+    _write_csv(tmp_path)
+    _chart_png(tmp_path / "plain.png", 1080, 850, 40)
+    _heat_banner(tmp_path / "heat.png", 1080, 1250, 70)
     evidence.downloads(tmp_path)
 
-    (tmp_path / "results.csv").write_bytes(
-        ("\ufeff" + "\n".join(rows).replace("180000", "180001") + "\n").encode("utf-8")
-    )
+    _write_csv(tmp_path, [row.replace("180000", "180001") for row in CSV_ROWS])
     with pytest.raises(AssertionError):
         evidence.downloads(tmp_path)
+
+
+def test_downloads_requires_heat_cells_only_in_heat_poster(tmp_path: Path) -> None:
+    _write_csv(tmp_path)
+    _chart_png(tmp_path / "plain.png", 1080, 850, 40)
+    _heat_banner(tmp_path / "heat.png", 1080, 1250, 70)
+    evidence.downloads(tmp_path)
+
+    # Heat poster without any heat cell in the card band is rejected.
+    _chart_png(tmp_path / "heat.png", 1080, 1250, 70)
+    with pytest.raises(AssertionError):
+        evidence.downloads(tmp_path)
+
+    # Plain poster carrying heat cells must not pass either.
+    _heat_banner(tmp_path / "plain.png", 1080, 850, 40)
+    with pytest.raises(AssertionError):
+        evidence.downloads(tmp_path)
+
+
+def test_evidence_summary_drops_sensitive_fields() -> None:
+    scrubbed = coordinator._scrub({
+        "scenario": "S03",
+        "assertion_ids": ["M12", "M13"],
+        "details": {
+            "event": 3, "takeover_code": "123456", "takeover_code_length": 6,
+            "takeover_code_issued": True, "join_code": "ABC123",
+            "pin": "2468", "admin_pin": "2468", "run_token": "t", "app_secret_key": "s",
+            "password_hash": "h",
+        },
+    })
+    details = scrubbed["details"]
+    for key in ("takeover_code", "pin", "admin_pin", "run_token", "app_secret_key", "password_hash"):
+        assert key not in details
+    assert details["takeover_code_length"] == 6 and details["takeover_code_issued"] is True
+    assert details["join_code"] == "ABC123" and details["event"] == 3
+    assert scrubbed["assertion_ids"] == ["M12", "M13"]
 
 
 def test_png_verifier_matches_decoded_pixels_and_digest(tmp_path: Path) -> None:

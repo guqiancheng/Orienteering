@@ -1,10 +1,11 @@
 import { test, expect, done } from './observations';
 import { artifact, fixture, verify } from './observations';
-import { launchActor, finishRace, punchControl } from './browser-device';
+import { actorLauncher, finishRace, punchControl, type Actor } from './browser-device';
 import * as ui from './actors';
 import { seedOpenEvent, auth } from './scenario-data';
 import { API, buildTrackBody } from '../v2-pre-device-gates.fixtures';
 import { writeFileSync } from 'node:fs';
+import type { APIRequestContext } from '@playwright/test';
 
 interface StoredSession {
   runId: number;
@@ -36,9 +37,18 @@ async function readLocalAttemptIds(page: import('@playwright/test').Page): Promi
 }
 
 test('s03 失联取回与分段续接', async ({ request }) => {
+  const actors: Actor[] = [];
+  try {
+    await runTakeoverScenario(request, actorLauncher(actors));
+  } finally {
+    for (const actor of actors) await actor.close();
+  }
+});
+
+async function runTakeoverScenario(request: APIRequestContext, launch: ReturnType<typeof actorLauncher>) {
   fixture('photo');
   const seed = await seedOpenEvent(request, '', 'S03 取回续跑赛');
-  const A = await launchActor('A');
+  const A = await launch('A');
   await ui.loginAthlete(A, 'S01001', '2468');
   await ui.joinByCode(A, seed.joinCode);
   await ui.joinAsMember(A, '陈晨', 'S01001');
@@ -71,7 +81,7 @@ test('s03 失联取回与分段续接', async ({ request }) => {
   expect(beforeTakeover.phase).toBe('REGISTERED');
 
   // R issues a one-time takeover code through the real monitor page.
-  const R = await launchActor('R');
+  const R = await launch('R');
   await ui.loginEventAdmin(R, { ref: String(seed.eventId), pin: '2468' });
   await R.page.goto(`http://127.0.0.1:15662/admin/events/${seed.eventId}/monitor`);
   await R.page.getByRole('button', { name: '签发取回码' }).first().click();
@@ -83,7 +93,7 @@ test('s03 失联取回与分段续接', async ({ request }) => {
   const takeoverCode = (await codeLocator.innerText()).trim();
 
   // B redeems the code on a fresh device through the real settings page.
-  const B = await launchActor('B');
+  const B = await launch('B');
   await ui.redeemTakeover(B, takeoverCode);
   await expect(B.page.getByText(/陈晨 · 参赛号/)).toBeVisible();
   await expect(B.page.getByText(new RegExp(`参赛号 ${session.bib}`)).first()).toBeVisible();
@@ -132,10 +142,8 @@ test('s03 失联取回与分段续接', async ({ request }) => {
 
   verify('s03', String(seed.eventId), String(runId), 's03-segA-sha.txt', 's03-local-attempts.json');
   done('S03', ['M12', 'M13'], {
-    event: seed.eventId, run_id: runId, bib: session.bib, takeover_code: takeoverCode,
+    event: seed.eventId, run_id: runId, bib: session.bib,
+    takeover_code_issued: true, takeover_code_length: takeoverCode.length,
     first_segment_sha: shaA, second_segment: segB,
   });
-  await A.close();
-  await B.close();
-  await R.close();
-});
+}

@@ -47,6 +47,10 @@
 pwsh -File scripts/run_sim_pc.ps1                       # 全部 S01–S06
 pwsh -File scripts/run_sim_pc.ps1 -Scenario S01,S04     # 子集
 
+# 仅安装 Windows PowerShell 5.1 时改用：
+powershell -ExecutionPolicy Bypass -File scripts/run_sim_pc.ps1
+powershell -ExecutionPolicy Bypass -File scripts/run_sim_pc.ps1 -Scenario S01,S04
+
 # 轻量工具自检
 server/.venv/Scripts/python.exe -m pytest server/tests/heavy/sim_pc/test_sim_pc.py -q
 ```

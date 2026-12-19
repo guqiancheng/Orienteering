@@ -15,6 +15,28 @@ ROOT = Path(__file__).resolve().parents[4]
 SERVER = ROOT / "server"
 STORIES = tuple(f"S{i:02d}" for i in range(1, 7))
 
+_SENSITIVE_KEYS = {"pin", "password", "token", "secret", "takeover_code"}
+_SENSITIVE_SUFFIXES = ("_pin", "_token", "_secret", "_password", "_key")
+
+
+def _is_sensitive(key):
+    lowered = key.lower()
+    return (
+        lowered in _SENSITIVE_KEYS
+        or lowered.endswith(_SENSITIVE_SUFFIXES)
+        or "secret" in lowered
+        or "password" in lowered
+    )
+
+
+def _scrub(value):
+    """Drop PIN, takeover code, token, secret and password keys before reporting."""
+    if isinstance(value, dict):
+        return {key: _scrub(item) for key, item in value.items() if not _is_sensitive(key)}
+    if isinstance(value, list):
+        return [_scrub(item) for item in value]
+    return value
+
 
 def wait_port_available(port, timeout=15.0):
     deadline = time.monotonic() + timeout
@@ -90,7 +112,7 @@ def main(root, ids):
                 result["status"] = "NEEDS_FIX"
                 code = code or 1
             elif stats["expected"] == 1 and not stats["skipped"]:
-                evidence = json.loads((folder / "checks.json").read_text(encoding="utf8"))
+                evidence = _scrub(json.loads((folder / "checks.json").read_text(encoding="utf8")))
                 if not evidence["assertion_ids"] or evidence["scenario"] != story:
                     raise ValueError("missing assertions")
                 result.update(evidence, status="PASS")

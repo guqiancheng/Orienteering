@@ -181,6 +181,15 @@ export async function launchActor(role: Role, options: LaunchOptions = {}): Prom
   };
 }
 
+/** Launch an actor and register it so a scenario can close every session in finally. */
+export function actorLauncher(actors: Actor[]) {
+  return async (role: Role, options: LaunchOptions = {}): Promise<Actor> => {
+    const actor = await launchActor(role, options);
+    actors.push(actor);
+    return actor;
+  };
+}
+
 export async function setSensor(page: Page, patch: { lat?: number | null; lng?: number | null; accuracy?: number; provider?: string }) {
   await page.evaluate((next) => {
     Object.assign((window as unknown as { __simSensor: Record<string, unknown> }).__simSensor, next);

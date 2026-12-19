@@ -1,9 +1,10 @@
 import { test, expect, done } from './observations';
 import { artifact, fixture, verify } from './observations';
-import { launchActor, finishRace, punchControl } from './browser-device';
+import { actorLauncher, finishRace, punchControl, type Actor } from './browser-device';
 import * as ui from './actors';
 import { API, ADMIN_PASSWORD, ROUTE, buildRoutePoints, makeBaseMapPng } from '../v2-pre-device-gates.fixtures';
 import { writeFileSync } from 'node:fs';
+import type { APIRequestContext } from '@playwright/test';
 
 const IMAGE_WIDTH = 960;
 const IMAGE_HEIGHT = 640;
@@ -23,7 +24,16 @@ function pixelFraction(lng: number, lat: number) {
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 
 test('s01 社团 CSV/素材库/扫码/混排', async ({ request }) => {
-  const admin = await launchActor('W');
+  const actors: Actor[] = [];
+  try {
+    await runClubScenario(request, actorLauncher(actors));
+  } finally {
+    for (const actor of actors) await actor.close();
+  }
+});
+
+async function runClubScenario(request: APIRequestContext, launch: ReturnType<typeof actorLauncher>) {
+  const admin = await launch('W');
   await ui.loginWebAdmin(admin, { wrongFirst: true });
   const web = admin.page;
 
@@ -159,8 +169,8 @@ test('s01 社团 CSV/素材库/扫码/混排', async ({ request }) => {
   fixture('photo', controlCodes[0], controlCodes[1]);
 
   // Two independent devices decode the real QR video and join.
-  const member = await launchActor('A', { videoFile: artifact('input.y4m') });
-  const guest = await launchActor('C', { videoFile: artifact('input.y4m') });
+  const member = await launch('A', { videoFile: artifact('input.y4m') });
+  const guest = await launch('C', { videoFile: artifact('input.y4m') });
   await ui.loginAthlete(member, 'S01001', '2468');
   await expect(member.page.getByText('陈晨').first()).toBeVisible();
   await expect(member.page.getByText('队员编号 S01001 · A组')).toBeVisible();
@@ -198,7 +208,7 @@ test('s01 社团 CSV/素材库/扫码/混排', async ({ request }) => {
   expect(playerArtifacts).toEqual([]);
 
   // Referee logs in with a wrong PIN first, retries, then ends the event normally.
-  const referee = await launchActor('R');
+  const referee = await launch('R');
   await ui.loginEventAdmin(referee, { ref: String(eventId), pin: '2468', wrongPinFirst: true });
   await referee.page.goto(`http://127.0.0.1:15662/admin/events/${eventId}/monitor`);
   await expect(referee.page.getByText(/陈晨/).first()).toBeVisible();
@@ -235,8 +245,4 @@ test('s01 社团 CSV/素材库/扫码/混排', async ({ request }) => {
     join_code: joinCode, event: eventId, member_bib: memberBib, guest_bib: guestBib,
     member_mode: 'MEMBER', guest_mode: 'LIGHTWEIGHT', qr_decoded_on: 2,
   });
-  await member.close();
-  await guest.close();
-  await referee.close();
-  await admin.close();
-});
+}
