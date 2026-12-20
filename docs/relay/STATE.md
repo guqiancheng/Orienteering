@@ -23,4 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | — | — | — | — | 当前无在途任务 | — | — | 待验收 GATE-V2.0 / GATE-V2.1 / GATE-V2.2-FIELD | 2026-12-19 |
+| V2-TRACK-ORDER-FIX | feat/v2-track-order-fix | C:/Users/Administrator/.codex/worktrees/v2-track-order-fix/Orienteering | c751938226304ea476314a373c15f87ad4c6715c | R1 | 已派发开发窗口 | — | — | 等待开发交付（模板 2） | 2026-12-20 |
