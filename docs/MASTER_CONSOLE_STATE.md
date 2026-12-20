@@ -8,14 +8,14 @@
 
 ## 当前活跃运行现场与常用环境
 
-- **分项验收改造现场**：`V2-STAGED-ACCEPTANCE` R1 工作树 `C:/Users/Administrator/.codex/worktrees/v2-staged-acceptance/Orienteering`，分支 `codex/v2-staged-acceptance`，开发基准 `06ea4de4635bc906136c9e4c965af011ac07dd8b`；前置 `60051a5` 仅在独立工作树准备先前撤出 master 的验收工具，`06ea4de` 同步负责人分项裁决，合入前须明确处理差异和前置归属，禁止直接将独立工具恢复至 master。保留既有证据；不启动正式验收。
+- **分项验收现场**：负责人批准前置 `60051a5` 与 R3 `3dad7d3` 合入，三份验收文档冲突按 R3 逐设备恢复口径解决，合入 commit `ed6707d`；代码树与 R3 一致。正式验收未启动；业务可行性探针尚需同候选真实证据，历史报告保留原位。
 
-- **独立 Release 验收现场**：负责人批准将十个验收工具文件的指定热修从 master 选择性撤出（`17c2078`），保留 300 秒裁决、省电设置、产品修复及原始报告；已在 `C:/Users/Administrator/.codex/worktrees/v2-release-acceptance/Orienteering` 的 `codex/v2-release-acceptance` 分支恢复工具（`15aeaa9`，基准 `17c2078`），依赖离线安装于该工作树。该分支仅用于后续验收，未合入；正式验收未启动。统一报告 SHA-256 清单位于 `C:/Users/Administrator/.codex/tmp/orienteering-acceptance-handoff-75d685a.json`。master 已撤出相关入口、设备驱动与审计热修，后续验收应使用独立工作树并重新核对运行条件。
+- **独立验收历史现场**：原独立工具工作树 `C:/Users/Administrator/.codex/worktrees/v2-release-acceptance/Orienteering`（`15aeaa9`）及原始报告保留；负责人已批准工具前置恢复并随 `ed6707d` 合入 master。统一报告 SHA-256 清单位于 `C:/Users/Administrator/.codex/tmp/orienteering-acceptance-handoff-75d685a.json`。
 
 - **本机构建与真机工具链**：JDK `C:/Users/Administrator/.jdks/ms-21.0.10`；`ANDROID_HOME` `C:/Users/Administrator/AppData/Local/Android/Sdk`；ADB `C:/Users/Administrator/AppData/Local/Android/Sdk/platform-tools/adb.exe`；常用测试机 小米 17 Ultra（ADB `8ef364e5`）、小米 12 Ultra（ADB `ca3b0b06`）。调试包构建：在 `client` 执行 `pnpm run build:mobile`、`pnpm exec cap sync android`，在 `client/android` 执行 `gradlew.bat assembleDebug`；安装前确认手机无在途拍摄/上传，禁止默认清空数据。
 - **本地预览服务**（观察记录，使用前复核）：前端 Vite `127.0.0.1:5173`，后端 uvicorn `127.0.0.1:18000`（`DATA_DIR=server/data`，管理员口令见根 `.env`）。
 - **运行隔离**：SIM-PC 预留 15661/15662、18661/18662，SIM-DEVICE 独占双机及 15663/18663，目录分别在 %USERPROFILE%/.codex/tmp/orienteering-sim/pc 和 device 下按运行分开。
-- **待清理残留**（9 项，快速合入延后清理，清理沿用对应合入批准）：
+- **待清理残留**（10 项，快速合入延后清理，清理沿用对应合入批准）：
   1. `V2-COACH-ANALYSIS-APP` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-coach-analysis-app/Orienteering`（HEAD `0b87e1c`，clean）、分支 `feat/v2-coach-analysis-app`、收件箱 `docs/reviews/inbox/`（R1 报告，忽略目录）、隔离根 `C:/Users/Administrator/.codex/tmp/v2-coach-analysis-app-runtime`；检验临时副本 `C:/Users/Administrator/AppData/Local/Temp/orienteering-review-49f3b3e24e364a2fb65775a33d7ae926` 与 `%TEMP%/orienteering-review-app-path.txt`。
   2. `V2-COACH-ANALYSIS-WEB` R2 — worktree `C:/Users/Administrator/.codex/worktrees/v2-coach-analysis-web/Orienteering`（HEAD `b535ed7`，clean）、分支 `feat/v2-coach-analysis-web`、收件箱 `docs/reviews/inbox/`（R1/R2 报告，忽略目录）、隔离根 `C:/Users/Administrator/.codex/tmp/v2-coach-analysis-web-runtime`；检验临时副本 `C:/Users/Administrator/.codex/tmp/coach-r2-independent`（含指向工作树 `node_modules` 的目录联接，清理前先识别联接、不得跟随）。
   3. `V2-PRE-DEVICE-GATES` R2 — worktree `C:/Users/Administrator/.codex/worktrees/v2-pre-device-gates/Orienteering`（HEAD `b00b9b6`，clean）、分支 `feat/v2-pre-device-gates`、收件箱 `docs/reviews/inbox/`（R1/R2 报告，忽略目录）、隔离根 `C:/Users/Administrator/.codex/tmp/v2-pre-device-gates-runtime`（R2 检验临时目录已清理）。
@@ -25,6 +25,7 @@
   7. `SIM-GATE` R3 — worktree `C:/Users/Administrator/.codex/worktrees/sim-gate/Orienteering`（HEAD `5f95007`，clean）、分支 `feat/sim-gate`、收件箱 `docs/reviews/inbox/`（R1/R2/R3 报告，忽略目录）。
   8. `V2-TRACK-ORDER-FIX` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-track-order-fix/Orienteering`（HEAD `743557e`，clean）、分支 `feat/v2-track-order-fix`、收件箱 `docs/reviews/inbox/`（R1 报告，忽略目录）；检验临时副本 `C:/Users/Administrator/AppData/Local/Temp/track-review-9a78f07b10744578a16b9ab8571dcedc`。
   9. `V2-DEVICE-DIAGNOSTICS` R1 — 移植候选 worktree `C:/Users/Administrator/.codex/tmp/v2-device-integration-candidate`、分支 `codex/v2-device-integration`（HEAD `7bd2805`）及收件箱报告；原开发 worktree `C:/Users/Administrator/.codex/worktrees/v2-device-diagnostics/Orienteering`、分支 `codex/v2-device-diagnostics`（HEAD `db6283a`）及原收件箱报告，原开发分支未整体合入，仅移植差异已合入；清理前按归属和祖先关系单独核实，不能按已合并分支自动删除。
+  10. `V2-STAGED-ACCEPTANCE` R3 — 任务 worktree `C:/Users/Administrator/.codex/worktrees/v2-staged-acceptance/Orienteering`、分支 `codex/v2-staged-acceptance`（HEAD `3dad7d3`）及 R1–R3 收件箱；合入候选 worktree `C:/Users/Administrator/.codex/tmp/v2-staged-merge-candidate`、分支 `codex/v2-staged-merge-candidate`（HEAD `ed6707d`）。快速合入，清理延后；既有外部验收证据和未合并独立验收工作树不在此清理范围。
 - **本地工作区**：主目录 clean；更早清理记录见 Git 历史。
 
 ## 待裁决与延后事项入口
