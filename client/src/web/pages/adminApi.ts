@@ -38,6 +38,12 @@ export type AthleteImportRow = components['schemas']['AthleteImportRow'];
 export type AthleteImportRowStatus = components['schemas']['AthleteImportRowStatus'];
 export type AthleteHistory = components['schemas']['AthleteHistoryResponse'];
 export type AthleteRunSummary = components['schemas']['AthleteRunSummary'];
+export type AthleteRecordDetail = components['schemas']['AdminAthleteRecordDetailResponse'];
+export type AthleteRecordEvent = components['schemas']['AdminAthleteRecordEvent'];
+export type AthleteRecordCheckpoint = components['schemas']['AdminAthleteRecordCheckpoint'];
+export type AthleteRecordControl = components['schemas']['AdminAthleteRecordControl'];
+export type AthleteRecordComparison = components['schemas']['AdminAthleteRecordComparison'];
+export type AthleteRecordReview = components['schemas']['AdminAthleteRecordReview'];
 export type DeleteAthleteTracksResult = components['schemas']['DeleteAthleteTracksResponse'];
 export type AnalysisScope = components['schemas']['AnalysisScope'];
 export type EventAnalysis = components['schemas']['EventAnalysisResponse'];
@@ -624,4 +630,34 @@ export function getAdminAthleteHistory(
     pathParams: { id: athleteId },
     signal,
   });
+}
+
+export function getAdminAthleteRecordDetail(
+  athleteId: number,
+  kind: TrackOwnerType,
+  recordId: number,
+  signal?: AbortSignal,
+): Promise<AthleteRecordDetail> {
+  return apiClient.request(
+    'get',
+    '/api/v1/admin/athletes/{athlete_id}/records/{kind}/{record_id}',
+    {
+      pathParams: { athlete_id: athleteId, kind, record_id: recordId },
+      signal,
+    },
+  );
+}
+
+export function fetchAdminAthleteRecordPoster(
+  athleteId: number,
+  recordId: number,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return apiClient.fetchBinary(
+    '/api/v1/admin/athletes/{athlete_id}/records/RACE/{record_id}/poster.png',
+    {
+      pathParams: { athlete_id: athleteId, record_id: recordId },
+      signal,
+    },
+  );
 }

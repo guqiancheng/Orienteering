@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Activity, ArrowLeft, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard } from '../ui';
-import { WEB_ROUTES, eventCoachAnalysisPath, eventDetailPath } from '../paths';
+import { WEB_ROUTES, athleteRecordDetailPath } from '../paths';
 import { AdminLayout } from './AdminLayout';
 import {
   deleteAdminAthleteTracks,
@@ -149,28 +149,28 @@ export function TrendSparkline({
   );
 }
 
-export function recordSourcePath(record: AthleteRunSummary): string | null {
-  if (typeof record.event_id !== 'number' || !Number.isInteger(record.event_id) || record.event_id <= 0) {
+export function recordSourcePath(athleteId: number, record: AthleteRunSummary): string | null {
+  if (
+    typeof athleteId !== 'number' ||
+    !Number.isInteger(athleteId) ||
+    athleteId <= 0 ||
+    typeof record.id !== 'number' ||
+    !Number.isInteger(record.id) ||
+    record.id <= 0
+  ) {
     return null;
   }
-  if (record.kind === 'TRAINING') {
-    return `${eventCoachAnalysisPath(record.event_id)}?scope=TRAINING`;
-  }
-  if (record.kind === 'RACE') {
-    const status = classifyAthleteRecord(record);
-    if (record.event_status === 'ENDED' && !status.provisional) {
-      return WEB_ROUTES.HISTORY_DETAIL.replace(':eventId', String(record.event_id));
-    }
-    return eventDetailPath(record.event_id);
-  }
-  return null;
+  if (record.kind !== 'RACE' && record.kind !== 'TRAINING') return null;
+  return athleteRecordDetailPath(athleteId, record.kind, record.id);
 }
 
 export function AthleteRecordRow({
+  athleteId,
   record,
   historyGroup,
   distanceM,
 }: {
+  athleteId: number;
   record: AthleteRunSummary;
   historyGroup: string | null | undefined;
   distanceM: number | null | undefined;
@@ -182,7 +182,7 @@ export function AthleteRecordRow({
   const trackMeta = TRACK_STATUS_META[record.track_status ?? 'NONE'];
   const timestamp = recordTimestamp(record);
   const group = record.group_name_snapshot ?? historyGroup ?? null;
-  const sourcePath = recordSourcePath(record);
+  const sourcePath = recordSourcePath(athleteId, record);
 
   return (
     <tr
@@ -525,6 +525,7 @@ export function AthleteHistoryPage() {
                         {filteredItems.map((record) => (
                           <AthleteRecordRow
                             key={`${record.kind}-${record.id}`}
+                            athleteId={history.athlete_id}
                             record={record}
                             historyGroup={history.group_name}
                             distanceM={distances[record.event_id]}
