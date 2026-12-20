@@ -288,27 +288,29 @@ describe('athlete trend calculations', () => {
 describe('athlete history rendering', () => {
   it('renders race and training rows with mode badge, status badges and formatted trend values', () => {
     const raceHtml = renderToStaticMarkup(
-      <table>
-        <tbody>
-          <AthleteRecordRow
-            record={makeSummary({
-              kind: 'RACE',
-              id: 1,
-              event_name: '校园定向正式赛',
-              outcome: 'VALID',
-              phase: 'CLOSED',
-              bib: '007',
-              rank: 2,
-              provisional: true,
-              effective_duration_ms: 600_000,
-              duration_ms: 600_000,
-              track_status: 'UPLOADED',
-            })}
-            historyGroup="A组"
-            distanceM={2_000}
-          />
-        </tbody>
-      </table>,
+      <MemoryRouter>
+        <table>
+          <tbody>
+            <AthleteRecordRow
+              record={makeSummary({
+                kind: 'RACE',
+                id: 1,
+                event_name: '校园定向正式赛',
+                outcome: 'VALID',
+                phase: 'CLOSED',
+                bib: '007',
+                rank: 2,
+                provisional: true,
+                effective_duration_ms: 600_000,
+                duration_ms: 600_000,
+                track_status: 'UPLOADED',
+              })}
+              historyGroup="A组"
+              distanceM={2_000}
+            />
+          </tbody>
+        </table>
+      </MemoryRouter>,
     );
     expect(raceHtml).toContain('正式赛');
     expect(raceHtml).toContain('队员模式');
@@ -322,34 +324,38 @@ describe('athlete history rendering', () => {
     expect(raceHtml).toContain('>2</td>');
 
     const hiddenHtml = renderToStaticMarkup(
-      <table>
-        <tbody>
-          <AthleteRecordRow
-            record={makeSummary({ kind: 'RACE', id: 2, outcome: 'VALID', phase: 'CLOSED' })}
-            historyGroup={null}
-            distanceM={null}
-          />
-        </tbody>
-      </table>,
+      <MemoryRouter>
+        <table>
+          <tbody>
+            <AthleteRecordRow
+              record={makeSummary({ kind: 'RACE', id: 2, outcome: 'VALID', phase: 'CLOSED' })}
+              historyGroup={null}
+              distanceM={null}
+            />
+          </tbody>
+        </table>
+      </MemoryRouter>,
     );
     expect(hiddenHtml).toContain('核时隐藏');
     expect(hiddenHtml).toContain('—');
 
     const expiredHtml = renderToStaticMarkup(
-      <table>
-        <tbody>
-          <AthleteRecordRow
-            record={makeSummary({
-              kind: 'TRAINING',
-              id: 3,
-              training_status: 'IN_PROGRESS',
-              expired: true,
-            })}
-            historyGroup="A组"
-            distanceM={null}
-          />
-        </tbody>
-      </table>,
+      <MemoryRouter>
+        <table>
+          <tbody>
+            <AthleteRecordRow
+              record={makeSummary({
+                kind: 'TRAINING',
+                id: 3,
+                training_status: 'IN_PROGRESS',
+                expired: true,
+              })}
+              historyGroup="A组"
+              distanceM={null}
+            />
+          </tbody>
+        </table>
+      </MemoryRouter>,
     );
     expect(expiredHtml).toContain('赛后训练');
     expect(expiredHtml).toContain('已过期');
@@ -426,5 +432,64 @@ describe('athlete history rendering', () => {
     expect(html).toContain('href="/athletes"');
     expect(html).toMatch(/<a[^>]*aria-current="page"[^>]*href="\/athletes"/);
     expect(html).toContain('正在加载队员战绩...');
+  });
+
+  it('renders cross-page source links for race and training records and falls back when event_id is invalid', () => {
+    const renderRow = (overrides: Partial<AthleteRunSummary> & Pick<AthleteRunSummary, 'kind' | 'id'>) =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <table>
+            <tbody>
+              <AthleteRecordRow
+                record={makeSummary(overrides)}
+                historyGroup="A组"
+                distanceM={2000}
+              />
+            </tbody>
+          </table>
+        </MemoryRouter>,
+      );
+
+    const endedRaceHtml = renderRow({
+      kind: 'RACE',
+      id: 1,
+      event_id: 12,
+      event_status: 'ENDED',
+      outcome: 'VALID',
+      provisional: false,
+      effective_duration_ms: 600_000,
+    });
+    expect(endedRaceHtml).toContain('href="/history/12"');
+
+    const liveRaceHtml = renderRow({
+      kind: 'RACE',
+      id: 2,
+      event_id: 13,
+      event_status: 'PUBLISHED',
+      outcome: 'VALID',
+      provisional: true,
+      effective_duration_ms: 600_000,
+    });
+    expect(liveRaceHtml).toContain('href="/events/13"');
+
+    const trainingHtml = renderRow({
+      kind: 'TRAINING',
+      id: 3,
+      event_id: 14,
+      event_status: 'ENDED',
+      training_status: 'SUBMITTED',
+      outcome: 'VALID',
+    });
+    expect(trainingHtml).toContain('href="/events/14/analysis?scope=TRAINING"');
+
+    const invalidIdHtml = renderRow({
+      kind: 'RACE',
+      id: 4,
+      event_id: 0,
+      event_status: 'ENDED',
+      outcome: 'VALID',
+    });
+    expect(invalidIdHtml).not.toContain('<a ');
+    expect(invalidIdHtml).toContain('校园定向赛');
   });
 });

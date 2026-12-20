@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { apiClient } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
+import { athleteHistoryPath } from '../paths';
 import { MetricTile, SpotlightCard } from '../ui';
 import { useTacticalReducedMotion } from '../ui/useTacticalReducedMotion';
 import { getEventHistory, type HistoryRunItem } from './adminApi';
@@ -209,7 +211,21 @@ export function TelemetryBento({
                     {leaderboardEntries.map((run) => (
                       <tr key={run.run_id}>
                         <td className="py-2 pr-3 font-semibold tabular-nums">{run.rank ?? '—'}</td>
-                        <td className="py-2 pr-3 font-semibold">#{run.bib} {run.player_name}</td>
+                        <td className="py-2 pr-3 font-semibold">
+                          {run.entry_mode === 'MEMBER' &&
+                          typeof run.athlete_id === 'number' &&
+                          Number.isInteger(run.athlete_id) &&
+                          run.athlete_id > 0 ? (
+                            <Link
+                              to={athleteHistoryPath(run.athlete_id)}
+                              className="text-tactical-ink underline decoration-tactical-border underline-offset-4 transition-colors hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                            >
+                              #{run.bib} {run.player_name}
+                            </Link>
+                          ) : (
+                            `#${run.bib} ${run.player_name}`
+                          )}
+                        </td>
                         <td className="py-2 pr-3">
                           <span className="inline-flex items-center whitespace-nowrap rounded-md border border-tactical-border bg-tactical-surface-2 px-2 py-0.5 text-xs text-tactical-muted">
                             {formatEntryModeLabel(run.entry_mode)}

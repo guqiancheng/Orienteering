@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Activity, ArrowLeft, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard } from '../ui';
-import { WEB_ROUTES } from '../paths';
+import { WEB_ROUTES, eventCoachAnalysisPath, eventDetailPath } from '../paths';
 import { AdminLayout } from './AdminLayout';
 import {
   deleteAdminAthleteTracks,
@@ -149,6 +149,23 @@ export function TrendSparkline({
   );
 }
 
+export function recordSourcePath(record: AthleteRunSummary): string | null {
+  if (typeof record.event_id !== 'number' || !Number.isInteger(record.event_id) || record.event_id <= 0) {
+    return null;
+  }
+  if (record.kind === 'TRAINING') {
+    return `${eventCoachAnalysisPath(record.event_id)}?scope=TRAINING`;
+  }
+  if (record.kind === 'RACE') {
+    const status = classifyAthleteRecord(record);
+    if (record.event_status === 'ENDED' && !status.provisional) {
+      return WEB_ROUTES.HISTORY_DETAIL.replace(':eventId', String(record.event_id));
+    }
+    return eventDetailPath(record.event_id);
+  }
+  return null;
+}
+
 export function AthleteRecordRow({
   record,
   historyGroup,
@@ -165,6 +182,7 @@ export function AthleteRecordRow({
   const trackMeta = TRACK_STATUS_META[record.track_status ?? 'NONE'];
   const timestamp = recordTimestamp(record);
   const group = record.group_name_snapshot ?? historyGroup ?? null;
+  const sourcePath = recordSourcePath(record);
 
   return (
     <tr
@@ -176,7 +194,16 @@ export function AthleteRecordRow({
         <Badge tone="neutral" className="whitespace-nowrap">{kindMeta.label}</Badge>
       </td>
       <th scope="row" className="py-3 pr-4 text-left align-top">
-        <span className="block text-base font-bold">{record.event_name}</span>
+        {sourcePath ? (
+          <Link
+            to={sourcePath}
+            className="block text-base font-bold text-tactical-ink underline decoration-tactical-border underline-offset-4 transition-colors hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+          >
+            {record.event_name}
+          </Link>
+        ) : (
+          <span className="block text-base font-bold">{record.event_name}</span>
+        )}
         <span className="mt-0.5 block text-xs font-normal text-tactical-muted">
           {record.kind === 'RACE' && record.bib ? `参赛号 ${record.bib}` : `记录 #${record.id}`}
         </span>
