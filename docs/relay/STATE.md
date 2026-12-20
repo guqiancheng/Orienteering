@@ -23,4 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | — | — | — | — | 当前无在途任务 | — | — | V2-WEB-HISTORY-LINKS R1 快速合入 a982f95，待清理 | 2026-12-20 |
+| V2-ATHLETE-RECORD-DETAIL-BE | feat/v2-athlete-record-detail-be | C:/Users/Administrator/.codex/worktrees/v2-athlete-record-detail-be/Orienteering | e1f6493 | R1 | 已派发开发窗口 | — | — | 等模板 2（合入后派发 WEB） | 2026-12-20 |
