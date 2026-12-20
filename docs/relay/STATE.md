@@ -23,4 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| SIM-DEVICE-D04-D05-FIX | feat/sim-device-d04-d05-fix | C:/Users/Administrator/.codex/worktrees/sim-device-d04-d05-fix/Orienteering | 0a51d05 | R1 | 已派发开发窗口 | — | — | 等模板 2 | 2026-12-20 |
+| — | — | — | — | — | 当前无在途任务 | — | — | SIM-DEVICE-D04-D05-FIX R1 快速合入 a2217b9，待清理 | 2026-12-20 |
