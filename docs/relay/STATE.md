@@ -23,4 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | — | — | — | — | 当前无在途任务 | — | — | V2-WEB-UI-POLISH R3 快速合入 b216297，待清理 | 2026-12-20 |
+| V2-WEB-HISTORY-LINKS | feat/v2-web-history-links | C:/Users/Administrator/.codex/worktrees/v2-web-history-links/Orienteering | 3f8f549 | R1 | 已派发开发窗口 | — | — | 等模板 2 | 2026-12-20 |
