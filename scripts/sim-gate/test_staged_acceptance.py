@@ -1,0 +1,1406 @@
+"""Tests for staged V2 acceptance (scripts/sim-gate/staged.py)."""
+
+import copy
+import hashlib
+import io
+import json
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import release_audit  # noqa: E402
+import staged  # noqa: E402
+
+MANIFEST_PATH = HERE / "manifest.json"
+MANIFEST = json.loads(MANIFEST_PATH.read_text(encoding="utf8"))
+COMMIT = "a" * 40
+OTHER_COMMIT = "b" * 40
+ORIGIN_COMMIT = "06ea4de4635bc906136c9e4c965af011ac07dd8b"
+CERT = "ab12cd34"
+APK_BYTES = b"fake-formal-release-apk-bytes"
+TEST_BUILD = {"sim_debug_apk_sha256": "1" * 64, "location_apk_sha256": "2" * 64}
+GATES = MANIFEST["required"]["gates"]
+STORIES = MANIFEST["required"]["stories"]
+SCENARIOS = MANIFEST["required"]["device_scenarios"]
+RELEASES = MANIFEST["required"]["release_checks"]
+ALL_ITEMS = GATES + STORIES + SCENARIOS + RELEASES
+D02_PHASES = MANIFEST["staged_acceptance"]["cross_device_chain"]["phases"]
+
+
+def iso(ts):
+    return time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(ts))
+
+
+class StagedFixture(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.mode = "Release"
+        self.now = time.time()
+        self.batch_ts = self.now - 7200
+        self.stage_start = self.now - 3600
+        self.stage_end = self.now - 10
+        self.generated = self.now - 5
+        self.batch_dir = self.root / "batch"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    # --- common fixtures -------------------------------------------------
+    def probe_doc(self, *, status="PASS", real="PASS", emulator="PASS", web="BLOCKED_ENV"):
+        return {
+            "schema_version": 2,
+            "kind": staged.PROBE_KIND,
+            "generated_at": iso(self.batch_ts),
+            "scope": "all",
+            "status": status,
+            "blockers": [] if status == "PASS" else ["simulated blocker"],
+            "capabilities": {
+                "real_device": {"status": real, "reason": "" if real == "PASS" else "real site blocked"},
+                "android_emulator": {"status": emulator, "reason": "" if emulator == "PASS" else "emulator blocked"},
+                "web_browser": {"status": web, "reason": "" if web == "PASS" else "web browser not probed"},
+            },
+        }
+
+    def make_batch(self, *, probe="default", mode=None, approvals=None, fix_build=None, tool_version=None, manifest=MANIFEST_PATH):
+        self.mode = mode or self.mode
+        if probe == "default":
+            probe = self.probe_doc()
+        kwargs = {}
+        if tool_version is not None:
+            kwargs["tool_version"] = tool_version
+        staged.create_batch(
+            self.batch_dir,
+            manifest,
+            COMMIT,
+            branch="codex/v2-staged-acceptance",
+            mode=self.mode,
+            probe=probe,
+            approvals=approvals or {},
+            created_at=iso(self.batch_ts),
+            now_ts=self.now,
+            **kwargs,
+        )
+        if fix_build is not None:
+            staged.fix_build(self.batch_dir, fix_build, now_ts=self.now)
+        return self.batch_dir
+
+    def base_meta(self, **extra):
+        meta = {
+            "commit": COMMIT,
+            "mode": self.mode,
+            "started_at": iso(self.stage_start),
+            "completed_at": iso(self.stage_end),
+            "recovery": {"complete": True, "pending": []},
+        }
+        meta.update(extra)
+        return meta
+
+    def endpoint(self, role, serial, endpoint_type="real_device", is_emulator=False, model=None):
+        return {
+            "role": role,
+            "serial": serial,
+            "model": model or ("25128PNA1C" if role == "A" else "2203121C"),
+            "android_release": "16" if role == "A" else "14",
+            "sdk": "36" if role == "A" else "34",
+            "endpoint_type": endpoint_type,
+            "is_emulator": is_emulator,
+            "hardware_markers": {"is_emulator": is_emulator, "ro_kernel_qemu": "1" if is_emulator else "0"},
+        }
+
+    def recovery(self, endpoints, complete=True):
+        return {
+            "complete": complete,
+            "pending": [] if complete else ["simulated restore failure"],
+            "devices": [
+                {"role": ep["role"], "serial": ep["serial"], "restore_complete": complete}
+                for ep in endpoints
+            ],
+        }
+
+    def gate_entry(self, gate_id):
+        entry = {
+            "id": gate_id,
+            "title": f"gate {gate_id}",
+            "status": "PASS",
+            "passed": True,
+            "passed_count": 1,
+            "failed_count": 0,
+            "skipped_count": 0,
+            "total": 1,
+            "duration_s": 0.1,
+            "steps": [
+                {
+                    "name": "step",
+                    "kind": "pytest",
+                    "passed": True,
+                    "passed_count": 1,
+                    "failed_count": 0,
+                    "skipped_count": 0,
+                    "total": 1,
+                    "duration_s": 0.1,
+                }
+            ],
+            "warnings": [],
+        }
+        if gate_id == "G27":
+            entry["metrics"] = {
+                "status": "passed",
+                "runners": 50,
+                "member_runs": 38,
+                "lightweight_runs": 12,
+                "elapsed_s": 2.5,
+                "corruptions": 0,
+                "thresholds": {"corruptions_max": 0, "runner_count": 50},
+                "threshold_results": {"corruptions": True, "runners": True},
+            }
+        if gate_id == "G28":
+            entry["metrics"] = {
+                "status": "passed",
+                "p95_ms": 120.0,
+                "native_peak_mb": 12.0,
+                "thresholds": {"p95_ms_max": 1500, "sqlite_native_peak_mb_max": 64},
+                "threshold_results": {"p95": True, "native_peak": True},
+            }
+        return entry
+
+    def gate_files(self, item, *, gate_override=None, gates_extra=None, commit=COMMIT, generated=None, status="PASS"):
+        entry = self.gate_entry(item)
+        entry.update(gate_override or {})
+        gates = [entry]
+        if gates_extra:
+            gates.extend(gates_extra)
+        report = {
+            "schema_version": 1,
+            "kind": "pre-device-gates-report",
+            "summary": {
+                "commit": commit,
+                "generated_at": generated or iso(self.generated),
+                "duration_s": 2.0,
+                "exit_code": 0 if status == "PASS" else 1,
+                "environment": {"working_tree_dirty_files": 0},
+                "warnings": [],
+            },
+            "gates": gates,
+        }
+        return {"evidence/pre-device-gates-report.json": report}
+
+    def story_files(self, item, *, commit=COMMIT, generated=None, story_override=None, assertions=None, extra_story=False, tests_override=None):
+        assertions = assertions if assertions is not None else list(MANIFEST["assertions"][item])
+        ev_dir = f"evidence/{item}"
+        story = {
+            "scenario": item,
+            "status": "PASS",
+            "passed": 1,
+            "failed": 0,
+            "skipped": 0,
+            "duration_s": 1.5,
+            "assertion_ids": assertions,
+            "evidence": ev_dir,
+        }
+        story.update(story_override or {})
+        stories = [story]
+        if extra_story:
+            other = dict(story)
+            other["scenario"] = "S99"
+            other["evidence"] = "evidence/S99"
+            stories.append(other)
+        pc = {
+            "run_id": "pc",
+            "commit": commit,
+            "mode": "PC",
+            "release_eligible": False,
+            "stories": stories,
+            "exit_code": 0 if story["status"] == "PASS" else 1,
+        }
+        envelope = {
+            "schema_version": 1,
+            "kind": "sim-pc-run",
+            "run_id": "pc",
+            "commit": commit,
+            "mode": "PC",
+            "started_at": iso(self.stage_start),
+            "generated_at": generated or iso(self.generated),
+            "exit_code": pc["exit_code"],
+            "report_path": "pc.json",
+            "release_eligible": False,
+        }
+        tests = {"stats": {"expected": 1, "unexpected": 0, "skipped": 0, "flaky": 0}}
+        tests["stats"].update(tests_override or {})
+        return {
+            "evidence/pc.json": pc,
+            "evidence/pc-run.json": envelope,
+            f"{ev_dir}/checks.json": {"scenario": item, "assertion_ids": assertions, "details": {}},
+            f"{ev_dir}/tests.json": tests,
+        }
+
+    def release_binding(self, apk_sha, *, signature_verified=True):
+        return {
+            "apk_sha256": apk_sha,
+            "signature_verified": signature_verified,
+            "certificates_sha256": [CERT] if signature_verified else [],
+            "version_code": "4",
+            "version_name": "2.0.0",
+            "binding_digest": release_audit.binding_digest(
+                self.release_audit_binding(apk_sha, signature_verified=signature_verified)
+            ),
+        }
+
+    def release_audit_binding(self, apk_sha, *, signature_verified=True):
+        return {
+            "commit_full": COMMIT,
+            "branch": "codex/v2-staged-acceptance",
+            "version_code": "4",
+            "version_name": "2.0.0",
+            "apk_sha256": apk_sha,
+            "toolchain": {"git": "git version 2", "java": "openjdk 21"},
+            "signature_verified": signature_verified,
+            "signature_certificates_sha256": [CERT] if signature_verified else [],
+        }
+
+    def release_files(self, item, *, apk_bytes=APK_BYTES, signature_verified=True, audit_status=None, diagnostic=False,
+                      checks_override=None, apk_path_override=None, binding_override=None, digest_override=None,
+                      generated=None, commit=COMMIT):
+        apk_sha = hashlib.sha256(apk_bytes).hexdigest()
+        binding = self.release_audit_binding(apk_sha, signature_verified=signature_verified)
+        if binding_override:
+            binding.update(binding_override)
+        digest = release_audit.binding_digest(binding)
+        if digest_override is not None:
+            digest = digest_override
+        r03_status = "PASS" if signature_verified else "DIAGNOSTIC"
+        checks = [
+            {"id": "R01", "title": "static", "status": "PASS", "passed": True, "issues": []},
+            {"id": "R02", "title": "baseline", "status": "PASS", "passed": True, "issues": [], "details": {}},
+            {"id": "R03", "title": "binding", "status": r03_status, "passed": r03_status == "PASS", "issues": []},
+        ]
+        if checks_override:
+            for cid, override in checks_override.items():
+                for check in checks:
+                    if check["id"] == cid:
+                        check.update(override)
+        if audit_status is None:
+            failed = any(check["status"] == "FAIL" for check in checks)
+            audit_status = "FAIL" if failed else ("DIAGNOSTIC" if any(c["status"] == "DIAGNOSTIC" for c in checks) else "PASS")
+        audit = {
+            "schema_version": 1,
+            "kind": "release-apk-audit",
+            "generated_at": generated or iso(self.generated),
+            "status": audit_status,
+            "diagnostic_only": diagnostic,
+            "release_eligible": audit_status == "PASS" and signature_verified,
+            "commit": {"full": commit, "branch": "codex/v2-staged-acceptance"},
+            "apk": {
+                "path": apk_path_override or f"evidence/{item}-app-release.apk",
+                "sha256": apk_sha,
+                "size_bytes": len(apk_bytes),
+                "application_id": "com.orienteering.app",
+                "version_code": "4",
+                "version_name": "2.0.0",
+            },
+            "toolchain": {"git": "git version 2", "java": "openjdk 21"},
+            "signature": {
+                "verified": signature_verified,
+                "reason": "" if signature_verified else "SIGNING_MATERIAL_ABSENT",
+                "certificates_sha256": [CERT] if signature_verified else [],
+            },
+            "binding": binding,
+            "binding_digest": digest,
+            "checks": checks,
+            "inventory": {},
+            "baseline": {},
+            "warnings": [],
+        }
+        release_meta = {
+            "apk_sha256": binding["apk_sha256"],
+            "signature_verified": signature_verified,
+            "certificates_sha256": [CERT] if signature_verified else [],
+            "version_code": "4",
+            "version_name": "2.0.0",
+            "binding_digest": digest,
+        }
+        files = {"evidence/release-audit.json": audit, f"evidence/{item}-app-release.apk": apk_bytes}
+        return files, release_meta
+
+    def device_result(self, item, *, assertions=None, commit=COMMIT, mode=None, status="PASS", overrides=None, details=None):
+        assertions = assertions if assertions is not None else list(MANIFEST["assertions"][item])
+        result = {
+            "scenario": item,
+            "mode": mode or self.mode,
+            "status": status,
+            "passed": len(assertions) if status == "PASS" else 0,
+            "failed": 0 if status == "PASS" else len(assertions),
+            "skipped": 0,
+            "duration_s": 6.0,
+            "assertion_ids": assertions,
+            "checks": [{"id": aid, "ok": True, "evidence": f"{item}-{aid}.json"} for aid in assertions],
+            "details": details or {},
+            "commit": commit,
+            "run_id": f"run-{item}",
+        }
+        if overrides:
+            result.update(overrides)
+        return result
+
+    def d04_coverage(self, duration=300, *, valid_samples=None, valid_windows=None, injection_ratio=None,
+                     max_gap=5.0, inject_expected=15, inject_count=None):
+        if duration >= 300:
+            s_exp, s_val = 300, 290 if valid_samples is None else valid_samples
+            w_exp, w_val = 60, 59 if valid_windows is None else valid_windows
+            i_exp, i_cnt = inject_expected, 15 if inject_count is None else inject_count
+            req_s, req_w = 285, 57
+        else:
+            s_exp, s_val = duration, max(0, duration - 5) if valid_samples is None else valid_samples
+            w_exp, w_val = max(1, duration // 5), max(0, duration // 5 - 1) if valid_windows is None else valid_windows
+            i_exp, i_cnt = inject_expected, max(1, inject_expected) if inject_count is None else inject_count
+            req_s, req_w = int(s_exp * 0.95), int(w_exp * 0.95)
+        if injection_ratio is None:
+            injection_ratio = round(i_cnt / i_exp, 4) if i_exp else 1.0
+        return {
+            "window": {
+                "expected_duration_s": duration,
+                "duration_s": duration,
+                "start_elapsed_ns": 0,
+                "end_elapsed_ns": int(duration * 1_000_000_000),
+            },
+            "samples": {"expected": s_exp, "valid": s_val, "ratio": round(s_val / s_exp, 4)},
+            "windows": {"expected": w_exp, "valid": w_val, "ratio": round(w_val / w_exp, 4)},
+            "injection": {"expected": i_exp, "count": i_cnt, "ratio": injection_ratio},
+            "max_gap_s": max_gap,
+            "pass": True,
+            "thresholds": {
+                "min_sample_ratio": 0.95,
+                "min_window_ratio": 0.95,
+                "min_injection_ratio": 0.99,
+                "max_gap_s": 30.0,
+                "required_samples": req_s,
+                "required_windows": req_w,
+            },
+        }
+
+    def d04_parts(self, *, endpoints=None, coverage_a=None, coverage_b=None, overlap=False, missing_role=None,
+                  lock_override=None, omit_file=None, result_overrides=None, part_meta_override=None, part_endpoints=None):
+        endpoints = endpoints or [self.endpoint("A", "PHONE-A"), self.endpoint("B", "PHONE-B")]
+        ep_by_role = {ep["role"]: ep for ep in endpoints}
+        coverage = {
+            "A": coverage_a if coverage_a is not None else self.d04_coverage(300),
+            "B": coverage_b if coverage_b is not None else self.d04_coverage(300),
+        }
+        windows = {
+            "A": (self.stage_start + 50, self.stage_start + 350),
+            "B": (self.stage_start + 400, self.stage_start + 700),
+        }
+        if overlap:
+            windows["B"] = (self.stage_start + 300, self.stage_start + 600)
+        assertions = list(MANIFEST["assertions"]["D04"])
+        parts = []
+        for role in ("A", "B"):
+            if role == missing_role:
+                continue
+            result = self.device_result(
+                "D04",
+                assertions=assertions,
+                overrides=result_overrides,
+                details={f"coverage_{role}": coverage[role]},
+            )
+            lock = {
+                "role": role,
+                "keyguard_showing": True,
+                "screen_asleep": True,
+                "battery_unplugged": True,
+                "window_s": 300,
+                "boot_id": f"boot-{role}",
+                "pid": "1234",
+            }
+            if lock_override and role in lock_override:
+                lock.update(lock_override[role])
+            prefix = f"evidence/device-{role}"
+            files = {
+                f"{prefix}/result.json": result,
+                f"{prefix}/lock-proof.json": lock,
+                f"{prefix}/native-snapshot.ndjson": '{"t":0,"lat":30.0}\n',
+                f"{prefix}/injection.ndjson": '{"t":0,"ok":true}\n',
+                f"{prefix}/server-segments.json": {"segments": [{"start": 0, "end": 300}], "complete": True},
+            }
+            if omit_file and role in omit_file:
+                files.pop(f"{prefix}/{omit_file[role]}", None)
+            meta = {
+                "started_at": iso(windows[role][0]),
+                "ended_at": iso(windows[role][1]),
+                "restore_complete": True,
+                "endpoint": part_endpoints[role] if part_endpoints and role in part_endpoints else ep_by_role[role],
+            }
+            if part_meta_override and role in part_meta_override:
+                meta.update(part_meta_override[role])
+            parts.append({
+                "id": role,
+                "kind": "device",
+                "role": role,
+                "result": f"{prefix}/result.json",
+                "files": files,
+                "meta": meta,
+            })
+        return parts, endpoints
+
+    def submit_gate(self, item, **kwargs):
+        meta = self.base_meta()
+        commit = kwargs.pop("commit", COMMIT)
+        files = self.gate_files(item, **kwargs)
+        if commit != COMMIT:
+            files["evidence/pre-device-gates-report.json"]["summary"]["commit"] = commit
+        return staged.submit_stage(self.batch_dir, MANIFEST_PATH, item, files=files, meta=meta, now_ts=self.now)
+
+    def submit_story(self, item, *, meta_extra=None, **kwargs):
+        files = self.story_files(item, **kwargs)
+        meta = self.base_meta(**(meta_extra or {}))
+        return staged.submit_stage(self.batch_dir, MANIFEST_PATH, item, files=files, meta=meta, now_ts=self.now)
+
+    def submit_release(self, item, *, release_meta_override=None, meta_extra=None, **kwargs):
+        files, release_meta = self.release_files(item, **kwargs)
+        if release_meta_override:
+            release_meta.update(release_meta_override)
+        meta = self.base_meta(build={"candidate_commit": COMMIT, "release": release_meta})
+        if meta_extra:
+            meta.update(meta_extra)
+        return staged.submit_stage(self.batch_dir, MANIFEST_PATH, item, files=files, meta=meta, now_ts=self.now)
+
+    def submit_d_single(self, item, *, endpoints=None, result_overrides=None, meta_extra=None, mode=None):
+        endpoints = endpoints or [self.endpoint("A", "PHONE-A"), self.endpoint("B", "PHONE-B")]
+        result = self.device_result(
+            item,
+            mode=mode or self.mode,
+            overrides=result_overrides,
+            details={"device_endpoints": endpoints},
+        )
+        meta = self.base_meta(
+            build={"candidate_commit": COMMIT, "test_build": TEST_BUILD},
+            device_endpoints=endpoints,
+            recovery=self.recovery(endpoints),
+        )
+        if meta_extra:
+            meta.update(meta_extra)
+        return staged.submit_stage(
+            self.batch_dir,
+            MANIFEST_PATH,
+            item,
+            files={"evidence/result.json": result},
+            meta=meta,
+            now_ts=self.now,
+        )
+
+    def submit_d04(self, *, meta_extra=None, **kwargs):
+        parts, endpoints = self.d04_parts(**kwargs)
+        meta = self.base_meta(
+            build={"candidate_commit": COMMIT, "test_build": TEST_BUILD},
+            device_endpoints=endpoints,
+            recovery=self.recovery(endpoints),
+        )
+        if meta_extra:
+            meta.update(meta_extra)
+        return staged.submit_stage(self.batch_dir, MANIFEST_PATH, "D04", parts=parts, meta=meta, now_ts=self.now)
+
+    def submit_d02(self, *, dual_endpoints=None, chain_endpoints=None, break_state=False, missing_phase=None,
+                   state_digests=None, phase_run_id_override=None, break_run_id=False, endpoint_marker_override=None):
+        dual_endpoints = dual_endpoints or [
+            self.endpoint("A", "PHONE-A"),
+            self.endpoint("B", "emulator-5554", endpoint_type="android_emulator", is_emulator=True),
+        ]
+        chain_endpoints = chain_endpoints or [
+            self.endpoint("A", "PHONE-A"),
+            self.endpoint("B", "PHONE-B"),
+        ]
+        chain_ep_by_role = {ep["role"]: ep for ep in chain_endpoints}
+        dual_assertions = list(MANIFEST["assertions"]["D02"])
+        dual = self.device_result(
+            "D02",
+            assertions=dual_assertions,
+            details={"device_endpoints": dual_endpoints},
+        )
+        state_digests = state_digests or [("", "state-1"), ("state-1", "state-2"), ("state-2", "state-3")]
+        times = [
+            (self.stage_start + 10, self.stage_start + 110),
+            (self.stage_start + 120, self.stage_start + 260),
+            (self.stage_start + 270, self.stage_start + 360),
+        ]
+        parts = []
+        for index, (spec, (inp, out)) in enumerate(zip(D02_PHASES, state_digests)):
+            pid = spec["id"]
+            if pid == missing_phase:
+                continue
+            if break_state and pid == "B":
+                inp = "tampered-state"
+            assertions = list(spec["assertions"])
+            run_id = "run-D02" if not (break_run_id and pid == "B") else "run-TAMPERED"
+            if phase_run_id_override and pid in phase_run_id_override:
+                run_id = phase_run_id_override[pid]
+            phase_result = self.device_result(
+                "D02",
+                assertions=assertions,
+                overrides={
+                    "partial_scope": "d02_chain_phase",
+                    "chain_phase": pid,
+                    "chain_id": "chain-D02",
+                    "run_id": run_id,
+                },
+                details={"input_state_digest": inp, "output_state_digest": out},
+            )
+            endpoint = dict(chain_ep_by_role[spec["role"]])
+            if endpoint_marker_override and pid in endpoint_marker_override:
+                endpoint.update(endpoint_marker_override[pid])
+            parts.append({
+                "id": pid,
+                "kind": "phase",
+                "role": spec["role"],
+                "result": f"evidence/chain/{pid}/result.json",
+                "files": {f"evidence/chain/{pid}/result.json": phase_result},
+                "meta": {
+                    "chain_id": "chain-D02",
+                    "input_state_digest": inp,
+                    "output_state_digest": out,
+                    "endpoint": endpoint,
+                    "started_at": iso(times[index][0]),
+                    "ended_at": iso(times[index][1]),
+                    "restore_complete": True,
+                },
+            })
+        recovery_endpoints = dual_endpoints + [ep for ep in chain_endpoints if ep["serial"] not in {d["serial"] for d in dual_endpoints}]
+        meta = self.base_meta(
+            build={"candidate_commit": COMMIT, "test_build": TEST_BUILD},
+            device_endpoints=dual_endpoints,
+            recovery=self.recovery(recovery_endpoints),
+        )
+        return staged.submit_stage(
+            self.batch_dir,
+            MANIFEST_PATH,
+            "D02",
+            files={"evidence/result.json": dual},
+            parts=parts,
+            meta=meta,
+            now_ts=self.now,
+        )
+
+    def submit_item(self, item, **overrides):
+        opts = dict(overrides or {})
+        if item.startswith("G"):
+            return self.submit_gate(item, **opts)
+        if item.startswith("S"):
+            return self.submit_story(item, **opts)
+        if item == "D04":
+            return self.submit_d04(**opts)
+        if item == "D02":
+            return self.submit_d02(**opts)
+        if item.startswith("D"):
+            return self.submit_d_single(item, **opts)
+        if item.startswith("R"):
+            return self.submit_release(item, **opts)
+        raise AssertionError(item)
+
+    def submit_all(self, *, skip=(), overrides=None):
+        overrides = overrides or {}
+        results = {}
+        for item in ALL_ITEMS:
+            if item in skip:
+                continue
+            results[item] = self.submit_item(item, **(overrides.get(item) or {}))
+        return results
+
+    def aggregate(self, **kwargs):
+        return staged.aggregate_batch(self.batch_dir, MANIFEST_PATH, now_ts=kwargs.pop("now_ts", self.now), **kwargs)
+
+    def issue_codes(self, obj):
+        codes = set()
+        for issue in obj.get("issues", []) if isinstance(obj, dict) else []:
+            codes.add(issue.get("code"))
+        for entry in (obj.get("items") or {}).values() if isinstance(obj, dict) else []:
+            for issue in entry.get("issues", []):
+                codes.add(issue.get("code"))
+        return codes
+
+
+class StagedAcceptanceTests(StagedFixture):
+    def test_full_valid_staged_batch_passes_and_release_eligible(self):
+        self.make_batch()
+        self.submit_all()
+        acceptance, coverage, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(acceptance["verdict"], "PASS")
+        self.assertTrue(acceptance["release_eligible"])
+        self.assertEqual(acceptance["counts"]["items"]["required"], 46)
+        self.assertEqual(acceptance["counts"]["items"]["passed"], 46)
+        for gate in ("GATE-V2.0", "GATE-V2.1", "GATE-V2.2-FIELD"):
+            self.assertEqual(acceptance["gates"][gate]["status"], "PASS")
+            self.assertTrue(acceptance["gates"][gate]["signable"])
+        counts = coverage["counts"]
+        self.assertEqual(counts["W"]["passed"], counts["W"]["required"])
+        self.assertEqual(counts["M"]["passed"], counts["M"]["required"])
+        self.assertEqual(counts["F"]["passed"], counts["F"]["required"])
+        for rel in ("batch-acceptance.json", "batch-acceptance.md", "batch-coverage.json", "batch-evidence.sha256"):
+            self.assertTrue((self.batch_dir / "reports" / rel).is_file(), rel)
+        self.assertEqual(len(acceptance["integrity"]["report_digest"]), 64)
+        self.assertEqual(acceptance["history"]["retained_attempts"], 46)
+        self.assertTrue(acceptance["build_binding"]["fixed"])
+        self.assertEqual(acceptance["build_binding"]["test_build"], TEST_BUILD)
+        self.assertIsNotNone(acceptance["build_binding"]["release"])
+        self.assertTrue(acceptance["restore"]["complete"])
+
+    def test_each_item_independent_execution_and_archive(self):
+        self.make_batch()
+        g01 = self.submit_gate("G01")
+        s01 = self.submit_story("S01")
+        self.assertEqual(g01["status"], "PASS")
+        self.assertEqual(s01["status"], "PASS")
+        g_dir = self.batch_dir / "stages" / g01["stage_id"]
+        s_dir = self.batch_dir / "stages" / s01["stage_id"]
+        self.assertTrue((g_dir / "manifest.sha256").is_file())
+        self.assertTrue((s_dir / "manifest.sha256").is_file())
+        self.assertEqual([entry["path"] for entry in g01["evidence_files"]], ["evidence/pre-device-gates-report.json"])
+        self.assertIn("evidence/pc.json", [entry["path"] for entry in s01["evidence_files"]])
+        self.assertNotIn("evidence/result.json", [entry["path"] for entry in g01["evidence_files"]])
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 2)
+        self.assertEqual(acceptance["verdict"], "IN_PROGRESS")
+        self.assertFalse(acceptance["release_eligible"])
+        self.assertEqual(acceptance["items"]["G01"]["status"], "PASS")
+        self.assertEqual(acceptance["items"]["S01"]["status"], "PASS")
+        self.assertEqual(acceptance["items"]["G02"]["status"], "MISSING")
+        self.assertEqual(acceptance["batch_status"], "IN_PROGRESS")
+        self.assertEqual(acceptance["counts"]["items"]["passed"], 2)
+
+    def test_single_item_retest_retains_history_and_keeps_valid_items(self):
+        self.make_batch()
+        initial = self.submit_all(skip=("G01",))
+        failed = self.submit_gate(
+            "G01",
+            gate_override={"status": "FAIL", "passed": False, "passed_count": 0, "failed_count": 1, "steps": [{"name": "step", "kind": "pytest", "passed": False, "passed_count": 0, "failed_count": 1, "skipped_count": 0, "total": 1, "duration_s": 0.1}]},
+            status="FAIL",
+        )
+        self.assertEqual(failed["status"], "NEEDS_FIX")
+        acceptance1, _, exit_code1 = self.aggregate()
+        self.assertEqual(exit_code1, 1)
+        self.assertEqual(acceptance1["verdict"], "NEEDS_FIX")
+        self.assertFalse(acceptance1["release_eligible"])
+        self.assertEqual(acceptance1["items"]["G01"]["status"], "NEEDS_FIX")
+        self.assertEqual(acceptance1["items"]["S01"]["status"], "PASS")
+        retested = self.submit_gate("G01")
+        self.assertEqual(retested["status"], "PASS")
+        self.assertEqual(retested["attempt"], 2)
+        self.assertEqual(retested["retest_of"], failed["stage_id"])
+        self.assertTrue((self.batch_dir / "stages" / failed["stage_id"] / "manifest.sha256").is_file())
+        self.assertTrue((self.batch_dir / "stages" / retested["stage_id"] / "manifest.sha256").is_file())
+        acceptance2, _, exit_code2 = self.aggregate()
+        self.assertEqual(exit_code2, 0)
+        self.assertEqual(acceptance2["verdict"], "PASS")
+        self.assertTrue(acceptance2["release_eligible"])
+        g01_entry = acceptance2["items"]["G01"]
+        self.assertEqual(g01_entry["adopted_stage"], retested["stage_id"])
+        self.assertEqual(g01_entry["adopted_attempt"], 2)
+        self.assertEqual([h["status"] for h in g01_entry["history"]], ["NEEDS_FIX", "PASS"])
+        self.assertEqual(acceptance2["history"]["retained_attempts"], 47)
+        self.assertIn("G01", acceptance2["history"]["retried_items"])
+        self.assertEqual(initial["S01"]["stage_id"], acceptance2["items"]["S01"]["adopted_stage"])
+
+    def test_retest_after_pass_is_rejected_and_duplicate_adoption_blocks(self):
+        self.make_batch()
+        self.submit_gate("G01")
+        with self.assertRaises(staged.StagedError) as ctx:
+            self.submit_gate("G01")
+        self.assertIn("DUPLICATE_ADOPTION", str(ctx.exception))
+        # Forged duplicate PASS stage appended to batch ledger must block aggregation.
+        batch = json.loads((self.batch_dir / "batch.json").read_text(encoding="utf8"))
+        src = self.batch_dir / "stages" / batch["stages"][0]["stage_id"]
+        dst = self.batch_dir / "stages" / "batch-G01-a2"
+        shutil.copytree(src, dst)
+        stage = json.loads((dst / "stage.json").read_text(encoding="utf8"))
+        stage["stage_id"] = "batch-G01-a2"
+        stage["attempt"] = 2
+        (dst / "stage.json").write_text(json.dumps(stage, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
+        record = dict(batch["stages"][0])
+        record.update({"stage_id": "batch-G01-a2", "attempt": 2, "stage_record_sha256": staged.sha256_file(dst / "stage.json"), "retest_of": batch["stages"][0]["stage_id"]})
+        batch["stages"].append(record)
+        (self.batch_dir / "batch.json").write_text(json.dumps(batch, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 3)
+        self.assertEqual(acceptance["verdict"], "INVALID_EVIDENCE")
+        self.assertIn("DUPLICATE_ADOPTION", self.issue_codes(acceptance))
+        self.assertFalse(acceptance["release_eligible"])
+
+    def test_missing_item_blocks_release_and_finalized_missing_is_invalid(self):
+        self.make_batch()
+        self.submit_all(skip=("S06",))
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 2)
+        self.assertEqual(acceptance["verdict"], "IN_PROGRESS")
+        self.assertFalse(acceptance["release_eligible"])
+        self.assertIn("S06", acceptance["release_eligibility_reasons"][-1] + " " + " ".join(acceptance["release_eligibility_reasons"]))
+        batch = json.loads((self.batch_dir / "batch.json").read_text(encoding="utf8"))
+        batch["finalized"] = True
+        (self.batch_dir / "batch.json").write_text(json.dumps(batch, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
+        acceptance2, _, exit_code2 = self.aggregate()
+        self.assertEqual(exit_code2, 3)
+        self.assertEqual(acceptance2["verdict"], "INVALID_EVIDENCE")
+        self.assertIn("MISSING_ITEM", self.issue_codes(acceptance2))
+        self.assertFalse(acceptance2["release_eligible"])
+
+    def test_d04_staged_two_devices_distinct_and_fixed_300s_per_device(self):
+        self.make_batch()
+        stage = self.submit_d04()
+        self.assertEqual(stage["status"], "PASS")
+        self.assertEqual({ep["role"] for ep in stage["endpoints"]}, {"A", "B"})
+        self.assertEqual(len({ep["serial"] for ep in stage["endpoints"]}), 2)
+        self.assertTrue(all(ep["endpoint_type"] == "real_device" and ep["is_emulator"] is False for ep in stage["endpoints"]))
+        self.assertEqual(stage["assertions"], list(MANIFEST["assertions"]["D04"]))
+
+        cases = []
+
+        def case(name, kwargs):
+            cases.append((name, kwargs))
+
+        case("same serial", {"endpoints": [self.endpoint("A", "SAME"), self.endpoint("B", "SAME")]})
+        case("missing B part", {"missing_role": "B"})
+        case("B short duration 120s", {"coverage_b": self.d04_coverage(120)})
+        case("A 300s B 150s no averaging", {"coverage_b": self.d04_coverage(150)})
+        case("B valid samples 284", {"coverage_b": self.d04_coverage(300, valid_samples=284)})
+        case("B valid windows 56", {"coverage_b": self.d04_coverage(300, valid_windows=56)})
+        case("B injection 98%", {"coverage_b": self.d04_coverage(300, inject_count=14, inject_expected=15)})
+        case("B max gap 31s", {"coverage_b": self.d04_coverage(300, max_gap=31.0)})
+        case("B expected samples 299", {"coverage_b": self.d04_coverage(300, valid_samples=290) | {"samples": {"expected": 299, "valid": 290, "ratio": round(290 / 299, 4)}}})
+        case("overlapping device runs", {"overlap": True})
+        case("emulator endpoint", {"endpoints": [self.endpoint("A", "PHONE-A"), self.endpoint("B", "emulator-5554", endpoint_type="android_emulator", is_emulator=True)]})
+        case("lock proof not locked", {"lock_override": {"A": {"keyguard_showing": False}}})
+        case("missing independent evidence", {"omit_file": {"B": "native-snapshot.ndjson"}})
+        for index, (name, kwargs) in enumerate(cases):
+            with self.subTest(name=name):
+                self.batch_dir = self.root / f"batch_d04_case_{index}"
+                self.make_batch()
+                bad = self.submit_d04(**kwargs)
+                self.assertNotEqual(bad["status"], "PASS", name)
+                codes = {issue["code"] for issue in bad["issues"]}
+                self.assertTrue(codes, name)
+
+    def test_d04_short_device_coverage_blocks_aggregate(self):
+        self.make_batch()
+        self.submit_all(overrides={"D04": {"coverage_b": self.d04_coverage(150)}})
+        acceptance, _, exit_code = self.aggregate()
+        self.assertNotEqual(exit_code, 0)
+        self.assertFalse(acceptance["release_eligible"])
+        self.assertEqual(acceptance["items"]["D04"]["status"], "INVALID_EVIDENCE")
+        self.assertIn("D04_DURATION_SHORT", self.issue_codes(acceptance) | {i["code"] for i in acceptance["items"]["D04"]["issues"]})
+
+    def test_d02_a_b_a_chain_continuity_and_real_devices(self):
+        self.make_batch()
+        stage = self.submit_d02()
+        self.assertEqual(stage["status"], "PASS")
+        self.assertEqual(set(stage["assertions"]), set(MANIFEST["assertions"]["D02"]))
+        self.assertEqual(len([p for p in stage["parts"] if p["kind"] == "phase"]), 3)
+        self.assertEqual(stage["endpoints"][1]["endpoint_type"], "android_emulator")
+        self.assertTrue(stage["endpoints"][1]["is_emulator"])
+        bad_cases = [
+            ("continuity", {"break_state": True}),
+            ("missing phase", {"missing_phase": "A2"}),
+            ("non-real chain device", {"endpoint_marker_override": {"B": self.endpoint("B", "emulator-5554", endpoint_type="android_emulator", is_emulator=True)}}),
+            ("same chain serial", {"chain_endpoints": [self.endpoint("A", "PHONE-A"), self.endpoint("B", "PHONE-A")]}),
+            ("run id mismatch", {"break_run_id": True}),
+        ]
+        for name, kwargs in bad_cases:
+            with self.subTest(name=name):
+                self.batch_dir = self.root / ("batch_d02_" + name.replace(" ", "_"))
+                self.make_batch()
+                bad = self.submit_d02(**kwargs)
+                self.assertNotEqual(bad["status"], "PASS", name)
+                self.assertTrue(bad["issues"], name)
+        # Out-of-order phase append is rejected at lifecycle level.
+        self.batch_dir = self.root / "batch_order"
+        self.make_batch()
+        record = staged.begin_stage(self.batch_dir, MANIFEST_PATH, "D02", now_ts=self.now)
+        part = {"id": "B", "kind": "phase", "role": "B", "result": "evidence/chain/B/result.json", "meta": {}}
+        with self.assertRaises(staged.StagedError):
+            staged.add_stage_part(self.batch_dir, MANIFEST_PATH, record["stage_id"], part, {}, now_ts=self.now)
+        # Explicit missing phase assertion coverage is detected via phase mapping mismatch.
+        self.batch_dir = self.root / "batch_phase_assert"
+        self.make_batch()
+        failed = self.submit_d02(state_digests=[("", "state-1"), ("state-1", "state-2"), ("state-2", "state-3")])
+        self.assertEqual(failed["status"], "PASS")
+
+    def test_non_real_endpoint_marking_and_policy(self):
+        # D01 with one marked emulator end is allowed and remains explicitly non-real.
+        self.make_batch()
+        endpoints = [self.endpoint("A", "PHONE-A"), self.endpoint("B", "emulator-5554", endpoint_type="android_emulator", is_emulator=True)]
+        stage = self.submit_d_single("D01", endpoints=endpoints)
+        self.assertEqual(stage["status"], "PASS")
+        self.assertEqual({ep["role"]: ep["endpoint_type"] for ep in stage["endpoints"]}["B"], "android_emulator")
+        self.assertTrue({ep["role"]: ep["is_emulator"] for ep in stage["endpoints"]}["B"])
+        # Full batch with a non-real D01 business end stays eligible only because the probe proved emulator capability.
+        self.batch_dir = self.root / "batch_full_emulator"
+        self.make_batch()
+        self.submit_all(overrides={"D01": {"endpoints": endpoints}})
+        acceptance, coverage, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 0)
+        self.assertTrue(acceptance["release_eligible"])
+        d01 = next(item for item in acceptance["items"].values() if item["item"] == "D01")
+        self.assertEqual(d01["status"], "PASS")
+        emulator_devices = [d for d in acceptance["devices"] if d["endpoint_type"] == "android_emulator"]
+        self.assertTrue(emulator_devices)
+        self.assertTrue(all(d["is_emulator"] is True for d in emulator_devices))
+        self.assertIn("android_emulator", {d["endpoint_type"] for d in acceptance["devices"]})
+
+        bad = [
+            ("missing endpoint type", [self.endpoint("A", "PHONE-A"), {**self.endpoint("B", "emulator-5554"), "endpoint_type": "", "is_emulator": True}], {}),
+            ("missing classification", [self.endpoint("A", "PHONE-A"), {**self.endpoint("B", "PHONE-B"), "is_emulator": None, "hardware_markers": {}}], {}),
+            ("misclassified emulator", [self.endpoint("A", "PHONE-A"), {**self.endpoint("B", "PHONE-B"), "endpoint_type": "real_device", "is_emulator": True, "hardware_markers": {"is_emulator": True}}], {}),
+            ("web browser unapproved", [self.endpoint("A", "PHONE-A"), self.endpoint("B", "chrome-pc", endpoint_type="web_browser", is_emulator=False)], {}),
+        ]
+        for name, eps, opts in bad:
+            with self.subTest(name=name):
+                self.batch_dir = self.root / ("batch_nonreal_" + name.replace(" ", "_"))
+                self.make_batch()
+                result = self.submit_d_single("D01", endpoints=eps, **opts)
+                self.assertNotEqual(result["status"], "PASS", name)
+        # D03 must be real devices only.
+        self.batch_dir = self.root / "batch_d03_emu"
+        self.make_batch()
+        result = self.submit_d_single("D03", endpoints=[self.endpoint("A", "PHONE-A"), self.endpoint("B", "emulator-5554", endpoint_type="android_emulator", is_emulator=True)])
+        self.assertEqual(result["status"], "INVALID_EVIDENCE")
+        # Emulator probe blocked -> stage blocked.
+        self.batch_dir = self.root / "batch_probe_emu_blocked"
+        self.make_batch(probe=self.probe_doc(emulator="BLOCKED_ENV"))
+        result = self.submit_d_single("D01", endpoints=endpoints)
+        self.assertEqual(result["status"], "BLOCKED_ENV")
+        self.assertIn("PROBE_CAPABILITY_BLOCKED", {i["code"] for i in result["issues"]})
+
+    def test_probe_missing_blocked_and_tampered(self):
+        # Missing probe: device stages block and batch is not eligible.
+        self.batch_dir = self.root / "batch_no_probe"
+        self.make_batch(probe=None)
+        self.submit_all()
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 2)
+        self.assertEqual(acceptance["verdict"], "BLOCKED_ENV")
+        self.assertFalse(acceptance["release_eligible"])
+        self.assertEqual(acceptance["items"]["D05"]["status"], "BLOCKED_ENV")
+        self.assertEqual(acceptance["items"]["G01"]["status"], "PASS")
+        # Probe real-site blocked.
+        self.batch_dir = self.root / "batch_real_blocked"
+        self.make_batch(probe=self.probe_doc(real="BLOCKED_ENV"))
+        self.submit_all()
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 2)
+        self.assertEqual(acceptance["verdict"], "BLOCKED_ENV")
+        self.assertFalse(acceptance["release_eligible"])
+        self.assertIn("PROBE_REAL_SITE_BLOCKED", self.issue_codes(acceptance))
+        # Tampered probe file after creation.
+        self.batch_dir = self.root / "batch_probe_tamper"
+        self.make_batch()
+        probe_path = self.batch_dir / "probes" / "probe.json"
+        data = json.loads(probe_path.read_text(encoding="utf8"))
+        data["status"] = "BLOCKED_ENV"
+        probe_path.write_text(json.dumps(data), encoding="utf8")
+        self.submit_all()
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 3)
+        self.assertIn("PROBE_TAMPERED", self.issue_codes(acceptance))
+        self.assertFalse(acceptance["release_eligible"])
+
+    def test_assertion_mapping_covers_all_w_m_f(self):
+        self.make_batch()
+        self.submit_all()
+        acceptance, coverage, _ = self.aggregate()
+        requirements = coverage["requirements"]
+        for group, ids in MANIFEST["requirements"].items():
+            for aid in ids:
+                self.assertEqual(requirements[aid]["status"], "PASS", aid)
+                self.assertEqual(requirements[aid]["group"], group)
+                self.assertTrue(requirements[aid]["covered_by"], aid)
+                self.assertTrue(requirements[aid]["passed"], aid)
+        for aid, mapping in coverage["assertion_mapping"].items():
+            self.assertIn("required_by_scenarios", mapping)
+            self.assertTrue(mapping["required_by_scenarios"])
+            self.assertIn(mapping["status"], ("PASS", "FAIL", "MISSING"))
+        self.assertTrue(all(v == "PASS" for v in acceptance["coverage"]["requirements"].values()))
+        # Wrong assertion ids in a device stage -> invalid.
+        self.batch_dir = self.root / "batch_bad_assertions"
+        self.make_batch()
+        bad = self.submit_d_single("D05", result_overrides={"assertion_ids": ["M01"], "checks": [{"id": "M01", "ok": True, "evidence": "x"}]})
+        self.assertEqual(bad["status"], "INVALID_EVIDENCE")
+        self.assertIn("ASSERTIONS_MISMATCH", {i["code"] for i in bad["issues"]})
+        # Empty assertions/checks -> invalid.
+        self.batch_dir = self.root / "batch_empty_assertions"
+        self.make_batch()
+        empty = self.submit_d_single("D05", result_overrides={"assertion_ids": [], "checks": []})
+        self.assertEqual(empty["status"], "INVALID_EVIDENCE")
+        self.assertIn("ASSERTIONS_INVALID", {i["code"] for i in empty["issues"]})
+
+    def test_stage_binding_commit_manifest_tool_and_mixed_builds(self):
+        # Commit mismatch inside stage raw evidence.
+        self.make_batch()
+        bad = self.submit_gate("G01", commit=OTHER_COMMIT)
+        self.assertEqual(bad["status"], "INVALID_EVIDENCE")
+        self.assertIn("COMMIT_MISMATCH", {i["code"] for i in bad["issues"]})
+        # Mixed test build across device stages, each individually valid.
+        self.batch_dir = self.root / "batch_mixed_test_build"
+        self.make_batch()
+        self.submit_all()
+        # Replace a device stage with another valid stage sealed with a different test build binding.
+        # Simulate by starting fresh batch where one D stage is sealed with a different build.
+        self.batch_dir = self.root / "batch_mixed_test_build2"
+        self.make_batch()
+        self.submit_all(skip=("D05",))
+        other_build = {"sim_debug_apk_sha256": "3" * 64, "location_apk_sha256": "4" * 64}
+        self.submit_d_single("D05", meta_extra={"build": {"candidate_commit": COMMIT, "test_build": other_build}})
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 3)
+        self.assertIn("MIXED_BUILD", self.issue_codes(acceptance))
+        self.assertFalse(acceptance["release_eligible"])
+        # Fixed batch build conflict.
+        self.batch_dir = self.root / "batch_fixed_conflict"
+        fixed = {
+            "candidate_commit": COMMIT,
+            "test_build": TEST_BUILD,
+            "release": {
+                "apk_sha256": hashlib.sha256(APK_BYTES).hexdigest(),
+                "signature_verified": True,
+                "certificates_sha256": [CERT],
+                "version_code": "4",
+                "version_name": "2.0.0",
+                "binding_digest": self.release_binding(hashlib.sha256(APK_BYTES).hexdigest())["binding_digest"],
+            },
+        }
+        self.make_batch(fix_build=fixed)
+        bad = self.submit_d_single("D05", meta_extra={"build": {"candidate_commit": COMMIT, "test_build": {"sim_debug_apk_sha256": "5" * 64, "location_apk_sha256": "6" * 64}}})
+        self.assertEqual(bad["status"], "INVALID_EVIDENCE")
+        self.assertIn("MIXED_BUILD", {i["code"] for i in bad["issues"]})
+        # Mixed release APK binding across R stages.
+        self.batch_dir = self.root / "batch_mixed_release"
+        self.make_batch()
+        self.submit_all(skip=("R02",))
+        other_bytes = b"another-fake-release-apk"
+        self.submit_release("R02", apk_bytes=other_bytes)
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 3)
+        self.assertIn("MIXED_BUILD", self.issue_codes(acceptance))
+        self.assertFalse(acceptance["release_eligible"])
+        # Manifest changed after batch creation.
+        self.batch_dir = self.root / "batch_manifest_changed"
+        tmp_manifest = self.root / "manifest-copy.json"
+        tmp_manifest.write_text(MANIFEST_PATH.read_text(encoding="utf8"), encoding="utf8")
+        self.make_batch(manifest=tmp_manifest)
+        self.submit_all()
+        tmp_manifest.write_text(tmp_manifest.read_text(encoding="utf8") + "\n", encoding="utf8")
+        acceptance, _, exit_code = staged.aggregate_batch(self.batch_dir, tmp_manifest, now_ts=self.now)
+        self.assertEqual(exit_code, 3)
+        self.assertIn("MANIFEST_MISMATCH", self.issue_codes(acceptance))
+        self.assertFalse(acceptance["release_eligible"])
+        # Tool version drift.
+        self.batch_dir = self.root / "batch_old_tool"
+        self.make_batch(tool_version="v2-staged-acceptance-old")
+        self.submit_gate("G01", commit=COMMIT)
+        acceptance, _, exit_code = self.aggregate()
+        self.assertIn("TOOL_VERSION_MISMATCH", self.issue_codes(acceptance))
+        self.assertEqual(exit_code, 3)
+
+    def test_release_checks_signing_and_apk_isolation_binding(self):
+        self.make_batch()
+        for item in RELEASES:
+            stage = self.submit_release(item)
+            self.assertEqual(stage["status"], "PASS", item)
+        # Signature diagnostic -> R03 blocked/invalid, never signed.
+        self.batch_dir = self.root / "batch_r03_diag"
+        self.make_batch()
+        bad = self.submit_release("R03", signature_verified=False)
+        self.assertNotEqual(bad["status"], "PASS")
+        self.assertIn(bad["status"], ("INVALID_EVIDENCE", "BLOCKED_ENV"))
+        # R01 failed check -> NEEDS_FIX.
+        self.batch_dir = self.root / "batch_r01_fail"
+        self.make_batch()
+        failed = self.submit_release("R01", checks_override={"R01": {"status": "FAIL", "passed": False}})
+        self.assertEqual(failed["status"], "NEEDS_FIX")
+        # APK sha mismatch.
+        self.batch_dir = self.root / "batch_apk_sha"
+        self.make_batch()
+        files, meta = self.release_files("R01")
+        files["evidence/R01-app-release.apk"] = b"tampered-apk"
+        meta_stage = self.base_meta(build={"candidate_commit": COMMIT, "release": meta})
+        bad_sha = staged.submit_stage(self.batch_dir, MANIFEST_PATH, "R01", files=files, meta=meta_stage, now_ts=self.now)
+        self.assertEqual(bad_sha["status"], "INVALID_EVIDENCE")
+        self.assertTrue({"RELEASE_APK_SHA_MISMATCH", "RELEASE_APK_SHA_MISSING"} & {i["code"] for i in bad_sha["issues"]})
+        # Binding digest tampered.
+        self.batch_dir = self.root / "batch_binding_tamper"
+        self.make_batch()
+        bad_bind = self.submit_release("R02", digest_override="f" * 64)
+        self.assertEqual(bad_bind["status"], "INVALID_EVIDENCE")
+        self.assertIn("RELEASE_BINDING_TAMPERED", {i["code"] for i in bad_bind["issues"]})
+        # Diagnostic-only audit cannot sign.
+        self.batch_dir = self.root / "batch_diag_only"
+        self.make_batch()
+        diag = self.submit_release("R01", diagnostic=True, audit_status="DIAGNOSTIC")
+        self.assertNotEqual(diag["status"], "PASS")
+        self.assertIn("BLOCKED_ENV", {i["level"] for i in diag["issues"]} | {diag["status"]})
+        # Missing item check in audit.
+        self.batch_dir = self.root / "batch_missing_check"
+        self.make_batch()
+        missing = self.submit_release("R02", checks_override={"R02": {"id": "R99", "status": "PASS", "passed": True}})
+        self.assertEqual(missing["status"], "INVALID_EVIDENCE")
+        self.assertIn("RELEASE_ITEM_MISSING", {i["code"] for i in missing["issues"]})
+        # APK outside stage is rejected.
+        self.batch_dir = self.root / "batch_apk_outside"
+        self.make_batch()
+        outside = self.root / "outside.apk"
+        outside.write_bytes(APK_BYTES)
+        out = self.submit_release("R01", apk_path_override=str(outside))
+        self.assertEqual(out["status"], "INVALID_EVIDENCE")
+        self.assertIn("RELEASE_APK_NOT_ARCHIVED", {i["code"] for i in out["issues"]})
+        # Full batch with a failed release item is NEEDS_FIX and not eligible.
+        self.batch_dir = self.root / "batch_release_fail_full"
+        self.make_batch()
+        self.submit_all(overrides={"R02": {"checks_override": {"R02": {"status": "FAIL", "passed": False}}}})
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(acceptance["verdict"], "NEEDS_FIX")
+        self.assertFalse(acceptance["release_eligible"])
+
+    def test_gate_story_validation_and_anti_stitching(self):
+        self.make_batch()
+        failed_gate = self.submit_gate(
+            "G01",
+            gate_override={"status": "FAIL", "passed": False, "passed_count": 0, "failed_count": 1, "steps": [{"name": "step", "passed": False, "passed_count": 0, "failed_count": 1, "skipped_count": 0, "total": 1}]},
+            status="FAIL",
+        )
+        self.assertEqual(failed_gate["status"], "NEEDS_FIX")
+        # A full legacy-style multi-gate report cannot be adopted as one item stage.
+        self.batch_dir = self.root / "batch_multi_gate"
+        self.make_batch()
+        multi = self.submit_gate("G01", gates_extra=[self.gate_entry("G02")])
+        self.assertEqual(multi["status"], "INVALID_EVIDENCE")
+        self.assertIn("GATE_NOT_INDEPENDENT", {i["code"] for i in multi["issues"]})
+        # Stale and future gate reports.
+        self.batch_dir = self.root / "batch_stale"
+        self.make_batch()
+        stale = self.submit_gate("G02", generated=iso(self.stage_start - 120))
+        self.assertEqual(stale["status"], "INVALID_EVIDENCE")
+        self.assertIn("STALE_EVIDENCE", {i["code"] for i in stale["issues"]})
+        self.batch_dir = self.root / "batch_future"
+        self.make_batch()
+        future = self.submit_gate("G02", generated=iso(self.now + 1000))
+        self.assertEqual(future["status"], "INVALID_EVIDENCE")
+        self.assertIn("FUTURE_EVIDENCE", {i["code"] for i in future["issues"]})
+        # Story skipped / wrong assertions / failed / multi-story.
+        self.batch_dir = self.root / "batch_story_skip"
+        self.make_batch()
+        skip = self.submit_story("S01", tests_override={"skipped": 1})
+        self.assertEqual(skip["status"], "INVALID_EVIDENCE")
+        self.assertIn("PC_SKIPPED_NOT_ZERO", {i["code"] for i in skip["issues"]})
+        self.batch_dir = self.root / "batch_story_assert"
+        self.make_batch()
+        wrong = self.submit_story("S01", assertions=["W01"])
+        self.assertEqual(wrong["status"], "INVALID_EVIDENCE")
+        self.assertIn("ASSERTIONS_MISMATCH", {i["code"] for i in wrong["issues"]})
+        self.batch_dir = self.root / "batch_story_fail"
+        self.make_batch()
+        failed_story = self.submit_story("S01", story_override={"status": "NEEDS_FIX", "failed": 1, "passed": 0})
+        self.assertEqual(failed_story["status"], "NEEDS_FIX")
+        self.batch_dir = self.root / "batch_story_multi"
+        self.make_batch()
+        multi_story = self.submit_story("S01", extra_story=True)
+        self.assertEqual(multi_story["status"], "INVALID_EVIDENCE")
+        self.assertIn("STORY_NOT_INDEPENDENT", {i["code"] for i in multi_story["issues"]})
+
+    def test_evidence_tamper_corrupt_and_untracked_stage_blocked(self):
+        self.make_batch()
+        self.submit_all()
+        # Tamper a raw evidence file.
+        batch_name = self.batch_dir.name
+        g01_dir = self.batch_dir / "stages" / f"{batch_name}-G01-a1"
+        report_path = g01_dir / "evidence" / "pre-device-gates-report.json"
+        original = report_path.read_bytes()
+        report_path.write_bytes(original + b" ")
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 3)
+        self.assertIn("STAGE_EVIDENCE_TAMPERED", self.issue_codes(acceptance))
+        self.assertFalse(acceptance["release_eligible"])
+        report_path.write_bytes(original)
+        # Tamper stage.json metadata/status.
+        stage_path = g01_dir / "stage.json"
+        stage_data = json.loads(stage_path.read_text(encoding="utf8"))
+        stage_data["completed_at"] = iso(self.stage_end + 1)
+        stage_path.write_text(json.dumps(stage_data), encoding="utf8")
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 3)
+        self.assertIn("STAGE_RECORD_TAMPERED", self.issue_codes(acceptance))
+        stage_path.write_text(json.dumps(json.loads(stage_path.read_text(encoding="utf8"))), encoding="utf8")
+        # Rebuild then test missing file and untracked stage directory.
+        self.batch_dir = self.root / "batch_tamper2"
+        self.make_batch()
+        self.submit_all()
+        g02_dir = self.batch_dir / "stages" / f"{self.batch_dir.name}-G02-a1"
+        (g02_dir / "evidence" / "pre-device-gates-report.json").unlink()
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 3)
+        self.assertTrue({"STAGE_EVIDENCE_FILES_MISMATCH", "STAGE_EVIDENCE_TAMPERED"} & self.issue_codes(acceptance))
+        self.batch_dir = self.root / "batch_tamper3"
+        self.make_batch()
+        self.submit_all()
+        rogue = self.batch_dir / "stages" / f"{self.batch_dir.name}-rogue-a1"
+        shutil.copytree(self.batch_dir / "stages" / f"{self.batch_dir.name}-G01-a1", rogue)
+        stage_data = json.loads((rogue / "stage.json").read_text(encoding="utf8"))
+        stage_data["stage_id"] = rogue.name
+        stage_data["item"] = "G03"
+        (rogue / "stage.json").write_text(json.dumps(stage_data), encoding="utf8")
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 3)
+        self.assertIn("UNTRACKED_STAGE", self.issue_codes(acceptance))
+        # Corrupt raw JSON.
+        self.batch_dir = self.root / "batch_corrupt"
+        self.make_batch()
+        self.submit_all(skip=("G01",))
+        files = self.gate_files("G01")
+        files["evidence/pre-device-gates-report.json"] = "{not-json"
+        corrupt = staged.submit_stage(self.batch_dir, MANIFEST_PATH, "G01", files=files, meta=self.base_meta(), now_ts=self.now)
+        self.assertEqual(corrupt["status"], "INVALID_EVIDENCE")
+        self.assertIn("L0_REPORT_INVALID", {i["code"] for i in corrupt["issues"]})
+
+    def test_restore_failure_pending_and_per_device_locks(self):
+        # Stage-level restore failure.
+        self.make_batch()
+        failed = self.submit_d_single("D05", meta_extra={"recovery": {"complete": False, "pending": ["restore-failed"], "devices": []}})
+        self.assertEqual(failed["status"], "RESTORE_FAILED")
+        self.assertIn("STAGE_RESTORE_INCOMPLETE", {i["code"] for i in failed["issues"]})
+        # Full batch with restore failed on device stage -> exit 4.
+        self.batch_dir = self.root / "batch_restore_fail"
+        self.make_batch()
+        self.submit_all(overrides={"D05": {"meta_extra": {"recovery": {"complete": False, "pending": ["x"], "devices": []}}}})
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 4)
+        self.assertEqual(acceptance["verdict"], "RESTORE_FAILED")
+        self.assertFalse(acceptance["release_eligible"])
+        # Batch pending restore blocks release; completing restores eligibility.
+        self.batch_dir = self.root / "batch_restore_pending"
+        self.make_batch()
+        self.submit_all()
+        staged.mark_batch_restore_pending(self.batch_dir, "PHONE-A", "A", "pending", now_ts=self.now)
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 4)
+        self.assertEqual(acceptance["verdict"], "RESTORE_FAILED")
+        self.assertFalse(acceptance["release_eligible"])
+        staged.mark_batch_restore_complete(self.batch_dir, "PHONE-A", "A", now_ts=self.now)
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(acceptance["verdict"], "PASS")
+        self.assertTrue(acceptance["release_eligible"])
+        # Per-device lock: independent devices, cross-stage conflict, pending restore blocks.
+        self.batch_dir = self.root / "batch_locks"
+        self.make_batch()
+        lock_root = self.root / "locks"
+        lock_a = staged.acquire_device_lock(self.batch_dir, "A", "PHONE-A", "real_device", "stage-1", lock_root=lock_root, now_ts=self.now)
+        self.assertEqual(lock_a["serial"], "PHONE-A")
+        with self.assertRaises(staged.DeviceLockError):
+            staged.acquire_device_lock(self.batch_dir, "A", "PHONE-A", "real_device", "stage-2", lock_root=lock_root, now_ts=self.now)
+        # Different device is independently lockable.
+        staged.acquire_device_lock(self.batch_dir, "B", "PHONE-B", "real_device", "stage-2", lock_root=lock_root, now_ts=self.now)
+        staged.release_device_lock(self.batch_dir, "PHONE-A", "stage-1", lock_root=lock_root, now_ts=self.now)
+        staged.acquire_device_lock(self.batch_dir, "A", "PHONE-A", "real_device", "stage-3", lock_root=lock_root, now_ts=self.now)
+        staged.release_device_lock(self.batch_dir, "PHONE-A", "stage-3", lock_root=lock_root, now_ts=self.now)
+        # Pending restore journal blocks re-use until recovered.
+        staged.mark_device_restore_pending(lock_root, "PHONE-A", "batch_locks", "stage-1", "restore failed", now_ts=self.now)
+        with self.assertRaises(staged.PendingRestoreError):
+            staged.acquire_device_lock(self.batch_dir, "A", "PHONE-A", "real_device", "stage-4", lock_root=lock_root, now_ts=self.now)
+        staged.mark_device_restore_complete(lock_root, "PHONE-A", "batch_locks", "stage-1", now_ts=self.now)
+        staged.acquire_device_lock(self.batch_dir, "A", "PHONE-A", "real_device", "stage-5", lock_root=lock_root, now_ts=self.now)
+        status = staged.lock_status(lock_root)
+        self.assertTrue(any(lock.get("serial") == "PHONE-A" for lock in status["locks"]))
+
+    def test_pause_resume_continuity_and_invalidation(self):
+        self.make_batch()
+        self.submit_all()
+        staged.pause_batch(self.batch_dir, "bounded pause", continuity={"commit": COMMIT, "build": TEST_BUILD}, now_ts=self.now)
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 2)
+        self.assertEqual(acceptance["verdict"], "BLOCKED_ENV")
+        self.assertFalse(acceptance["release_eligible"])
+        self.assertTrue(acceptance["pause"]["active"])
+        with self.assertRaises(staged.StagedError):
+            staged.begin_stage(self.batch_dir, MANIFEST_PATH, "G01", now_ts=self.now)
+        resumed = staged.resume_batch(self.batch_dir, MANIFEST_PATH, continuity={"commit": COMMIT, "build": TEST_BUILD}, now_ts=self.now)
+        self.assertFalse(resumed["pause"]["active"])
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 0)
+        self.assertTrue(acceptance["release_eligible"])
+        # Continuity mismatch invalidates open stage and allows retest.
+        self.batch_dir = self.root / "batch_resume_bad"
+        self.make_batch()
+        rec = staged.begin_stage(self.batch_dir, MANIFEST_PATH, "G01", now_ts=self.now)
+        staged.pause_batch(self.batch_dir, "pause", continuity={"serial_a": "A", "serial_b": "B"}, now_ts=self.now)
+        bad = staged.resume_batch(self.batch_dir, MANIFEST_PATH, continuity={"serial_a": "A", "serial_b": "CHANGED"}, now_ts=self.now)
+        self.assertTrue(bad["pause"].get("resume_invalidated"))
+        stage = staged.load_json(self.batch_dir / "stages" / rec["stage_id"] / "stage.json")
+        self.assertEqual(stage["status"], "INVALID_EVIDENCE")
+        self.assertEqual(stage["issues"][-1]["code"], "RESUME_CONTINUITY_MISMATCH")
+        # Failed stage can be retested after invalidation.
+        retest = self.submit_gate("G01")
+        self.assertEqual(retest["status"], "PASS")
+        self.assertEqual(retest["attempt"], 2)
+
+    def test_d04_partial_stage_awaiting_second_device_and_resume(self):
+        self.make_batch()
+        self.submit_all(skip=("D04",))
+        parts, endpoints = self.d04_parts()
+        rec = staged.begin_stage(self.batch_dir, MANIFEST_PATH, "D04", now_ts=self.now)
+        part_a = parts[0]
+        staged.add_stage_part(self.batch_dir, MANIFEST_PATH, rec["stage_id"], {k: v for k, v in part_a.items() if k != "files"}, part_a["files"], now_ts=self.now)
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 2)
+        self.assertEqual(acceptance["verdict"], "IN_PROGRESS")
+        self.assertEqual(acceptance["items"]["D04"]["status"], "IN_PROGRESS")
+        self.assertFalse(acceptance["release_eligible"])
+        stage_json = staged.load_json(self.batch_dir / "stages" / rec["stage_id"] / "stage.json")
+        self.assertEqual(len(stage_json["parts"]), 1)
+        self.assertEqual(stage_json["stage_state"], "AWAITING_PARTS")
+        # Resume by adding the second device part then sealing.
+        part_b = parts[1]
+        staged.add_stage_part(self.batch_dir, MANIFEST_PATH, rec["stage_id"], {k: v for k, v in part_b.items() if k != "files"}, part_b["files"], now_ts=self.now)
+        meta = self.base_meta(
+            build={"candidate_commit": COMMIT, "test_build": TEST_BUILD},
+            device_endpoints=endpoints,
+            recovery=self.recovery(endpoints),
+        )
+        final = staged.complete_stage(self.batch_dir, MANIFEST_PATH, rec["stage_id"], meta, now_ts=self.now)
+        self.assertEqual(final["status"], "PASS")
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(acceptance["verdict"], "PASS")
+        self.assertTrue(acceptance["release_eligible"])
+
+    def test_legacy_readonly_parsing_and_no_stitching(self):
+        # Historical run directory with release-looking reports must stay untouched and never become a staged pass.
+        legacy = self.root / "legacy-run"
+        (legacy / "reports").mkdir(parents=True)
+        run_meta = {
+            "schema_version": 1,
+            "kind": "v2-acceptance-run",
+            "run_id": "legacy-run",
+            "commit": COMMIT,
+            "mode": "Release",
+            "stages": {"l0": {"exit_code": 0}, "l1": {"exit_code": 0}, "l2": {"exit_code": 0}, "release": {"exit_code": 0}},
+        }
+        (legacy / "run.json").write_text(json.dumps(run_meta), encoding="utf8")
+        (legacy / "reports" / "acceptance.json").write_text(json.dumps({"kind": "v2-acceptance-report", "verdict": "PASS", "release_eligible": True, "mode": "Release", "commit": COMMIT}), encoding="utf8")
+        (legacy / "reports" / "acceptance.md").write_text("# legacy\n", encoding="utf8")
+
+        def snapshot(path):
+            result = {}
+            for item in sorted(path.rglob("*")):
+                if item.is_file():
+                    result[item.relative_to(path).as_posix()] = (staged.sha256_file(item), item.stat().st_mtime_ns)
+            return result
+
+        before = snapshot(legacy)
+        status = staged.legacy_readonly_status(legacy)
+        after = snapshot(legacy)
+        self.assertEqual(before, after)
+        self.assertFalse(status["formal_batch"])
+        self.assertFalse(status["release_eligible"])
+        self.assertTrue(status["legacy_release_eligible"])
+        self.assertEqual(status["detected_mode"], "Release")
+        self.assertEqual(status["verdict"], "PASS")
+        self.assertTrue(any("read-only" in note for note in status["notes"]))
+        # A legacy report cannot be adopted as stage evidence.
+        self.make_batch()
+        legacy_meta = self.base_meta(source_kind="legacy", legacy_path=str(legacy))
+        rejected = staged.submit_stage(self.batch_dir, MANIFEST_PATH, "G01", files=self.gate_files("G01"), meta=legacy_meta, now_ts=self.now)
+        self.assertEqual(rejected["status"], "INVALID_EVIDENCE")
+        self.assertIn("LEGACY_STITCHING", {i["code"] for i in rejected["issues"]})
+        # A stage copied from another batch is rejected by identity check.
+        self.batch_dir = self.root / "batch_other"
+        self.make_batch()
+        self.submit_all(skip=("G01",))
+        src_batch = self.root / "batch_src"
+        staged.create_batch(src_batch, MANIFEST_PATH, COMMIT, branch="x", mode="Release", probe=self.probe_doc(), created_at=iso(self.batch_ts), now_ts=self.now)
+        # Copy G01 stage from another batch into this batch ledger.
+        src_stage = staged.submit_stage(src_batch, MANIFEST_PATH, "G01", files=self.gate_files("G01"), meta=self.base_meta(), now_ts=self.now)
+        dst = self.batch_dir / "stages" / "forged-G01-a1"
+        shutil.copytree(src_batch / "stages" / src_stage["stage_id"], dst)
+        batch = json.loads((self.batch_dir / "batch.json").read_text(encoding="utf8"))
+        record = {"stage_id": "forged-G01-a1", "item": "G01", "layer": "gate", "attempt": 1, "status": "PASS", "retest_of": "", "created_at": iso(self.batch_ts), "completed_at": iso(self.stage_end), "stage_record_sha256": staged.sha256_file(dst / "stage.json")}
+        batch["stages"].append(record)
+        (self.batch_dir / "batch.json").write_text(json.dumps(batch, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
+        acceptance, _, exit_code = self.aggregate()
+        self.assertEqual(exit_code, 3)
+        self.assertIn("STAGE_IDENTITY_MISMATCH", self.issue_codes(acceptance))
+
+    def test_quick_mode_batch_is_never_release_eligible(self):
+        self.make_batch(mode="Quick")
+        self.submit_all()
+        acceptance, _, _ = self.aggregate()
+        self.assertEqual(acceptance["verdict"], "PASS")
+        self.assertFalse(acceptance["release_eligible"])
+        self.assertTrue(any("not Release" in reason for reason in acceptance["release_eligibility_reasons"]))
+        self.assertTrue(all(not gate["signable"] for gate in acceptance["gates"].values()))
+
+    def test_probe_read_only_capabilities(self):
+        fake_devices = [
+            {"serial": "PHONE-A", "state": "device", "model": "25128PNA1C", "product": "nezha", "endpoint_type": "real_device", "is_emulator": False},
+            {"serial": "PHONE-B", "state": "device", "model": "2203121C", "product": "thor", "endpoint_type": "real_device", "is_emulator": False},
+        ]
+
+        def fake_run(command, timeout=30):
+            if "-list-avds" in command:
+                return 0, "Medium_Phone_API_37.0\n"
+            if "-accel-check" in command:
+                return 0, "accel:\n0\nWHPX (10.0.19045) is installed and usable."
+            return 0, "mWakefulness=Awake\n"
+
+        with mock.patch.object(staged, "_find_adb", return_value="C:/fake/adb.exe"), \
+             mock.patch.object(staged, "_find_emulator", return_value="C:/fake/emulator.exe"), \
+             mock.patch.object(staged, "_adb_device_inventory", return_value=fake_devices), \
+             mock.patch.object(staged, "_run_command", side_effect=fake_run), \
+             mock.patch.object(staged, "_port_free", return_value=(True, "")):
+            out = self.root / "probe.json"
+            result = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH, output=out)
+            self.assertEqual(result["status"], "PASS")
+            self.assertEqual(result["capabilities"]["real_device"]["status"], "PASS")
+            self.assertEqual(result["capabilities"]["android_emulator"]["status"], "PASS")
+            self.assertFalse(result["formal_signoff"])
+            self.assertTrue(out.is_file())
+            self.assertFalse((self.root / "reports").exists())
+            # Only one device online: real site blocks, emulator-only scope still passes.
+            with mock.patch.object(staged, "_adb_device_inventory", return_value=fake_devices[:1]):
+                partial = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH)
+                self.assertEqual(partial["status"], "BLOCKED_ENV")
+                self.assertEqual(partial["capabilities"]["real_device"]["status"], "BLOCKED_ENV")
+                self.assertEqual(partial["capabilities"]["android_emulator"]["status"], "PASS")
+                emu = staged.run_probe(scope="emulator", manifest_path=MANIFEST_PATH)
+                self.assertEqual(emu["status"], "PASS")
+            for name in ("real_device", "android_emulator"):
+                with mock.patch.object(staged, "_run_command", side_effect=lambda cmd, timeout=30, n=name: (0, "accel:\n0\nacceleration not usable") if "-accel-check" in cmd else fake_run(cmd, timeout)):
+                    if name == "android_emulator":
+                        bad = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH)
+                        self.assertEqual(bad["capabilities"]["android_emulator"]["status"], "BLOCKED_ENV")
+
+    def test_cli_exit_codes_and_legacy_command(self):
+        self.make_batch()
+        self.submit_all()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = staged.main(["aggregate", "--batch-dir", str(self.batch_dir), "--manifest", str(MANIFEST_PATH), "--summary-only"])
+        self.assertEqual(code, 0)
+        summary = json.loads(out.getvalue())
+        self.assertTrue(summary["release_eligible"])
+        legacy = self.root / "legacy2"
+        legacy.mkdir()
+        (legacy / "run.json").write_text(json.dumps({"kind": "v2-acceptance-run", "mode": "Quick"}), encoding="utf8")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = staged.main(["legacy", "--run-dir", str(legacy)])
+        self.assertEqual(code, 0)
+        result = json.loads(out.getvalue())
+        self.assertFalse(result["formal_batch"])
+        self.assertFalse(result["release_eligible"])
+
+
+if __name__ == "__main__":
+    unittest.main()

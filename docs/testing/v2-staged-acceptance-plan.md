@@ -1,6 +1,6 @@
 # V2 分时无人值守验收改造方案
 
-状态：负责人 2026-12-20 已批准设计方向；工具待开发、独立检验及批准合入。本文不是验收通过报告。负责人补充裁决：不再要求一次完整 Release 套件；各项分别测试、验证通过后汇总。当前工具尚不支持分项正式签收，改造未闭环前不得签收。
+状态：负责人 2026-12-20 已批准设计方向；独立验收工作树 `V2-STAGED-ACCEPTANCE` R1 已实现分项执行/归档/汇总工具，仍待独立检验及批准合入。本文不是验收通过报告。负责人补充裁决：不再要求一次完整 Release 套件；各项分别测试、验证通过后汇总。合入并通过独立检验前不得以分项结果正式签收；实现入口、探针实测与逐断言映射见 [分项验收探针与覆盖映射](v2-staged-acceptance-probe.md) 与 [统一验收](v2-simulation-acceptance.md)。
 
 ## 裁决与边界
 
@@ -39,3 +39,10 @@
 5. 独立检验逐项核查覆盖矩阵、固定构建、原生与非真机证据边界、恢复和失败判定，核对历史报告保留及兼容；批准合入后由主控核对候选再执行正式批次。
 
 工具保留在独立验收工作树，未经负责人明确授权不得把此前撤出的独立验收工具热修整体恢复至 master。设计和任务落地需识别独立工具基准与 master 差异；合入只能经授权、独立检验与明确批准。不得清理原始运行目录、报告或现有未合并工作树。
+
+## 实现同步（R1，非裁决变更）
+
+- 新增 `scripts/sim-gate/staged.py` 实现批次预声明、阶段生命周期、不可覆盖证据包与清单哈希、固定构建/候选/签名绑定、逐层校验、单项重测保留历史、重复采纳阻断、暂停/续跑连续性、共享每机锁与待恢复日志、只读探针、只读旧报告解析与汇总签收；`scripts/sim-gate/manifest.json` 增加 `staged_acceptance` 配置（46 项计划、端点策略、D04 每机固定阈值、D02 链阶段断言与端口），不改变任何断言、阈值或 Gate 判据。
+- `scripts/run_v2_acceptance.ps1` 移除一次性完整 Release 套件执行与签收入口，改为 `Probe` / `CreateBatch` / `BuildBatch` / `RunItem`（仅单项）/ `PauseBatch` / `ResumeBatch` / `Finalize` / `Status` / `Legacy`；阶段执行后校验端口释放并记录恢复/待恢复、归档 `device.json` 与链阶段 `pending-state.json`；旧历史运行根仅 `Legacy` 只读显示。
+- `run_sim_device.ps1` / `preflight.ps1` / `adb.ps1` 支持显式端点分类与硬件标记、D04 单机角色 `-DeviceRole`、D02 分阶段 `-ChainPhase`/`-ChainDir` 及共享状态、共享每机锁与待恢复日志、固定测试 APK 跳过重建与角色化预检/恢复；`run_sim_pc.ps1` 增加 `-Commit` 支持隔离固定提交单故事执行。
+- `device-runner.ts` / `device-scenarios.ts` 适配 D04 单机完整锁屏与独立证据文件、D02 A1→B→A 分阶段共享业务状态与连续摘要、非真机真实硬件属性标记；D03/D05/D06 保持既有断言与流程。探针实测、阻断结论与 W/M/F 逐断言证据来源见 [v2-staged-acceptance-probe.md](v2-staged-acceptance-probe.md)。

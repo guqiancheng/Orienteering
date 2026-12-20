@@ -7,7 +7,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import type { DeviceHandle } from './cdp.ts';
 import {
@@ -89,12 +89,20 @@ export interface ScenarioContext {
   serialA: string;
   serialB: string;
   completed: string[];
+  /** Staged formal execution: D04 single-device role (A/B). */
+  stageRole?: 'A' | 'B' | '';
+  /** Staged formal execution: D02 A->B->A chain phase (A1/B/A2). */
+  chainPhase?: string;
+  chainDir?: string;
 }
 
 export interface ScenarioResult {
   assertion_ids: string[];
   details: Record<string, unknown>;
   checks: Array<{ id: string; ok: boolean; evidence: string }>;
+  partial_scope?: string;
+  chain_phase?: string;
+  chain_id?: string;
 }
 
 interface DeviceSession {
@@ -310,7 +318,45 @@ async function closeSimHandles(): Promise<void> {
   }
 }
 
+function shaDigest(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
 export async function runScenario(ctx: ScenarioContext): Promise<ScenarioResult> {
+  if (ctx.scenario === 'D02' && ctx.chainPhase) {
+    const role: 'A' | 'B' = ctx.chainPhase === 'B' ? 'B' : 'A';
+    const handle = await openSimDevice(role);
+    try {
+      await ensureScreenAwake(handle.serial);
+      await configureServer(handle.page, ctx.baseUrl);
+      const session: DeviceSession = { handle, serial: handle.serial, role };
+      const db = prepareRunDb(ctx);
+      try {
+        return await scenarioD02Phase(ctx, session, ctx.chainPhase, db);
+      } finally {
+        db.close();
+      }
+    } finally {
+      await closeSimHandles();
+    }
+  }
+  if (ctx.scenario === 'D04' && ctx.stageRole) {
+    const role = ctx.stageRole;
+    const handle = await openSimDevice(role);
+    try {
+      await ensureScreenAwake(handle.serial);
+      await configureServer(handle.page, ctx.baseUrl);
+      const session: DeviceSession = { handle, serial: handle.serial, role };
+      const db = prepareRunDb(ctx);
+      try {
+        return await scenarioD04Staged(ctx, session, role, db);
+      } finally {
+        db.close();
+      }
+    } finally {
+      await closeSimHandles();
+    }
+  }
   // Both SIM apps are reset and connected by the runner before the scenario starts.
   const deviceA = await openSimDevice('A');
   const deviceB = await openSimDevice('B');
@@ -1048,6 +1094,415 @@ async function scenarioD04(
   await collectDeviceEvidence(a.serial, 'A', ctx.dir, 'd04-end');
   await collectDeviceEvidence(b.serial, 'B', ctx.dir, 'd04-end');
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Staged formal D02 A->B->A chain phases (same run, same backend DB/app state)
+// ---------------------------------------------------------------------------
+interface D02ChainState {
+  chain_id: string;
+  eventId: number;
+  eventName: string;
+  runId: number;
+  originalName: string;
+  originalBib: string;
+  code: string;
+  oldSegmentKey: string;
+  oldSegmentSha: string;
+  oldAttemptId: string;
+  state1: string;
+  state2?: string;
+}
+
+async function scenarioD02Phase(
+  ctx: ScenarioContext,
+  device: DeviceSession,
+  phase: string,
+  db: DbHandle,
+): Promise<ScenarioResult> {
+  const chainId = 'D02-A-B-A';
+  const statePath = path.join(ctx.dir, 'chain-state.json');
+  const chain = (details: Record<string, unknown>, checks: Array<{ id: string; ok: boolean; evidence: string }>, assertionIds: string[]): ScenarioResult => ({
+    assertion_ids: assertionIds,
+    checks,
+    partial_scope: 'd02_chain_phase',
+    chain_phase: phase,
+    chain_id: chainId,
+    details: {
+      partial_scope: 'd02_chain_phase',
+      chain_phase: phase,
+      chain_id: chainId,
+      ...details,
+    },
+  });
+  if (phase === 'A1') {
+    const seed = await seedPublishedEvent(ctx.baseUrl, {
+      name: 'D02 失联接管',
+      members: [
+        { member_code: 'D02001', name: '队员丙', group_name: 'B组', pin: '2468' },
+        { member_code: 'D02002', name: '队员丁', group_name: 'B组', pin: '2468' },
+      ],
+    });
+    await loginAthlete(device.handle.page, 'D02001', '2468');
+    await device.handle.page.getByRole('button', { name: '扫码参赛', exact: true }).click();
+    await device.handle.page.waitForURL(/\/join$/, { timeout: 20_000 });
+    await joinMemberFromCurrentSession(device.handle.page, seed.joinCode);
+    const photo1 = photoFixture(ctx, 'A7');
+    const offlineProof = goOffline(device.serial);
+    await pressStartOffline(device.handle.page);
+    await placeFeedAt(device.serial, 'd02-a-1', CONTROL_POINTS[0], device.handle.page);
+    await captureCheckpoint(device.handle.page, 1, photo1);
+    await deviceDelay(4200);
+    const runRow = await waitDb(db, 'run registered', 'SELECT * FROM runs WHERE event_id = ?', [seed.eventId], (rows) => rows[0] ?? null);
+    const runId = Number(runRow.id);
+    const originalBib = String(runRow.bib);
+    const originalName = String(runRow.player_name);
+    const beforeTakeover = db.get('SELECT phase, started_at_device FROM runs WHERE id = ?', runId)!;
+    assertTrue(beforeTakeover.started_at_device === null, 'A start must not reach the server while offline');
+    const oldUpload = await uploadDeviceSegment(device.serial, ctx.baseUrl, runId);
+    const code = await issueTakeoverCode(ctx.baseUrl, seed.eventId, runId, seed.eventAdminToken, `d02-${Date.now()}`);
+    const oldState = await waitFor('persisted A attempt', () => {
+      const state = raceState(device.serial);
+      return state.attempts.length === 1 ? state : null;
+    });
+    assertTrue(oldState.run.runId === runId && oldState.attempts.length === 1, 'missing old attempt');
+    const state1 = shaDigest({ phase: 'A1', runId, oldSegmentKey: oldUpload.segmentKey, oldSegmentSha: oldUpload.sha256, attemptId: oldState.attempts[0].id, codeHash: shaDigest({ code }) });
+    const chainState: D02ChainState = {
+      chain_id: chainId, eventId: seed.eventId, eventName: seed.eventName, runId, originalName, originalBib,
+      code, oldSegmentKey: oldUpload.segmentKey, oldSegmentSha: oldUpload.sha256, oldAttemptId: oldState.attempts[0].id, state1,
+    };
+    writeJson(statePath, chainState);
+    stopLocationFeed(device.serial);
+    await collectDeviceEvidence(device.serial, 'A', ctx.dir, 'd02-phase-A1');
+    ctx.completed.push('M12');
+    return chain({
+      input_state_digest: '',
+      output_state_digest: state1,
+      offlineProof,
+      oldSegmentKey: oldUpload.segmentKey,
+      oldSegmentSha: oldUpload.sha256,
+      runId,
+    }, [
+      { id: 'M12', ok: true, evidence: `one-time code issued for run ${runId} while A offline; old attempt persisted and old segment ${oldUpload.segmentKey} materialised` },
+    ], ['M12']);
+  }
+  if (!existsSync(statePath)) throw new EvidenceError('D02 chain state missing before phase ' + phase);
+  const state = JSON.parse(readFileSync(statePath, 'utf8')) as D02ChainState;
+  assertTrue(state.chain_id === chainId && state.state1 && Number(state.runId) > 0, 'D02 chain state invalid');
+  if (phase === 'B') {
+    const photo1 = photoFixture(ctx, 'A7');
+    const photo2 = photoFixture(ctx, 'T4');
+    await redeemTakeoverCode(device.handle.page, state.code);
+    const lobbyText = await device.handle.page.locator('main').innerText();
+    assertTrue(lobbyText.includes(state.originalName) && lobbyText.includes(state.originalBib), `lobby identity mismatch: ${lobbyText.slice(0, 400)}`);
+    await startOrContinueRun(device.handle.page);
+    await deviceDelay(1500);
+    const bridgeB = await readBridge(device.handle.page);
+    assertTrue(bridgeB.trackStatus.recording === true, `B takeover should record new segment: ${JSON.stringify(bridgeB.trackStatus)}`);
+    const segB = String(bridgeB.trackStatus.segmentFile ?? '');
+    await placeFeedAt(device.serial, 'd02-b-1', CONTROL_POINTS[0], device.handle.page);
+    await captureCheckpoint(device.handle.page, 1, photo1);
+    await placeFeedAt(device.serial, 'd02-b-2', CONTROL_POINTS[1], device.handle.page);
+    await captureCheckpoint(device.handle.page, 2, photo2);
+    const newIds = await waitFor('persisted B attempts', () => {
+      const ids = raceState(device.serial).attempts.map(item => item.id);
+      return ids.length === 2 ? ids : null;
+    });
+    assertTrue(new Set(newIds).size === 2, 'missing B attempts');
+    await finishRun(device.handle.page, 2);
+    await waitDb(db, 'takeover uploads', 'SELECT * FROM runs WHERE id = ?', [state.runId], (rows) => {
+      const row = rows[0];
+      return row && row.result_ready_at && row.finish_received_at ? row : null;
+    }, 90_000);
+    const runAfter = db.get('SELECT * FROM runs WHERE id = ?', state.runId)!;
+    const runsCount = db.get('SELECT COUNT(*) AS n FROM runs WHERE event_id = ?', state.eventId)!;
+    const attempts = db.all('SELECT * FROM punch_attempts WHERE run_id = ? ORDER BY seq, attempt_seq', state.runId);
+    const tracks = db.all('SELECT * FROM run_tracks WHERE run_id = ? ORDER BY segment_seq, id', state.runId);
+    assertTrue(Number(runsCount.n) === 1, 'takeover must keep a single run row');
+    assertTrue(runAfter.player_name === state.originalName && String(runAfter.bib) === state.originalBib, 'identity preserved');
+    assertTrue(runAfter.group_name_snapshot === 'B组' && runAfter.entry_mode === 'MEMBER', 'mode/group preserved');
+    assertTrue(Number(runAfter.token_version) >= 2, `token_version rotated: ${runAfter.token_version}`);
+    assertTrue(attempts.length === 2, `expected only B's two attempts: ${attempts.length}`);
+    assertTrue(tracks.length === 2, `expected old + new segments: ${tracks.length}`);
+    const firstPrefix = String(tracks[0].segment_key).split(':')[0];
+    const secondPrefix = String(tracks[1].segment_key).split(':')[0];
+    assertTrue(firstPrefix !== secondPrefix, `device change gap expected: ${tracks.map((row) => row.segment_key).join(', ')}`);
+    assertTrue(String(tracks[0].content_sha256) === state.oldSegmentSha, 'server old segment sha matches A upload');
+    assertTrue(String(tracks[1].segment_key) !== state.oldSegmentKey && Number(tracks[1].point_count) > 0, 'new B segment appended');
+    assertTrue(attempts.every(row => newIds.includes(String(row.client_attempt_id)) && String(row.client_attempt_id) !== state.oldAttemptId), 'incorrect takeover attempt ownership');
+    assertTrue(runAfter.outcome === 'VALID', `takeover run outcome ${runAfter.outcome}`);
+    const state2 = shaDigest({ phase: 'B', runId: state.runId, segB, newIds, tokenVersion: runAfter.token_version, tracks: tracks.length });
+    const updated = { ...state, state2 };
+    writeJson(statePath, updated);
+    stopLocationFeed(device.serial);
+    await collectDeviceEvidence(device.serial, 'B', ctx.dir, 'd02-phase-B');
+    ctx.completed.push('M13');
+    return chain({
+      input_state_digest: state.state1,
+      output_state_digest: state2,
+      segB,
+      runId: state.runId,
+    }, [
+      { id: 'M13', ok: true, evidence: `run ${state.runId} identity/bib/group preserved, only B attempts uploaded; old+new segments ${firstPrefix}->${secondPrefix}` },
+    ], ['M13']);
+  }
+  if (phase === 'A2') {
+    if (!state.state2) throw new EvidenceError('D02 B-phase state digest missing before A2');
+    const onlineProof = await goOnline(device.serial);
+    const localBefore = raceState(device.serial);
+    const oldResult = await fetch(`${ctx.baseUrl}${API}/runs/${state.runId}/result`, { headers: { Authorization: 'Bearer ' + localBefore.run.runToken } });
+    assertTrue(oldResult.status === 401 && (await oldResult.text()).includes('INVALID_TOKEN'), 'old session still valid');
+    await waitFor('old device stopped uploading', () => {
+      const local = raceState(device.serial);
+      return local.upload.status === 'auth_failed' || local.trackUploadStatus === 'auth_failed';
+    }, 45_000);
+    const runAfter = db.get('SELECT * FROM runs WHERE id = ?', state.runId)!;
+    const attempts = db.all('SELECT * FROM punch_attempts WHERE run_id = ? ORDER BY seq, attempt_seq', state.runId);
+    const tracks = db.all('SELECT * FROM run_tracks WHERE run_id = ? ORDER BY segment_seq, id', state.runId);
+    assertTrue(Number(runAfter.token_version) >= 2, `token_version rotated: ${runAfter.token_version}`);
+    assertTrue(attempts.length === 2 && tracks.length === 2, 'old device must not append attempts/tracks after return');
+    assertTrue(runAfter.outcome === 'VALID', `takeover run outcome ${runAfter.outcome}`);
+    // History cache visibility for the run owner vs another account on the same device.
+    await device.handle.page.goto('http://localhost/hub');
+    await visibleText(device.handle.page, '当前登录队员');
+    const ownerHub = await device.handle.page.locator('main').innerText();
+    assertTrue(ownerHub.includes(state.originalName), 'owner hub identity');
+    await logoutAthlete(device.handle.page);
+    await loginAthlete(device.handle.page, 'D02001', '2468');
+    await device.handle.page.locator('li').filter({ hasText: state.eventName }).getByText('队员模式', { exact: true }).waitFor({ state: 'visible' });
+    await logoutAthlete(device.handle.page);
+    await loginAthlete(device.handle.page, 'D02002', '2468');
+    await visibleText(device.handle.page, '暂无正式赛或训练记录');
+    const otherHub = await device.handle.page.locator('main').innerText();
+    assertTrue(otherHub.includes('队员丁') && !otherHub.includes(state.originalName) && !otherHub.includes(state.eventName), 'other account must not see owner name/history');
+    await logoutAthlete(device.handle.page);
+    // Sub-scenario: return home retains credentials, active logout clears, account isolation.
+    const seed2 = await seedPublishedEvent(ctx.baseUrl, {
+      name: 'D02 缓存隔离',
+      members: [
+        { member_code: 'D02101', name: '隔离甲', group_name: 'A组', pin: '2468' },
+        { member_code: 'D02102', name: '隔离乙', group_name: 'B组', pin: '2468' },
+      ],
+    });
+    resetTestApps(device.serial);
+    await device.handle.close();
+    const aFresh = await openSimDevice('A');
+    await configureServer(aFresh.page, ctx.baseUrl);
+    await installMediaInput(aFresh.page);
+    await loginAthlete(aFresh.page, 'D02101', '2468');
+    await aFresh.page.getByRole('button', { name: '扫码参赛', exact: true }).click();
+    await aFresh.page.waitForURL(/\/join$/, { timeout: 20_000 });
+    await joinMemberFromCurrentSession(aFresh.page, seed2.joinCode);
+    await returnToMemberHubFromLobby(aFresh.page);
+    const hubWithActive = await aFresh.page.locator('main').innerText();
+    assertTrue(hubWithActive.includes('返回候赛继续参赛记录'), 'member hub must retain active credentials after returning home');
+    await aFresh.page.getByRole('button', { name: '返回候赛继续参赛记录', exact: true }).click();
+    await aFresh.page.waitForURL(/\/lobby$/, { timeout: 20_000 });
+    assertTrue((await aFresh.page.locator('main').innerText()).includes('隔离甲'), 'resumed lobby keeps identity');
+    await logoutAthlete(aFresh.page);
+    await loginAthlete(aFresh.page, 'D02101', '2468');
+    const hubAfterLogout = await aFresh.page.locator('main').innerText();
+    assertTrue(!hubAfterLogout.includes('返回候赛继续参赛记录'), 'logout must clear active run credentials');
+    await logoutAthlete(aFresh.page);
+    await loginAthlete(aFresh.page, 'D02102', '2468');
+    const hubOther = await aFresh.page.locator('main').innerText();
+    assertTrue(hubOther.includes('隔离乙') && !hubOther.includes('隔离甲'), 'other account must not see previous account identity/history');
+    await aFresh.close();
+    const state3 = shaDigest({ phase: 'A2', runId: state.runId, tokenVersion: runAfter.token_version, outcome: runAfter.outcome, state2: state.state2 });
+    writeJson(statePath, { ...state, state3, completed_at: new Date().toISOString() });
+    await collectDeviceEvidence(device.serial, 'A', ctx.dir, 'd02-phase-A2');
+    ctx.completed.push('M08', 'M09', 'M14');
+    return chain({
+      input_state_digest: state.state2,
+      output_state_digest: state3,
+      onlineProof,
+      runId: state.runId,
+    }, [
+      { id: 'M14', ok: true, evidence: `old token rotated (token_version=${runAfter.token_version}); A uploaded nothing after online; old sha ${state.oldSegmentSha}` },
+      { id: 'M08', ok: true, evidence: 'logout cleared active credentials; return-home/resume verified separately' },
+      { id: 'M09', ok: true, evidence: 'owner history visible after re-login; other account cannot see owner history' },
+    ], ['M08', 'M09', 'M14']);
+  }
+  throw new EvidenceError('Unknown D02 chain phase: ' + phase);
+}
+
+// ---------------------------------------------------------------------------
+// Staged formal D04 single-device lock window (two devices run non-overlapping
+// in the same batch; each has its own fixed 300s denominator and evidence)
+// ---------------------------------------------------------------------------
+async function scenarioD04Staged(
+  ctx: ScenarioContext,
+  device: DeviceSession,
+  role: 'A' | 'B',
+  db: DbHandle,
+): Promise<ScenarioResult> {
+  const durationS = 300;
+  const memberCode = role === 'A' ? 'D04001' : 'D04002';
+  const memberName = role === 'A' ? '长跑甲' : '长跑乙';
+  const seed = await seedPublishedEvent(ctx.baseUrl, {
+    name: `D04 锁屏长跑 ${role}`,
+    members: [{ member_code: memberCode, name: memberName, group_name: 'A组', pin: '2468' }],
+  });
+  await loginAthlete(device.handle.page, memberCode, '2468');
+  await device.handle.page.getByRole('button', { name: '扫码参赛', exact: true }).click();
+  await device.handle.page.waitForURL(/\/join$/, { timeout: 20_000 });
+  await joinMemberFromCurrentSession(device.handle.page, seed.joinCode);
+  await startOrContinueRun(device.handle.page);
+  const route: LocationRouteConfig = {
+    id: 'd04-' + role.toLowerCase(),
+    lat: role === 'A' ? 40.0 : 40.00005,
+    lng: role === 'A' ? 116.3 : 116.30005,
+    speedMps: role === 'A' ? 3.5 : 4.5,
+    headingDeg: role === 'A' ? 30 : 120,
+    shape: role === 'A' ? 'loop' : 'out-back',
+    legMeters: role === 'A' ? 600 : 500,
+    driftMeters: role === 'A' ? 8 : 6,
+    driftPeriodS: role === 'A' ? 45 : 38,
+    pauseEveryS: role === 'A' ? 90 : 75,
+    pauseDurationS: role === 'A' ? 14 : 10,
+    intervalMs: 1000,
+    durationMs: durationS * 1000 + 180_000,
+    seedPhase: role === 'A' ? 0.4 : 1.1,
+  };
+  for (const seq of [1, 2]) {
+    const photo = photoFixture(ctx, seq === 1 ? 'A7' : 'T4');
+    await placeFeedAt(device.serial, `d04-${device.role}-${seq}`, CONTROL_POINTS[seq - 1], device.handle.page);
+    await captureCheckpoint(device.handle.page, seq, photo);
+  }
+  const feedStatus = startLocationFeed(device.serial, route);
+  await waitFor('recorder writing ' + role, () => readNativeTrackFiles(device.serial).some(file =>
+    file.name.endsWith('.active') && file.content.trim().split('\n').some(line =>
+      Number(JSON.parse(line).elapsedRealtimeNanos) > feedStatus.startElapsedMs * 1e6)), 20_000);
+  const runId = raceState(device.serial).run.runId;
+  assertTrue(runId > 0, 'D04 device/run identity');
+  const snapshots: Array<{ name: string; content: string }> = [];
+  const snapshot = (label: string) => {
+    const files = readNativeTrackFiles(device.serial).filter(file => /\.ndjson(?:\.active)?$/.test(file.name));
+    if (!files.length) throw new EvidenceError('Missing native track snapshot on ' + role + '/' + label);
+    writeJson(path.join(ctx.dir, 'coverage', `${role}-snapshot-${label}.json`), {
+      at: new Date().toISOString(), role, serial: device.serial, runId, files,
+    });
+    snapshots.push(...files);
+  };
+  snapshot('before-lock');
+  shell(device.serial, 'dumpsys battery unplug');
+  shell(device.serial, 'input keyevent KEYCODE_SLEEP');
+  await deviceDelay(2500);
+  const watcher = spawn(resolveAdb(), ['-s', device.serial, 'wait-for-disconnect'], { windowsHide: true, stdio: 'ignore' });
+  let disconnected = false;
+  watcher.once('error', () => { disconnected = true; });
+  watcher.once('exit', () => { disconnected = true; });
+  let startProof: ReturnType<typeof lockProof>;
+  try {
+    startProof = lockProof(device, ctx.dir, 'start');
+    const startWait = performance.now();
+    for (let offset = 0; offset < durationS; ) {
+      offset = Math.min(offset + 30, durationS);
+      await deviceDelay(Math.max(0, offset * 1000 + 50 - (performance.now() - startWait)));
+      const proof = lockProof(device, ctx.dir, String(offset));
+      if (disconnected || proof.wake !== startProof.wake || proof.boot !== startProof.boot || proof.pid !== startProof.pid ||
+          proof.ns < startProof.ns + offset * 1e9) {
+        throw new EvidenceError('Lock, clock, ADB or process discontinuity on ' + role);
+      }
+      snapshot(String(offset));
+    }
+    await deviceDelay(10);
+    if (disconnected) throw new EvidenceError('ADB disconnected during lock');
+  } finally {
+    watcher.kill();
+  }
+  const injection = readLocationFeedRaw(device.serial);
+  const status = readLocationFeedStatus(device.serial);
+  if (!status || status.status !== 'RUNNING') throw new EvidenceError('Feed stopped during lock on ' + role);
+  ctx.completed.push('F04', 'F05');
+  await wakeAndUnlockNonSecure(device.serial);
+  showSimOverKeyguard(device.serial);
+  await deviceDelay(1200);
+  await pressHold(device.handle.page, '完成打卡并停表（长按 3 秒）');
+  await device.handle.page.waitForURL(/\/upload$/, { timeout: 30_000 });
+  await waitUploadReceiptAndPhotos(device.handle.page, 2);
+  stopLocationFeed(device.serial);
+  const rows = await waitDb(db, 'D04 run uploaded ' + role, 'SELECT * FROM runs WHERE id = ?', [runId], (list) => {
+    const row = list[0];
+    return row && row.finish_received_at && row.track_status === 'UPLOADED' ? list : null;
+  }, 120_000);
+  await waitDb(db, 'D04 track uploaded ' + role, 'SELECT * FROM run_tracks WHERE run_id = ?', [runId], (list) => (list.length >= 1 ? list : null), 120_000);
+  const injectionPath = path.join(ctx.dir, 'coverage', `${role}-injection.ndjson`);
+  mkdirSync(path.dirname(injectionPath), { recursive: true });
+  writeFileSync(injectionPath, injection, 'utf8');
+  const nativeFiles = snapshots.filter(file => file.name.endsWith('.ndjson') || file.name.endsWith('.ndjson.active'));
+  assertTrue(nativeFiles.length >= 1, `${role} must have native segment file(s) during recording`);
+  const samplesPath = path.join(ctx.dir, 'coverage', `${role}-native.ndjson`);
+  const lines = new Set<string>();
+  for (const file of nativeFiles) {
+    for (const line of file.content.split('\n')) {
+      if (!line.trim()) continue;
+      try { JSON.parse(line); lines.add(line); } catch { /* active write may be partial */ }
+    }
+  }
+  const nativeText = [...lines].join('\n') + '\n';
+  writeFileSync(samplesPath, nativeText, 'utf8');
+  const row = rows[0];
+  const expected = JSON.parse(String(row.expected_track_segments ?? 'null')) as unknown;
+  const segments = db.all('SELECT segment_key, start_boot_id, start_elapsed_ms, content_sha256, point_count, points_blob FROM run_tracks WHERE run_id = ? ORDER BY segment_seq', runId);
+  const serverPayload = {
+    role, serial: device.serial, runId, expected,
+    segments: segments.map(segment => ({ ...segment, points_blob: Buffer.from(segment.points_blob as Uint8Array).toString('base64') })),
+  };
+  writeJson(path.join(ctx.dir, 'coverage', `${role}-server.json`), serverPayload);
+  writeJson(path.join(ctx.dir, 'server-segments.json'), serverPayload);
+  writeFileSync(path.join(ctx.dir, 'injection.ndjson'), injection, 'utf8');
+  writeFileSync(path.join(ctx.dir, 'native-snapshot.ndjson'), nativeText, 'utf8');
+  const outPath = path.join(ctx.dir, 'coverage', `${role}-coverage.json`);
+  const python = process.env.SIM_PYTHON;
+  assertTrue(Boolean(python), 'SIM_PYTHON required');
+  const { spawnSync } = await import('node:child_process');
+  const coverageScript = process.env.SIM_COVERAGE_SCRIPT || path.resolve(process.cwd(), '../scripts/sim-device/track_coverage.py');
+  const run = spawnSync(String(python), [
+    coverageScript,
+    '--device-label', role,
+    '--injection', injectionPath,
+    '--samples', samplesPath, '--server-segments', path.join(ctx.dir, 'coverage', `${role}-server.json`),
+    '--expected-duration', String(durationS),
+    '--start-ns', String(startProof.ns), '--end-ns', String(startProof.ns + durationS * 1e9),
+    '--json-out', outPath,
+  ], { encoding: 'utf8', timeout: 60_000 });
+  if (run.status !== 0 && run.status !== 1) throw new EvidenceError('Coverage tool failed on ' + role);
+  if (!run.stdout.trim()) throw new EvidenceError('Missing coverage output on ' + role);
+  const coverage = JSON.parse(readFileSync(outPath, 'utf8')) as { pass: boolean; failures?: string[] };
+  if (typeof coverage.pass !== 'boolean' || !coverage.failures) throw new EvidenceError('Invalid coverage ' + role);
+  writeJson(path.join(ctx.dir, 'lock-proof.json'), {
+    role,
+    serial: device.serial,
+    keyguard_showing: true,
+    screen_asleep: true,
+    battery_unplugged: true,
+    window_s: durationS,
+    boot_id: startProof.boot,
+    pid: startProof.pid,
+    wake: startProof.wake,
+    raw: startProof.raw,
+    generated_at: new Date().toISOString(),
+  });
+  await collectDeviceEvidence(device.serial, role, ctx.dir, 'd04-end');
+  ctx.completed.push('F06');
+  return {
+    assertion_ids: ['F04', 'F05', 'F06'],
+    checks: [
+      { id: 'F04', ok: true, evidence: `screen locked + battery unplugged for ${durationS}s on ${role} (keyguard showing, AC/USB/Wireless powered false)` },
+      { id: 'F05', ok: true, evidence: `lock-window periodic process checks and end-of-window feed status passed on ${role} over ${durationS}s` },
+      { id: 'F06', ok: coverage.pass, evidence: `Independent fixed-window metrics for ${role} in coverage_${role}; fixed denominator ${durationS}s` },
+    ],
+    details: {
+      partial_scope: 'd04_device',
+      stage_role: role,
+      durationS,
+      sample_window_s: durationS,
+      route,
+      ['coverage_' + role]: coverage,
+      windows: { [role]: startProof },
+    },
+  };
 }
 
 async function wakeAndUnlockNonSecure(serial: string): Promise<void> {

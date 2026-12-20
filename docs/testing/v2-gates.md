@@ -1,6 +1,6 @@
 # v2 自动化 Gate 清单（G01–G31）
 
-> 来源：[history-and-member-mode.md](../design-proposals/history-and-member-mode.md) §7.2–§7.3（v2.3 定稿版）。`docs/TASKS.csv` 仅保留按里程碑聚合的门禁行，本文件保留 G01–G31 细则与里程碑归属，供派发、检验与门禁汇总引用。统一无人值守入口与报告契约见 [v2-simulation-acceptance.md](v2-simulation-acceptance.md)。更新日期：2026-12-19（SIM-GATE 统一入口与设备层自动分层）。
+> 来源：[history-and-member-mode.md](../design-proposals/history-and-member-mode.md) §7.2–§7.3（v2.3 定稿版）。`docs/TASKS.csv` 仅保留按里程碑聚合的门禁行，本文件保留 G01–G31 细则与里程碑归属，供派发、检验与门禁汇总引用。统一无人值守入口与报告契约见 [v2-simulation-acceptance.md](v2-simulation-acceptance.md)，分项验收改造见 [v2-staged-acceptance-plan.md](v2-staged-acceptance-plan.md) 与 [v2-staged-acceptance-probe.md](v2-staged-acceptance-probe.md)。更新日期：2026-12-20（同步分项验收实现；独立工作树待检验合入，未合入前不得以分项结果正式签收）。
 
 ## 里程碑聚合门禁映射
 
@@ -110,5 +110,6 @@ powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1 -Gates
 
 ## 放行规则
 
-- 分层入口：L0 仍由 `scripts/run_pre_device_gates.ps1` 执行（严格要求**退出码 0 且强制集 `skipped == 0`**）；统一无人值守放行入口为 `scripts/run_v2_acceptance.ps1`，在干净候选提交上串联 L0（`G01–G31`，其中 `G27`/`G28` 单独运行不争资源）、L1（SIM-PC `S01–S06`）、L2（SIM-DEVICE `D01–D06`）与 R（Release APK 审计 `R01–R03`），统一写出 `reports/acceptance.md`、`acceptance.json`、`coverage.json`、`release-audit.json`、`evidence.sha256`，报告契约见 [v2-simulation-acceptance.md](v2-simulation-acceptance.md)。
-- `GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 均按自动化证据签收，不再设置人工功能点测或户外跑测：`GATE-V2.0` / `GATE-V2.1` 按对应 AUTO 集、故事与 W/M 断言判定；`GATE-V2.2-FIELD` 要求全套 `G01–G31`、`S01–S06`、`D01–D06`、`R01–R03`、全部 W/M/F 断言与 `Release` 模式 `release_eligible = true`（强制项全过、`failed = 0`、`skipped = 0`、双机各锁屏 5 分钟（300s）覆盖与采样 `≥95%`、Release APK 无测试桥/素材/附加权限/导出组件/调试入口且签名验证通过）。仅 `Release` 模式可签收，人工仅保留 UI 视觉风格审查。
+- 分层入口：`scripts/run_pre_device_gates.ps1` 仍可独立执行 Gate（严格要求**退出码 0 且强制集 `skipped == 0`**）；分项验收由 `scripts/run_v2_acceptance.ps1 -Action RunItem -Item Gxx` 以固定候选逐 Gate 独立执行/封存（每阶段报告须恰含本项单 Gate，复用原 `report.py` 单 Gate 判定与阈值）；完整 Release 套件一次性执行入口已移除。同批次预声明 `G01–G31`、`S01–S06`、`D01–D06`、`R01–R03`（46 项），由 `Finalize` 同候选、同固定测试构建、同固定正式 APK/签名与每机恢复/证据完整性核验后写出 `reports/batch-acceptance.{md,json}`、`batch-coverage.json`、`batch-evidence.sha256`，报告契约见 [v2-simulation-acceptance.md](v2-simulation-acceptance.md)。
+- `GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 均按自动化证据签收，不再设置人工功能点测或户外跑测：`GATE-V2.0` / `GATE-V2.1` 按对应 AUTO 集、故事与 W/M 断言判定；`GATE-V2.2-FIELD` 要求同一正式批次全套 `G01–G31`、`S01–S06`、`D01–D06`、`R01–R03`、全部 W/M/F 断言最终采纳通过且 `Release` 模式 `release_eligible = true`（无缺项/重复采纳、`failed = 0`、`skipped = 0`、两台不同真机分时 D04 各 300s 固定分母且每机采样 ≥285/300、窗口 ≥57/60、覆盖率 ≥95%、注入 ≥99%、最长缺失 ≤30s，D02 A→B→A 跨真机链连续，Release APK 无测试桥/素材/附加权限/导出组件/调试入口且签名验证通过，探针/固定构建/恢复/证据哈希完整）。仅 `Release` 模式且独立检验与合入后由主控正式签收；人工仅保留 UI 视觉风格审查；历史 Quick/Diagnostic/单场景/跨提交报告只读追溯，不得拼接。
+- 分项验收入口使用：`Probe`（只读探针）→ `CreateBatch`（仓库外新批次根）→ `BuildBatch`（固定构建/APK/签名绑定）→ 逐项 `RunItem`（仅一个 Item；失败/无效项可单项重测并保留历史）→ `PauseBatch`/`ResumeBatch`（连续性校验）→ `Finalize`/`Status`（汇总/只读状态）；旧运行根仅 `Legacy` 只读解析且始终 `release_eligible=false`。探针实测与逐断言覆盖映射见 [v2-staged-acceptance-probe.md](v2-staged-acceptance-probe.md)。

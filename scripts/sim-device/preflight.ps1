@@ -18,6 +18,11 @@ param(
     [switch]$NoGrant,
     [string]$ExpectedSerialA = '',
     [string]$ExpectedSerialB = '',
+    [switch]$AllowEmulatorB,
+    [ValidateSet('', 'real', 'emulator')]
+    [string]$EndpointRoleB = '',
+    [ValidateSet('', 'A', 'B')]
+    [string]$OnlyRole = '',
     [switch]$JsonOnly
 )
 
@@ -80,13 +85,14 @@ try {
 
 $pair = $null
 try {
-    $pair = @(Get-SimDevicePair -ExpectedSerialA $ExpectedSerialA -ExpectedSerialB $ExpectedSerialB)
+    $pair = @(Get-SimDevicePair -ExpectedSerialA $ExpectedSerialA -ExpectedSerialB $ExpectedSerialB -AllowEmulatorB:$AllowEmulatorB -EndpointRoleB $EndpointRoleB)
 } catch {
     Add-PreflightBlocker $null 'DEVICE_PAIR_UNAVAILABLE' $_.Exception.Message
 }
 
 if ($null -ne $pair) {
     foreach ($device in $pair) {
+        if ($OnlyRole -and $device.Role -ne $OnlyRole) { continue }
         $deviceDir = Join-Path $SimDir ('preflight\' + $device.Role)
         New-Item -ItemType Directory -Path $deviceDir -Force | Out-Null
         $dev = [ordered]@{
@@ -97,6 +103,9 @@ if ($null -ne $pair) {
             product = $device.Product
             android_release = $device.AndroidRelease
             sdk = $device.Sdk
+            endpoint_type = $device.EndpointType
+            is_emulator = [bool]$device.IsEmulator
+            hardware_markers = $device.HardwareMarkers
             webview = ''
             formal_package = $null
             packages = [ordered]@{}
@@ -132,7 +141,7 @@ if ($null -ne $pair) {
                 first_install_time = $formal.FirstInstallTime
                 last_update_time = $formal.LastUpdateTime
             }
-            if (-not $formal.Installed) {
+            if (-not $formal.Installed -and $device.EndpointType -ne 'android_emulator') {
                 Add-PreflightBlocker $dev 'FORMAL_PACKAGE_MISSING' "Formal package $FormalPackage is not installed on $($device.Serial)"
             }
 
@@ -405,7 +414,7 @@ if ($null -ne $pair) {
             $dev.network = $net
             if ($net.AirplaneMode -eq $true -or $net.WifiOn -ne $true -or -not $net.WlanIp) {
                 Add-PreflightBlocker $dev 'NETWORK_NOT_READY' "Device $($device.Serial) baseline network is not ready (airplane=$($net.AirplaneMode), wifi=$($net.WifiOn), ip=$($net.WlanIp))"
-            } elseif ($script:result.host_lan_ip) {
+            } elseif ($script:result.host_lan_ip -and $device.EndpointType -ne 'android_emulator') {
                 $hostParts = $script:result.host_lan_ip.Split('.')
                 $devParts = $net.WlanIp.Split('.')
                 if ($hostParts.Count -eq 4 -and $devParts.Count -eq 4 -and ($hostParts[0..2] -join '.') -ne ($devParts[0..2] -join '.')) {
@@ -442,7 +451,8 @@ foreach ($b in $script:result.blockers) {
     if (-not $seen.ContainsKey($key)) { $seen[$key] = $true; $uniqueBlockers += $b }
 }
 $script:result.blockers = $uniqueBlockers
-$script:result.ok = ($uniqueBlockers.Count -eq 0 -and @($script:result.devices).Count -eq 2)
+$expectedDeviceCount = $(if ($OnlyRole) { 1 } else { 2 })
+$script:result.ok = ($uniqueBlockers.Count -eq 0 -and @($script:result.devices).Count -eq $expectedDeviceCount)
 $script:result.exit_code = $(if ($script:result.ok) { 0 } else { 2 })
 
 Write-SimJson -Path (Join-Path $SimDir 'preflight.json') -Object $script:result
@@ -461,6 +471,9 @@ if (-not $JsonOnly) {
                 serial = $_.serial
                 model = $_.model
                 android = $_.android_release
+                endpoint_type = $_.endpoint_type
+                is_emulator = $_.is_emulator
+                hardware_markers = $_.hardware_markers
                 sim_sha256 = $_.packages.sim.sha256
                 location_sha256 = $_.packages.location.sha256
                 permissions = $_.packages.sim.permissions
