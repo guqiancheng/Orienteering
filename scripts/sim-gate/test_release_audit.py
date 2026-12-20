@@ -160,7 +160,8 @@ CAP_CONFIG = {"server": {"androidScheme": "https", "cleartext": False}, "android
 
 
 def make_apk(path, *, manifest_xml=None, network_xml=None, dex_bytes=None, assets=None, plugins=None,
-             cap_config=None, extra_entries=None, meta_entries=True):
+             cap_config=None, extra_entries=None, meta_entries=True,
+             network_entry="res/xml/network_security_config.xml"):
     assets = assets if assets is not None else {
         "assets/public/index.html": b"<html>ok</html>",
         "assets/public/assets/app.js": b"console.log(1)",
@@ -171,7 +172,7 @@ def make_apk(path, *, manifest_xml=None, network_xml=None, dex_bytes=None, asset
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("AndroidManifest.xml", b"axml")
         archive.writestr("resources.arsc", b"arsc")
-        archive.writestr("res/xml/network_security_config.xml", b"xml")
+        archive.writestr(network_entry, b"xml")
         archive.writestr("classes.dex", dex_bytes if dex_bytes is not None else b"dex\n035\x00com/orienteering/app/MainActivity")
         if meta_entries:
             archive.writestr("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\n")
@@ -187,10 +188,13 @@ def make_apk(path, *, manifest_xml=None, network_xml=None, dex_bytes=None, asset
 
 
 class FakeRunner:
-    def __init__(self, *, badging=BADGING, xmltree=None, network=NETWORK_OK, sig_code=0, sig_out="", sig_err=""):
+    def __init__(self, *, badging=BADGING, xmltree=None, network=NETWORK_OK, sig_code=0, sig_out="", sig_err="",
+                 resources="", network_target="res/xml/network_security_config.xml"):
         self.badging = badging
         self.xmltree = xmltree if xmltree is not None else make_xmltree()
         self.network = network
+        self.resources = resources
+        self.network_target = network_target
         self.sig_code = sig_code
         self.sig_out = sig_out if sig_out else "Verifies\nVerified using v2 scheme\nSigner #1 certificate SHA-256 digest: abcd1234\n"
         self.sig_err = sig_err
@@ -202,11 +206,13 @@ class FakeRunner:
         if exe.startswith("aapt2"):
             if "badging" in command:
                 return 0, self.badging, ""
+            if "resources" in command:
+                return 0, self.resources, ""
             if "xmltree" in command:
                 target = command[command.index("--file") + 1]
                 if target == "AndroidManifest.xml":
                     return 0, self.xmltree, ""
-                if target == "res/xml/network_security_config.xml":
+                if target == self.network_target:
                     return 0, self.network, ""
         if exe.startswith("apksigner"):
             return self.sig_code, self.sig_out, self.sig_err
@@ -272,6 +278,36 @@ class ReleaseAuditTests(unittest.TestCase):
         self.assertEqual(len(report["binding_digest"]), 64)
         self.assertEqual(report["binding_digest"], release_audit.binding_digest(report["binding"]))
         self.assertIn("META-INF/CERT.RSA", report["inventory"]["signature_entries_ignored"])
+
+    def test_resource_shortened_network_config_resolved_via_resources_dump(self):
+        make_apk(self.apk, network_entry="res/8G.xml")
+        resources = (
+            "Package name=com.orienteering.app id=7f\n"
+            "    resource 0x7f120002 xml/network_security_config\n"
+            "      () (file) res/8G.xml type=XML\n"
+        )
+        runner = FakeRunner(resources=resources, network_target="res/8G.xml")
+        report = self.audit(runner=runner)
+        self.assertEqual(report["status"], "PASS")
+        checks = self.checks(report)
+        self.assertEqual(checks["R01"]["status"], "PASS")
+        self.assertTrue(any("xmltree" in cmd and "res/8G.xml" in cmd for cmd in runner.calls))
+
+    def test_dexopt_baseline_profile_assets_allowed_by_baseline(self):
+        make_apk(
+            self.apk,
+            assets={
+                "assets/public/index.html": b"<html>ok</html>",
+                "assets/native-bridge.js": b"// capacitor native bridge",
+                "assets/dexopt/baseline.prof": b"prof",
+                "assets/dexopt/baseline.profm": b"profm",
+            },
+        )
+        report = self.audit()
+        self.assertEqual(report["status"], "PASS")
+        checks = self.checks(report)
+        self.assertEqual(checks["R02"]["status"], "PASS")
+        self.assertIn("assets/dexopt/baseline.prof", report["inventory"]["assets"])
 
     def test_forbidden_test_class_in_dex_fails_r01(self):
         make_apk(self.apk, dex_bytes=b"dex\ncom/orienteering/app/sim/SimInputBridge")

@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$Scenario = 'S01,S02,S03,S04,S05,S06',
-    [string]$RuntimeDir = "$env:USERPROFILE/.codex/tmp/orienteering-sim/pc/$([guid]::NewGuid().ToString('N'))"
+    [string]$RuntimeDir = "$env:USERPROFILE/.codex/tmp/orienteering-sim/pc/$([guid]::NewGuid().ToString('N'))",
+    [string]$Commit = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/..").Path
@@ -35,11 +36,18 @@ function Write-PcEnvelope {
 }
 
 try {
-    if (git -C $root status --porcelain) {
-        Write-Host 'Use a clean commit'
-        exit 2
+    if ($Commit) {
+        if ($Commit -notmatch '^[0-9a-f]{40}$') { throw 'Commit must be a full 40-character SHA' }
+        & git -C $root cat-file -e ($Commit + '^{commit}') 2>$null
+        if ($LASTEXITCODE -ne 0) { throw "Commit not found in repository: $Commit" }
+        $commit = $Commit
+    } else {
+        if (git -C $root status --porcelain) {
+            Write-Host 'Use a clean commit'
+            exit 2
+        }
+        $commit = (git -C $root rev-parse HEAD).Trim()
     }
-    $commit = (git -C $root rev-parse HEAD).Trim()
     if ($run.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $run)) {
         Write-Host 'Use a new external runtime'
         exit 2

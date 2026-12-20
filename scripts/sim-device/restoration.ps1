@@ -45,6 +45,7 @@ function Save-SimDeviceState {
             sim = [bool]((Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output -match "(?m)^(?:user,)?$([regex]::Escape($script:SimPackageName)),")
             location = [bool]((Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output -match "(?m)^(?:user,)?$([regex]::Escape($script:SimLocationPackageName)),")
         }
+        notification_wake = (Invoke-SimAdbShell $Serial 'settings get system wakeup_for_keyguard_notification' -AllowFail).StdOut.Trim()
         network = Get-SimNetworkSnapshot -Serial $Serial
         power = Get-SimPowerSnapshot -Serial $Serial
         adb_reverse = @(Get-SimAdbReverseEntries -Serial $Serial)
@@ -259,6 +260,13 @@ function Restore-SimDeviceState {
         $steps += [ordered]@{ step = "deviceidle_whitelist:$key"; ok = ($isAfter -eq $wantWhitelisted); expected = $wantWhitelisted; actual = $isAfter }
         if ($isAfter -ne $wantWhitelisted) { $blockers += "deviceidle_whitelist_restore_failed:$key" }
     }
+    if ($state.notification_wake -match '^[01]$') {
+        [void](Invoke-SimAdbShell $Serial "settings put system wakeup_for_keyguard_notification $($state.notification_wake)" -AllowFail)
+        Start-Sleep -Milliseconds 200
+        $wakeAfter = (Invoke-SimAdbShell $Serial 'settings get system wakeup_for_keyguard_notification' -AllowFail).Output.Trim()
+        $steps += [ordered]@{ step = 'notification_wake'; ok = ($wakeAfter -eq $state.notification_wake); expected = $state.notification_wake; actual = $wakeAfter }
+        if ($wakeAfter -ne $state.notification_wake) { $blockers += 'notification_wake_restore_failed' }
+    }
 
     # 3. Remove test forwards/reverses and keep only the saved baseline.
     $forward = Restore-SimAdbForwards -Serial $Serial -SavedForwardLines @($state.adb_forward)
@@ -304,22 +312,81 @@ function Restore-SimDeviceState {
     return $report
 }
 
-# A durable pointer is written before preflight. A new invocation replays both
+# A durable pointer is written before preflight. A new invocation replays
 # original snapshots, even after process death or a disconnected second phone.
+# When -PreserveOtherPending is set, only entries matching $Pair are updated so
+# a single-device staged run never clears another device's pending restoration.
 function Restore-SimPair {
-    param([string]$Directory, $Pair, [string]$Journal)
+    param(
+        [string]$Directory,
+        $Pair,
+        [string]$Journal,
+        [switch]$PreserveOtherPending
+    )
+    $manifestPath = Join-Path $Directory 'restore-manifest.json'
+    $existingPending = @()
+    if ($PreserveOtherPending) {
+        $sourceManifest = $null
+        if ($Journal -and (Test-Path -LiteralPath $Journal)) {
+            $sourceManifest = Get-Content -LiteralPath $Journal -Encoding UTF8 -Raw | ConvertFrom-Json
+        }
+        if (-not $sourceManifest -and (Test-Path -LiteralPath $manifestPath)) {
+            $sourceManifest = Get-Content -LiteralPath $manifestPath -Encoding UTF8 -Raw | ConvertFrom-Json
+        }
+        if ($sourceManifest -and $sourceManifest.pending) {
+            $existingPending = @($sourceManifest.pending)
+        }
+    }
+    $targetKeys = @{}
+    foreach ($device in @($Pair)) {
+        if (-not $device) { continue }
+        $r = [string]$device.Role
+        $s = [string]$device.Serial
+        $targetKeys["$r|$s"] = $true
+        if ($r) { $targetKeys["role:$r"] = $true }
+    }
     $pending = @()
-    foreach ($device in $Pair) {
-        $role = $device.Role
+    if ($PreserveOtherPending) {
+        foreach ($entry in $existingPending) {
+            if (-not $entry) { continue }
+            $er = $(if ($entry.PSObject.Properties.Name -contains 'role' -and $entry.role) { [string]$entry.role } else { [string]$entry.Role })
+            $es = $(if ($entry.PSObject.Properties.Name -contains 'serial' -and $entry.serial) { [string]$entry.serial } else { [string]$entry.Serial })
+            if ($targetKeys.ContainsKey("$er|$es") -or ($es -eq '' -and $er -and $targetKeys.ContainsKey("role:$er"))) { continue }
+            $kept = [ordered]@{ role = $er; serial = $es }
+            if ($entry.PSObject.Properties.Name -contains 'items' -and $null -ne $entry.items) {
+                $kept['items'] = @($entry.items)
+            }
+            $pending += $kept
+        }
+    }
+    $failedTargets = @()
+    $restoredTargets = @()
+    foreach ($device in @($Pair)) {
+        if (-not $device) { continue }
+        $role = [string]$device.Role
+        $serial = [string]$device.Serial
         try {
-            $report = Restore-SimDeviceState -Serial $device.Serial -Role $role -StatePath (Join-Path $Directory "state-$role.json") -SimDir $Directory
-            if ($report.ok) { continue }
+            $report = Restore-SimDeviceState -Serial $serial -Role $role -StatePath (Join-Path $Directory "state-$role.json") -SimDir $Directory
+            if ($report.ok) {
+                $restoredTargets += [ordered]@{ role = $role; serial = $serial }
+                continue
+            }
             $items = @($report.blockers)
         } catch { $items = @($_.Exception.Message) }
-        $pending += [ordered]@{ role = $role; serial = $device.Serial; items = $items }
+        $failed = [ordered]@{ role = $role; serial = $serial; items = $items }
+        $failedTargets += $failed
+        $pending += $failed
     }
-    $result = [ordered]@{ kind = 'restore-manifest'; directory = $Directory; complete = ($pending.Count -eq 0); pending = $pending }
-    Write-SimJson (Join-Path $Directory 'restore-manifest.json') $result
+    $result = [ordered]@{
+        kind = 'restore-manifest'
+        directory = $Directory
+        complete = ($pending.Count -eq 0)
+        targets_complete = ($failedTargets.Count -eq 0)
+        restored = $restoredTargets
+        failed_targets = $failedTargets
+        pending = $pending
+    }
+    Write-SimJson $manifestPath $result
     if ($Journal) { Write-SimJson $Journal $result }
     return $result
 }

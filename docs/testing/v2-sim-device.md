@@ -1,6 +1,15 @@
 # V2 双真机无人值守仿真（SIM-DEVICE）
 
-> **2026-12-20 负责人裁决，待实现**：正式验收按同一候选、同一正式批次逐项执行并独立验证，不再要求完整 Release 套件或失败后整套重跑；双端业务一端可用非真机，两台不同真机可分时完成锁屏与跨真机接管。生效设计与边界见 [分时验收改造方案](v2-staged-acceptance-plan.md)；现有执行器与汇总器尚未支持，改造并独立检验通过前不得以分阶段结果正式签收。下文双机同时在线及单次运行描述现有实现或历史记录，冲突时裁决以新方案为准。
+> **2026-12-20 负责人裁决**：正式验收在同一候选、同一正式批次逐项执行并独立验证，不再要求完整 Release 套件或失败后整套重跑；双端业务一端可用非真机，两台不同真机可分时完成锁屏与跨真机接管。裁决见 [分时验收改造方案](v2-staged-acceptance-plan.md)，实现、探针与断言映射见 [统一验收](v2-simulation-acceptance.md) 和 [探针与覆盖映射](v2-staged-acceptance-probe.md)。R3 已独立检验 PASS，实际正式批次仍须满足全部证据与恢复条件；双机同时在线和旧运行仅为历史记录。
+
+## 分项验收设备适配（R1 实现，R2 修复同步）
+
+- **单机阶段发现与身份核对（R2）**：`-DeviceRole A|B` 与 `-ChainPhase A1|B|A2` 只要求当前角色真机在线，入口与预检不再要求两台手机同时在线；另一角色从批次持久真机身份或 `chain.json` 核对，`register-device` 拒绝角色/型号/serial 变化及 A/B 同 serial。`run_sim_device.ps1` 非批次普通运行也会检查共享锁根的待恢复记录，存在待恢复设备时拒绝使用；设备驱动只要求活动角色 serial 环境变量。探针按当前在线角色逐个校验真机身份（重复角色或同 serial 阻断）。
+- **D02 A1 双端业务边界**：`RunItem -Item D02 -ChainPhase A1` 先执行双端业务，仍需要 A 真机与 B 端点（真实 B 或显式批准并标记的模拟器）；随后链阶段 `A1` 本身只连接 A，`B` 阶段只连接 B，`A2` 只连接 A。A1/B 持久登记共享待恢复（`pending_resume` + `chain_id`）与批次待恢复，仅同批次同链后续阶段可接续，其他批次和普通设备任务被拒绝；A2 仅恢复并核验当前在线且已持锁的 A；B 经 `-Action RestoreChainRole` / `-RestoreOnly` 独立持锁恢复与核验；全部角色恢复完成后才可清除待恢复并封存 D02。
+- **D04 分时单机**：`run_sim_device.ps1 -Scenario D04 -DeviceRole A|B` 只预检/锁/重置/取证/恢复活动角色；驱动从 `SIM_STAGE_ROLE` 进入单机完整锁屏流程（固定 300s 分母，各机独立 285 样本/57 窗/95%/99%/30s 阈值），在场景目录生成阶段校验所需独立文件 `lock-proof.json`、`native-snapshot.ndjson`、`injection.ndjson`、`server-segments.json`（另有 `result.json` 标记 `partial_scope=d04_device` 与 `coverage_<role>`）。两机部件在同一 stage 分时非重叠、serial 不同且仅真实设备，不平均不补造。
+- **D02 双端业务 + A→B→A 链**：双端业务可显式允许一端非真机（`-EndpointRoleB emulator -AllowEmulatorB`，仅 D01/D02，需探针能力 PASS 与真实硬件属性标记一致）；链阶段用 `-Scenario D02 -ChainPhase A1|B|A2 -ChainDir <仓库外共享链目录> -DeviceRole A|B`，共享同一后端数据/应用离线旧态/`chain.json` 连续性与 `pending-state.json` 待续；A1 仅 A 失联起表/旧段/取回码与旧尝试持久化（M12），B 仅 B 领用接管/新段/尝试归属（M13），A2 仅 A 回网旧 token 401/停传与历史/缓存隔离（M08/M09/M14），结果均带顶层 `partial_scope=d02_chain_phase`、`chain_phase`、`chain_id` 与连续 `input/output_state_digest`；中间阶段不清除应用状态；A2 仅恢复并核验当前在线且已持锁的 A，B 经 `-Action RestoreChainRole` / `-RestoreOnly` 独立持锁恢复与核验，全部角色恢复完成后才可封存 D02。链阶段只接受真实且不同的 A/B 真机，非真机不替代真机观察。
+- **锁/恢复/端点标记**：活动设备预检/安装/基线保存前即取得共享每机锁（`%USERPROFILE%/.codex/tmp/orienteering-sim/device/locks` 与批次共享锁根），退出按恢复结果更新待恢复日志并释放；`device.json` 记录 `device_locks`、`endpoint_sources`、`build`（固定 APK SHA-256）、`stage_role`/`chain_phase` 与逐场景恢复；非真机通过 `getprop` 与预检端点分类如实标记，不得冒充真机。正式批次阶段包归档 `device-run.json` 与链阶段 `pending-state.json`；`admin_password` 仅留在仓库外链目录，不写入阶段证据。
+- 固定构建：传 `-ApkSim`/`-ApkLocation` 时跳过重建与同步，使用批次 `BuildBatch` 固定测试 APK；D03/D05/D06 保持既有断言与流程，且仅真实设备。
 
 本文件描述冻结方案 `docs/testing/v2-sim-plan.md` §L2 的落地：通过 ADB 自动匹配小米 17 Ultra（A）与小米 12 Ultra（B），安装独立 `com.orienteering.app.sim`（simDebug 构建）与独立定位源 `com.orienteering.sim.location`，保留正式包 `com.orienteering.app` 数据与安全锁，通过目标 PID 的 WebView CDP 用 Playwright 操作真实移动端页面，并对服务端 SQLite、原生轨迹文件、独立注入日志与系统状态做交叉取证。
 
@@ -98,13 +107,22 @@
 ## 命令
 
 ```powershell
-# 正式运行（要求 clean 提交；克隆到外部 runtime 并构建；需主机防火墙放行入站 TCP 18663）
+# 分项批次正式调用（推荐：由 run_v2_acceptance.ps1 独占批次、固定构建与归档；以下为单项示例）
+powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action RunItem -BatchDir <批次根> -Item D04 -DeviceRole A
+powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action RunItem -BatchDir <批次根> -Item D04 -DeviceRole B
+powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action RunItem -BatchDir <批次根> -Item D02 -ChainPhase A1
+powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action RunItem -BatchDir <批次根> -Item D02 -ChainPhase B
+powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action RunItem -BatchDir <批次根> -Item D02 -ChainPhase A2
+# 双端业务允许模拟器作为 B（仅 D01/D02，仍需探针能力与阶段时硬件标记）
+powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action RunItem -BatchDir <批次根> -Item D01 -EndpointRoleB emulator -AllowEmulatorB
+
+# 独立聚焦诊断（非批次、非正式签收；历史 Quick/双机同时模式保留用于追溯）
 powershell -ExecutionPolicy Bypass -File scripts/run_sim_device.ps1 -Scenario D01,D02,D03 -Mode Quick
-powershell -ExecutionPolicy Bypass -File scripts/run_sim_device.ps1 -Scenario D04 -Mode Release
+powershell -ExecutionPolicy Bypass -File scripts/run_sim_device.ps1 -Scenario D04 -Mode Release -DeviceRole A -Commit <完整SHA>
 # 预检（独立运行默认只读：不安装、不授权、不唤醒；安装/授权仅由 run_sim_device.ps1 托管调用）
 powershell -ExecutionPolicy Bypass -File scripts/sim-device/preflight.ps1 -SimDir <外部目录>
 # 轨迹覆盖单测
 python scripts/sim-device/test_track_coverage.py
 ```
 
-退出码：0 全部 PASS；1 存在 NEEDS_FIX；2 BLOCKED_ENV（设备/安装/权限/防火墙等）；3 证据不完整；4 恢复失败。
+退出码：0 全部 PASS；1 存在 NEEDS_FIX；2 BLOCKED_ENV（设备/安装/权限/防火墙/端口/探针等）；3 证据不完整；4 恢复失败。批次完成与正式签收只由 `staged.py` 同候选同批次汇总判定；独立运行 `run_sim_device.ps1` 始终 `release_eligible=false`。

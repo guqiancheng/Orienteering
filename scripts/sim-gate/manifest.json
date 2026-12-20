@@ -134,7 +134,8 @@
         "assets/public/*",
         "assets/capacitor.config.json",
         "assets/capacitor.plugins.json",
-        "assets/native-bridge.js"
+        "assets/native-bridge.js",
+        "assets/dexopt/*"
       ],
       "forbidden_asset_patterns": [
         "assets/sim/*",
@@ -156,6 +157,83 @@
         "SimTrackServiceTest"
       ],
       "allowed_differences": []
+    }
+  },
+  "staged_acceptance": {
+    "schema_version": 1,
+    "kind": "v2-staged-acceptance",
+    "items": {
+      "gates": [
+        "G01", "G02", "G03", "G04", "G05", "G06", "G07", "G08", "G09", "G10",
+        "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20",
+        "G21", "G22", "G23", "G24", "G25", "G26", "G27", "G28", "G29", "G30",
+        "G31"
+      ],
+      "stories": ["S01", "S02", "S03", "S04", "S05", "S06"],
+      "device_scenarios": ["D01", "D02", "D03", "D04", "D05", "D06"],
+      "release_checks": ["R01", "R02", "R03"]
+    },
+    "endpoints": {
+      "real_device": {
+        "is_real_device": true,
+        "allowed_items": ["D01", "D02", "D03", "D04", "D05", "D06"]
+      },
+      "android_emulator": {
+        "is_real_device": false,
+        "allowed_items": ["D01", "D02"],
+        "requires_probe": true,
+        "max_per_item": 1
+      },
+      "web_browser": {
+        "is_real_device": false,
+        "allowed_items": ["D01", "D02"],
+        "requires_probe": true,
+        "requires_approval": true,
+        "max_per_item": 1
+      }
+    },
+    "d04": {
+      "mode": "staged",
+      "devices": ["A", "B"],
+      "duration_s": 300,
+      "expected_samples": 300,
+      "required_samples": 285,
+      "expected_windows": 60,
+      "required_windows": 57,
+      "max_gap_s": 30.0,
+      "coverage_min_ratio": 0.95,
+      "injection_min_ratio": 0.99,
+      "non_real_allowed": false,
+      "require_distinct_devices": true,
+      "require_non_overlapping_runs": true
+    },
+    "cross_device_chain": {
+      "item": "D02",
+      "chain_id": "D02-A-B-A",
+      "roles": ["A", "B", "A"],
+      "real_devices_required": true,
+      "require_distinct_devices": true,
+      "phases": [
+        {"id": "A1", "role": "A", "assertions": ["M12"]},
+        {"id": "B", "role": "B", "assertions": ["M13"]},
+        {"id": "A2", "role": "A", "assertions": ["M08", "M09", "M14"]}
+      ]
+    },
+    "binding": {
+      "require_clean_candidate": true,
+      "require_full_commit": true,
+      "require_fixed_build": true,
+      "require_probe": true,
+      "require_probe_for_non_real": true,
+      "require_per_device_restore": true,
+      "allowed_modes": ["Release", "Quick"],
+      "signoff_mode": "Release"
+    },
+    "ports": {
+      "device_backend": 18663,
+      "pc_backend": 15663,
+      "gates_backend": 18543,
+      "gates_frontend": 15543
     }
   }
 }

@@ -9,7 +9,7 @@
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { collectDeviceEvidence, writeJson, EvidenceError, redact } from './device-observer.ts';
-import { resetTestApps } from './cdp.ts';
+import { resetTestApps, shellResult } from './cdp.ts';
 import { runScenario, type ScenarioContext, type ScenarioResult } from './device-scenarios.ts';
 
 const SCENARIOS = ['D01', 'D02', 'D03', 'D04', 'D05', 'D06'] as const;
@@ -24,15 +24,60 @@ const expected: Record<ScenarioId, string[]> = {
   D06: ['F03','F13','F14','F15','F16','F17'],
 };
 
+const D02_PHASE_ASSERTIONS: Record<string, string[]> = {
+  A1: ['M12'],
+  B: ['M13'],
+  A2: ['M08', 'M09', 'M14'],
+};
+
 export function validChecks(id: ScenarioId, result: ScenarioResult): boolean {
-  const exact = (ids: string[]) => ids.length === expected[id].length && expected[id].every(key => ids.includes(key));
-  return exact(result.assertion_ids) && exact(result.checks.map(check => check.id)) &&
-    result.checks.every(check => typeof check.ok === 'boolean' && Boolean(check.evidence.trim())) &&
-    (id !== 'D04' || ['A','B'].every(role => {
-      const coverage = result.details['coverage_' + role] as {pass?:boolean; samples?:object; windows?:object; injection?:object};
-      return typeof coverage?.pass === 'boolean' && coverage.samples && coverage.windows && coverage.injection &&
-        (coverage.pass || !result.checks.find(check => check.id === 'F06')?.ok);
-    }));
+  const chainPhase = String(result.details['chain_phase'] ?? '');
+  const stagedRole = String(result.details['stage_role'] ?? '');
+  const required = id === 'D02' && chainPhase && D02_PHASE_ASSERTIONS[chainPhase]
+    ? D02_PHASE_ASSERTIONS[chainPhase]
+    : expected[id];
+  const exact = (ids: string[], wanted: string[]) => ids.length === wanted.length && wanted.every(key => ids.includes(key));
+  const base = exact(result.assertion_ids, required) && exact(result.checks.map(check => check.id), required) &&
+    result.checks.every(check => typeof check.ok === 'boolean' && Boolean(check.evidence.trim()));
+  if (!base) return false;
+  if (id !== 'D04') return true;
+  const roles = stagedRole ? [stagedRole] : ['A', 'B'];
+  return roles.every(role => {
+    const coverage = result.details['coverage_' + role] as {pass?:boolean; samples?:object; windows?:object; injection?:object};
+    return typeof coverage?.pass === 'boolean' && coverage.samples && coverage.windows && coverage.injection &&
+      (coverage.pass || !result.checks.find(check => check.id === 'F06')?.ok);
+  });
+}
+
+function readDeviceEndpoint(role: 'A' | 'B', serial: string): Record<string, unknown> {
+  const fallbackType = process.env['SIM_ENDPOINT_TYPE_' + role] || 'real_device';
+  try {
+    const reading = shellResult(serial, 'getprop ro.product.model; getprop ro.product.name; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.kernel.qemu; getprop ro.boot.qemu; getprop ro.build.characteristics');
+    const lines = reading.stdout.replace(/\r/g, '').split('\n').map(line => line.trim());
+    const qemuKernel = lines[4] ?? '';
+    const qemuBoot = lines[5] ?? '';
+    const characteristics = lines[6] ?? '';
+    const isEmulator = qemuKernel === '1' || qemuBoot === '1' || /emulator/i.test(characteristics) || (lines[1] ?? '').startsWith('sdk_');
+    return {
+      role,
+      serial,
+      model: lines[0] ?? '',
+      product: lines[1] ?? '',
+      android_release: lines[2] ?? '',
+      sdk: lines[3] ?? '',
+      endpoint_type: isEmulator ? 'android_emulator' : 'real_device',
+      is_emulator: isEmulator,
+      hardware_markers: {
+        ro_kernel_qemu: qemuKernel,
+        ro_boot_qemu: qemuBoot,
+        ro_build_characteristics: characteristics,
+        is_emulator: isEmulator,
+      },
+      declared_endpoint_type: fallbackType,
+    };
+  } catch {
+    return { role, serial, endpoint_type: fallbackType, is_emulator: fallbackType === 'android_emulator', hardware_markers: { is_emulator: fallbackType === 'android_emulator' }, identity_error: true };
+  }
 }
 
 class EnvBlockedError extends Error {}
@@ -60,10 +105,25 @@ async function main(): Promise<number> {
   const dir = requireEnv('SIM_SCENARIO_DIR');
   const baseUrl = requireEnv('SIM_SERVER_URL');
   const dbPath = requireEnv('SIM_DB_PATH');
-  const serialA = requireEnv('SIM_SERIAL_A');
-  const serialB = requireEnv('SIM_SERIAL_B');
+  const serialA = process.env.SIM_SERIAL_A || '';
+  const serialB = process.env.SIM_SERIAL_B || '';
   const runId = process.env.SIM_RUN_ID || path.basename(dir);
   const commit = process.env.SIM_COMMIT || '';
+  const stageRoleRaw = (process.env.SIM_STAGE_ROLE || '').toUpperCase();
+  const stageRole = stageRoleRaw === 'A' || stageRoleRaw === 'B' ? stageRoleRaw as 'A' | 'B' : '';
+  const chainPhaseRaw = (process.env.SIM_D02_PHASE || '').toUpperCase();
+  const chainPhase = ['A1', 'B', 'A2'].includes(chainPhaseRaw) ? chainPhaseRaw : '';
+  const chainDir = process.env.SIM_CHAIN_DIR || '';
+  const activeRoles: Array<'A' | 'B'> = scenario === 'D04' && stageRole
+    ? [stageRole]
+    : scenario === 'D02' && chainPhase
+      ? [chainPhase === 'B' ? 'B' : 'A']
+      : ['A', 'B'];
+  for (const role of activeRoles) {
+    if (!(role === 'A' ? serialA : serialB)) {
+      throw new Error(`Missing required environment variable SIM_SERIAL_${role}`);
+    }
+  }
   const started = Date.now();
   const report: Record<string, unknown> = {
     run_id: runId,
@@ -91,12 +151,21 @@ async function main(): Promise<number> {
     serialA,
     serialB,
     completed: [],
+    stageRole,
+    chainPhase,
+    chainDir,
   };
 
   try {
     try {
-      resetTestApps(serialA);
-      resetTestApps(serialB);
+      if (chainPhase) {
+        // Preserve app data and device state across A->B->A phases; each device is cleaned once
+        // when it first enters the chain, and A2 intentionally keeps A's offline race state.
+        if (chainPhase === 'A1') resetTestApps(serialA);
+        else if (chainPhase === 'B') resetTestApps(serialB);
+      } else {
+        for (const role of activeRoles) resetTestApps(role === 'A' ? serialA : serialB);
+      }
     } catch (error) {
       throw new EnvBlockedError(`Device reset/authorization failed: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -118,6 +187,13 @@ async function main(): Promise<number> {
     const passed = outcome.checks.filter((check) => check.ok).length;
     const failed = outcome.checks.filter((check) => !check.ok).length;
     report.assertion_ids = assertionIds;
+    if (outcome.partial_scope) report.partial_scope = outcome.partial_scope;
+    if (outcome.chain_phase) report.chain_phase = outcome.chain_phase;
+    if (outcome.chain_id) report.chain_id = outcome.chain_id;
+    const endpoints = activeRoles.map(role => readDeviceEndpoint(role, role === 'A' ? serialA : serialB));
+    outcome.details.device_endpoints = endpoints;
+    if (stageRole) outcome.details.stage_role = stageRole;
+    if (chainPhase) outcome.details.chain_phase = chainPhase;
     report.details = outcome.details;
     report.checks = outcome.checks;
     report.passed = passed;
@@ -152,7 +228,8 @@ async function main(): Promise<number> {
       exitCode = 1;
     }
   } finally {
-    for (const [role, serial] of [['A', serialA], ['B', serialB]] as Array<[string, string]>) {
+    for (const role of activeRoles) {
+      const serial = role === 'A' ? serialA : serialB;
       try {
         const summary = collectDeviceEvidence(serial, role as 'A' | 'B', dir, 'runner-end');
         report[`evidence_${role}`] = summary;

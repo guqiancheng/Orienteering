@@ -2,6 +2,8 @@
 
 本文件描述冻结方案 `docs/testing/v2-sim-plan.md` §L1 的 PC 全栈仿真落地：两个浏览器（Web 管理端 + 移动端 Web 构建）在真实 FastAPI 服务、真实 SQLite 数据目录与真实产物文件上完成 S01–S06 六个故事。所有断言由独立 Python 证据脚本对下载字节、数据库与公开 API 响应复核，不以 UI 文本自证。
 
+> **2026-12-20 分项验收同步（独立工作树 R1 实现，未合入 master）**：正式验收不再一次执行全部故事，而由 `scripts/run_v2_acceptance.ps1 -Action RunItem -Item Sxx` 以固定候选 `-Commit` 逐故事执行、校验并归档到同批次阶段包（`evidence/pc.json`、`evidence/pc-run.json`、`evidence/Sxx/{checks.json,tests.json,...}`）；仅本故事结果进入该阶段，失败/证据无效项可单项重测并保留历史。`run_sim_pc.ps1 -Scenario S01,S04` 仍仅作独立聚焦诊断，不构成批次正式通过；详见 [v2-simulation-acceptance.md](v2-simulation-acceptance.md) 与 [v2-staged-acceptance-probe.md](v2-staged-acceptance-probe.md)。
+
 ## 架构与隔离
 
 | 组件 | 说明 |
@@ -43,19 +45,22 @@
 ## 命令
 
 ```powershell
-# 正式运行（要求任务提交后工作树 clean；会创建外部新运行目录并从该提交克隆、构建）
-pwsh -File scripts/run_sim_pc.ps1                       # 全部 S01–S06
-pwsh -File scripts/run_sim_pc.ps1 -Scenario S01,S04     # 子集
+# 分项批次正式调用（推荐：固定候选提交、单故事独立执行/归档；由 run_v2_acceptance.ps1 独占阶段）
+powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action RunItem -BatchDir <批次根> -Item S01
+
+# 独立聚焦诊断（非批次、非正式签收；-Commit 可指定完整候选 SHA 并在隔离 clone 中检出）
+pwsh -File scripts/run_sim_pc.ps1 -Scenario S01 -Commit <完整SHA>   # 单故事
+pwsh -File scripts/run_sim_pc.ps1 -Scenario S01,S04                 # 子集诊断
 
 # 仅安装 Windows PowerShell 5.1 时改用：
-powershell -ExecutionPolicy Bypass -File scripts/run_sim_pc.ps1
+powershell -ExecutionPolicy Bypass -File scripts/run_sim_pc.ps1 -Scenario S01 -Commit <完整SHA>
 powershell -ExecutionPolicy Bypass -File scripts/run_sim_pc.ps1 -Scenario S01,S04
 
 # 轻量工具自检
 server/.venv/Scripts/python.exe -m pytest server/tests/heavy/sim_pc/test_sim_pc.py -q
 ```
 
-退出码：0 全部故事 PASS；1 存在 NEEDS_FIX；2 克隆/构建失败；3 证据不完整或环境错误。`PC` 结果为本地仿真证据，不能替代 Release 正式放行（SIM-GATE）。
+退出码：0 所选故事 PASS；1 存在 NEEDS_FIX；2 克隆/构建失败；3 证据不完整或环境错误。`PC` 独立结果为本地仿真诊断，始终 `release_eligible=false`，不能替代批次分项汇总与 Release 正式放行；阶段端口（15661/15662/18661/18662 及探针核验 15663）须按阶段独占并在执行后核验释放。
 
 ## 已知边界
 

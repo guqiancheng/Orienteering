@@ -18,14 +18,25 @@ param(
     [switch]$NoGrant,
     [string]$ExpectedSerialA = '',
     [string]$ExpectedSerialB = '',
+    [switch]$AllowEmulatorB,
+    [ValidateSet('', 'real', 'emulator')]
+    [string]$EndpointRoleB = '',
+    [ValidateSet('', 'A', 'B')]
+    [string]$OnlyRole = '',
     [switch]$JsonOnly
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'adb.ps1')
-# Standalone diagnostics must not change the devices.
-$managed = $Install -and $ExpectedSerialA -and $ExpectedSerialB -and
-    (Test-Path -LiteralPath (Join-Path $SimDir '../restore-manifest.json'))
+# Standalone diagnostics must not change the devices. Single-role staged preflight only
+# requires the active role's expected serial; dual preflight keeps requiring both roles.
+$expectedSerials = @()
+if ($OnlyRole -eq 'A') { $expectedSerials = @($ExpectedSerialA) }
+elseif ($OnlyRole -eq 'B') { $expectedSerials = @($ExpectedSerialB) }
+else { $expectedSerials = @($ExpectedSerialA, $ExpectedSerialB) }
+$expectedReady = (@($expectedSerials | Where-Object { [string]::IsNullOrWhiteSpace([string]$_) }).Count -eq 0)
+$managed = [bool]($Install -and $expectedReady -and
+    (Test-Path -LiteralPath (Join-Path $SimDir '../restore-manifest.json')))
 if (-not $managed) {
     if ($Install -or $ForceInstall) { throw 'Use run_sim_device.ps1 for managed installation' }
     $NoGrant = $true
@@ -80,13 +91,19 @@ try {
 
 $pair = $null
 try {
-    $pair = @(Get-SimDevicePair -ExpectedSerialA $ExpectedSerialA -ExpectedSerialB $ExpectedSerialB)
+    if ($OnlyRole) {
+        $expectedForRole = $(if ($OnlyRole -eq 'A') { $ExpectedSerialA } else { $ExpectedSerialB })
+        $pair = @(Get-SimRoleDevice -Role $OnlyRole -ExpectedSerial $expectedForRole -AllowEmulatorB:$AllowEmulatorB -EndpointRoleB $EndpointRoleB)
+    } else {
+        $pair = @(Get-SimDevicePair -ExpectedSerialA $ExpectedSerialA -ExpectedSerialB $ExpectedSerialB -AllowEmulatorB:$AllowEmulatorB -EndpointRoleB $EndpointRoleB)
+    }
 } catch {
     Add-PreflightBlocker $null 'DEVICE_PAIR_UNAVAILABLE' $_.Exception.Message
 }
 
 if ($null -ne $pair) {
     foreach ($device in $pair) {
+        if ($OnlyRole -and $device.Role -ne $OnlyRole) { continue }
         $deviceDir = Join-Path $SimDir ('preflight\' + $device.Role)
         New-Item -ItemType Directory -Path $deviceDir -Force | Out-Null
         $dev = [ordered]@{
@@ -97,6 +114,9 @@ if ($null -ne $pair) {
             product = $device.Product
             android_release = $device.AndroidRelease
             sdk = $device.Sdk
+            endpoint_type = $device.EndpointType
+            is_emulator = [bool]$device.IsEmulator
+            hardware_markers = $device.HardwareMarkers
             webview = ''
             formal_package = $null
             packages = [ordered]@{}
@@ -132,7 +152,7 @@ if ($null -ne $pair) {
                 first_install_time = $formal.FirstInstallTime
                 last_update_time = $formal.LastUpdateTime
             }
-            if (-not $formal.Installed) {
+            if (-not $formal.Installed -and $device.EndpointType -ne 'android_emulator') {
                 Add-PreflightBlocker $dev 'FORMAL_PACKAGE_MISSING' "Formal package $FormalPackage is not installed on $($device.Serial)"
             }
 
@@ -312,6 +332,45 @@ if ($null -ne $pair) {
                 Add-PreflightBlocker $dev 'BATTERY_UNRESTRICTED_FAILED' "Unable to set battery unrestricted for ${SimPackage}: appop=$($dev.battery_unrestricted.sim_run_any_in_background) whitelist=$($dev.battery_unrestricted.sim_deviceidle_whitelisted)"
             }
 
+            # HyperOS 4 (Android 17) GTO/Ssru location optimization drops an app's gps/network
+            # registrations on the outdoor->indoor transition (right after screen off), even for a
+            # foreground service with unrestricted battery. Mark both test packages as Ssru VIP so
+            # the isolated feed and recorder keep receiving locations during the lock-screen window.
+            $ssru = [ordered]@{ supported = $false; sim_vip = $false; location_vip = $false; detail = '' }
+            $ssruProbe = Invoke-SimAdbShell -Serial $device.Serial -Command 'cmd ssru help' -AllowFail
+            if ($ssruProbe.Output -match 'set-vip') {
+                $ssru.supported = $true
+                if (-not $NoGrant) {
+                    $simVip = Invoke-SimAdbShell -Serial $device.Serial -Command "cmd ssru set-vip 0 $SimPackage true" -AllowFail
+                    $locVip = Invoke-SimAdbShell -Serial $device.Serial -Command "cmd ssru set-vip 0 $LocationPackage true" -AllowFail
+                    $ssru.sim_vip = ($simVip.ExitCode -eq 0 -and $simVip.Output -match 'VIP status set to true')
+                    $ssru.location_vip = ($locVip.ExitCode -eq 0 -and $locVip.Output -match 'VIP status set to true')
+                    $ssru.detail = ($simVip.Output.Trim() + ' | ' + $locVip.Output.Trim())
+                    if (-not $ssru.sim_vip -or -not $ssru.location_vip) {
+                        Add-PreflightBlocker $dev 'SSRU_VIP_FAILED' "Unable to set Ssru VIP for test packages: $($ssru.detail)"
+                    }
+                }
+            }
+            $dev.ssru_vip = $ssru
+
+            # Lock-screen notification wake: with wakeup_for_keyguard_notification=1 an incoming
+            # message (e.g. WeChat) turns the screen on during D04's lock window and breaks the
+            # continuous lock proof. Disable it for the run; Restore-SimDeviceState writes the
+            # value saved in state-<role>.json back at the end.
+            $wakeBefore = (Invoke-SimAdbShell -Serial $device.Serial -Command 'settings get system wakeup_for_keyguard_notification' -AllowFail).Output.Trim()
+            if (-not $NoGrant) {
+                [void](Invoke-SimAdbShell -Serial $device.Serial -Command 'settings put system wakeup_for_keyguard_notification 0' -AllowFail)
+                Start-Sleep -Milliseconds 200
+            }
+            $wakeAfter = (Invoke-SimAdbShell -Serial $device.Serial -Command 'settings get system wakeup_for_keyguard_notification' -AllowFail).Output.Trim()
+            $dev.notification_wake = [ordered]@{
+                original = $wakeBefore
+                value = $wakeAfter
+            }
+            if (-not $NoGrant -and $wakeAfter -ne '0') {
+                Add-PreflightBlocker $dev 'NOTIFICATION_WAKE_NOT_DISABLED' "Unable to disable lock-screen notification wake: wakeup_for_keyguard_notification=$wakeAfter"
+            }
+
             # No adb reverse tunnel: business traffic must use the real LAN.
             $reverseRes = Invoke-SimAdb -Serial $device.Serial -Arguments @('reverse', '--list') -AllowFail
             $reverseEntries = @($reverseRes.StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -321,16 +380,26 @@ if ($null -ne $pair) {
             }
 
             # Screen/keyguard preconditions: wake via keyevent and swipe non-secure keyguard only.
+            # 小米机型从息屏恢复可能耗时数秒，单次 KEYCODE_WAKEUP 会误报 DEVICE_ASLEEP，改为限时轮询。
             $power = Get-SimDevicePowerState -Serial $device.Serial
             if ($managed -and -not $power.Awake) {
-                [void](Invoke-SimAdbShell -Serial $device.Serial -Command "input keyevent KEYCODE_WAKEUP" -AllowFail)
-                Start-Sleep -Milliseconds 800
-                $power = Get-SimDevicePowerState -Serial $device.Serial
+                $wakeDeadline = (Get-Date).AddSeconds(10)
+                do {
+                    [void](Invoke-SimAdbShell -Serial $device.Serial -Command "input keyevent KEYCODE_WAKEUP" -AllowFail)
+                    Start-Sleep -Milliseconds 900
+                    $power = Get-SimDevicePowerState -Serial $device.Serial
+                } while (-not $power.Awake -and (Get-Date) -lt $wakeDeadline)
             }
             if ($managed -and $power.Awake -and $power.KeyguardShowing) {
                 [void](Invoke-SimAdbShell -Serial $device.Serial -Command "input swipe 540 1900 540 600 250" -AllowFail)
                 Start-Sleep -Milliseconds 900
                 $power = Get-SimDevicePowerState -Serial $device.Serial
+                if ($power.KeyguardShowing) {
+                    # 仅解除无安全锁的锁屏；设置过安全锁的设备仍由下方 DEVICE_LOCKED 阻断，口令不会被改动。
+                    [void](Invoke-SimAdbShell -Serial $device.Serial -Command "wm dismiss-keyguard" -AllowFail)
+                    Start-Sleep -Milliseconds 900
+                    $power = Get-SimDevicePowerState -Serial $device.Serial
+                }
             }
             $dev.power = $power
             $orig.power = $power
@@ -356,7 +425,7 @@ if ($null -ne $pair) {
             $dev.network = $net
             if ($net.AirplaneMode -eq $true -or $net.WifiOn -ne $true -or -not $net.WlanIp) {
                 Add-PreflightBlocker $dev 'NETWORK_NOT_READY' "Device $($device.Serial) baseline network is not ready (airplane=$($net.AirplaneMode), wifi=$($net.WifiOn), ip=$($net.WlanIp))"
-            } elseif ($script:result.host_lan_ip) {
+            } elseif ($script:result.host_lan_ip -and $device.EndpointType -ne 'android_emulator') {
                 $hostParts = $script:result.host_lan_ip.Split('.')
                 $devParts = $net.WlanIp.Split('.')
                 if ($hostParts.Count -eq 4 -and $devParts.Count -eq 4 -and ($hostParts[0..2] -join '.') -ne ($devParts[0..2] -join '.')) {
@@ -393,7 +462,8 @@ foreach ($b in $script:result.blockers) {
     if (-not $seen.ContainsKey($key)) { $seen[$key] = $true; $uniqueBlockers += $b }
 }
 $script:result.blockers = $uniqueBlockers
-$script:result.ok = ($uniqueBlockers.Count -eq 0 -and @($script:result.devices).Count -eq 2)
+$expectedDeviceCount = $(if ($OnlyRole) { 1 } else { 2 })
+$script:result.ok = ($uniqueBlockers.Count -eq 0 -and @($script:result.devices).Count -eq $expectedDeviceCount)
 $script:result.exit_code = $(if ($script:result.ok) { 0 } else { 2 })
 
 Write-SimJson -Path (Join-Path $SimDir 'preflight.json') -Object $script:result
@@ -412,6 +482,9 @@ if (-not $JsonOnly) {
                 serial = $_.serial
                 model = $_.model
                 android = $_.android_release
+                endpoint_type = $_.endpoint_type
+                is_emulator = $_.is_emulator
+                hardware_markers = $_.hardware_markers
                 sim_sha256 = $_.packages.sim.sha256
                 location_sha256 = $_.packages.location.sha256
                 permissions = $_.packages.sim.permissions
