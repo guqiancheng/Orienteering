@@ -789,4 +789,46 @@ public class TrackRecorderControllerTest {
         assertNotNull(record);
         assertEquals(TrackRecorderController.REASON_AUTO_STOP_6H, record.reason);
     }
+
+    @Test
+    public void dropsStaleAndOutOfOrderPointsAndResetsOnRotation() throws Exception {
+        File dataDir = temporaryFolder.newFolder("ordered");
+        TrackRecorderController controller = new TrackRecorderController(
+            new RecordingPlatform(), new FakeScheduler(), dataDir, 0L, 2
+        );
+        assertTrue(controller.start("bc-12", 1_000_000_000L, 1_700_000_000_000L));
+        String first = controller.snapshot().segmentFile;
+        assertFalse(controller.append(point(999_999_999L)));
+        assertTrue(controller.append(point(1_170_000_000L)));
+        assertFalse(controller.append(point(1_000_000_000L)));
+        assertTrue(controller.append(point(1_300_000_000L)));
+        // A stale fix cannot trigger the max-points rotation.
+        assertFalse(controller.append(point(1_200_000_000L)));
+        assertEquals(first, controller.snapshot().segmentFile);
+        assertTrue(controller.append(point(1_400_000_000L)));
+        String second = controller.snapshot().segmentFile;
+        assertNotEquals(first, second);
+        assertFalse(controller.append(point(1_399_999_999L)));
+        assertTrue(controller.append(point(1_400_000_000L)));
+        assertTrue(controller.append(point(1_500_000_000L)));
+        String third = controller.snapshot().segmentFile;
+        assertNotEquals(second, third);
+        assertTrue(controller.stop(TrackRecorderController.REASON_USER_STOP, null));
+
+        List<String> firstLines = Files.readAllLines(new File(dataDir,
+            first.substring(0, first.length() - ".active".length())).toPath(), StandardCharsets.UTF_8);
+        List<String> secondLines = Files.readAllLines(new File(dataDir,
+            second.substring(0, second.length() - ".active".length())).toPath(), StandardCharsets.UTF_8);
+        List<String> thirdLines = Files.readAllLines(new File(dataDir,
+            third.substring(0, third.length() - ".active".length())).toPath(), StandardCharsets.UTF_8);
+        assertEquals(2, firstLines.size());
+        assertTrue(firstLines.get(0).contains("\"elapsedRealtimeNanos\":1170000000"));
+        assertTrue(firstLines.get(1).contains("\"elapsedRealtimeNanos\":1300000000"));
+        assertEquals(2, secondLines.size());
+        assertTrue(secondLines.get(0).contains("\"elapsedRealtimeNanos\":1400000000"));
+        assertTrue(secondLines.get(1).contains("\"elapsedRealtimeNanos\":1400000000"));
+        assertEquals(1, thirdLines.size());
+        assertTrue(thirdLines.get(0).contains("\"elapsedRealtimeNanos\":1500000000"));
+    }
+
 }
