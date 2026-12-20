@@ -23,4 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| V2-ATHLETE-TRACK-PACE | feat/v2-athlete-track-pace | C:/Users/Administrator/.codex/worktrees/v2-athlete-track-pace/Orienteering | d973a2b | R1 | 已转交检验窗口 | 5bc3d90 | — | 等检验报告 | 2026-12-20 |
+| V2-ATHLETE-TRACK-PACE | feat/v2-athlete-track-pace | C:/Users/Administrator/.codex/worktrees/v2-athlete-track-pace/Orienteering | d973a2b | R2 | 已转交检验窗口 | f572578 | — | 等 R2 检验报告 | 2026-12-20 |
