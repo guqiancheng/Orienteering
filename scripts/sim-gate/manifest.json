@@ -134,7 +134,8 @@
         "assets/public/*",
         "assets/capacitor.config.json",
         "assets/capacitor.plugins.json",
-        "assets/native-bridge.js"
+        "assets/native-bridge.js",
+        "assets/dexopt/*"
       ],
       "forbidden_asset_patterns": [
         "assets/sim/*",

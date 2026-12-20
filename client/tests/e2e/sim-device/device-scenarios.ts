@@ -315,6 +315,8 @@ export async function runScenario(ctx: ScenarioContext): Promise<ScenarioResult>
   const deviceA = await openSimDevice('A');
   const deviceB = await openSimDevice('B');
   try {
+    await ensureScreenAwake(deviceA.serial);
+    await ensureScreenAwake(deviceB.serial);
     await configureServer(deviceA.page, ctx.baseUrl);
     await configureServer(deviceB.page, ctx.baseUrl);
     const a: DeviceSession = { handle: deviceA, serial: deviceA.serial, role: 'A' };
@@ -1049,18 +1051,47 @@ async function scenarioD04(
 }
 
 async function wakeAndUnlockNonSecure(serial: string): Promise<void> {
-  shell(serial, 'input keyevent KEYCODE_WAKEUP');
-  await deviceDelay(900);
-  shell(serial, 'input swipe 600 2300 600 400 120');
-  await deviceDelay(900);
-  const keyguard = () => shellResult(serial, "dumpsys window policy | grep -E 'showing=' | head -3").stdout;
-  if (/showing=true/.test(keyguard())) {
-    shell(serial, 'wm dismiss-keyguard');
+  // 小米机型解锁动画与安全锁重绘存在数秒延迟，单轮 wake+swipe 偶发仍显示锁屏；限次重试后再判定。
+  const keyguardShowing = () => /^\s*showing=true\b/m.test(
+    shellResult(serial, "dumpsys window policy | grep -E 'showing=' | head -3").stdout);
+  const asleep = () => /mWakefulness=(Asleep|Dozing)/.test(
+    shellResult(serial, "dumpsys power | grep -E 'mWakefulness=' | head -1").stdout);
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    if (asleep()) {
+      shell(serial, 'input keyevent KEYCODE_WAKEUP');
+      await deviceDelay(1200);
+    }
+    if (!asleep() && !keyguardShowing()) return;
+    if (keyguardShowing()) {
+      shell(serial, 'input swipe 600 2300 600 400 120');
+      await deviceDelay(1000);
+    }
+    if (keyguardShowing()) {
+      shell(serial, 'wm dismiss-keyguard');
+      await deviceDelay(1500);
+    }
+    if (!asleep() && !keyguardShowing()) return;
+  }
+  throw new EvidenceError('Non-secure keyguard still showing on ' + serial);
+}
+
+/**
+ * 小米机型会在息屏或锁屏状态下暂停 WebView 渲染，CDP 点击会卡在可见性/稳定性判定上。
+ * 每个场景的首个 UI 动作前确认亮屏并解除无安全锁的锁屏；安全锁配置始终不变。
+ */
+async function ensureScreenAwake(serial: string): Promise<void> {
+  const asleep = () => /mWakefulness=(Asleep|Dozing)/.test(
+    shellResult(serial, "dumpsys power | grep -E 'mWakefulness=' | head -1").stdout);
+  const keyguardShowing = () => /^\s*showing=true\b/m.test(
+    shellResult(serial, "dumpsys window policy | grep -E 'showing=' | head -3").stdout);
+  const wakeDeadline = Date.now() + 10_000;
+  while (asleep() && Date.now() < wakeDeadline) {
+    shell(serial, 'input keyevent KEYCODE_WAKEUP');
     await deviceDelay(900);
   }
-  if (!/showing=false/.test(keyguard())) {
-    throw new EvidenceError('Non-secure keyguard still showing on ' + serial);
-  }
+  if (asleep()) throw new EvidenceError('Screen did not wake on ' + serial);
+  if (!keyguardShowing()) return;
+  await wakeAndUnlockNonSecure(serial);
 }
 
 function lockProof(device: DeviceSession, dir: string, label: string) {
