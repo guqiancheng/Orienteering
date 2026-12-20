@@ -9,6 +9,7 @@
 - 在**同一候选提交**（干净工作树、完整 40 位 commit SHA）上运行 `Release` 模式完整套件：L0 `G01–G31`、L1 SIM-PC `S01–S06`、L2 SIM-DEVICE `D01–D06`、R Release APK 审计 `R01–R03`。
 - 强制项全部通过，`failed = 0`、`skipped = 0`，无 `pending` / `todo`、无缺项、无重复、无空断言；报告新鲜且 commit 一致。
 - 两台不同真机各自真实锁屏 5 分钟（`D04` Release 300s），窗口覆盖率与采样完整率均 `≥95%`，注入完整率 `≥99%`，最长缺失 `≤30s`。
+- D04 按冻结方案使用原生快照与经身份锚点、摘要和封存清单核对的已上传段；服务端毫秒时间误差按保守规则处理，证据不全阻断。
 - `GATE-V2.2-FIELD` 需要 `release_eligible = true`。`release_eligible` 仅在 `Release` 模式、总判定 `PASS`、恢复完成、三 Gate 与全部强制项通过、Release APK 审计 `PASS` 且签名验证成功时为 `true`；`Quick` / `Diagnostic` 模式始终为 `false`。
 - 只模拟真实用法和自然异常，不做穷举或乱打；硬件输入桥仅存在于独立测试构建，Release 不得含测试桥、素材、附加权限、导出组件或调试入口。
 
