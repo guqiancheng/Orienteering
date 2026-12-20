@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import base64
+import gzip
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -58,6 +61,60 @@ def make_route(duration_s: int, interval_ms: int = 1000):
         }
     )
     return injections, samples
+
+
+class ServerEvidenceTests(unittest.TestCase):
+    def envelope(self, points):
+        raw = b"".join((json.dumps(point) + "\n").encode() for point in points)
+        return {"serial": "test", "runId": 1, "expected": ["segment"], "segments": [{
+            "segment_key": "segment", "start_boot_id": "b1", "start_elapsed_ms": 1000,
+            "content_sha256": hashlib.sha256(raw).hexdigest(), "point_count": len(points),
+            "points_blob": base64.b64encode(gzip.compress(raw)).decode(),
+        }]}
+
+    def test_valid_anchor_adds_missing_points_and_deduplicates(self):
+        points = [{"elapsed_ms": 120, "lat_wgs84": 40.0, "lng_wgs84": 116.3},
+                  {"elapsed_ms": 1120, "lat_wgs84": 40.1, "lng_wgs84": 116.4}]
+        native = [{"bootId": "b1", "elapsedRealtimeNanos": 1120000000, "lat": 40.0, "lng": 116.3}]
+        merged, detail = tc.merge_server_segments(native, self.envelope(points), 1000000000, 11000000000)
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(detail["server_added"], 1)
+        self.assertEqual(merged[-1]["elapsedRealtimeNanos"], 2120000000)
+
+    def test_uploaded_early_segment_recovers_only_verified_samples(self):
+        injections, samples = make_route(300)
+        early = samples[:230]
+        points = [{"elapsed_ms": round((row["elapsedRealtimeNanos"] - 1000000000) / 1000000),
+                   "lat_wgs84": row["lat"], "lng_wgs84": row["lng"]} for row in early]
+        snapshots = early[:1] + samples[230:]
+        before = tc.analyze_device(injections, snapshots, expected_duration_s=300)
+        self.assertFalse(before["pass"])
+        merged, detail = tc.merge_server_segments(snapshots, self.envelope(points), 1000000000, 301000000000)
+        after = tc.analyze_device(injections, merged, expected_duration_s=300)
+        self.assertTrue(after["pass"], after["failures"])
+        self.assertEqual(after["samples"]["valid"], 300)
+        self.assertEqual(detail["server_added"], 229)
+
+    def test_missing_anchor_manifest_and_digest_are_blocked(self):
+        points = [{"elapsed_ms": 120, "lat_wgs84": 40.0, "lng_wgs84": 116.3}]
+        envelope = self.envelope(points)
+        with self.assertRaisesRegex(ValueError, "identity anchor"):
+            tc.merge_server_segments([], envelope, 1000000000, 11000000000)
+        envelope["expected"] = ["other"]
+        with self.assertRaisesRegex(ValueError, "manifest mismatch"):
+            tc.merge_server_segments([], envelope, 1000000000, 11000000000)
+        envelope = self.envelope(points)
+        envelope["segments"][0]["content_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            tc.merge_server_segments([], envelope, 1000000000, 11000000000)
+
+    def test_quantized_window_boundary_is_not_counted(self):
+        points = [{"elapsed_ms": 120, "lat_wgs84": 40.0, "lng_wgs84": 116.3},
+                  {"elapsed_ms": 5000, "lat_wgs84": 40.1, "lng_wgs84": 116.4}]
+        native = [{"bootId": "b1", "elapsedRealtimeNanos": 1120000000, "lat": 40.0, "lng": 116.3}]
+        merged, detail = tc.merge_server_segments(native, self.envelope(points), 1000000000, 11000000000)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(detail["boundary_excluded"], 1)
 
 
 class AnalyzeDeviceTests(unittest.TestCase):

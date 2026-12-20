@@ -11,6 +11,9 @@ denominator is never shortened to the measured span.
 from __future__ import annotations
 
 import argparse
+import base64
+import gzip
+import hashlib
 import json
 import math
 import sys
@@ -45,6 +48,66 @@ def load_ndjson(path: str | Path) -> list[dict[str, Any]]:
                 raise ValueError(f"NDJSON line {line_no} is not an object")
             rows.append(item)
     return rows
+
+
+def merge_server_segments(native: list[dict[str, Any]], envelope: dict[str, Any], start: int, end: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Use only run-bound, digest-verified segments anchored to an observed native point.
+
+    Reconstructed times have up to 1.5ms error. Boundary-adjacent points are
+    excluded and gap calculation is inflated below; ambiguous evidence fails closed.
+    """
+    expected = envelope.get("expected")
+    segments = envelope.get("segments")
+    if not isinstance(expected, list) or not expected or not isinstance(segments, list):
+        raise ValueError("Missing sealed segment manifest")
+    keys = [segment.get("segment_key") for segment in segments]
+    if len(set(keys)) != len(keys) or len(set(expected)) != len(expected) or set(keys) != set(expected):
+        raise ValueError("Uploaded segment manifest mismatch")
+    if not envelope.get("runId") or not envelope.get("serial"):
+        raise ValueError("Missing device/run binding")
+    merged = list(native)
+    added = 0
+    excluded_boundary = 0
+    for segment in segments:
+        try:
+            raw = gzip.decompress(base64.b64decode(segment["points_blob"], validate=True))
+            if hashlib.sha256(raw).hexdigest().lower() != segment["content_sha256"].lower():
+                raise ValueError("Segment digest mismatch")
+            points = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            if len(points) != segment["point_count"] or not points:
+                raise ValueError("Segment point count mismatch")
+            base = int(segment["start_elapsed_ms"]) * 1_000_000
+            boot = segment["start_boot_id"]
+            converted = [{"elapsedRealtimeNanos": base + int(point["elapsed_ms"]) * 1_000_000,
+                          "lat": float(point["lat_wgs84"]), "lng": float(point["lng_wgs84"]),
+                          "bootId": boot, "evidence_source": "server"} for point in points]
+        except (KeyError, TypeError, OverflowError, OSError) as exc:
+            raise ValueError("Invalid server segment") from exc
+        if any(not math.isfinite(point[axis]) for point in converted for axis in ("lat", "lng")):
+            raise ValueError("Invalid server coordinates")
+        relevant = [point for point in converted if start - 2_000_000 <= point["elapsedRealtimeNanos"] < end + 2_000_000]
+        if not relevant:
+            continue
+        def same(raw_point: dict[str, Any], point: dict[str, Any]) -> bool:
+            try:
+                return (raw_point.get("bootId") == boot and
+                        abs(int(raw_point["elapsedRealtimeNanos"]) - point["elapsedRealtimeNanos"]) <= 1_500_000 and
+                        float(raw_point["lat"]) == point["lat"] and float(raw_point["lng"]) == point["lng"])
+            except (KeyError, ValueError, TypeError):
+                return False
+        if not any(same(raw_point, point) for point in relevant for raw_point in native):
+            raise ValueError("Server segment has no native identity anchor")
+        for point in relevant:
+            if any(same(raw_point, point) for raw_point in native):
+                continue
+            t = point["elapsedRealtimeNanos"]
+            # Never infer inclusion in a window or 5s bucket near a quantized boundary.
+            if t - start < 2_000_000 or end - t <= 2_000_000 or (t - start) % 5_000_000_000 < 2_000_000 or (t - start) % 5_000_000_000 > 4_998_000_000:
+                excluded_boundary += 1
+                continue
+            merged.append(point)
+            added += 1
+    return merged, {"server_segments": len(segments), "server_added": added, "boundary_excluded": excluded_boundary}
 
 
 def haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -197,6 +260,7 @@ def analyze_device(
                 "lat": lat,
                 "lng": lng,
                 "provider": row.get("provider", ""),
+                "source": row.get("evidence_source", "native"),
                 "raw": row,
             }
         )
@@ -217,7 +281,7 @@ def analyze_device(
             last = unique[-1]
             delta_ns = nanos - last["nanos"]
             if (
-                delta_ns < int(NEAR_DUPLICATE_WINDOW_S * 1_000_000_000)
+                delta_ns < int(NEAR_DUPLICATE_WINDOW_S * 1_000_000_000) + (3_000_000 if "server" in (sample["source"], last["source"]) else 0)
                 and haversine_m(sample["lat"], sample["lng"], last["lat"], last["lng"])
                 <= NEAR_DUPLICATE_DISTANCE_M
             ):
@@ -228,10 +292,11 @@ def analyze_device(
                     last["nanos"], last["lat"], last["lng"], injections_in_window, time_bound_ns
                 )
                 if (
-                    nearest_dist is not None
+                    "server" in (sample["source"], last["source"])
+                    or (nearest_dist is not None
                     and last_dist is not None
                     and nearest_dist <= route_tolerance_m
-                    and last_dist <= route_tolerance_m
+                    and last_dist <= route_tolerance_m)
                 ):
                     duplicates_removed += 1
                     continue
@@ -246,6 +311,15 @@ def analyze_device(
         distance, _ = _nearest_injection(
             sample["nanos"], sample["lat"], sample["lng"], injections_in_window, time_bound_ns
         )
+        # A quantized point is valid only when both ends of its time uncertainty
+        # satisfy the same route test; do not let rounding turn a failure into a pass.
+        if sample["source"] == "server":
+            edges = [_nearest_injection(sample["nanos"] + delta, sample["lat"], sample["lng"],
+                                        injections_in_window, time_bound_ns)
+                     for delta in (-2_000_000, 2_000_000)]
+            if (any(value is None or value > route_tolerance_m for value, _ in edges)
+                    or edges[0][1] is not edges[1][1]):
+                distance = None
         if distance is None or distance > route_tolerance_m:
             off_route += 1
             if len(off_route_details) < 10:
@@ -363,6 +437,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--injection", required=True, help="feed.ndjson from sim-location")
     parser.add_argument("--samples", required=True, help="native app NDJSON segment(s)")
     parser.add_argument("--samples-extra", action="append", default=[])
+    parser.add_argument("--server-segments")
     parser.add_argument("--expected-duration", type=float, required=True, help="planned seconds; denominator is never shortened")
     parser.add_argument("--expected-interval-ms", type=int, default=1000)
     parser.add_argument("--start-ns", type=int)
@@ -377,6 +452,14 @@ def main(argv: list[str] | None = None) -> int:
         sample_rows: list[dict[str, Any]] = []
         for path in [args.samples, *args.samples_extra]:
             sample_rows.extend(load_ndjson(path))
+        evidence = None
+        if args.server_segments:
+            if args.start_ns is None or args.end_ns is None:
+                raise ValueError("Server segments require an explicit lock window")
+            envelope = json.loads(Path(args.server_segments).read_text(encoding="utf8"))
+            if envelope.get("role") != args.device_label:
+                raise ValueError("Server segment role mismatch")
+            sample_rows, evidence = merge_server_segments(sample_rows, envelope, args.start_ns, args.end_ns)
         result = analyze_device(
             injection_rows,
             sample_rows,
@@ -387,6 +470,12 @@ def main(argv: list[str] | None = None) -> int:
             max_gap_s=args.max_gap,
             route_tolerance_m=args.route_tolerance,
         )
+        if evidence is not None:
+            result["evidence_sources"] = evidence
+            # Quantized server timestamps cannot prove a gap right at the limit.
+            if evidence["server_added"] and result["max_gap_s"] >= args.max_gap - 0.003:
+                result["pass"] = False
+                result["failures"].append("server_time_precision: gap too close to threshold")
         result["device_label"] = args.device_label
     except (OSError, ValueError) as exc:
         failure = {"device_label": args.device_label, "pass": False, "error": str(exc)}

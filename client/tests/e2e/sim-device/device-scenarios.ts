@@ -913,6 +913,18 @@ async function scenarioD04(
       file.name.endsWith('.active') && file.content.trim().split('\n').some(line =>
         Number(JSON.parse(line).elapsedRealtimeNanos) > status.startElapsedMs * 1e6)), 20_000);
   }
+  const runIds = { A: raceState(a.serial).run.runId, B: raceState(b.serial).run.runId };
+  assertTrue(runIds.A > 0 && runIds.B > 0 && runIds.A !== runIds.B, 'D04 device/run identity');
+  const snapshots: Record<'A' | 'B', Array<{ name: string; content: string }>> = { A: [], B: [] };
+  const snapshot = (device: DeviceSession, label: string) => {
+    const files = readNativeTrackFiles(device.serial).filter(file => /\.ndjson(?:\.active)?$/.test(file.name));
+    if (!files.length) throw new EvidenceError('Missing native track snapshot on ' + device.role + '/' + label);
+    writeJson(path.join(ctx.dir, 'coverage', `${device.role}-snapshot-${label}.json`), {
+      at: new Date().toISOString(), role: device.role, serial: device.serial, runId: runIds[device.role], files,
+    });
+    snapshots[device.role].push(...files);
+  };
+  for (const device of [a, b]) snapshot(device, 'before-lock');
   for (const {serial} of [a,b]) shell(serial, 'dumpsys battery unplug');
   for (const {serial} of [a,b]) shell(serial, 'input keyevent KEYCODE_SLEEP');
   await deviceDelay(2500);
@@ -938,6 +950,7 @@ async function scenarioD04(
             proof.ns < first.ns + offset * 1e9) {
           throw new EvidenceError('Lock, clock, ADB or process discontinuity on ' + device.role);
         }
+        snapshot(device, String(offset));
       }
     }
     await deviceDelay(10);
@@ -946,11 +959,7 @@ async function scenarioD04(
     for (const watcher of watchers) watcher.kill();
   }
 
-  // Snapshot native segment files before finish/upload cleanup removes them.
-  const nativeSnapshot: Record<'A' | 'B', Array<{ name: string; content: string }>> = {
-    A: readNativeTrackFiles(a.serial),
-    B: readNativeTrackFiles(b.serial),
-  };
+  const nativeSnapshot = snapshots;
   const feeds = { A: readLocationFeedRaw(a.serial), B: readLocationFeedRaw(b.serial) };
   for (const device of [a,b]) {
     const status = readLocationFeedStatus(device.serial);
@@ -958,46 +967,6 @@ async function scenarioD04(
   }
   ctx.completed.push('F04', 'F05');
   const result: ScenarioResult = { assertion_ids: ['F04', 'F05', 'F06'], checks: [], details: { durationS, routes: { A: routeA, B: routeB } } };
-  for (const device of [a, b]) {
-    const role = device.role;
-    const injection = feeds[role];
-    const start = windows[role].ns;
-    const injectionPath = path.join(ctx.dir, 'coverage', `${role}-injection.ndjson`);
-    mkdirSync(path.dirname(injectionPath), { recursive: true });
-    writeFileSync(injectionPath, injection, 'utf8');
-    const nativeFiles = nativeSnapshot[role].filter(
-      (file) => file.name.endsWith('.ndjson') || file.name.endsWith('.ndjson.active'),
-    );
-    assertTrue(nativeFiles.length >= 1, `${role} must have native segment file(s) during recording: ${nativeSnapshot[role].map((file) => file.name).join(', ')}`);
-    const samplesPath = path.join(ctx.dir, 'coverage', `${role}-native.ndjson`);
-    writeFileSync(samplesPath, nativeFiles.map((file) => file.content.trimEnd()).join('\n') + '\n', 'utf8');
-    const outPath = path.join(ctx.dir, 'coverage', `${role}-coverage.json`);
-    const python = process.env.SIM_PYTHON;
-    assertTrue(Boolean(python), 'SIM_PYTHON required');
-    const { spawnSync } = await import('node:child_process');
-    const coverageScript = process.env.SIM_COVERAGE_SCRIPT || path.resolve(process.cwd(), '../scripts/sim-device/track_coverage.py');
-    const run = spawnSync(String(python), [
-      coverageScript,
-      '--device-label', role,
-      '--injection', injectionPath,
-      '--samples', samplesPath,
-      '--expected-duration', String(durationS),
-      '--start-ns', String(start), '--end-ns', String(start + durationS * 1e9),
-      '--json-out', outPath,
-    ], { encoding: 'utf8', timeout: 60_000 });
-    if (run.status !== 0 && run.status !== 1) throw new EvidenceError('Coverage tool failed on ' + role);
-    if (!run.stdout.trim()) throw new EvidenceError('Missing coverage output on ' + role);
-    const coverage = JSON.parse(readFileSync(outPath, 'utf8')) as {pass:boolean; failures?:string[]};
-    if (typeof coverage.pass !== 'boolean' || !coverage.failures) throw new EvidenceError('Invalid coverage ' + role);
-    result.details['coverage_' + role] = coverage;
-  }
-  const both = [a,b].every(({role}) => (result.details['coverage_' + role] as {pass:boolean}).pass);
-  result.details.windows = windows;
-  result.checks.push({ id: 'F06', ok: both, evidence: 'Independent fixed-window metrics in coverage_A and coverage_B' });
-  result.checks.unshift(
-    { id: 'F04', ok: true, evidence: `screen locked + battery unplugged for ${durationS}s on both devices (keyguard showing, AC/USB/Wireless powered false)` },
-    { id: 'F05', ok: true, evidence: `continuous recording ${durationS}s on both devices` },
-  );
   // Wake the screens and dismiss only the non-secure keyguard (both test phones have no
   // lock credential); the security lock configuration is never modified. Keeping the
   // lock screen up would re-sleep after its ~10s activity timeout and pause the WebView.
@@ -1017,6 +986,61 @@ async function scenarioD04(
 
   const rows = await waitDb(db, 'D04 runs uploaded', 'SELECT * FROM runs WHERE event_id = ? ORDER BY id', [seed.eventId], (list) => (list.length === 2 && list.every((row) => row.finish_received_at && row.track_status === 'UPLOADED') ? list : null), 120_000);
   await waitDb(db, 'D04 tracks uploaded', 'SELECT * FROM run_tracks WHERE event_id = ?', [seed.eventId], (list) => (list.length >= 2 ? list : null), 120_000);
+
+  for (const device of [a, b]) {
+    const role = device.role;
+    const injection = feeds[role];
+    const start = windows[role].ns;
+    const injectionPath = path.join(ctx.dir, 'coverage', `${role}-injection.ndjson`);
+    mkdirSync(path.dirname(injectionPath), { recursive: true });
+    writeFileSync(injectionPath, injection, 'utf8');
+    const nativeFiles = nativeSnapshot[role].filter(
+      (file) => file.name.endsWith('.ndjson') || file.name.endsWith('.ndjson.active'),
+    );
+    assertTrue(nativeFiles.length >= 1, `${role} must have native segment file(s) during recording: ${nativeSnapshot[role].map((file) => file.name).join(', ')}`);
+    const samplesPath = path.join(ctx.dir, 'coverage', `${role}-native.ndjson`);
+    const lines = new Set<string>();
+    for (const file of nativeFiles) {
+      for (const line of file.content.split('\n')) {
+        if (!line.trim()) continue;
+        try { JSON.parse(line); lines.add(line); } catch { /* active write may be partial */ }
+      }
+    }
+    writeFileSync(samplesPath, [...lines].join('\n') + '\n', 'utf8');
+    const row = rows.find(item => Number(item.id) === Number(runIds[role]));
+    assertTrue(Boolean(row), `missing D04 run for ${role}`);
+    const expected = JSON.parse(String(row!.expected_track_segments ?? 'null')) as unknown;
+    const segments = db.all('SELECT segment_key, start_boot_id, start_elapsed_ms, content_sha256, point_count, points_blob FROM run_tracks WHERE run_id = ? ORDER BY segment_seq', runIds[role]);
+    const serverPath = path.join(ctx.dir, 'coverage', `${role}-server.json`);
+    writeJson(serverPath, { role, serial: device.serial, runId: runIds[role], expected,
+      segments: segments.map(segment => ({ ...segment, points_blob: Buffer.from(segment.points_blob as Uint8Array).toString('base64') })) });
+    const outPath = path.join(ctx.dir, 'coverage', `${role}-coverage.json`);
+    const python = process.env.SIM_PYTHON;
+    assertTrue(Boolean(python), 'SIM_PYTHON required');
+    const { spawnSync } = await import('node:child_process');
+    const coverageScript = process.env.SIM_COVERAGE_SCRIPT || path.resolve(process.cwd(), '../scripts/sim-device/track_coverage.py');
+    const run = spawnSync(String(python), [
+      coverageScript,
+      '--device-label', role,
+      '--injection', injectionPath,
+      '--samples', samplesPath, '--server-segments', serverPath,
+      '--expected-duration', String(durationS),
+      '--start-ns', String(start), '--end-ns', String(start + durationS * 1e9),
+      '--json-out', outPath,
+    ], { encoding: 'utf8', timeout: 60_000 });
+    if (run.status !== 0 && run.status !== 1) throw new EvidenceError('Coverage tool failed on ' + role);
+    if (!run.stdout.trim()) throw new EvidenceError('Missing coverage output on ' + role);
+    const coverage = JSON.parse(readFileSync(outPath, 'utf8')) as {pass:boolean; failures?:string[]};
+    if (typeof coverage.pass !== 'boolean' || !coverage.failures) throw new EvidenceError('Invalid coverage ' + role);
+    result.details['coverage_' + role] = coverage;
+  }
+  const both = [a,b].every(({role}) => (result.details['coverage_' + role] as {pass:boolean}).pass);
+  result.details.windows = windows;
+  result.checks.push({ id: 'F06', ok: both, evidence: 'Independent fixed-window metrics in coverage_A and coverage_B' });
+  result.checks.unshift(
+    { id: 'F04', ok: true, evidence: `screen locked + battery unplugged for ${durationS}s on both devices (keyguard showing, AC/USB/Wireless powered false)` },
+    { id: 'F05', ok: true, evidence: `lock-window periodic process checks and end-of-window feed status passed on both devices over ${durationS}s; sample continuity is evaluated by F06` },
+  );
 
   result.details.runs = rows;
   await collectDeviceEvidence(a.serial, 'A', ctx.dir, 'd04-end');
@@ -1139,14 +1163,37 @@ async function scenarioD05(
   await aCold.close();
   const candidateId = await removeRecentTask(a.serial);
   const reopened = await openSimDevice('A');
+  const connectionTimeline: Record<string, unknown>[] = [];
+  const connectionEvent = (event: string) => {
+    try {
+      connectionTimeline.push({ at: new Date().toISOString(), event, pid: getPid(a.serial, SIM_PACKAGE),
+        connectedPid: reopened.pid, pageClosed: reopened.page.isClosed(), browserConnected: reopened.browser.isConnected() });
+      writeJson(path.join(ctx.dir, 'd05-connection.json'), connectionTimeline);
+    } catch (error) {
+      console.error('D05 connection diagnostic failed:', error);
+    }
+  };
+  reopened.page.on('close', () => connectionEvent('page-close'));
+  reopened.page.on('crash', () => connectionEvent('page-crash'));
+  reopened.browser.on('disconnected', () => connectionEvent('browser-disconnected'));
+  connectionEvent('reopened');
   await installMediaInput(reopened.page);
   await reopened.page.getByRole('heading', { name: /第 1 点/ }).waitFor({ state: 'visible', timeout: 30_000 });
   await waitFor('same run recording after recents', async () =>
     raceState(a.serial).run.runId === runRow.id && (await readBridge(reopened.page)).trackStatus.recording === true);
   ctx.completed.push('F12');
+  connectionEvent('same-run-recording-confirmed');
   for (const seq of [1,2]) {
-    await placeFeedAt(a.serial, 'd05-c' + seq, CONTROL_POINTS[seq-1], reopened.page);
-    await captureCheckpoint(reopened.page, seq, photoFixture(ctx, seq === 1 ? 'A7' : 'T4'));
+    connectionEvent(`location-${seq}-start`);
+    try {
+      await placeFeedAt(a.serial, 'd05-c' + seq, CONTROL_POINTS[seq-1], reopened.page);
+      connectionEvent(`location-${seq}-ready`);
+      await captureCheckpoint(reopened.page, seq, photoFixture(ctx, seq === 1 ? 'A7' : 'T4'));
+      connectionEvent(`checkpoint-${seq}-complete`);
+    } catch (error) {
+      connectionEvent(`checkpoint-${seq}-failed`);
+      throw error;
+    }
   }
 
   const timeline: Record<string,unknown>[] = [];
@@ -1191,6 +1238,7 @@ async function scenarioD05(
   } catch (error) {
     receiptIssues.push('upload receipt/photo wait failed: ' + (error instanceof Error ? error.message : String(error)));
   }
+  connectionEvent('closing-after-settlement');
   await reopened.close();
   const replay = await api(ctx.baseUrl, `${API}/admin/tracks/RACE/${runRow.id}/segments`, { token: seed.adminToken }) as {
     segments: {segment_key:string; start_boot_id:string; start_elapsed_ms:number; break_before:boolean; break_reason:string|null;
