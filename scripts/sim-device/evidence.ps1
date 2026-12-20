@@ -65,9 +65,24 @@ function Collect-SimDeviceEvidence {
             ($res.ExitCode -ne 0 -or -not $content.Trim() -or $content -match 'Permission Denial|Unable to find package|Can.t find service')) {
             throw "Missing required $Role evidence: $($dump.Name)"
         }
-        # Do not retain log messages containing credentials or form inputs.
+        # Do not retain log messages containing credentials or form inputs,
+        # while preserving Android logcat headers (timestamp, PID, TID, level, tag).
         if ($dump.Name -eq 'logcat-tail.txt') {
-            $content = ($content -split "`n" | Where-Object { $_ -notmatch 'token|bearer|authorization|password|pin|secret|takeover|\b\d{4,6}\b' }) -join "`n"
+            $content = ($content -split "`n" | ForEach-Object {
+                $line = $_.TrimEnd("`r")
+                if ($line -match '^(\s*\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3}\s+\d+\s+\d+\s+[VDIWEFA]\s+[^:]+:\s*)(.*)$') {
+                    $header = $Matches[1]
+                    $body = $Matches[2]
+                    if ($body -match 'token|bearer|authorization|password|pin|secret|takeover') {
+                        return $null
+                    }
+                    return $header + ($body -replace '\b\d{4,6}\b', '[redacted]')
+                }
+                if ($line -match 'token|bearer|authorization|password|pin|secret|takeover') {
+                    return $null
+                }
+                return ($line -replace '\b\d{4,6}\b', '[redacted]')
+            } | Where-Object { $null -ne $_ }) -join "`n"
         }
         [IO.File]::WriteAllText($path, $content, (New-Object System.Text.UTF8Encoding($false)))
         $files += [ordered]@{ name = $dump.Name; size = (Get-Item $path).Length; sha256 = Get-SimFileSha256 -Path $path }
