@@ -653,7 +653,7 @@ export default function ResultPage({
                 <p className="mt-2 text-3xl font-bold tabular-nums">{time?.value}</p>
                 <p className="mt-1 text-sm text-mobile-muted">{time?.label}</p>
               </div>
-              <Badge tone={outcomeTone(result.outcome)}>{outcomeText(result.outcome)}</Badge>
+              <Badge tone={outcomeTone(result.outcome)} className="shrink-0 whitespace-nowrap">{outcomeText(result.outcome)}</Badge>
             </div>
 
             <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-mobile-surface-2 p-3 text-sm">

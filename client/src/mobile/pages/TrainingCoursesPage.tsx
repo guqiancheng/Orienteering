@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
 import {
+  ArrowLeft,
   CalendarClock,
   ChevronRight,
   Dumbbell,
@@ -235,14 +236,22 @@ export default function TrainingCoursesPage({
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-mobile-bg px-4 pb-10 pt-6 text-mobile-ink">
       <header className="mobile-topo-banner -mx-4 -mt-6 flex items-center justify-between gap-3 px-4 pb-5 pt-6">
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Button
+            variant="secondary"
+            className="h-12 w-12 shrink-0 px-0"
+            aria-label="返回队员主页"
+            onClick={() => navigate(MOBILE_ROUTES.HUB)}
+          >
+            <ArrowLeft size={22} aria-hidden="true" />
+          </Button>
           <span
             aria-hidden="true"
-            className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-mobile-telemetry-accent text-mobile-telemetry-accent"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 border-mobile-telemetry-accent text-mobile-telemetry-accent"
           >
-            <Dumbbell size={22} />
+            <Dumbbell size={20} />
           </span>
-          <div>
+          <div className="min-w-0">
             <p className="text-xs font-semibold tracking-[0.18em] text-mobile-telemetry-muted">
               POST-EVENT TRAINING
             </p>
@@ -268,12 +277,12 @@ export default function TrainingCoursesPage({
           <div>
             <h2 className="text-base font-bold">纯纸质图训练</h2>
             <p className="mt-1 text-sm leading-6 text-mobile-muted">
-              复用已结束赛事的点位与纸质地图，按顺序完成 GPS 打卡。训练中不展示电子底图、不拍照、不做 OCR，只记录定位打卡与分段轨迹。
+              复用已结束赛事的点位与纸质地图，按顺序完成 GPS 打卡。训练中不展示电子底图、不拍照，仅记录 GPS 打卡与轨迹。
             </p>
           </div>
         </div>
         <p className="mt-3 text-xs leading-5 text-mobile-muted">
-          点击开始后由服务器固化 72 小时提交窗口；超过窗口将自动清理本机训练记录并返回队员主页。
+          点击开始后须在 72 小时内完成提交；超时将自动清理本机训练记录并返回队员主页。
         </p>
       </Card>
 
@@ -354,7 +363,7 @@ export default function TrainingCoursesPage({
                       <dt>路线距离</dt>
                       <dd className="font-semibold text-mobile-ink">
                         {course.total_distance_m != null
-                          ? `${Math.round(course.total_distance_m)} m`
+                          ? `${(course.total_distance_m / 1000).toFixed(2)} km`
                           : '—'}
                       </dd>
                     </div>
@@ -372,7 +381,7 @@ export default function TrainingCoursesPage({
                 disabled={startingEventId !== null}
               >
                 <Flag size={18} aria-hidden="true" />
-                {starting ? '正在固化 72 小时窗口…' : '开始训练'}
+                {starting ? '正在准备训练…' : '开始训练'}
               </Button>
             </Card>
           );

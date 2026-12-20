@@ -141,7 +141,7 @@ export default function AthleteLoginPage() {
               setCodeError('');
               setMessage(null);
             }}
-            hint="不区分大小写，由管理员建档或批量导入时分配。"
+            hint="不区分大小写，由管理员建档时分配。"
             error={codeError}
             autoComplete="username"
             autoCapitalize="characters"

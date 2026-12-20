@@ -257,7 +257,7 @@ export default function AdminLoginPage() {
               setPinError('');
               setMessage(null);
             }}
-            hint="在网页端创建赛事时设置的 4 至 8 位数字密码。"
+            hint="网页端创建赛事时设置的 4–8 位数字密码。"
             error={pinError}
             maxLength={8}
             placeholder="••••••"

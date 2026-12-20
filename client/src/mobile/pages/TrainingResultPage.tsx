@@ -264,7 +264,7 @@ export default function TrainingResultPage({
             </h1>
           </div>
         </div>
-        <Badge tone={outcomeTone(outcome)}>{outcomeText(outcome)}</Badge>
+        <Badge tone={outcomeTone(outcome)} className="shrink-0 whitespace-nowrap">{outcomeText(outcome)}</Badge>
       </header>
 
       <Card className="p-4">
