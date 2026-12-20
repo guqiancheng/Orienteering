@@ -615,7 +615,12 @@ export default function AthleteHubPage({
                       )}
                     </p>
                   </div>
-                  <Badge tone={summaryStatusTone(item)}>{describeSummaryStatus(item)}</Badge>
+                  <Badge
+                    tone={summaryStatusTone(item)}
+                    className="shrink-0 whitespace-nowrap"
+                  >
+                    {describeSummaryStatus(item)}
+                  </Badge>
                 </div>
                 {item.kind === 'RACE' ? (
                   <Button
@@ -686,7 +691,7 @@ export default function AthleteHubPage({
           }
         }}
         title={detailItem ? `${detailItem.event_name} · 单场详情` : '单场详情'}
-        description="查看该场正式赛的得分点明细与个人战报图片。"
+        description="查看该场正式赛的得分点明细与个人战报。"
         cancelLabel="关闭"
         actions={
           detailItem ? (
@@ -740,7 +745,11 @@ export default function AthleteHubPage({
                   ))}
                 </ul>
               ) : (
-                <p className="text-mobile-muted">该场次尚未出分，暂无逐点结果。</p>
+                <p className="text-mobile-muted">
+                  {detail.outcome === 'VALID'
+                    ? '逐点明细将在核验出分后显示。'
+                    : '该场次尚未出分，暂无逐点结果。'}
+                </p>
               )}
             </div>
           ) : null}

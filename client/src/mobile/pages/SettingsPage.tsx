@@ -408,7 +408,7 @@ export default function SettingsPage({
   };
 
   const retainedTotalBytes = retainedTracks.reduce((sum, dir) => sum + dir.sizeBytes, 0);
-  const effectiveBaseUrl = apiClient.getBaseUrl() || '当前页面地址';
+  const effectiveBaseUrl = apiClient.getBaseUrl() || '默认地址';
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-mobile-bg px-4 pb-10 pt-6 text-mobile-ink">
@@ -502,7 +502,7 @@ export default function SettingsPage({
         ) : (
           <>
             <p className="mt-2 text-base leading-6 text-mobile-muted">
-              本机未登录队员账号。队员登录后可查看个人历史战绩与个人战报；切换服务器后会切换到对应服务器的隔离槽位，需重新登录该服务器的队员账号。
+              本机未登录队员账号。队员登录后可查看个人历史战绩与个人战报；切换服务器后，各服务器的队员记录分开保存，需重新登录该服务器的队员账号。
             </p>
             <Button
               variant="secondary"
@@ -533,7 +533,10 @@ export default function SettingsPage({
               </p>
             )}
           </div>
-          <Badge tone={session ? (session.started ? 'success' : 'neutral') : 'neutral'}>
+          <Badge
+            tone={session ? (session.started ? 'success' : 'neutral') : 'neutral'}
+            className="shrink-0 whitespace-nowrap"
+          >
             {session ? (session.started ? '已起表' : '候赛中') : '未报名'}
           </Badge>
         </div>
