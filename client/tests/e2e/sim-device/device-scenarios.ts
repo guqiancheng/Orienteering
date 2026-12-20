@@ -964,11 +964,30 @@ async function scenarioD04(
   const runIds = { A: raceState(a.serial).run.runId, B: raceState(b.serial).run.runId };
   assertTrue(runIds.A > 0 && runIds.B > 0 && runIds.A !== runIds.B, 'D04 device/run identity');
   const snapshots: Record<'A' | 'B', Array<{ name: string; content: string }>> = { A: [], B: [] };
+  const segmentManifests: Record<'A' | 'B', Array<Record<string, unknown>>> = { A: [], B: [] };
   const snapshot = (device: DeviceSession, label: string) => {
     const files = readNativeTrackFiles(device.serial).filter(file => /\.ndjson(?:\.active)?$/.test(file.name));
     if (!files.length) throw new EvidenceError('Missing native track snapshot on ' + device.role + '/' + label);
+    const meta = files.map((file) => {
+      const validPoints = file.content.split('\n').filter((line) => line.trim()).flatMap((line) => {
+        try { return [JSON.parse(line) as { elapsedRealtimeNanos?: number }]; } catch { return []; }
+      });
+      const times = validPoints.map((p) => Number(p.elapsedRealtimeNanos)).filter((n) => Number.isFinite(n));
+      return {
+        snapshot_label: label,
+        role: device.role,
+        serial: device.serial,
+        run_id: runIds[device.role],
+        name: file.name,
+        point_count: validPoints.length,
+        min_elapsed_ns: times.length ? Math.min(...times) : null,
+        max_elapsed_ns: times.length ? Math.max(...times) : null,
+        sha256: createHash('sha256').update(file.content).digest('hex'),
+      };
+    });
+    segmentManifests[device.role].push(...meta);
     writeJson(path.join(ctx.dir, 'coverage', `${device.role}-snapshot-${label}.json`), {
-      at: new Date().toISOString(), role: device.role, serial: device.serial, runId: runIds[device.role], files,
+      at: new Date().toISOString(), role: device.role, serial: device.serial, runId: runIds[device.role], segments: meta, files,
     });
     snapshots[device.role].push(...files);
   };
@@ -1055,6 +1074,9 @@ async function scenarioD04(
       }
     }
     writeFileSync(samplesPath, [...lines].join('\n') + '\n', 'utf8');
+    writeJson(path.join(ctx.dir, 'coverage', `${role}-segment-manifest.json`), {
+      role, serial: device.serial, runId: runIds[role], segments: segmentManifests[role],
+    });
     const row = rows.find(item => Number(item.id) === Number(runIds[role]));
     assertTrue(Boolean(row), `missing D04 run for ${role}`);
     const expected = JSON.parse(String(row!.expected_track_segments ?? 'null')) as unknown;
@@ -1376,11 +1398,30 @@ async function scenarioD04Staged(
   const runId = raceState(device.serial).run.runId;
   assertTrue(runId > 0, 'D04 device/run identity');
   const snapshots: Array<{ name: string; content: string }> = [];
+  const segmentManifest: Array<Record<string, unknown>> = [];
   const snapshot = (label: string) => {
     const files = readNativeTrackFiles(device.serial).filter(file => /\.ndjson(?:\.active)?$/.test(file.name));
     if (!files.length) throw new EvidenceError('Missing native track snapshot on ' + role + '/' + label);
+    const meta = files.map((file) => {
+      const validPoints = file.content.split('\n').filter((line) => line.trim()).flatMap((line) => {
+        try { return [JSON.parse(line) as { elapsedRealtimeNanos?: number }]; } catch { return []; }
+      });
+      const times = validPoints.map((p) => Number(p.elapsedRealtimeNanos)).filter((n) => Number.isFinite(n));
+      return {
+        snapshot_label: label,
+        role,
+        serial: device.serial,
+        run_id: runId,
+        name: file.name,
+        point_count: validPoints.length,
+        min_elapsed_ns: times.length ? Math.min(...times) : null,
+        max_elapsed_ns: times.length ? Math.max(...times) : null,
+        sha256: createHash('sha256').update(file.content).digest('hex'),
+      };
+    });
+    segmentManifest.push(...meta);
     writeJson(path.join(ctx.dir, 'coverage', `${role}-snapshot-${label}.json`), {
-      at: new Date().toISOString(), role, serial: device.serial, runId, files,
+      at: new Date().toISOString(), role, serial: device.serial, runId, segments: meta, files,
     });
     snapshots.push(...files);
   };
@@ -1442,6 +1483,9 @@ async function scenarioD04Staged(
   }
   const nativeText = [...lines].join('\n') + '\n';
   writeFileSync(samplesPath, nativeText, 'utf8');
+  writeJson(path.join(ctx.dir, 'coverage', `${role}-segment-manifest.json`), {
+    role, serial: device.serial, runId, segments: segmentManifest,
+  });
   const row = rows[0];
   const expected = JSON.parse(String(row.expected_track_segments ?? 'null')) as unknown;
   const segments = db.all('SELECT segment_key, start_boot_id, start_elapsed_ms, content_sha256, point_count, points_blob FROM run_tracks WHERE run_id = ? ORDER BY segment_seq', runId);
@@ -1650,10 +1694,27 @@ async function scenarioD05(
   const candidateId = await removeRecentTask(a.serial);
   const reopened = await openSimDevice('A');
   const connectionTimeline: Record<string, unknown>[] = [];
-  const connectionEvent = (event: string) => {
+  let firstPageCloseRecorded = false;
+  const connectionEvent = (event: string, extra: Record<string, unknown> = {}) => {
     try {
-      connectionTimeline.push({ at: new Date().toISOString(), event, pid: getPid(a.serial, SIM_PACKAGE),
-        connectedPid: reopened.pid, pageClosed: reopened.page.isClosed(), browserConnected: reopened.browser.isConnected() });
+      const currentPid = getPid(a.serial, SIM_PACKAGE);
+      const isCloseEvent = event === 'page-close' || event === 'page-crash' || event === 'browser-disconnected';
+      const entry: Record<string, unknown> = {
+        at: new Date().toISOString(),
+        event,
+        pid: currentPid,
+        connectedPid: reopened.pid,
+        pageClosed: reopened.page.isClosed(),
+        browserConnected: reopened.browser.isConnected(),
+        ...extra,
+      };
+      if (isCloseEvent && !firstPageCloseRecorded) {
+        firstPageCloseRecorded = true;
+        entry.firstCloseEvent = true;
+        entry.socketState = shellResult(a.serial, 'cat /proc/net/unix | grep webview_devtools_remote || true').stdout.trim();
+        entry.logcatTail = shellResult(a.serial, 'logcat -d -t 200 | grep -E "SimFeed|TrackRecorder|NativeGps|chromium|WebView" | tail -40 || true').stdout.trim();
+      }
+      connectionTimeline.push(entry);
       writeJson(path.join(ctx.dir, 'd05-connection.json'), connectionTimeline);
     } catch (error) {
       console.error('D05 connection diagnostic failed:', error);
@@ -1677,7 +1738,13 @@ async function scenarioD05(
       await captureCheckpoint(reopened.page, seq, photoFixture(ctx, seq === 1 ? 'A7' : 'T4'));
       connectionEvent(`checkpoint-${seq}-complete`);
     } catch (error) {
-      connectionEvent(`checkpoint-${seq}-failed`);
+      const message = error instanceof Error ? error.message : String(error);
+      const cause = /Target page, context or browser has been closed|page\.evaluate.*closed/i.test(message)
+        ? 'page_closed'
+        : /Timed out waiting for device location/i.test(message)
+          ? 'location_not_ready'
+          : 'other';
+      connectionEvent(`checkpoint-${seq}-failed`, { cause, error: message });
       throw error;
     }
   }
