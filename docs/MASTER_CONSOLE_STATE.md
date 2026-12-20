@@ -31,6 +31,7 @@
   13. `V2-WEB-UI-POLISH` R3 — worktree `C:/Users/Administrator/.codex/worktrees/v2-web-ui-polish/Orienteering`（已注销清理）、分支 `feat/v2-web-ui-polish`（已删）。
   14. `V2-WEB-HISTORY-LINKS` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-web-history-links/Orienteering`（HEAD `42116b0`，clean）、分支 `feat/v2-web-history-links`、收件箱 `docs/reviews/inbox/V2-WEB-HISTORY-LINKS-R1-DeepSeek-185242.md`（快速合入 `a982f95`，待清理）。
   15. `V2-ATHLETE-RECORD-DETAIL-BE` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-athlete-record-detail-be/Orienteering`（HEAD `8a023f1`，clean）、分支 `feat/v2-athlete-record-detail-be`、收件箱 `docs/reviews/inbox/V2-ATHLETE-RECORD-DETAIL-BE-R1-Gemini-191911.md`（快速合入 `7463159`，待清理）。
+  16. `V2-ATHLETE-RECORD-DETAIL-WEB` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-athlete-record-detail-web/Orienteering`（HEAD `f4e73df`，clean）、分支 `feat/v2-athlete-record-detail-web`、收件箱 `docs/reviews/inbox/V2-ATHLETE-RECORD-DETAIL-WEB-R1-Gemini-192900.md`（快速合入 `52cd27b`，待清理）。
 - **本地工作区**：主目录 clean；更早清理记录见 Git 历史。
 
 ## 待裁决与延后事项入口
