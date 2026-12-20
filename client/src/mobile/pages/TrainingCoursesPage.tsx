@@ -13,6 +13,7 @@ import {
 import { apiClient } from '../../shared/api';
 import { Badge, Button, Card } from '../../shared/ui';
 import { MOBILE_ROUTES } from '../paths';
+import BatteryOptimizationCard from '../components/BatteryOptimizationCard';
 import { getRaceStore } from '../race';
 import { getOrCreateDeviceId, loadPlayerSession } from '../session/playerSession';
 import {
@@ -270,6 +271,8 @@ export default function TrainingCoursesPage({
           <RefreshCw size={18} aria-hidden="true" />
         </Button>
       </header>
+
+      <BatteryOptimizationCard />
 
       <Card className="p-4">
         <div className="flex items-start gap-3">

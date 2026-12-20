@@ -19,6 +19,7 @@ import { apiClient, isApiClientError } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
 import { MOBILE_ROUTES } from '../paths';
+import BatteryOptimizationCard from '../components/BatteryOptimizationCard';
 import { getRaceStore } from '../race';
 import {
   invalidateAthleteSessionIfCurrent,
@@ -472,6 +473,8 @@ export default function AthleteHubPage({
           </Button>
         </div>
       </header>
+
+      <BatteryOptimizationCard />
 
       <Card className="p-4">
         <div className="flex items-start justify-between gap-3">
