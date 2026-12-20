@@ -1,36 +1,36 @@
 # Orienteering — 校园定向越野赛事系统
 
-从地图制作、手机打卡到成绩仲裁和轨迹复盘，覆盖一场校园定向赛的完整流程。Web 管理端与 Capacitor Android 客户端共用 FastAPI 后端；支持在线地图和离线图片制图。
+从地图制作、手机打卡到成绩仲裁和单场复盘，覆盖一场校园定向赛的完整流程。Web 管理端与 Capacitor Android 客户端共用 FastAPI 后端；支持在线高德（ONLINE）和图片制图（IMAGE）。
 
 ![赛事个人轨迹在线地图回放](docs/images/showcase/01-record-replay-online.png)
 
-| 图片地图回放 | 教练分析台 |
+| 图片制图回放 | 教练分析台 |
 | --- | --- |
-| ![图片地图回放](docs/images/showcase/02-record-replay-image.png) | ![教练分析台](docs/images/showcase/03-coach-analysis.png) |
-| **运动员趋势** | **图片地图制图** |
-| ![运动员趋势](docs/images/showcase/04-athlete-trends.png) | ![图片地图制图](docs/images/showcase/08-image-course-editor.png) |
+| ![图片制图回放](docs/images/showcase/02-record-replay-image.png) | ![教练分析台](docs/images/showcase/03-coach-analysis.png) |
+| **运动员趋势** | **制图台（图片制图）** |
+| ![运动员趋势](docs/images/showcase/04-athlete-trends.png) | ![制图台图片制图编辑器](docs/images/showcase/08-image-course-editor.png) |
 
 [查看完整图文介绍](docs/SHOWCASE.md) · [管理员指南](docs/user-guides/admin.md) · [选手指南](docs/user-guides/player.md) · [更新记录](CHANGELOG.md)
 
 ## 核心工程难点与量化指标
 
-- **移动端连续采集**：Android 锁屏定位服务、离线分段持久化与弱网续传；双真机正式自动验收仍待通过，不能将设计能力等同于 Gate 通过。
-- **地图与轨迹对齐**：WGS-84 与 GCJ-02 坐标转换；图片地图采用 3 点相似变换或 4 点及以上仿射矩阵配准。
+- **移动端连续采集**：Android `TrackRecorderService` 前台定位服务 + `5 分钟` / `500 点` 分段轮转 + `72 h` 补传窗，配合离线分段持久化与弱网续传；双真机正式自动验收仍待通过，不能将设计能力等同于 Gate 通过。
+- **地图与轨迹对齐**：WGS-84 与 GCJ-02 坐标转换；图片制图（IMAGE）支持纯净底图（BASE_MAP）与成品图（FINISHED_MAP），采用 3 点相似变换或 4 点及以上仿射矩阵配准。
 - **混排并发**：G27 在 50 人混排、150 次上传、25 条轨迹及关赛竞争场景中记录零错乱；这是指定测试场景结果，不代表任意负载保证。
-- **分析性能**：G28 的 90,000 点三次采样 p95 为 1,160.91 ms，SQLite 原生内存峰值 8.53 MB；数据来自候选 `82fc8b3` 的基准报告，机器与数据规模会影响结果。详见 [任务记录](docs/TASKS.csv) 和 [门禁索引](docs/testing/v2-gates-reference.md)。
+- **分析性能**：G28 的 90,000 点三次采样 p95 为 1,160.91 ms（候选 `82fc8b3` R2 复测），SQLite 原生内存峰值 8.53 MB；机器与数据规模会影响结果。详见 [任务记录](docs/TASKS.csv) 和 [门禁索引](docs/testing/v2-gates-reference.md)。
 - **契约与验收**：OpenAPI 与生成的 TypeScript 类型执行严格零漂移检查；无人值守双真机自动门禁按同一候选、同批次分项取证，正式放行条件见 [验收指南](docs/testing/v2-acceptance-guide.md)。
 
 ## 系统架构
 
 ```mermaid
 flowchart LR
-  Web[Web 管理端] --> API[FastAPI]
+  Web[Web 管理端与制图台] --> API[FastAPI]
   App[Capacitor Android] --> API
-  App --> Local[本地轨迹与续传]
+  App --> Local[TrackRecorderService 本地分段与续传]
   API --> DB[(SQLite WAL)]
   API --> Files[地图与媒体存储]
   API --> Align[坐标与像素配准引擎]
-  Align --> Render[地图渲染与分析]
+  Align --> Render[地图渲染与单场复盘]
   Files --> Render
   Render --> Web
 ```
@@ -54,35 +54,19 @@ cd client && pnpm install && pnpm dev:web  # 另一个终端，从仓库根目�
 | --- | --- |
 | 后端 | Python ≥ 3.10，[uv](https://docs.astral.sh/uv/) 管理依赖（`server/`） |
 | 前端 | Node ≥ 20，pnpm ≥ 11（`client/`，Vite + React + TypeScript + Tailwind） |
-| Android 打包 | Android SDK / Gradle（Capacitor，`client/android/`） |
-| 地图 | **仅在线高德模式需要**高德开放平台双 Key：**Web服务** Key（后端静态底图）与 **Web端** Key + 安全密钥（前端选点），两者不可混用；**图片制图模式（旧底图/成品图）全程不加载高德，无需配置高德 Key** |
+| Android 打包 | JDK 17 / Android SDK / Gradle 8.7（Capacitor，`client/android/`） |
+| 地图 | **仅在线高德（ONLINE）需要**高德开放平台双 Key：**Web 服务** Key（后端静态底图）与 **Web 端** Key + 安全密钥（前端选点），两者不可混用；**图片制图（IMAGE，纯净底图/成品图）全程不加载高德，无需配置高德 Key** |
 
-## 快速开始（开发模式）
+### 开发与构建补充说明
 
-```bash
-# 1. 配置环境变量（.env 不提交）
-cp .env.example .env   # 填写管理员密码等；仅在线高德模式需填写后端高德 Web 服务 Key
-# 仅在线高德模式需在 client/.env.local 中填写前端 VITE_AMAP_JS_KEY 和 VITE_AMAP_SECURITY_CODE
-# 图片制图模式（旧底图/成品图）全程不加载高德，无需配置上述高德 Key。
-# 修改前端配置后，重启开发服务器或重新构建网页。
+上方「快速启动」已完成最小前后端联调；补充配置如下：
 
-# 2. 后端：安装依赖、建库、启动（默认 8000）
-cd server
-uv sync
-uv run alembic upgrade head
-uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
+- **可选环境变量**：后端全部配置项以 `server/app/config.py` 为准（`.env` 不提交）；仅在线高德（ONLINE）需在 `client/.env.local` 填写 `VITE_AMAP_JS_KEY` 和 `VITE_AMAP_SECURITY_CODE`，修改前端配置后需重启开发服务器或重新构建网页。
+- **代理目标**：Web 开发服务器（默认 `5173`）将 `/api` 代理到后端，可用 `VITE_API_PROXY_TARGET` 覆盖（默认 `http://127.0.0.1:8000`）。
+- **单端口演示形态**：`cd client && pnpm build:web` 输出 `client/dist-web`，由 FastAPI 在 `/` 直接托管，只需启动后端。
+- **Android 双构建隔离**：默认调试包通过 `pnpm android:build` 构建；自动化测试与正式发布分别使用 `simDebug`（`com.orienteering.app.sim`，含独立测试桥，允许局域网明文 HTTP 与模拟 GPS）和 `release`（`com.orienteering.app`，禁用明文 HTTP、混合内容与模拟 GPS，由外部注入签名材料）。详见 [Android 壳工程说明](client/android/README.md)。
 
-# 3. 前端（另开终端）：Web 制图端开发服务器（5173，/api 代理到 8000）
-cd client
-pnpm install
-pnpm dev:web
-```
-
-- 代理目标可用 `VITE_API_PROXY_TARGET` 覆盖（默认 `http://127.0.0.1:8000`）。
-- Android LAN 调试包：`pnpm android:build`（内部执行 `build:mobile` + `cap sync` + `assembleDebug`）。
-- 演示形态（单端口）：`pnpm build:web` 输出 `client/dist-web`，由 FastAPI 在 `/` 直接托管，只需启动后端。
-
-## 演示数据（scripts/seed_demo.py）
+### 演示数据（scripts/seed_demo.py）
 
 向**显式隔离**的数据库写入带 `【演示】` 前缀的可重复演示数据，用于室内演示、培训与验收预演。
 
@@ -93,7 +77,7 @@ pnpm dev:web
 - 写入中途异常时回滚数据库并清理本次已写出的文件，修正后可原参数重跑，无需删除整个目录。
 - 只创建/删除名称以 `【演示】` 开头的赛事及其照片、产物文件；其他赛事与文件一律不触碰。
 - 幂等：已存在演示赛事时直接跳过；`--reset` 仅清除演示赛事后重建。
-- 全部照片与地图为本地合成占位内容（明显标注"演示占位"），不调用高德、不产生真实底图、无网络依赖。
+- 全部照片与地图为本地合成占位内容（明显标注“演示占位”），不调用高德、不产生真实底图、无网络依赖。
 
 ```bash
 # 在仓库根目录执行（使用 server 的 uv 环境）
@@ -112,26 +96,26 @@ uv run --project server python scripts/seed_demo.py ... --reset
 | --- | --- | --- |
 | 【演示】百米定向·进行中 | PUBLISHED | 5 个点标，含占位三件产物与参赛二维码，可直接扫码加入 |
 | 【演示】短距离冲刺·已结束 | ENDED | 6 个点标、8 条记录：VALID 已确认 / 锁榜 / 核时批准 / 同用时并列、INVALID 申诉驳回、弃权、DNF、强制关赛缺件 |
-| 【演示】中距离·草稿 | DRAFT | 9 个点标，可用于制图编辑器演示 |
+| 【演示】中距离·草稿 | DRAFT | 9 个点标，可用于制图台编辑器演示 |
 
 - 演示赛事 App 管理员 PIN 可通过 `--admin-pin` 配置；网页登录口令由 `ADMIN_PASSWORD` 环境变量配置。
 - `--public-base-url` 会写入参赛二维码，必须填手机实际可达的地址。
 - 启动服务时把 `DATA_DIR`、`DATABASE_URL` 指向同一隔离目录即可读取演示数据；多任务并行时每个 worktree 使用独立目录与端口。
 - 演示库由脚本直接建表（`Base.metadata.create_all`），**没有 `alembic_version`**，属一次性库：请勿对其执行 `uv run alembic upgrade head`（会因表已存在报错）；需要重建时删除整个隔离目录即可。
 
-## LAN 演示运行（家庭宽带 PC 室内阶段）
+### LAN 演示运行（家庭宽带 PC 室内阶段）
 
-1. 构建网页产物：`cd client && pnpm build:web`。
-2. 在 `.env` 中配置 `PUBLIC_BASE_URL`（如 `http://192.168.1.23:8000`）可指定报名地址。留空时，发布二维码优先使用请求中的非回环主机名、域名或 IP。通过 `localhost` 或回环 IP 访问时，后端会尝试探测本机局域网 IPv4，探测失败则回退到请求主机。留空时沿用请求协议和端口。
+1. 构建单端口网页产物：`cd client && pnpm build:web`。
+2. 在 `.env` 中配置 `PUBLIC_BASE_URL`（如 `http://192.168.1.23:8000`）指定报名地址；留空时优先使用请求中的非回环主机名/IP，通过回环地址访问时尝试探测本机局域网 IPv4。
 3. 启动后端：`cd server && uv run uvicorn app.main:app --host 0.0.0.0 --port 8000`。
 4. Windows 防火墙放行入站端口（管理员 PowerShell，演示后建议删除规则）：
    ```powershell
    netsh advfirewall firewall add rule name="Orienteering Demo 8000" dir=in action=allow protocol=TCP localport=8000
    ```
-5. 手机安装 LAN 调试包（`assembleDebug`），与 PC 同一 Wi-Fi；扫赛事二维码或手输赛事码加入。调试包允许明文 HTTP 与室内模拟 GPS。
-6. 管理员在 App 内用赛事 PIN 进入管理模式；网页端用 `ADMIN_PASSWORD` 登录制图与历史页面。
+5. 手机安装调试包，与 PC 同一 Wi-Fi；扫赛事二维码或手输赛事码加入（轻量模式：免注册扫码参赛），或使用队员账号登录队员模式。
+6. 管理员在 App 内用赛事 PIN 进入管理模式；网页端用 `ADMIN_PASSWORD` 登录制图台与历史页面。
 
-## Windows 一键部署（私人分发）
+### Windows 一键部署（私人分发）
 
 面向信任的朋友在本地 Windows 上一键运行：自动检测并安装缺失或版本不符的 Python、uv、Node.js、pnpm，安装项目依赖、初始化数据库、构建网页、启动服务并自动打开浏览器。重复运行会自动跳过已完成步骤，默认不覆盖既有 `.env` 与 `server/data`。
 
@@ -142,22 +126,17 @@ uv run --project server python scripts/seed_demo.py ... --reset
   脚本从本机 `.env` 读取真实高德配置写入输出包，**脚本与仓库本身不含任何密钥**；生成的包默认输出到 `%LOCALAPPDATA%\Orienteering\private-package`，可用 `-OutputDir` 指定，`-Zip` 额外打包并打印 SHA256。真实密钥只能进入本机生成的私人包或本机配置，禁止提交 Git、任务附件或公开源码包。
 - **朋友使用**：解压后双击根目录 `启动.cmd`。首次运行需联网（下载运行时与依赖），可能弹出防火墙或权限提示，按提示允许即可；部署完成后自动打开浏览器访问 `http://127.0.0.1:8000/`。
 - **不覆盖既有数据**：已存在的 `.env`、`client/.env.local`、`server/data`（数据库与照片）默认保留；已构建的 `client/dist-web` 默认复用，加 `-ForceRebuild` 可强制重建。关闭部署窗口即停止服务。
-- **手机扫码**：在 Windows 防火墙放行服务端口，用同一 Wi-Fi 下的手机试扫报名二维码。若手机无法解析电脑名、地址仍是回环地址或多网卡、VPN 导致选错地址，请在 `.env` 中将 `PUBLIC_BASE_URL` 设为手机可访问的电脑地址（如 `http://192.168.1.23:8000`）并重启服务。同一已发布版本重试会保留原链接。尚无人报名时，可撤回后重新发布并试扫新二维码。
+- **手机扫码**：在 Windows 防火墙放行服务端口，用同一 Wi-Fi 下的手机试扫报名二维码。若手机无法解析电脑名、地址仍是回环地址或多网卡/VPN 导致选错地址，请在 `.env` 中将 `PUBLIC_BASE_URL` 设为手机可访问的电脑地址（如 `http://192.168.1.23:8000`）并重启服务。同一已发布版本重试会保留原链接。尚无人报名时，可撤回后重新发布并试扫新二维码。
 - **开源源码发布**：公开包不包含 `.env` 与 `client/.env.local`，高德配置保留 `.env.example` 占位，由使用者自行填写。
 
-## 私人部署与源码发布验收
+### 私人部署与公网 HTTPS
 
-在可信局域网内私人使用，可用上面的 LAN 调试包和实际承载服务的 PC。真机实赛前关闭模拟 GPS。用少量选手完成一场小规模赛事，核对加入、起表、打卡、停表回执、上传、出分、关赛和锁定榜单。测项以实际部署为准。
+- **局域网私人使用**：使用调试包与实际承载服务的 PC。真机实赛前关闭模拟 GPS，用少量选手核对加入、起表、打卡、已收到停表回执、上传、出分、关赛和锁定榜单。
+- **公网 HTTPS 部署**：由反向代理终结 TLS，将请求转发到仅监听本机端口的 uvicorn。配置固定可信的 HTTPS `PUBLIC_BASE_URL`、持久化的 `DATA_DIR`、`APP_SECRET_KEY` 与 `ADMIN_PASSWORD`（完整项以 `server/app/config.py` 为准）。
+- **Android 正式发布构建**：提供仓库外签名材料后执行 `assembleRelease`；支持通过 `KEYSTORE_PROPERTIES` 或环境变量 `KEYSTORE_FILE`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD` 注入。`release` 包与 `simDebug` 包严格隔离，禁用明文 HTTP、混合内容和模拟 GPS。
+- **源码发布前检查**：确认许可证与第三方素材授权声明，排除真实配置、密钥、签名材料、赛事库、照片、定位、验收截图和内部协作记录。
 
-发布源码前确认项目许可证及第三方素材的授权与声明。检查将要公开的文件，排除真实配置、密钥、签名材料、赛事库、照片、定位、验收截图和内部协作记录。已通过的 M5-1 重型回归与 50 人压测保留为验证证据。真实高德流程按私人部署是否使用高德决定是否补验。
-
-### 可选公网 HTTPS 部署
-
-如需从公网访问，由反向代理终结 TLS，将请求转发到仅监听本机端口的 uvicorn。配置固定可信的 HTTPS `PUBLIC_BASE_URL`、持久化的 `DATA_DIR` 与 `APP_SECRET_KEY`，并设置自己的 `ADMIN_PASSWORD`。用手机验证 HTTPS 联通、赛事二维码地址及实际使用的高德功能。
-
-M5-1 已提供 Android release 配置，可在提供签名材料后用 `assembleRelease` 构建。签名材料可从仓库外的 `KEYSTORE_PROPERTIES` 或 `KEYSTORE_FILE`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD` 读取。release 包限制明文 HTTP、混合内容和模拟 GPS。源码发布验收无需构建或分发 release APK。
-
-## 隐私清理（赛后默认 7 天内）
+### 隐私清理（赛后默认 7 天内）
 
 按 PRD §2：管理员清理**服务器原片、逐点定位及附带这些内容的导出副本**；选手与工作人员按同一时限清理本人设备上的赛事照片、缓存、下载及分享副本，管理员负责通知和核实。**保留**供只读历史使用的赛事与最终榜单摘要。
 
@@ -171,13 +150,15 @@ v2.0 起，网页历史详情提供「清理本场过期原片」（`purge-media
    UPDATE runs SET result_detail = NULL WHERE event_id = <赛事ID>;
    ```
    注意不要删除 `DATA_DIR/media/map-library/`（线上底图库素材）或仍有其他赛事引用的合成底图。
-4. 删除工作人员与管理员本地留存的含照片/定位的导出副本（仲裁导出、下载的原片、含轨迹热力的战报等）。比赛地图与点标卡片只含公开点位信息，可继续保留。
+4. 删除工作人员与管理员本地留存的含照片/定位的导出副本（仲裁导出、下载的原片、含轨迹热力的战报长图等）。比赛地图与点标卡片只含公开点位信息，可继续保留。
 5. 通知选手与工作人员清理本机赛事照片、缓存、下载及分享副本，并逐一核实。
 6. 演示环境的演示数据：`seed_demo.py --reset` 是“删除演示赛事后立即重建”，并非单纯清除；如只需彻底清除，直接删除 `--data-dir` 指向的整个隔离目录（含数据库、媒体与产物文件）即可。
-
 
 </details>
 
 ## 文档与协作
 
-[产品需求](docs/PRD.md) · [技术方案](docs/TECH_PLAN.md) · [自动验收](docs/testing/v2-acceptance-guide.md) · [门禁与用例](docs/testing/v2-gates-reference.md) · [协作规则](AGENTS.md) · [协作手册](docs/PLAYBOOK.md) · [任务表](docs/TASKS.csv) · [许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+- **产品与设计**：[图文展示](docs/SHOWCASE.md) · [产品需求](docs/PRD.md) · [技术方案](docs/TECH_PLAN.md) · [视觉设计](docs/DESIGN.md)
+- **使用与工程**：[管理员指南](docs/user-guides/admin.md) · [选手指南](docs/user-guides/player.md) · [Android 壳工程说明](client/android/README.md) · [更新记录](CHANGELOG.md)
+- **验收与协作**：[自动验收](docs/testing/v2-acceptance-guide.md) · [门禁与用例](docs/testing/v2-gates-reference.md) · [协作规则](AGENTS.md) · [协作手册](docs/PLAYBOOK.md) · [任务表](docs/TASKS.csv)
+- **合规**：[许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)

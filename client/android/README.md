@@ -1,49 +1,79 @@
 # Orienteering Android 壳工程说明
 
-## 1. M0 阶段空壳 APK 构建（M1-1 合入前）
+本目录是面向 Capacitor Android 6 的原生壳工程，零 Google Play Services（GMS）依赖，定位、前台轨迹记录、离线指南针、单调时钟与相机权限桥接全部直接调用 Android 原生 API。
 
-`client/index.html` 与 `client/vite.config.ts` 属于 M1-1 任务，因此在 M1-1 合入前 `pnpm build:mobile` / `pnpm android:build` 尚不可用。  
-M0 阶段请使用一键脚本从仓库内跟踪的验证页 `spike-web/index.html` 重建可安装调试 APK：
+## 1. 构建与测试命令
 
-```powershell
-# 完整同步 + JUnit 单元测试 + 构建 app-debug.apk
-powershell -ExecutionPolicy Bypass -File .\client\android\spike-web\build-spike-apk.ps1
-
-# 无 JDK/Android SDK 环境下仅验证 webDir 同步与 Capacitor 配置生成
-powershell -ExecutionPolicy Bypass -File .\client\android\spike-web\build-spike-apk.ps1 -SyncOnly
-```
-
-产出路径：`client/android/app/build/outputs/apk/debug/app-debug.apk`（已加入 `.gitignore`）。
-
-## 2. M1-1 合入后的正式构建
-
-M1-1 建立 `vite.config.ts` 与移动端入口后，恢复标准构建命令：
+在 `client/` 目录执行：
 
 ```powershell
-cd client
+# 同步移动端 Web 产物与 Capacitor 配置，并构建默认 debug APK
 pnpm android:build
+
+# 仅同步移动端 Web 产物与 Android 工程（不触发 Gradle 构建）
+pnpm android:sync
 ```
 
-> **重要**：`client/android/capacitor.settings.gradle` 中的插件路径由 `cap sync android` 根据本机 `node_modules/.pnpm` 自动生成。换机或更新依赖后，**必须先执行 `cap sync android`（或上述构建脚本）再运行 `gradlew`**，不要手工编辑 `capacitor.settings.gradle`。
+在 `client/android/` 目录执行 Gradle 任务：
 
-## 3. 原生能力与架构约定
+```powershell
+# 构建隔离测试包 simDebug（含 .sim 测试桥）
+.\gradlew.bat assembleSimDebug
 
-- **零 GMS 依赖**：已移除 Google Play Services 与 `@capacitor/geolocation`；定位由 `NativeGpsPlugin.java` 直接封装 Android 原生 `LocationManager`（`GPS_PROVIDER` 优先，`NETWORK_PROVIDER` 室内兜底），扫码采用纯 JS `@zxing/browser`。
-- **M3 直接复用**：`NativeGpsPlugin.java` 与 `GpsFixSelector.java` 已按 M3 实战需求包含最近定位缓冲（≤ 10s 精度最优）、单次定位回退宽限与生命周期回收，作为正式实现保留，而非临时抛弃代码。
-- **模拟 GPS 开关**：`spike-web/index.html` 仅用于 M0 真机连通/权限验证（读写与正式封装一致的 Preferences 键 `orienteering.mock_gps`）；M3 设置页统一调用 `client/src/mobile/native/location.ts` 的 `setMockGpsConfig`（正式构建默认关闭）。
-- **局域网明文 HTTP**：`capacitor.config.ts`（`androidScheme: 'http'`、`cleartext: true`）+ `AndroidManifest.xml`（`usesCleartextTraffic="true"`）+ `res/xml/network_security_config.xml` 协同放行局域网明文 HTTP 访问本地 PC 服务。
+# 运行 simDebug JVM 单元测试（不依赖真机）
+.\gradlew.bat testSimDebugUnitTest
 
-## 4. Gate 0 真机相机回收探针
+# 构建正式发布包 release（需外部注入签名材料）
+.\gradlew.bat assembleRelease
+```
 
-1. 运行上方构建脚本，安装调试 APK，打开“拍照与回收恢复”。先拍一张确认普通返回显示 `source: getPhoto`、文件大小大于零且预览可见。
-2. 再次点击拍照，等外置相机出现在前台，保持相机打开。用 ADB 记录宿主 PID，再回收后台宿主进程。
+> **重要**：`client/android/capacitor.settings.gradle` 中的插件路径由 `cap sync android` 根据本机 `node_modules/.pnpm` 自动生成。换机或更新依赖后，**必须先执行 `pnpm android:sync`（或 `cap sync android`）再运行 `gradlew`**，不要手工编辑 `capacitor.settings.gradle`。
 
-   ```powershell
-   adb shell pidof com.orienteering.app
-   adb shell am kill com.orienteering.app
-   adb shell pidof com.orienteering.app
-   ```
+## 2. 版本与构建配置
 
-   第二次查询应无 PID。如果系统保留该进程，可在已知 PID 时用 `adb shell run-as com.orienteering.app kill -9 <PID>` 回收调试包进程，再确认 PID 消失。保留相机窗口及 Android 任务供系统派发结果，避免使用 `force-stop`。
-3. 在相机里完成拍照并确认。应自动回到探针页并显示“恢复并落盘成功”，来源为 `appRestoredResult`，`photos/spike_*` 文件大小大于零且预览可见。记录手机型号、Android 版本、回收前后 PID 与此页证据。可用 `adb shell run-as com.orienteering.app ls -l files/photos` 复核应用私有目录。
-4. 再回收一次并取消拍照，确认探针显示恢复失败且可重新拍照。
+对照 `client/android/app/build.gradle`、`client/android/variables.gradle`、`client/android/build.gradle` 与 `client/android/gradle/wrapper/gradle-wrapper.properties`：
+
+| 配置项 | 当前值 |
+| --- | --- |
+| `applicationId` / `namespace` | `com.orienteering.app` |
+| `versionCode` / `versionName` | `3` / `2.0.1` |
+| `minSdkVersion` / `compileSdkVersion` / `targetSdkVersion` | `22` / `34` / `34` |
+| Java 编译级别 | Java `17`（`sourceCompatibility` / `targetCompatibility`） |
+| Gradle / Android Gradle Plugin | Gradle `8.7` / AGP `8.5.2` |
+| 仪器化测试构建类型 | `testBuildType "simDebug"` |
+
+## 3. 双构建隔离（`simDebug` vs `release`）
+
+| 维度 | `simDebug`（隔离测试构建） | `release`（正式发布构建） |
+| --- | --- | --- |
+| 包名（`applicationId`） | `com.orienteering.app.sim`（`applicationIdSuffix ".sim"`） | `com.orienteering.app` |
+| 测试桥代码 | 仅在 `src/simDebug/` 下包含 `SimInputBridge.java` 与 `SimInputInstaller.java` | 不包含任何测试桥、调试入口或仿真素材 |
+| 网络安全配置 | 继承 `debug`，允许局域网明文 HTTP 调试 | `src/release/AndroidManifest.xml` 与 `network_security_config.xml` 强制 `usesCleartextTraffic="false"`，禁用明文 HTTP 与混合内容，仅信任系统 CA |
+| 模拟 GPS | 调试与测试阶段可显式开启 | 正式构建默认关闭并禁用模拟定位 |
+| 签名方式 | 使用默认调试签名 | 从仓库外注入：`KEYSTORE_PROPERTIES` 文件路径，或环境变量 `KEYSTORE_FILE`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`；未提供时保持未签名，禁止作为正式包分发 |
+
+## 4. 核心原生模块
+
+全部正式原生模块位于 `client/android/app/src/main/java/com/orienteering/app/`：
+
+| 模块 | 职责与关键机制 |
+| --- | --- |
+| `TrackRecorderService` | Android 14（`targetSdk 34`）`location` 类型前台定位服务；启动前复核权限与前置条件，记录定位到 NDJSON 分段，支持 `6 小时` 自动停表闹钟（`SCHEDULE_EXACT_ALARM`）。 |
+| `TrackRecorderController` | 纯 Java 状态机与安全停表协调器；负责 `5 分钟` / `500 点` 分段轮转、`6 小时` 超时保护、停表原因落盘与有序资源释放，便于 JVM 单元测试覆盖。 |
+| `TrackSegmentWriter` | 纯 Java NDJSON 分段写入器；将轨迹写入 `<Directory.Data>/tracks/` 下的新文件（`.ndjson.active` → 发布为 `.ndjson`），防止重启覆盖历史分段，并维护 `last-stop.json`。 |
+| `NativeCompassPlugin` | 完全离线定向指南针；优先 `TYPE_ROTATION_VECTOR`，回退 `TYPE_ACCELEROMETER + TYPE_MAGNETIC_FIELD`，取得有效 WGS-84 定位后用 `GeomagneticField` 做真北修正，含单位圆平滑与 `1,500 ms` 过期保护。 |
+| `NativeClockPlugin` | 在单次桥接调用内原子返回 `SystemClock.elapsedRealtime()` 单调时钟与 `BootIdentity.getBootId()` 开机标识，避免跨次读取漂移。 |
+| `NativeQrScannerPlugin` | 声明并桥接相机权限别名，配合纯 JS `@zxing/browser` 完成二维码扫描。 |
+| `NativeGpsPlugin` / `GpsFixSelector` | 直接封装原生 `LocationManager`（`GPS_PROVIDER` 优先，`NETWORK_PROVIDER` 兜底），提供最近定位缓冲与精度优选。 |
+
+## 5. 权限与可选硬件声明
+
+对照 `client/android/app/src/main/AndroidManifest.xml`：
+
+- **网络**：`INTERNET`、`ACCESS_NETWORK_STATE`。
+- **定位与前台服务**：`ACCESS_COARSE_LOCATION`、`ACCESS_FINE_LOCATION`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_LOCATION`、`POST_NOTIFICATIONS`、`SCHEDULE_EXACT_ALARM`。
+- **相机**：`CAMERA`（点标拍照与 JS 扫码）。
+- **可选硬件**（均声明 `android:required="false"`，确保平板或无磁力计设备仍可安装）：
+  - `android.hardware.location.gps`
+  - `android.hardware.camera`
+  - `android.hardware.sensor.compass`
