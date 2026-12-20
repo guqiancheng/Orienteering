@@ -39,7 +39,7 @@ from sqlalchemy.engine.url import make_url  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from app.api.admin_events import _hash_admin_pin  # noqa: E402
-from app.api.player import _build_result_detail, derive_run_token, token_digest  # noqa: E402
+from app.api.player import derive_run_token, token_digest  # noqa: E402
 from app.config import BUNDLED_FONT_BOLD_PATH, load_settings  # noqa: E402
 from app.db import Base, create_db_engine, create_session_factory, utc_now_ms  # noqa: E402
 from app.domain.codes import generate_codes  # noqa: E402
@@ -55,6 +55,7 @@ from app.domain.scoring import ClockPoint, score_run  # noqa: E402
 from app.models import Checkpoint, Event, PunchAttempt, Run  # noqa: E402
 from app.services.qr import generate_join_code, join_url, render_join_qr_png  # noqa: E402
 from app.services.render_cards import BUNDLED_TEXT_FONT_PATH, render_cards_pdf  # noqa: E402
+from app.services.run_results import build_result_detail  # noqa: E402
 from app.services.storage import (  # noqa: E402
     LocalDiskStorage,
     artifact_object_key,
@@ -555,7 +556,7 @@ def finish_run_with_score(
     run.clock_anomaly = score.clock_anomaly
     run.result_ready_at = finished_wall_ms + 5_000
     codes = {idx: code for idx, code in enumerate(course["codes"], start=1)}
-    run.result_detail = _build_result_detail(
+    run.result_detail = build_result_detail(
         score,
         {a.id: a for a in attempts},
         codes,
