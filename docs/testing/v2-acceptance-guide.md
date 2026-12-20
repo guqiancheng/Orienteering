@@ -2,11 +2,11 @@
 
 本指南以分时验收裁决为准；以下执行说明如与该裁决不一致，按裁决执行。正式 Gate 尚须以同候选、同批次的实际证据签收。
 
-# V2 分时无人值守验收改造方案
+## V2 分时无人值守验收改造方案
 
-状态：负责人 2026-12-20 已批准分项验收裁决；`V2-STAGED-ACCEPTANCE` R3 已实现并独立检验 PASS。本文不是验收通过报告，不再要求一次完整 Release 套件；各项分别测试、验证通过后汇总。实现入口、探针与逐断言映射见 [分项验收探针与覆盖映射](v2-acceptance-guide.md) 和 [统一验收](v2-acceptance-guide.md)；正式签收仍以实际批次全部要求通过为准。
+状态：负责人 2026-12-20 已批准分项验收裁决；`V2-STAGED-ACCEPTANCE` R3 已实现并独立检验 PASS。本文不是验收通过报告，不再要求一次完整 Release 套件；各项分别测试、验证通过后汇总。实现入口、探针与逐断言映射见本文相关章节；正式签收仍以实际批次全部要求通过为准。
 
-## 裁决与边界
+### 裁决与边界
 
 - 在同一 clean 候选完整 commit、同一正式批次及固定测试构建、正式 APK 下，各强制测试项独立执行、独立验证、分项归档和汇总，可暂停续跑；不启动或要求一次完整 Release 套件。G01–G31、S01–S06、D01–D06、R01–R03、W01–W12、M01–M15、F01–F21 全保留，最终采纳结果失败、缺失、skipped 为零；失败或证据无效项可在同批次同候选、同固定构建下单项重测，历史失败不可删除、不要求重测其余通过项。真实业务及自然异常、独立取证、恢复和正式 APK 隔离审计不放宽。
 - D01/D02 双端业务允许一端使用真实非真机客户端，优先 Android 模拟器；独立进程、数据、身份及真实服务端交互，不伪造响应、写入被验收状态或绕过真实动作。PC 替代需先论证实际覆盖并逐项获得裁决；探针不可用则阻断。
@@ -14,7 +14,7 @@
 - M13/M14 跨真机接管须两台真实不同设备 A→B→A 分时参与同一真实业务链，核验 A 失联、B 领用及新段、A 回网旧凭证失效与停传、身份和旧段/断档；非真机业务端不替代真机观察。允许按需连接设备，暂停不得清除真实测试旧态；取回码自然有效，不改时间或直接写状态。
 - 旧 Quick、Diagnostic、单场景及跨提交报告保留原始证据与结论，只用于追溯诊断，不构成新批次签收。单设备阶段、模拟端、双机同时行为分别标识；非真机不证明厂商电源、原生服务、通知及系统定位行为。本方案不声称验证两真机同时运行。
 
-## 场景和证据映射
+### 场景和证据映射
 
 | 范围 | 执行方式 | 必须证据 |
 | --- | --- | --- |
@@ -26,7 +26,7 @@
 | D05 F10–F12/F20 | 一台真机 | 强杀/冷启/最近任务、旧段保护、新段追加及正常封存上传回放 |
 | D06 F03/F13–F17 | 一台真机 | 纸图训练、零媒体、权限撤回恢复、正式赛隔离 |
 
-## 批次、隔离、恢复与签收
+### 批次、隔离、恢复与签收
 
 批次创建时固定 campaign_id、完整 commit 与源码状态、manifest/脚本版本、测试 APK、正式 APK 摘要和签名、设备身份、端点类型及有效执行阶段；仓库外新运行根，克隆绑定 commit，隔离数据库、端口、密钥、浏览器、日志和下载。每阶段建立有序、不可覆盖的原始证据包，记录 stage_id、run_id、模式、场景和断言、时间、commit、构建/包摘要、角色/设备、恢复清单和 SHA-256；禁止改写既有报告。
 
@@ -34,7 +34,7 @@
 
 汇总器只接受本批次预声明的正式阶段，不允许跨批次/跨提交拼接；核对唯一映射、全强制断言、角色与真机身份、时序、commit、构建/签名、哈希、阈值、真实性和逐设备恢复；最终采纳项重复、空断言、缺项、失败、skipped、伪造、证据陈旧或不符均阻断。批次待续显示 IN_PROGRESS/BLOCKED_ENV，release_eligible=false；仅全部分项正式结果通过、证据及恢复完整时正式汇总 PASS、release_eligible=true 并按原规则签收。保留失败原因和阶段来源，不将非真机写成真机；设备身份记录需保护敏感信息。
 
-## 改造与验证
+### 改造与验证
 
 1. 技术探针验证模拟器真实移动客户端、扫码/定位/接管和隔离，以及 A→B→A 不同时在线的同一业务现场和自然有效期；探针失败阻断对应方案，不虚构成功。
 2. 重构设备预检、单设备锁与恢复、场景执行和设备角色，D01/D02 双端适配、分时 D04，D03/D05/D06 保持已有断言；保留旧输入桥仅测试包和正式包审计。
@@ -44,20 +44,20 @@
 
 工具保留在独立验收工作树，未经负责人明确授权不得把此前撤出的独立验收工具热修整体恢复至 master。设计和任务落地需识别独立工具基准与 master 差异；合入只能经授权、独立检验与明确批准。不得清理原始运行目录、报告或现有未合并工作树。
 
-## 实现同步（R1，非裁决变更）
+### 实现同步（R1，非裁决变更）
 
 - 新增 `scripts/sim-gate/staged.py` 实现批次预声明、阶段生命周期、不可覆盖证据包与清单哈希、固定构建/候选/签名绑定、逐层校验、单项重测保留历史、重复采纳阻断、暂停/续跑连续性、共享每机锁与待恢复日志、只读探针、只读旧报告解析与汇总签收；`scripts/sim-gate/manifest.json` 增加 `staged_acceptance` 配置（46 项计划、端点策略、D04 每机固定阈值、D02 链阶段断言与端口），不改变任何断言、阈值或 Gate 判据。
 - `scripts/run_v2_acceptance.ps1` 移除一次性完整 Release 套件执行与签收入口，改为 `Probe` / `CreateBatch` / `BuildBatch` / `RunItem`（仅单项）/ `PauseBatch` / `ResumeBatch` / `Finalize` / `Status` / `Legacy`；阶段执行后校验端口释放并记录恢复/待恢复、归档 `device.json` 与链阶段 `pending-state.json`；旧历史运行根仅 `Legacy` 只读显示。
 - `run_sim_device.ps1` / `preflight.ps1` / `adb.ps1` 支持显式端点分类与硬件标记、D04 单机角色 `-DeviceRole`、D02 分阶段 `-ChainPhase`/`-ChainDir` 及共享状态、共享每机锁与待恢复日志、固定测试 APK 跳过重建与角色化预检/恢复；`run_sim_pc.ps1` 增加 `-Commit` 支持隔离固定提交单故事执行。
 - `device-runner.ts` / `device-scenarios.ts` 适配 D04 单机完整锁屏与独立证据文件、D02 A1→B→A 分阶段共享业务状态与连续摘要、非真机真实硬件属性标记；D03/D05/D06 保持既有断言与流程。探针实测、阻断结论与 W/M/F 逐断言证据来源见 [v2-acceptance-guide.md](v2-acceptance-guide.md)。
 
-## 实现同步（R2，非裁决变更）
+### 实现同步（R2，非裁决变更）
 
 - 单机阶段设备发现/预检只需当前角色真机在线：`run_sim_device.ps1` / `preflight.ps1` / `adb.ps1` 按活动角色匹配并预检，另一角色从批次持久真机身份（`register-device`，角色/型号/serial 冲突与 A/B 同 serial 均拒绝）或链状态校验；`device-runner.ts` 仅要求活动角色 serial。只读探针改为按当前在线的 A/B 角色逐个校验（重复角色或同 serial 仍阻断），不再要求两机同时在线。
 - 共享待恢复与待续：D02 `A1`/`B` 在共享锁根持久登记 `pending_resume + chain_id` 并同步批次待恢复；仅同批次同链后续阶段可继续占用，其他批次与普通设备任务在真实恢复并核验前拒绝使用该设备；`A2` 仅恢复并核验当前在线且已持锁的 A；B 经 `-Action RestoreChainRole` / `-RestoreOnly` 独立持锁恢复与核验；全部角色恢复完成后才可清除待恢复并封存 D02，失败保持待恢复阻断。
 - 清理 `staged.py` 文件末尾多余空行；同步 `test_staged_acceptance.py` 单测，不改变任何冻结断言、阈值或裁决边界。
 
-## 实现同步（R3，非裁决变更）
+### 实现同步（R3，非裁决变更）
 
 - 统一逐设备锁与恢复状态机：`restoration.ps1` `Restore-SimPair` 支持 `-PreserveOtherPending` 按角色/serial 合并更新恢复清单并返回 `targets_complete`；单机阶段遇含其他角色的 `pending-restore.json` 直接拒绝阻断，并在执行单机补恢复前先持 OS 锁。
 - D02 `A2` 仅对当前在线且已加锁的 `A` 执行一次基线恢复（消除重复 `Restore-SimPair` 与对离线/无锁 `B` 的越权触碰），`A1`/`B` 写入共享 `restore-pending` 时同步登记 `batch-restore-pending`，`A2` 真实恢复失败不再附加 `--pending-resume --chain-id`；默认锁根统一回退至 `staged-locks`。
@@ -67,11 +67,11 @@
 
 ## 分项探针与覆盖映射
 
-# V2 分项验收技术探针与断言覆盖映射（R1）
+### V2 分项验收技术探针与断言覆盖映射（R1）
 
-状态：独立工作树 `V2-STAGED-ACCEPTANCE` R1 探针记录，**不是正式验收签收结果**，不代表任何 Gate 通过。工具实现与裁决依据见 [分时验收改造方案](v2-acceptance-guide.md)、[统一验收](v2-acceptance-guide.md)、[SIM-DEVICE](v2-gates-reference.md)、[SIM-PC](v2-gates-reference.md) 与 [GATES](v2-gates-reference.md)。记录日期：2026-12-20；工具版本：`v2-staged-acceptance-r1`；工作树基准提交：`06ea4de4635bc906136c9e4c965af011ac07dd8b`。
+状态：独立工作树 `V2-STAGED-ACCEPTANCE` R1 探针记录，**不是正式验收签收结果**，不代表任何 Gate 通过。工具实现与裁决依据见本文及 [门禁与用例索引](v2-gates-reference.md)。记录日期：2026-12-20；工具版本：`v2-staged-acceptance-r1`；工作树基准提交：`06ea4de4635bc906136c9e4c965af011ac07dd8b`。
 
-## 1. 只读探针命令与实测结果
+### 1. 只读探针命令与实测结果
 
 探针由 `scripts/sim-gate/staged.py probe`（经 `scripts/run_v2_acceptance.ps1 -Action Probe`）执行，只读检查 ADB/模拟器/AVD/加速/设备属性、阶段端口与旧证据根，不启动模拟器、不安装 APK、不切换网络、不修改设备或仓库外旧证据。
 
@@ -92,7 +92,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps
 
 本次探针原始输出保存在仓库外 `C:/Users/Administrator/.codex/tmp/orienteering-sim/probes/v2-staged-r1/probe.json`（SHA-256 `6c8f5c8310c9b93d16809fae273d68b0160c64e0a0a6e65aaef34fd371b2527e`），不提交入库；`formal_signoff=false`。
 
-### 1.1 Android 模拟器聚焦诊断（非正式）
+#### 1.1 Android 模拟器聚焦诊断（非正式）
 
 为验证模拟器除静态能力外可真实启动，另做一次只读/不持久化诊断（`-read-only -no-snapshot -no-window -no-audio -no-boot-anim -port 5556`），仅查询启动属性与 WebView，不运行业务、不写入任何被测状态、不启动正式验收；退出前关闭模拟器并复核 ADB 仅剩原真机 B。
 
@@ -101,7 +101,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps
 - 证据文件位于仓库外同目录：`emulator-boot-diagnostic.json`（SHA-256 `1c7a03e1483b81f053d354ae402ee5612f0e93dbd40abd245a810a37dde80b81`）与启动日志。
 - 边界：该诊断仅证明 AVD 可启动且具备移动 WebView；**不证明**厂商电源/原生前台服务/通知/系统定位行为，也不替代正式阶段 D01/D02 双端真实业务与阶段时标记。模拟器不可用或标记不一致时预检/汇总必须阻断，不得以写业务状态、改时钟、跳断言或降阈值替代。
 
-## 2. 跨阶段真实现场可行性结论
+### 2. 跨阶段真实现场可行性结论
 
 > R2 实现同步（非新增实测）：探针真机检查改为按当前在线的 A/B 角色逐个校验身份（重复角色或同 serial 仍阻断）。
 >
@@ -111,7 +111,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps
 - 在线设备 B 的电源、锁屏窗口与基础 shell 读数可读取，满足既有取证入口前提；但双机恢复能力、跨阶段 A/B 设备锁与基线恢复在仅单机在线时无法实测，恢复验证保持待现场条件具备后执行。
 - 探针只读、未修改设备/网络/正式包数据；旧运行目录与历史 Quick/Diagnostic/单场景/跨提交报告全部保留，只能只读追溯，不得拼接为新批次正式通过。
 
-## 3. 逐断言覆盖映射与证据来源
+### 3. 逐断言覆盖映射与证据来源
 
 强制清单固定为 G01–G31、S01–S06、D01–D06、R01–R03（共 46 项，同一批次预声明）及 W01–W12、M01–M15、F01–F21 全部断言；阈值与断言集合以 `scripts/sim-gate/manifest.json` 为唯一基线。
 
@@ -153,7 +153,7 @@ D02 断言分配：双端业务固定 `M08 M09 M12 M13 M14`；链阶段 `A1=M12`
 
 非真机边界：`real_device` 用于全部设备项；`android_emulator` 仅允许 D01/D02 双端业务且最多一端（含 `endpoint_type`、`is_emulator` 与硬件标记一致性校验）；`web_browser` 仅 D01/D02 且需批次逐项批准与探针能力；D02 链阶段、D03–D06 仅真机。使用任一非真机能力要求批次探针状态与对应能力 `PASS` 且探针文件哈希防篡改；非真机不得冒充真机或伪造业务响应，不证明厂商电源/原生服务/通知/系统定位行为。
 
-## 4. 独立性与阻断规则（实现核对入口）
+### 4. 独立性与阻断规则（实现核对入口）
 
 - 批次声明与阶段冻结：`scripts/sim-gate/staged.py`；每个阶段证据不可覆盖，写 `manifest.sha256` 并在批次账本记录 `stage.json` 哈希；汇总重算全部文件/清单哈希，缺失、多余、篡改、未登记阶段均阻断。
 - 绑定：阶段与批次候选完整 commit、工具版本、manifest 哈希、固定测试 APK（`sim_debug_apk_sha256`/`location_apk_sha256`）、固定正式 APK（`apk_sha256`/签名证书/`signature_verified`/`binding_digest`）一致；混提交/混构建/签名失败均阻断。
@@ -162,9 +162,9 @@ D02 断言分配：双端业务固定 `M08 M09 M12 M13 M14`；链阶段 `A1=M12`
 - 签收：仅末次汇总（`finalize` + `aggregate`）在 `Release` 模式、46 项全部 PASS、W/M/F 全覆盖、探针/固定构建/恢复/设备与证据完整且无任何阻断问题时 `release_eligible=true`；批次未完成保持 `IN_PROGRESS`/`BLOCKED_ENV` 且 `release_eligible=false`。
 
 
-# 分项操作与报告契约
+## 分项操作与报告契约
 
-## 2. 入口与文件
+### 2. 入口与文件
 
 | 文件 | 职责 |
 | --- | --- |
@@ -179,7 +179,7 @@ D02 断言分配：双端业务固定 `M08 M09 M12 M13 M14`；链阶段 `A1=M12`
 | `scripts/run_pre_device_gates.ps1` | L0 门禁；分项批次按 `-Gates <单个 Gxx>` 独立执行并归档单 Gate 报告（沿用既有隔离与性能/契约阈值） |
 | `scripts/run_sim_pc.ps1` / `scripts/run_sim_device.ps1` | 单故事 / 单场景分项执行器；PC 支持 `-Commit` 固定提交；设备支持 `-DeviceRole A|B`（D04 单机）、`-ChainPhase A1|B|A2` 与 `-ChainDir`（D02 分时链）、`-EndpointRoleB`/`-AllowEmulatorB`、固定测试 APK、共享每机锁与待恢复日志；具体适配见 [SIM-DEVICE](v2-gates-reference.md) |
 
-## 3. 模式与分项流程
+### 3. 模式与分项流程
 
 批次模式固定为 `Release` 或 `Quick`；`Release` 为唯一可签收模式，`Quick`、历史 `Diagnostic` 与单场景聚焦始终 `release_eligible=false`。单次 `RunItem` 只接受一个 `-Item`，完整 Release 套件命令已移除；D04 必须按 `-DeviceRole A|B` 分两台真机非重叠执行，D02 必须按 `-ChainPhase A1|B|A2` 分时执行同一业务链并同时保留双端业务证据（A1 调用先跑双端业务再存档链阶段）。
 
@@ -220,7 +220,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action L
 - 各阶段端口（D：18663；S：15663/15661/15662/18661/18662；G：18543/15543）执行前要求独占空闲，执行后核验监听已释放；未恢复按 `RESTORE_FAILED` 阻断。
 - 旧运行根（历史 `acceptance.json`/`acceptance.md`/`run.json` 等）仅用 `Legacy` 只读追溯，始终 `formal_batch=false`、`release_eligible=false`；不得拼接新批次。
 
-## 4. 隔离与执行顺序
+### 4. 隔离与执行顺序
 
 1. **探针与批次声明**：`Probe` 只读验证模拟器/真机现场/端口/旧证据根；`CreateBatch` 校验 clean 完整 commit、manifest 存在，在仓库外新目录建 `batch.json`、`events.jsonl`、`plans` 与预声明 46 项清单；探针文件哈希写入批次并在汇总核验。
 2. **固定构建**：`BuildBatch` 在批次 `build/src` 隔离克隆候选 commit，构建/固定 `app-simDebug.apk`、`location-debug.apk` 与正式 `app-release.apk`，调用 `release_audit.py` 写 `build-binding.json`（测试 APK SHA-256、正式 APK SHA-256、签名验证、证书、`binding_digest`）并 `fix-build`；后续 D/R 阶段必须与固定绑定一致，混构建阻断。
@@ -230,7 +230,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action L
 6. **只读汇总**：`Status` 不写文件；`Finalize` 标记批次结束后 `aggregate` 重算阶段清单/文件哈希、逐层断言、绑定、阈值、恢复、暂停与重复采纳，写 `reports/` 并给出判定；批次未完成时 `IN_PROGRESS` 且 `release_eligible=false`。
 7. **独立性与历史边界**：独立取证、正式 APK 隔离审计、原 `report.py`/`release_audit.py` 判定与旧报告只读兼容不削弱；历史 Quick/Diagnostic/单场景/跨提交报告不能作为新批次阶段或拼接通过。
 
-## 5. 退出码与判定优先级
+### 5. 退出码与判定优先级
 
 | 退出码 | 判定 | 触发条件 |
 | --- | --- | --- |
@@ -242,7 +242,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action L
 
 综合判定按严重度取最高：`RESTORE_FAILED > INVALID_EVIDENCE > BLOCKED_ENV > IN_PROGRESS > NEEDS_FIX > PASS`（命令行退出码按 0–4 映射，`IN_PROGRESS` 归入 2）。历史报告只读解析不产生正式批次结论。
 
-## 6. 报告文件与字段
+### 6. 报告文件与字段
 
 分项批次根结构：`batch.json`、`events.jsonl`、`probes/`、`stages/<stage_id>/{stage.json,evidence/,manifest.sha256}`、`locks/`、`reports/`。`Finalize` 后在 `<batch>/reports/` 生成：
 
@@ -252,7 +252,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action L
 - `batch-evidence.sha256`：对批次根内全部证据文件（含各阶段封存包、事件账本、锁/恢复记录、报告与覆盖文件；排除临时文件）逐文件 SHA-256 清单；`integrity.report_digest` 绑定 `batch-evidence.sha256 + batch-coverage.json`。
 - 正式 APK 审计副本随各 R 阶段归档于 `stages/<Rxx>/evidence/release-audit.json` 与阶段内 APK；历史统一运行根的 `reports/acceptance.*`、`coverage.json`、`release-audit.json`、`evidence.sha256` 保留原样，只读兼容。
 
-## 7. 三 Gate 判据（`manifest.json` → `gate_criteria`）
+### 7. 三 Gate 判据（`manifest.json` → `gate_criteria`）
 
 | Gate | 自动门禁 | 故事 | 设备场景 | Release 检查 | 断言 | 正式资格 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -264,7 +264,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action L
 - 验收强制清单固定为 `G01–G31`、`S01–S06`、`D01–D06`、`R01–R03` 及 manifest 中全部 W/M/F 断言；分项汇总对缺失、重复采纳、未知项、空断言、跳过/待处理项、旧/跨批次报告、commit/构建/签名不符一律判 `INVALID_EVIDENCE`。
 - 主控台按 `batch-acceptance.json` / `batch-acceptance.md`、各阶段 `stage.json`/`manifest.sha256`、`batch-coverage.json`、`batch-evidence.sha256` 与候选提交、固定构建和交付物核对后登记 `GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 三项结果，无需人工逐项确认；合入前与历史旧报告不得替代正式批次。
 
-## 8. Release APK 物理隔离审计（R01–R03）
+### 8. Release APK 物理隔离审计（R01–R03）
 
 - **R01 静态隔离与释放策略**：
   - `applicationId` 必须为 `com.orienteering.app`，且不得以 `.sim` 结尾；
@@ -278,7 +278,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action L
   - 存在签名材料但 `apksigner verify` 明确不通过（`DOES NOT VERIFY`）时 R03 判 `FAIL`。
   - 正式签名材料通过环境变量 `KEYSTORE_PROPERTIES` / `KEYSTORE_FILE` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` 或仓库外属性文件提供；运行根与报告不保存任何密钥内容。
 
-## 9. 轻量验证与维护
+### 9. 轻量验证与维护
 
 ```powershell
 # 新增/修改 PowerShell 脚本语法解析（0 错误）

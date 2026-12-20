@@ -2,11 +2,11 @@
 
 当前正式签收以 [验收指南](v2-acceptance-guide.md) 的分项口径为准。以下历史映射中的一次性 Release 全套描述不作为当前执行要求。
 
-# v2 自动化 Gate 清单（G01–G31）
+## v2 自动化 Gate 清单（G01–G31）
 
 > 本索引汇总 G01–G31 与里程碑归属，当前裁决与正式批次操作见 [验收指南](v2-acceptance-guide.md)。
 
-## 里程碑聚合门禁映射
+### 里程碑聚合门禁映射
 
 | 聚合门禁 | 里程碑 | 覆盖 Gate |
 | --- | --- | --- |
@@ -14,7 +14,7 @@
 | GATE-V2.1-AUTO | v2.1 | G03–G11、G20、G21、G29 |
 | GATE-V2.2-AUTO | v2.2 | G12–G18、G23、G24、G27、G28、G31（运行 `scripts/run_pre_device_gates.ps1` 退出码 0 且强制 `skipped == 0`） |
 
-## G01–G31 细则
+### G01–G31 细则
 
 | Gate | 验证项 | 执行载体与确定性断言 | 归属门禁 |
 | --- | --- | --- | --- |
@@ -50,7 +50,7 @@
 | G30 | `MapLibraryAsset` 清理保护（含 F06） | pytest：独立验证 `media/map-library/` 素材在 `purge-media` 与 `verification.recover(min_age_seconds=0)` 后完好可读 | GATE-V2.0-AUTO |
 | G31 | Web 核心交互 E2E（含 F07） | `pnpm exec playwright test -c tests/e2e/playwright.config.ts`：队员导入、历史全员筛选、开关复用、`IMAGE` 分析台叠图与分段懒加载回放 | GATE-V2.2-AUTO |
 
-## 实测映射（`scripts/run_pre_device_gates.ps1`）
+### 实测映射（`scripts/run_pre_device_gates.ps1`）
 
 统一入口默认按以下实测命令顺序执行 G01–G31；每个 pytest 步骤带 `--junitxml`、Vitest 步骤带 `--reporter=json`、Playwright 步骤写 JSON 报告、Android 单测读取 Gradle JUnit XML，统一解析 `passed / total / skipped`。任一 Gate 失败或 `skipped != 0` 时脚本退出码为 1；测试步骤未产出用例（`total <= 0`）同样判失败。所有测试/构建产物写入隔离运行根（默认 `%TEMP%\orienteering-pre-device-gates`），不污染工作树。
 
@@ -88,7 +88,7 @@
 | G30 | pytest purge-media 3 项 + `test_recover_time_injection_cleans_orphans_and_protects_pictures` | `MapLibraryAsset` 在清理/恢复后完好 |
 | G31 | `pnpm exec playwright test -c tests/e2e/playwright.config.ts tests/e2e/v2-pre-device-gates.spec.ts` | 队员 CSV 导入、历史全员筛选、复用训练开关、IMAGE 分析台叠图、分段懒加载回放；使用隔离 `IMAGE` 演示赛事，不依赖高德 Key |
 
-### 报告与运行入口
+#### 报告与运行入口
 
 ```powershell
 # 全量强制集（默认 G01–G31）
@@ -101,7 +101,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1 -Gates
 - G31 Playwright 端口默认使用本任务预留的 `18543`（后端）/ `15543`（前端），可用 `E2E_BACKEND_PORT` / `E2E_FRONTEND_PORT` 覆盖；运行时目录通过 `V2_E2E_RUNTIME_DIR` 隔离。
 - R2 已在隔离环境使用锁定的 `openapi-typescript` 重新生成 `schema.d.ts`，同步既有 JSDoc 差异；后续任何生成差异均阻断 G29。
 
-### R1 基线实测（2026-12-19，P7 收尾，旧判定口径）
+#### R1 基线实测（2026-12-19，P7 收尾，旧判定口径）
 
 > 以下为 R1 原始实测记录；当时 G29 对 JSDoc 差异告警但不阻断，不能作为 R2 严格零漂移的通过证据。
 
@@ -109,10 +109,11 @@ powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1 -Gates
 - 全量结果：**Gate 31/31 通过，用例 666/666 通过，skipped=0，总耗时约 224 s，脚本退出码 0**。
 - G27：50 人混排（25 队员 + 25 轻量）、150 次上传、25 条正式赛轨迹（含强制关赛竞态与 72h 内补传）、10 次训练，重型用例耗时约 9–13 s，数据库 `PRAGMA integrity_check=ok`，零错乱。
 - G28：90000 点（3 人 × 30000 点，gzip 载荷 766580 B）连续 3 次 HTTP 采样 1196.96 / 1076.40 / 1092.98 ms，**p95=1196.96 ms < 1500 ms**；SQLite 原生内存峰值 **8.53 MB**（增量 6.99 MB）< 64 MB。
+- G28 R2 复测（候选 `82fc8b3`）：p95 为 **1160.91 ms**，SQLite 原生内存峰值 **8.53 MB**；与上方 R1 基线为不同轮次。来源：`docs/TASKS.csv` 的 `GATE-V2.2-AUTO` R2 登记。
 - G31：4/4 用例通过（队员 CSV 导入、历史全员筛选、复用训练开关、IMAGE 叠图与分段懒加载回放），无跳过。
 - 汇总报告与各步骤日志位于上述隔离运行根（`pre-device-gates-report.md` / `.json`、`logs/`、`metrics/`），属于验证产物不入库；运行后工作树无临时数据库、密钥或测试产物残留。
 
-## 放行规则
+### 放行规则
 
 - 分层入口：`scripts/run_pre_device_gates.ps1` 仍可独立执行 Gate（严格要求**退出码 0 且强制集 `skipped == 0`**）；分项验收由 `scripts/run_v2_acceptance.ps1 -Action RunItem -Item Gxx` 以固定候选逐 Gate 独立执行/封存（每阶段报告须恰含本项单 Gate，复用原 `report.py` 单 Gate 判定与阈值）；完整 Release 套件一次性执行入口已移除。同批次预声明 `G01–G31`、`S01–S06`、`D01–D06`、`R01–R03`（46 项），由 `Finalize` 同候选、同固定测试构建、同固定正式 APK/签名与每机恢复/证据完整性核验后写出 `reports/batch-acceptance.{md,json}`、`batch-coverage.json`、`batch-evidence.sha256`，报告契约见 [v2-acceptance-guide.md](v2-acceptance-guide.md)。
 - `GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 均按自动化证据签收，不再设置人工功能点测或户外跑测：`GATE-V2.0` / `GATE-V2.1` 按对应 AUTO 集、故事与 W/M 断言判定；`GATE-V2.2-FIELD` 要求同一正式批次全套 `G01–G31`、`S01–S06`、`D01–D06`、`R01–R03`、全部 W/M/F 断言最终采纳通过且 `Release` 模式 `release_eligible = true`（无缺项/重复采纳、`failed = 0`、`skipped = 0`、两台不同真机分时 D04 各 300s 固定分母且每机采样 ≥285/300、窗口 ≥57/60、覆盖率 ≥95%、注入 ≥99%、最长缺失 ≤30s，D02 A→B→A 跨真机链连续，Release APK 无测试桥/素材/附加权限/导出组件/调试入口且签名验证通过，探针/固定构建/恢复/证据哈希完整）。仅 `Release` 模式且独立检验与合入后由主控正式签收；人工仅保留 UI 视觉风格审查；历史 Quick/Diagnostic/单场景/跨提交报告只读追溯，不得拼接。
@@ -121,13 +122,13 @@ powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1 -Gates
 
 ## v2-sim-pc 场景与断言映射
 
-# V2 PC 无人值守仿真（SIM-PC）
+### V2 PC 无人值守仿真（SIM-PC）
 
 本文件描述冻结方案 `docs/testing/v2-acceptance-guide.md` §L1 的 PC 全栈仿真落地：两个浏览器（Web 管理端 + 移动端 Web 构建）在真实 FastAPI 服务、真实 SQLite 数据目录与真实产物文件上完成 S01–S06 六个故事。所有断言由独立 Python 证据脚本对下载字节、数据库与公开 API 响应复核，不以 UI 文本自证。
 
-> **2026-12-20 分项验收同步（独立工作树 R1 实现，未合入 master）**：正式验收不再一次执行全部故事，而由 `scripts/run_v2_acceptance.ps1 -Action RunItem -Item Sxx` 以固定候选 `-Commit` 逐故事执行、校验并归档到同批次阶段包（`evidence/pc.json`、`evidence/pc-run.json`、`evidence/Sxx/{checks.json,tests.json,...}`）；仅本故事结果进入该阶段，失败/证据无效项可单项重测并保留历史。`run_sim_pc.ps1 -Scenario S01,S04` 仍仅作独立聚焦诊断，不构成批次正式通过；详见 [v2-acceptance-guide.md](v2-acceptance-guide.md) 与 [v2-acceptance-guide.md](v2-acceptance-guide.md)。
+> **2026-12-20 分项验收同步（独立工作树 R1 实现，未合入 master）**：正式验收不再一次执行全部故事，而由 `scripts/run_v2_acceptance.ps1 -Action RunItem -Item Sxx` 以固定候选 `-Commit` 逐故事执行、校验并归档到同批次阶段包（`evidence/pc.json`、`evidence/pc-run.json`、`evidence/Sxx/{checks.json,tests.json,...}`）；仅本故事结果进入该阶段，失败/证据无效项可单项重测并保留历史。`run_sim_pc.ps1 -Scenario S01,S04` 仍仅作独立聚焦诊断，不构成批次正式通过；详见 [验收指南](v2-acceptance-guide.md)。
 
-## 架构与隔离
+### 架构与隔离
 
 | 组件 | 说明 |
 | --- | --- |
@@ -142,7 +143,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1 -Gates
 
 端口与运行时：15661（Web 预览）/15662（移动端预览）/18661（主后端）/18662（S02 异服后端，仅 `S02` 启动）。每个故事使用全新数据目录；证据与截图、轨迹、日志仅存于外部 `SIM_DIR`。
 
-### 硬件输入与前置条件边界
+#### 硬件输入与前置条件边界
 
 - **扫码**：从发布页读取实际 `join-qr-image` 字节 → `fixtures.py qr` 转成 Y4M → Chromium `--use-file-for-fake-video-capture` 虚拟摄像头 → 页面真实解码（断言输入框等于赛事码）。
 - **照片打卡**：真实 `input[type=file]` 选择由 `fixtures.py photo` 生成的照片；判分完全由服务端 RapidOCR 与定位规则完成（S01 使用编辑器首存自动分配的点标码生成对应照片）。
@@ -150,7 +151,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1 -Gates
 - **API 前置条件**：仅用于在被测动作之前建立合法状态（如 S04 的跨开机核时、自然偏移、缺件选手、S02 异服对照记录、S06 双段训练轨迹与分段上传）。浏览器 Web 构建无原生前台轨迹服务，S03/S04 的轨迹段通过公开轨迹接口以各演员 UI 实际领用的 run_token 上传；不替代任何 UI 验收动作。
 - **不伪造**：没有业务路由桩、没有改包、没有改令牌/结果/封存文件。S04 将 `REVIEW_WINDOW_SECONDS` 设为真实的 1 秒服务端配置，使正常关赛在仿真时间窗内可达。
 
-## 故事与映射
+### 故事与映射
 
 | 故事 | 断言 | 主要动作 | 独立核对 |
 | --- | --- | --- | --- |
@@ -161,11 +162,11 @@ powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1 -Gates
 | S05 下载与清理 | W05–W12 | 真实下载 CSV（BOM、引号逗号、公式前缀）、战报长图；清理原片；下载字节与客户端解析 | `before/after/downloads/png`：8 张原片与坐标清空、地图/素材/产物/其他赛事不变、CSV 解析与 PNG 尺寸像素 |
 | S06 纸图训练与分析 | F13 F14 F16–F20 | 教练关开训练复用并持久化；成员准备、精度下降未通过、返点补打、顺序打卡、停表、断网自动回传、有效结果与历史；零地图/相机/OCR/原片；明确 mock 配置被拒；教练分析台正式赛/训练/对比切换、已知控制点投影、按需加载双段轨迹（含 1 处断档）、播放/暂停/重置、切换清空 | `s06`：训练有效与补打序列、mock 记录无效且无坐标、正式榜/人数/容量/state_version/媒体哈希不变 |
 
-## 证据目录
+### 证据目录
 
 每次运行在外部 `SIM_DIR` 写出：`pc.json`（总览）、`<故事>/tests.json`、`<故事>/checks.json`、`<故事>/history.json`、`s06-before.json`/`s06-after.json`、`*.log`、`artifacts/`（失败截图与 trace）与数据库 `data/app.db`。
 
-## 命令
+### 命令
 
 ```powershell
 # 分项批次正式调用（推荐：固定候选提交、单故事独立执行/归档；由 run_v2_acceptance.ps1 独占阶段）
@@ -185,7 +186,7 @@ server/.venv/Scripts/python.exe -m pytest server/tests/heavy/sim_pc/test_sim_pc.
 
 退出码：0 所选故事 PASS；1 存在 NEEDS_FIX；2 克隆/构建失败；3 证据不完整或环境错误。`PC` 独立结果为本地仿真诊断，始终 `release_eligible=false`，不能替代批次分项汇总与 Release 正式放行；阶段端口（15661/15662/18661/18662 及探针核验 15663）须按阶段独占并在执行后核验释放。
 
-## 已知边界
+### 已知边界
 
 - 浏览器 Web 构建没有原生前台定位/轨迹探针与系统相机，因此轨迹分段上传与传感器读数在 PC 以公开接口/虚拟传感器桥提供输入；真实原生录迹、锁屏与权限行为由 SIM-DEVICE 覆盖。
 - PC 场景时长约 2.5 分钟（全部 6 个故事），单独故事 6–42 秒。
@@ -194,11 +195,11 @@ server/.venv/Scripts/python.exe -m pytest server/tests/heavy/sim_pc/test_sim_pc.
 
 ## v2-sim-device 场景与断言映射
 
-# V2 双真机无人值守仿真（SIM-DEVICE）
+### V2 双真机无人值守仿真（SIM-DEVICE）
 
-> **2026-12-20 负责人裁决**：正式验收在同一候选、同一正式批次逐项执行并独立验证，不再要求完整 Release 套件或失败后整套重跑；双端业务一端可用非真机，两台不同真机可分时完成锁屏与跨真机接管。裁决见 [分时验收改造方案](v2-acceptance-guide.md)，实现、探针与断言映射见 [统一验收](v2-acceptance-guide.md) 和 [探针与覆盖映射](v2-acceptance-guide.md)。R3 已独立检验 PASS，实际正式批次仍须满足全部证据与恢复条件；双机同时在线和旧运行仅为历史记录。
+> **2026-12-20 负责人裁决**：正式验收在同一候选、同一正式批次逐项执行并独立验证，不再要求完整 Release 套件或失败后整套重跑；双端业务一端可用非真机，两台不同真机可分时完成锁屏与跨真机接管。裁决、实现、探针与断言映射见 [验收指南](v2-acceptance-guide.md)。R3 已独立检验 PASS，实际正式批次仍须满足全部证据与恢复条件；双机同时在线和旧运行仅为历史记录。
 
-## 分项验收设备适配（R1 实现，R2 修复同步）
+### 分项验收设备适配（R1 实现，R2 修复同步）
 
 - **单机阶段发现与身份核对（R2）**：`-DeviceRole A|B` 与 `-ChainPhase A1|B|A2` 只要求当前角色真机在线，入口与预检不再要求两台手机同时在线；另一角色从批次持久真机身份或 `chain.json` 核对，`register-device` 拒绝角色/型号/serial 变化及 A/B 同 serial。`run_sim_device.ps1` 非批次普通运行也会检查共享锁根的待恢复记录，存在待恢复设备时拒绝使用；设备驱动只要求活动角色 serial 环境变量。探针按当前在线角色逐个校验真机身份（重复角色或同 serial 阻断）。
 - **D02 A1 双端业务边界**：`RunItem -Item D02 -ChainPhase A1` 先执行双端业务，仍需要 A 真机与 B 端点（真实 B 或显式批准并标记的模拟器）；随后链阶段 `A1` 本身只连接 A，`B` 阶段只连接 B，`A2` 只连接 A。A1/B 持久登记共享待恢复（`pending_resume` + `chain_id`）与批次待恢复，仅同批次同链后续阶段可接续，其他批次和普通设备任务被拒绝；A2 仅恢复并核验当前在线且已持锁的 A；B 经 `-Action RestoreChainRole` / `-RestoreOnly` 独立持锁恢复与核验；全部角色恢复完成后才可清除待恢复并封存 D02。
@@ -209,7 +210,7 @@ server/.venv/Scripts/python.exe -m pytest server/tests/heavy/sim_pc/test_sim_pc.
 
 本文件描述冻结方案 `docs/testing/v2-acceptance-guide.md` §L2 的落地：通过 ADB 自动匹配小米 17 Ultra（A）与小米 12 Ultra（B），安装独立 `com.orienteering.app.sim`（simDebug 构建）与独立定位源 `com.orienteering.sim.location`，保留正式包 `com.orienteering.app` 数据与安全锁，通过目标 PID 的 WebView CDP 用 Playwright 操作真实移动端页面，并对服务端 SQLite、原生轨迹文件、独立注入日志与系统状态做交叉取证。
 
-## 结构与隔离
+### 结构与隔离
 
 | 组件 | 说明 |
 | --- | --- |
@@ -226,14 +227,14 @@ server/.venv/Scripts/python.exe -m pytest server/tests/heavy/sim_pc/test_sim_pc.
 | `client/tests/e2e/sim-device/*.ts` | `cdp.ts`（ADB/WebView socket 按 PID 连接，`noDefaults` 兼容 WebView CDP；最近任务仅识别/移除唯一归属全屏单子任务根任务并兼容 `taskId=数字:` 格式，验证移除消失与重开）；`device-input.ts`（媒体脚本 `addInitScript` 持续注入、缺失观察抛 `Missing camera observation`、JPEG/二维码夹具、定位源注入/重定位/日志读取）；`device-actor.ts`（真实页面操作：设置地址、扫码/手输报名、队员登录/注销、起表、拍照确认、真实 3s 长按停表/弃权、接管领用、纸图训练、真实 Web 历史页混排徽章核对与截图）；`device-observer.ts`（公开 API 前置、只读 SQLite、桥接读数、证据收集校验、`EvidenceError`；关赛先读取 `end-preview` 再按服务器要求的模式/受影响 run 确认提交；报告/异常/令牌/PIN/密码/脱敏）；`device-scenarios.ts`（D01–D06 R2 全流程，所有 CDP 句柄统一登记关闭）；`device-runner.ts`（六场景预期唯一断言集合校验，拒绝缺失/重复/未知/空断言，关键取证失败阻断，失败保留完成进度与失败步骤，输出 `result.json`/`tests.json`）。 |
 | `client/android/app/src/androidTest/java/com/orienteering/app/SimTrackServiceTest.java` | simDebug instrumentation（`testBuildType "simDebug"`，包 `com.orienteering.app.sim.test`）：设备端分段发布与旧段字节保护、停止记录往返、不可见 Activity 启动门禁、SIM App 无 mock appop 时禁止自注册 test provider。 |
 
-## 硬件输入边界
+### 硬件输入边界
 
 - **定位注入**：仅独立 `com.orienteering.sim.location` 调用 LocationManager `addTestProvider`/`setTestProviderLocation`；SIM App 不持有 `mock_location` appop。测试驱动只通过控制 Intent 下发路线配置并读取其独立日志，不写被测 App 轨迹或令牌。控制点走位使用同一 feed 进程内重定位（不摘除 provider，避免监听丢失），以实际上一定位点为下一段起点连续移动并自然停留，驱动等待真实位置到达（`elapsedRealtimeNanos` 与位移/连续性校验）；重定位与首次启动一样重新调用 `startForeground`，避免 Android FGS 超时回收。
 - **扫码**：从服务端下载实际 `join_qr.png` 作为 `window.simMedia.qr`，驱动经 CDP 注入 simDebug 媒体脚本，页面真实 `getUserMedia + ZXing` 解码并核对赛事码；接管码走真实设置页手动输入。
 - **拍照**：PIL 渲染 A7/T4 控制点照片为 JPEG data URL，走真实 `Camera.getPhoto` 调用路径、持久化到 `Directory.Data` 与上传队列；GPS 通过真实位置注入使服务端判分。未伪造成绩、令牌或服务端响应。
 - **自动化前置**：赛事/报名档案/赛道/发布/关赛/训练开关/裁判取回码由公开 HTTP API 建立；D02 将设备已录制的旧段用 App 自身存储的真实 run token 经公开轨迹接口物化为“失联前已上传段”（同 SIM-PC S03 前置），所有设备动作均由 CDP UI 完成。
 
-## 场景与映射
+### 场景与映射
 
 | 场景 | 断言 | 主要动作与独立核对 |
 | --- | --- | --- |
@@ -244,7 +245,7 @@ server/.venv/Scripts/python.exe -m pytest server/tests/heavy/sim_pc/test_sim_pc.
 | D05 强杀/划掉重开 | F10 F11 F12 F20 | 记录 PID 与旧段完整内容；`am force-stop` 确认 PID 消失再冷启恢复同场并新开段，核对旧段完整行/SHA-256 不被截断；最近任务检查仅操作唯一归属（全屏、单子任务根、顶层 Activity 匹配，兼容 `taskId=数字:` 格式）的根任务，核对移除后消失、重启、恢复同场录制及同 run；停表后用真实单调时间每个采样点记录 `settlement.json`（pending 状态、封存标志、活动文件、服务端段数/上传状态、失败原因），以 `check_pending_settlement` 核对无遗留 `.ndjson.active` 且 `TRACK_UNPUBLISHED_PENDING` 不超过 30s；通过只读 `admin/tracks/RACE/{runId}/segments` 核对服务端段列表与 manifest、回放排序、断档原因（DEVICE_CHANGE/BOOT_CHANGE）及旧段原生点在回放中精确保留。不代发布/改名/删除/上传遗留 `.ndjson.active`，产品阻断如实失败。 |
 | D06 纸图训练与权限 | F03 F13 F14 F15 F16 F17 | 结束并开放复用的赛事上，撤相机权限完成纸图连续走位训练（零地图请求、零相机/扫码调用/原片、零 OCR 尝试）；媒体脚本计数从安装持续至训练结果完成（跨整页导航由 init script+sessionStorage 保持），核对请求/拍照/扫码均为 0；核对训练有效、轨迹上传、正式赛事 state_version 与底图不变；客户端 mock GPS 配置在正式构建被拒；分别单独撤精确定位与通知权限，核对 coarse-only/notification 原生门禁返回精确拒绝码、未创建轨迹，并恢复权限再复核；录制中撤定位导致进程终止后重新授权冷启自动新开段恢复、新段实际写点且旧段字节不变。 |
 
-## 命令
+### 命令
 
 ```powershell
 # 分项批次正式调用（推荐：由 run_v2_acceptance.ps1 独占批次、固定构建与归档；以下为单项示例）
