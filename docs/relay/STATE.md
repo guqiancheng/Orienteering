@@ -23,4 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | — | — | — | — | 当前无在途任务 | — | — | V2-DEVICE-DIAGNOSTICS R1 移植候选已快速合入 e23f016，待清理 | 2026-12-20 |
+| V2-STAGED-ACCEPTANCE | codex/v2-staged-acceptance | C:/Users/Administrator/.codex/worktrees/v2-staged-acceptance/Orienteering | 06ea4de4635bc906136c9e4c965af011ac07dd8b | R1 | 已派发开发窗口 | — | — | 分项验收改造；独立工具基准，禁止正式验收 | 2026-12-20 |
