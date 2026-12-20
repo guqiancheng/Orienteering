@@ -2,11 +2,13 @@
 
 ## v2.0.1（当前源码版本，待发布）
 
-当前源码版本号为 **2.0.1**（`client/android/app/build.gradle` 中 `versionName "2.0.1"`、`versionCode 3`）。本版本尚未正式发布，正式 Release APK 尚未构建或对外提供；发布时补充实际修复、兼容说明、APK 与 SHA-256。
+Android 源码为 **2.0.1**（[构建配置](client/android/app/build.gradle) 中 `versionName "2.0.1"`、`versionCode 3`）。截至 2026-12-20，本地 Git 标签 `v2.0.0`、`v2.0.1` 分别指向 `0628cd9`、`541fbd6`。GitHub 最新公开发布仍为 [v1.8.1](https://github.com/guqiancheng/Orienteering/releases/tag/v1.8.1)，附件为该版调试包。V2 尚无公开 Release 或正式 APK。
 
-## v2.0.0（待正式验收及发布）
+## v2.0.0（研发记录，未正式发布）
 
-研发阶段增加队员与轻量模式混排、个人战绩、轨迹回放、教练分析及无人值守验收工具。**v2.0.0 尚未正式发布，暂无正式 Release APK**；正式 APK 需待同批次门禁通过并获发布授权后，以当前源码版本 2.0.1（versionCode 3）构建，发布时补充安装兼容说明和 SHA-256。
+研发阶段增加队员与轻量模式混排、个人战绩、轨迹回放、教练分析及无人值守验收工具。
+
+`GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 及对应三项 AUTO 门禁均有[历史通过记录](docs/TASKS.csv)。截至 2026-12-20，当前候选的分项正式验收尚未启动。正式发布仍需按[验收指南](docs/testing/v2-acceptance-guide.md)完成同一候选、同一批次的验证并获发布批准。发布时另列实际版本、变更、安装兼容说明、APK 与 SHA-256。
 
 ## v1.8.1
 
