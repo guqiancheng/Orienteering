@@ -12,7 +12,7 @@
 - **本机构建与真机工具链**：JDK `C:/Users/Administrator/.jdks/ms-21.0.10`；`ANDROID_HOME` `C:/Users/Administrator/AppData/Local/Android/Sdk`；ADB `C:/Users/Administrator/AppData/Local/Android/Sdk/platform-tools/adb.exe`；常用测试机 小米 17 Ultra（ADB `8ef364e5`）、小米 12 Ultra（ADB `ca3b0b06`）。调试包构建：在 `client` 执行 `pnpm run build:mobile`、`pnpm exec cap sync android`，在 `client/android` 执行 `gradlew.bat assembleDebug`；安装前确认手机无在途拍摄/上传，禁止默认清空数据。
 - **本地预览服务**（观察记录，使用前复核）：前端 Vite `127.0.0.1:5173`，后端 uvicorn `127.0.0.1:18000`（`DATA_DIR=server/data`，管理员口令见根 `.env`）。
 - **运行隔离**：SIM-PC 预留 15661/15662、18661/18662，SIM-DEVICE 独占双机及 15663/18663，目录分别在 %USERPROFILE%/.codex/tmp/orienteering-sim/pc 和 device 下按运行分开。
-- **待清理残留**（7 项，快速合入延后清理，清理沿用对应合入批准）：
+- **待清理残留**（8 项，快速合入延后清理，清理沿用对应合入批准）：
   1. `V2-COACH-ANALYSIS-APP` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-coach-analysis-app/Orienteering`（HEAD `0b87e1c`，clean）、分支 `feat/v2-coach-analysis-app`、收件箱 `docs/reviews/inbox/`（R1 报告，忽略目录）、隔离根 `C:/Users/Administrator/.codex/tmp/v2-coach-analysis-app-runtime`；检验临时副本 `C:/Users/Administrator/AppData/Local/Temp/orienteering-review-49f3b3e24e364a2fb65775a33d7ae926` 与 `%TEMP%/orienteering-review-app-path.txt`。
   2. `V2-COACH-ANALYSIS-WEB` R2 — worktree `C:/Users/Administrator/.codex/worktrees/v2-coach-analysis-web/Orienteering`（HEAD `b535ed7`，clean）、分支 `feat/v2-coach-analysis-web`、收件箱 `docs/reviews/inbox/`（R1/R2 报告，忽略目录）、隔离根 `C:/Users/Administrator/.codex/tmp/v2-coach-analysis-web-runtime`；检验临时副本 `C:/Users/Administrator/.codex/tmp/coach-r2-independent`（含指向工作树 `node_modules` 的目录联接，清理前先识别联接、不得跟随）。
   3. `V2-PRE-DEVICE-GATES` R2 — worktree `C:/Users/Administrator/.codex/worktrees/v2-pre-device-gates/Orienteering`（HEAD `b00b9b6`，clean）、分支 `feat/v2-pre-device-gates`、收件箱 `docs/reviews/inbox/`（R1/R2 报告，忽略目录）、隔离根 `C:/Users/Administrator/.codex/tmp/v2-pre-device-gates-runtime`（R2 检验临时目录已清理）。
@@ -20,6 +20,7 @@
   5. `V2-TRACK-COLD-RECOVERY` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-track-cold-recovery/Orienteering`（HEAD `6f6d941`，clean）、分支 `feat/v2-track-cold-recovery`、收件箱 `docs/reviews/inbox/`（R1 报告，忽略目录）。
   6. `SIM-PC` R2 — worktree `C:/Users/Administrator/.codex/worktrees/sim-pc/Orienteering`（HEAD `9841292`，clean）、分支 `feat/sim-pc`、收件箱 `docs/reviews/inbox/`（R1/R2 报告，忽略目录）。
   7. `SIM-GATE` R3 — worktree `C:/Users/Administrator/.codex/worktrees/sim-gate/Orienteering`（HEAD `5f95007`，clean）、分支 `feat/sim-gate`、收件箱 `docs/reviews/inbox/`（R1/R2/R3 报告，忽略目录）。
+  8. `V2-TRACK-ORDER-FIX` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-track-order-fix/Orienteering`（HEAD `743557e`，clean）、分支 `feat/v2-track-order-fix`、收件箱 `docs/reviews/inbox/`（R1 报告，忽略目录）；检验临时副本 `C:/Users/Administrator/AppData/Local/Temp/track-review-9a78f07b10744578a16b9ab8571dcedc`。
 - **本地工作区**：主目录 clean；更早清理记录见 Git 历史。
 
 ## 待裁决与延后事项入口
