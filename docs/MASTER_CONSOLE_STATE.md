@@ -25,6 +25,7 @@
   12. `V2-ATHLETE-TRACK-REALMAP` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-realmap` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-realmap/Orienteering` 仍存在，归属及清理由主控台复核。
   13. `V2-DOCS-POLISH-P0` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-docs-polish-p0/Orienteering`（HEAD `b10f0ae`，clean）、分支 `feat/v2-docs-polish-p0`、收件箱 `docs/reviews/inbox/V2-DOCS-POLISH-P0-R1-Gemini-215117.md`（快速合入 `168fae3`，待清理）。
   14. `V2-DOCS-POLISH-P1` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-docs-polish-p1/Orienteering`（HEAD `b626398`，clean）、分支 `feat/v2-docs-polish-p1`、收件箱 `docs/reviews/inbox/V2-DOCS-POLISH-P1-R1-Gemini-215411.md`（快速合入 `3fb051d`，待清理）。
+  15. `V2-DOCS-POLISH-P2` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-docs-polish-p2/Orienteering`（HEAD `2185f3d`，clean）、分支 `feat/v2-docs-polish-p2`、收件箱 `docs/reviews/inbox/V2-DOCS-POLISH-P2-R1-Gemini-215600.md`（快速合入 `eb02a38`，待清理）。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
