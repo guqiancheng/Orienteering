@@ -8,6 +8,8 @@
 
 ## 当前活跃运行现场与常用环境
 
+- **独立 Release 验收现场**：负责人批准将十个验收工具文件的指定热修从 master 选择性撤出（`17c2078`），保留 300 秒裁决、省电设置、产品修复及原始报告；已在 `C:/Users/Administrator/.codex/worktrees/v2-release-acceptance/Orienteering` 的 `codex/v2-release-acceptance` 分支恢复工具（`15aeaa9`，基准 `17c2078`），依赖离线安装于该工作树。该分支仅用于后续验收，未合入；正式验收未启动。统一报告 SHA-256 清单位于 `C:/Users/Administrator/.codex/tmp/orienteering-acceptance-handoff-75d685a.json`。master 已撤出相关入口、设备驱动与审计热修，后续验收应使用独立工作树并重新核对运行条件。
+
 - **本机构建与真机工具链**：JDK `C:/Users/Administrator/.jdks/ms-21.0.10`；`ANDROID_HOME` `C:/Users/Administrator/AppData/Local/Android/Sdk`；ADB `C:/Users/Administrator/AppData/Local/Android/Sdk/platform-tools/adb.exe`；常用测试机 小米 17 Ultra（ADB `8ef364e5`）、小米 12 Ultra（ADB `ca3b0b06`）。调试包构建：在 `client` 执行 `pnpm run build:mobile`、`pnpm exec cap sync android`，在 `client/android` 执行 `gradlew.bat assembleDebug`；安装前确认手机无在途拍摄/上传，禁止默认清空数据。
 - **本地预览服务**（观察记录，使用前复核）：前端 Vite `127.0.0.1:5173`，后端 uvicorn `127.0.0.1:18000`（`DATA_DIR=server/data`，管理员口令见根 `.env`）。
 - **运行隔离**：SIM-PC 预留 15661/15662、18661/18662，SIM-DEVICE 独占双机及 15663/18663，目录分别在 %USERPROFILE%/.codex/tmp/orienteering-sim/pc 和 device 下按运行分开。
