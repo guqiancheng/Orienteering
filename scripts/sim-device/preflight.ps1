@@ -333,6 +333,24 @@ if ($null -ne $pair) {
             }
             $dev.ssru_vip = $ssru
 
+            # Lock-screen notification wake: with wakeup_for_keyguard_notification=1 an incoming
+            # message (e.g. WeChat) turns the screen on during D04's lock window and breaks the
+            # continuous lock proof. Disable it for the run; Restore-SimDeviceState writes the
+            # value saved in state-<role>.json back at the end.
+            $wakeBefore = (Invoke-SimAdbShell -Serial $device.Serial -Command 'settings get system wakeup_for_keyguard_notification' -AllowFail).Output.Trim()
+            if (-not $NoGrant) {
+                [void](Invoke-SimAdbShell -Serial $device.Serial -Command 'settings put system wakeup_for_keyguard_notification 0' -AllowFail)
+                Start-Sleep -Milliseconds 200
+            }
+            $wakeAfter = (Invoke-SimAdbShell -Serial $device.Serial -Command 'settings get system wakeup_for_keyguard_notification' -AllowFail).Output.Trim()
+            $dev.notification_wake = [ordered]@{
+                original = $wakeBefore
+                value = $wakeAfter
+            }
+            if (-not $NoGrant -and $wakeAfter -ne '0') {
+                Add-PreflightBlocker $dev 'NOTIFICATION_WAKE_NOT_DISABLED' "Unable to disable lock-screen notification wake: wakeup_for_keyguard_notification=$wakeAfter"
+            }
+
             # No adb reverse tunnel: business traffic must use the real LAN.
             $reverseRes = Invoke-SimAdb -Serial $device.Serial -Arguments @('reverse', '--list') -AllowFail
             $reverseEntries = @($reverseRes.StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })

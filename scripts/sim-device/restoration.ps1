@@ -45,6 +45,7 @@ function Save-SimDeviceState {
             sim = [bool]((Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output -match "(?m)^(?:user,)?$([regex]::Escape($script:SimPackageName)),")
             location = [bool]((Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output -match "(?m)^(?:user,)?$([regex]::Escape($script:SimLocationPackageName)),")
         }
+        notification_wake = (Invoke-SimAdbShell $Serial 'settings get system wakeup_for_keyguard_notification' -AllowFail).StdOut.Trim()
         network = Get-SimNetworkSnapshot -Serial $Serial
         power = Get-SimPowerSnapshot -Serial $Serial
         adb_reverse = @(Get-SimAdbReverseEntries -Serial $Serial)
@@ -258,6 +259,13 @@ function Restore-SimDeviceState {
         $isAfter = [bool]($wlAfter -match "(?m)^(?:user,)?$([regex]::Escape($pkg)),")
         $steps += [ordered]@{ step = "deviceidle_whitelist:$key"; ok = ($isAfter -eq $wantWhitelisted); expected = $wantWhitelisted; actual = $isAfter }
         if ($isAfter -ne $wantWhitelisted) { $blockers += "deviceidle_whitelist_restore_failed:$key" }
+    }
+    if ($state.notification_wake -match '^[01]$') {
+        [void](Invoke-SimAdbShell $Serial "settings put system wakeup_for_keyguard_notification $($state.notification_wake)" -AllowFail)
+        Start-Sleep -Milliseconds 200
+        $wakeAfter = (Invoke-SimAdbShell $Serial 'settings get system wakeup_for_keyguard_notification' -AllowFail).Output.Trim()
+        $steps += [ordered]@{ step = 'notification_wake'; ok = ($wakeAfter -eq $state.notification_wake); expected = $state.notification_wake; actual = $wakeAfter }
+        if ($wakeAfter -ne $state.notification_wake) { $blockers += 'notification_wake_restore_failed' }
     }
 
     # 3. Remove test forwards/reverses and keep only the saved baseline.
