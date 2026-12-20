@@ -213,7 +213,7 @@ describe('Chinese unbound error mapping', () => {
     );
     expect(message).toContain('未绑定真实 GPS 坐标');
     expect(message).toContain('起、02');
-    expect(message).toContain('请先在图片制图编辑器完成坐标绑定后再出图或发布');
+    expect(message).toContain('请先在图片底图编辑器完成坐标绑定后再出图或发布');
   });
 
   it('maps missing centres and missing base image to Chinese guidance', () => {

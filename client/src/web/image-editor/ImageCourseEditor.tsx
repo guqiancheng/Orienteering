@@ -819,7 +819,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
   if (!imageMeta) {
     return (
       <Card className="grid gap-3">
-        <h2 className="text-xl font-bold text-tactical-ink">图片制图编辑器</h2>
+        <h2 className="text-xl font-bold text-tactical-ink">图片底图编辑器</h2>
         <p className="text-sm leading-6 text-tactical-muted">
           该赛事尚未导入图片底图。请先在赛事详情导入 A 纯净底图或 B 成品图，再回到这里布点并绑定真实坐标。
         </p>
@@ -844,9 +844,9 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h2 id="image-editor-title" className="text-lg font-bold">
-              图片制图编辑器
+              图片底图编辑器
             </h2>
-            <Badge tone="success">图片制图</Badge>
+            <Badge tone="success">图片底图模式</Badge>
             <Badge tone={finishedMode ? 'warning' : 'neutral'}>
               {RENDER_MODE_LABELS[renderMode]}
             </Badge>
@@ -1545,7 +1545,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
       </div>
 
       <footer
-        aria-label="图片制图遥测"
+        aria-label="图片底图模式遥测"
         className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-t border-tactical-border bg-tactical-surface px-4 py-2 text-xs backdrop-blur-xl"
       >
         <span className="text-tactical-muted">

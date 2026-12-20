@@ -50,6 +50,7 @@ export function EventDetailPage() {
   const [error, setError] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pendingAppealsCount, setPendingAppealsCount] = useState<number | null | undefined>(undefined);
   const numericId = Number(eventId);
 
   const load = useCallback(
@@ -154,7 +155,16 @@ export function EventDetailPage() {
           <SpotlightCard interactive={false} className="p-5 lg:col-span-4">
             <h2 className="text-xl font-bold">关键进度与待处理事项</h2>
             <dl className="mt-4 grid gap-3 text-sm">
-              <div><dt className="text-tactical-muted">待核申诉</dt><dd className="font-bold tabular-nums">请在 App 赛事管理查看待核数</dd></div>
+              <div>
+                <dt className="text-tactical-muted">待核申诉</dt>
+                <dd className="font-bold tabular-nums">
+                  {pendingAppealsCount === undefined
+                    ? '加载中…'
+                    : pendingAppealsCount === null
+                      ? '暂不可用'
+                      : `${pendingAppealsCount} 条`}
+                </dd>
+              </div>
               <div>
                 <dt className="text-tactical-muted">产物就绪状态</dt>
                 <dd className="tabular-nums">
@@ -168,7 +178,11 @@ export function EventDetailPage() {
             </dl>
             <div className="mt-4 grid gap-2">{isDraft && <EventDetailActions event={event} />}{isDraft && <Button variant="secondary" onClick={() => navigate(eventMapStudioPath(event.id))}>进入制图台</Button>}</div>
           </SpotlightCard>
-          <TelemetryBento key={event.id} eventId={event.id} />
+          <TelemetryBento
+            key={event.id}
+            eventId={event.id}
+            onPendingAppealsChange={setPendingAppealsCount}
+          />
           <MotionGrid aria-label="赛事指标" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 lg:col-span-12">
             <MotionGridItem><MetricTile label="累计报名" value={event.registered_count} unit="人" /></MotionGridItem>
             <MotionGridItem><MetricTile label="当前占位" value={event.occupied_count} unit="人" /></MotionGridItem>
@@ -202,7 +216,7 @@ export function EventDetailPage() {
                 </div>
                 <div>
                   <dt className="text-tactical-muted">地图模式</dt>
-                  <dd>{event.map_mode === 'IMAGE' ? '图片制图' : '在线高德'}</dd>
+                  <dd>{event.map_mode === 'IMAGE' ? '图片底图模式' : '在线高德'}</dd>
                 </div>
                 <div>
                   <dt className="text-tactical-muted">GPS 容许误差半径</dt>
@@ -253,7 +267,7 @@ export function EventDetailPage() {
                   赛后历史与复用设置
                 </h2>
                 <p className="text-sm leading-6 text-tactical-muted">
-                  赛事已结束，可前往历史详情查看全员明细、导出 CSV 与战报长图、设置赛后复用训练或清理本场过期原片。
+                  赛事已结束，可前往历史详情查看全员明细、导出 CSV 与战报长图、设置赛后复用训练或清理本场全部原片。
                 </p>
                 <div>
                   <Button

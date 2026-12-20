@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   Ban,
   CheckCircle2,
+  Download,
   KeyRound,
   Pencil,
   RefreshCw,
@@ -240,6 +241,10 @@ export function AthletesPage() {
 
   const [deactivateTarget, setDeactivateTarget] = useState<AdminAthlete | null>(null);
   const [rowBusyId, setRowBusyId] = useState<number | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [groupFilter, setGroupFilter] = useState('ALL');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -259,6 +264,39 @@ export function AthletesPage() {
   }, [load]);
 
   const summary = useMemo(() => summarizeAthletes(athletes), [athletes]);
+  const availableGroups = useMemo(() => {
+    const groups = new Set<string>();
+    for (const athlete of athletes) {
+      if (athlete.group_name) groups.add(athlete.group_name);
+    }
+    return Array.from(groups).sort();
+  }, [athletes]);
+  const filteredAthletes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return athletes.filter((athlete) => {
+      if (groupFilter !== 'ALL') {
+        const g = athlete.group_name ?? '';
+        if (groupFilter === '__NONE__' ? g !== '' : g !== groupFilter) return false;
+      }
+      if (!q) return true;
+      return (
+        athlete.member_code.toLowerCase().includes(q) ||
+        athlete.name.toLowerCase().includes(q)
+      );
+    });
+  }, [athletes, groupFilter, searchQuery]);
+  const handleDownloadCsvTemplate = useCallback(() => {
+    const csv = '\uFEFFmember_code,name,group_name,pin\nA001,示例队员,男子组,1234\n';
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'athletes-template.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }, []);
   const dialogBusy = savingEdit || savingReset || rowBusyId !== null;
 
   const onCreateSubmit = useCallback(
@@ -397,15 +435,38 @@ export function AthletesPage() {
       title="队员管理"
       description="维护队员模式账号：建档、编辑组别、停用/启用、重置口令与 CSV 批量导入，并可进入单人历次战绩趋势页。"
       actions={
-        <Button
-          variant="secondary"
-          className="min-h-11 px-3 py-1.5 text-sm"
-          disabled={loading}
-          onClick={() => void load()}
-        >
-          <RefreshCw size={16} aria-hidden="true" />
-          刷新
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            className="min-h-11 px-3 py-1.5 text-sm"
+            onClick={() => {
+              setCreateOpen((open) => !open);
+              setImportOpen(false);
+            }}
+          >
+            <UserPlus size={16} aria-hidden="true" />
+            新建队员
+          </Button>
+          <Button
+            variant="secondary"
+            className="min-h-11 px-3 py-1.5 text-sm"
+            onClick={() => {
+              setImportOpen((open) => !open);
+              setCreateOpen(false);
+            }}
+          >
+            <Upload size={16} aria-hidden="true" />
+            CSV 批量导入
+          </Button>
+          <Button
+            variant="secondary"
+            className="min-h-11 px-3 py-1.5 text-sm"
+            disabled={loading}
+            onClick={() => void load()}
+          >
+            <RefreshCw size={16} aria-hidden="true" />
+            刷新
+          </Button>
+        </div>
       }
     >
       <MotionGrid className="grid gap-4">
@@ -440,12 +501,17 @@ export function AthletesPage() {
           </MotionGridItem>
         ) : null}
 
-        <MotionGridItem>
-          <div className="grid gap-4 xl:grid-cols-2">
+        {createOpen ? (
+          <MotionGridItem>
             <SpotlightCard interactive={false} className="p-6">
-              <div className="flex items-center gap-2">
-                <UserPlus size={20} className="text-tactical-accent" aria-hidden="true" />
-                <h2 className="text-lg font-bold">新建队员</h2>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <UserPlus size={20} className="text-tactical-accent" aria-hidden="true" />
+                  <h2 className="text-lg font-bold">新建队员</h2>
+                </div>
+                <Button variant="secondary" className="min-h-9 px-2.5 py-1 text-xs" onClick={() => setCreateOpen(false)}>
+                  收起
+                </Button>
               </div>
               <p className="mt-1 text-sm leading-6 text-tactical-muted">
                 队员使用「队员编号 + 口令」在 App 登录队员模式；编号会统一转为大写保存。
@@ -453,7 +519,8 @@ export function AthletesPage() {
               <form className="mt-4 grid items-start gap-4 md:grid-cols-2" onSubmit={onCreateSubmit}>
                 <Field
                   id="athlete-member-code"
-                  label="队员编号（登录账号）"
+                  label="队员编号（登录账号） *"
+                  required
                   containerClassName="content-start self-start"
                   value={createDraft.memberCode}
                   onChange={(inputEvent) =>
@@ -464,7 +531,8 @@ export function AthletesPage() {
                 />
                 <Field
                   id="athlete-name"
-                  label="姓名"
+                  label="姓名 *"
+                  required
                   containerClassName="content-start self-start"
                   value={createDraft.name}
                   onChange={(inputEvent) =>
@@ -485,7 +553,8 @@ export function AthletesPage() {
                 />
                 <Field
                   id="athlete-pin"
-                  label="初始口令"
+                  label="初始口令 *"
+                  required
                   containerClassName="content-start self-start"
                   type="password"
                   autoComplete="new-password"
@@ -504,11 +573,30 @@ export function AthletesPage() {
                 </div>
               </form>
             </SpotlightCard>
+          </MotionGridItem>
+        ) : null}
 
+        {importOpen ? (
+          <MotionGridItem>
             <SpotlightCard interactive={false} className="p-6">
-              <div className="flex items-center gap-2">
-                <Upload size={20} className="text-tactical-accent" aria-hidden="true" />
-                <h2 className="text-lg font-bold">CSV 批量导入</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Upload size={20} className="text-tactical-accent" aria-hidden="true" />
+                  <h2 className="text-lg font-bold">CSV 批量导入</h2>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    className="min-h-9 px-2.5 py-1 text-xs"
+                    onClick={handleDownloadCsvTemplate}
+                  >
+                    <Download size={14} aria-hidden="true" />
+                    下载 CSV 模板
+                  </Button>
+                  <Button variant="secondary" className="min-h-9 px-2.5 py-1 text-xs" onClick={() => setImportOpen(false)}>
+                    收起
+                  </Button>
+                </div>
               </div>
               <p className="mt-1 text-sm leading-6 text-tactical-muted">
                 表头需包含 <code className="text-tactical-ink">member_code,name,group_name,pin</code>
@@ -517,20 +605,23 @@ export function AthletesPage() {
               <form className="mt-4 grid items-start gap-4" onSubmit={onImportSubmit}>
                 <div className="grid gap-2">
                   <label htmlFor="athlete-csv-file" className="text-sm font-bold text-tactical-ink">
-                    CSV 文件
+                    CSV 文件 *
                   </label>
                   <Input
                     id="athlete-csv-file"
                     type="file"
+                    required
                     accept=".csv,text/csv"
                     onChange={(inputEvent) => {
                       setImportFile(inputEvent.target.files?.[0] ?? null);
                       setImportResult(null);
                     }}
                   />
-                  <span className="text-xs leading-5 text-tactical-muted">
-                    {importFile ? `已选择：${importFile.name}` : '尚未选择文件。'}
-                  </span>
+                  {importFile ? (
+                    <span className="text-xs leading-5 text-tactical-muted">
+                      已选择：{importFile.name}
+                    </span>
+                  ) : null}
                 </div>
                 <div>
                   <Button type="submit" disabled={importing || !importFile}>
@@ -540,8 +631,8 @@ export function AthletesPage() {
                 </div>
               </form>
             </SpotlightCard>
-          </div>
-        </MotionGridItem>
+          </MotionGridItem>
+        ) : null}
 
         {importResult ? (
           <MotionGridItem>
@@ -566,14 +657,44 @@ export function AthletesPage() {
                   队员列表
                 </h2>
               </div>
-              <span className="text-xs text-tactical-muted">共 {athletes.length} 名队员</span>
+              <span className="text-xs text-tactical-muted">
+                显示 {filteredAthletes.length} / {athletes.length} 名队员
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Input
+                id="athlete-search"
+                type="search"
+                aria-label="搜索队员编号或姓名"
+                placeholder="搜索编号或姓名…"
+                value={searchQuery}
+                onChange={(inputEvent) => setSearchQuery(inputEvent.target.value)}
+                className="max-w-xs"
+              />
+              <select
+                aria-label="按组别筛选"
+                value={groupFilter}
+                onChange={(inputEvent) => setGroupFilter(inputEvent.target.value)}
+                className="min-h-10 rounded-lg border border-tactical-border bg-tactical-surface-2 px-3 text-sm text-tactical-ink"
+              >
+                <option value="ALL">全部组别</option>
+                {availableGroups.map((group) => (
+                  <option key={group} value={group}>
+                    {group}
+                  </option>
+                ))}
+                <option value="__NONE__">未分组</option>
+              </select>
             </div>
 
             {loading ? (
               <p className="text-sm leading-6 text-tactical-muted">正在加载队员列表…</p>
-            ) : athletes.length === 0 ? (
+            ) : filteredAthletes.length === 0 ? (
               <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
-                暂无队员账号，请先在上方新建或通过 CSV 批量导入。
+                {athletes.length === 0
+                  ? '暂无队员账号，请点击右上角「新建队员」或「CSV 批量导入」。'
+                  : '没有匹配当前筛选条件的队员。'}
               </p>
             ) : (
               <div className="overflow-x-auto">
@@ -592,7 +713,11 @@ export function AthletesPage() {
                       <th scope="col" className="py-2 pr-4">
                         状态
                       </th>
-                      <th scope="col" className="py-2 pr-4">
+                      <th
+                        scope="col"
+                        className="py-2 pr-4"
+                        title="每次重置口令或停用账号时自动递增，用于使旧设备登录会话失效"
+                      >
                         会话版本
                       </th>
                       <th scope="col" className="py-2 pr-4">
@@ -604,7 +729,7 @@ export function AthletesPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {athletes.map((athlete) => {
+                    {filteredAthletes.map((athlete) => {
                       const busy = rowBusyId === athlete.id;
                       return (
                         <tr
@@ -703,7 +828,8 @@ export function AthletesPage() {
         <div className="grid gap-4">
           <Field
             id="edit-athlete-name"
-            label="姓名"
+            label="姓名 *"
+            required
             value={editDraft.name}
             onChange={(inputEvent) =>
               setEditDraft((current) => ({ ...current, name: inputEvent.target.value }))
@@ -740,7 +866,8 @@ export function AthletesPage() {
       >
         <Field
           id="reset-athlete-pin"
-          label="新口令（4–32 个字符）"
+          label="新口令（4–32 个字符） *"
+          required
           type="password"
           autoComplete="new-password"
           value={resetPin}

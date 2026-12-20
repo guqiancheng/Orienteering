@@ -32,8 +32,8 @@ import {
 import { formatTimestamp } from './view';
 
 function AthleteActiveBadge({ active }: { active?: boolean | null }) {
-  if (active === false) return <Badge tone="neutral">已停用</Badge>;
-  return <Badge tone="success">启用中</Badge>;
+  if (active === false) return <Badge tone="neutral" className="whitespace-nowrap">已停用</Badge>;
+  return <Badge tone="success" className="whitespace-nowrap">启用中</Badge>;
 }
 
 export function TrendSparkline({
@@ -173,7 +173,7 @@ export function AthleteRecordRow({
       className="border-b border-tactical-divider last:border-b-0"
     >
       <td className="py-3 pr-4 align-top">
-        <Badge tone="neutral">{kindMeta.label}</Badge>
+        <Badge tone="neutral" className="whitespace-nowrap">{kindMeta.label}</Badge>
       </td>
       <th scope="row" className="py-3 pr-4 text-left align-top">
         <span className="block text-base font-bold">{record.event_name}</span>
@@ -182,15 +182,15 @@ export function AthleteRecordRow({
         </span>
       </th>
       <td className="py-3 pr-4 align-top">{formatTimestamp(timestamp)}</td>
-      <td className="py-3 pr-4 align-top">
+      <td className="py-3 pr-4 align-top whitespace-nowrap">
         <EntryModeBadge mode={record.entry_mode} />
       </td>
       <td className="py-3 pr-4 align-top">{group ?? '—'}</td>
       <td className="py-3 pr-4 align-top">
         <div className="flex flex-wrap items-center gap-1.5">
-          <Badge tone={status.tone}>{status.label}</Badge>
-          {status.provisional ? <Badge tone="warning">暂定</Badge> : null}
-          {status.clockHidden ? <Badge tone="warning">核时隐藏</Badge> : null}
+          <Badge tone={status.tone} className="whitespace-nowrap">{status.label}</Badge>
+          {status.provisional ? <Badge tone="warning" className="whitespace-nowrap">暂定</Badge> : null}
+          {status.clockHidden ? <Badge tone="warning" className="whitespace-nowrap">核时隐藏</Badge> : null}
           {status.expired ? <span className="text-xs text-tactical-muted">未交卷/不计入有效统计</span> : null}
         </div>
       </td>
@@ -200,7 +200,7 @@ export function AthleteRecordRow({
       </td>
       <td className="py-3 pr-4 align-top tabular-nums">{formatPace(pace)}</td>
       <td className="py-3 pr-4 align-top">
-        <Badge tone={trackMeta.tone}>{trackMeta.label}</Badge>
+        <Badge tone={trackMeta.tone} className="whitespace-nowrap">{trackMeta.label}</Badge>
       </td>
     </tr>
   );
@@ -355,8 +355,8 @@ export function AthleteHistoryPage() {
 
         {loading ? (
           <MotionGridItem>
-            <Card>
-              <p className="text-sm leading-6 text-tactical-muted">正在加载队员战绩历史…</p>
+            <Card aria-busy="true">
+              <p className="text-sm leading-6 text-tactical-muted">正在加载队员战绩...</p>
             </Card>
           </MotionGridItem>
         ) : history ? (
@@ -517,7 +517,7 @@ export function AthleteHistoryPage() {
                     个人轨迹管理
                   </h2>
                   <p className="mt-1 text-sm leading-6 text-tactical-muted">
-                    删除该队员名下全部正式赛与赛后训练的连续轨迹分段；成绩、名次、打卡原片与赛事记录保持不变，受影响场次的轨迹状态重置为「无轨迹」。操作不可恢复，重复执行保持幂等。
+                    删除该队员名下全部正式赛与赛后训练的连续轨迹分段；成绩、名次、打卡原片与赛事记录保持不变，受影响场次的轨迹状态重置为「无轨迹」。操作不可恢复，重复点击不会产生额外影响。
                   </p>
                 </div>
                 <div>
@@ -552,7 +552,7 @@ export function AthleteHistoryPage() {
         }
       >
         <p className="text-sm leading-6 text-tactical-muted">
-          删除后受影响场次的轨迹状态重置为「无轨迹」，重复执行返回 0 段删除并保持幂等。
+          删除后受影响场次的轨迹状态重置为「无轨迹」，重复点击不会产生额外影响。
         </p>
       </Dialog>
     </AdminLayout>
