@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -20,6 +20,9 @@ import {
 import { AdminLayout } from './AdminLayout';
 import {
   fetchAdminAthleteRecordPoster,
+  fetchEventBaseImage,
+  getAdminEvent,
+  getEventAnalysis,
   getAdminAthleteRecordDetail,
   getTrackSegments,
   type AthleteRecordCheckpoint,
@@ -48,6 +51,7 @@ import {
   advanceReplayTimeline,
   buildReplayTrack,
   createSchematicFrame,
+  createImageProjector,
   formatReplayClock,
   groupReplaySegments,
   replayFrameAt,
@@ -59,6 +63,8 @@ import {
   type SchematicFrame,
 } from '../analysis';
 import { haversineM } from '../../shared/geo/haversine';
+
+import { OnlineReplayMap } from '../amap/OnlineReplayMap';
 
 export type RecordKind = 'RACE' | 'TRAINING';
 
@@ -399,6 +405,10 @@ export interface PersonalTrackCanvasProps {
   checkpoints: AthleteRecordCheckpoint[];
   stops: PersonalStopPoint[];
   paceProfile?: TrackPaceProfile;
+  projection?: SchematicFrame;
+  image?: { url: string; opacity: number; degraded: boolean };
+  online?: boolean;
+  onImageError?: () => void;
 }
 
 export function PersonalTrackCanvas({
@@ -406,7 +416,7 @@ export function PersonalTrackCanvas({
   frame,
   checkpoints,
   stops,
-  paceProfile,
+  paceProfile, projection, image, online, onImageError,
 }: PersonalTrackCanvasProps) {
   const effectiveProfile = useMemo(
     () => paceProfile ?? computeTrackPaceProfile(replay),
@@ -414,9 +424,9 @@ export function PersonalTrackCanvas({
   );
   const geometry = useMemo(() => {
     const schematic =
-      buildPersonalTrackFrame(replay, checkpoints) ??
+      projection ?? buildPersonalTrackFrame(replay, checkpoints) ??
       (createSchematicFrame([0, 0, 1, 1], []) as SchematicFrame);
-    const groups = groupReplaySegments(replay);
+    const groups = image?.degraded ? [] : groupReplaySegments(replay);
     const drawStep = Math.max(1, Math.ceil(replay.points.length / 4_000));
     const projectWgs = (lngWgs84: number, latWgs84: number) => {
       const [lng, lat] = wgs84ToGcj02(lngWgs84, latWgs84);
@@ -493,6 +503,10 @@ export function PersonalTrackCanvas({
     }
     const projectedCheckpoints = checkpoints
       .map((checkpoint) => {
+        if (image && checkpoint.image_x != null && checkpoint.image_y != null) {
+          return { checkpoint, point: { x: checkpoint.image_x * schematic.width, y: checkpoint.image_y * schematic.height } };
+        }
+        if (image?.degraded) return null;
         if (
           typeof checkpoint.lng_gcj02 !== 'number' ||
           !Number.isFinite(checkpoint.lng_gcj02) ||
@@ -507,23 +521,19 @@ export function PersonalTrackCanvas({
         };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
-    const projectedStops = stops
+    const projectedStops = (image?.degraded ? [] : stops)
       .map((stop) => ({ stop, point: schematic.project(stop.lngGcj02, stop.latGcj02) }))
       .filter(
         ({ point }) => Number.isFinite(point.x) && Number.isFinite(point.y),
       );
-    const markerPoint = frame
-      ? projectWgs(frame.lngWgs84, frame.latWgs84)
-      : null;
     return {
       schematic,
       polylines,
       coloredSegments,
       projectedCheckpoints,
       projectedStops,
-      markerPoint,
     };
-  }, [replay, checkpoints, stops, frame, effectiveProfile]);
+  }, [replay, checkpoints, stops, projection, image?.degraded, image?.url, effectiveProfile]);
 
   const {
     schematic,
@@ -531,21 +541,54 @@ export function PersonalTrackCanvas({
     coloredSegments,
     projectedCheckpoints,
     projectedStops,
-    markerPoint,
   } = geometry;
+  const markerPoint = frame && !image?.degraded
+    ? schematic.project(...wgs84ToGcj02(frame.lngWgs84, frame.latWgs84)) : null;
+  const trackLines = useMemo(
+    () => effectiveProfile.hasValidPace && coloredSegments.length > 0
+      ? coloredSegments.map((seg, index) => (
+          <polyline
+            key={`personal-track-pace-${seg.groupIndex}-${index}`}
+            data-track-group={seg.groupIndex}
+            data-pace-color={seg.color}
+            points={seg.points}
+            fill="none"
+            stroke={seg.color}
+            strokeWidth={2.4}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        ))
+      : polylines.map((points, index) => (
+          <polyline
+            key={`personal-track-group-${index}`}
+            data-track-group={index}
+            points={points}
+            fill="none"
+            stroke={PACE_COLOR_FALLBACK}
+            strokeWidth={2.2}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        )),
+    [effectiveProfile.hasValidPace, coloredSegments, polylines],
+  );
   const stopRadius = Math.min(5, Math.max(2, Math.min(schematic.width, schematic.height) / 28));
   const markerRadius = Math.min(4.5, Math.max(2, Math.min(schematic.width, schematic.height) / 32));
 
   return (
     <div className="grid gap-3" data-testid="personal-track-canvas">
-      <div className="relative overflow-hidden rounded-xl border border-tactical-border bg-tactical-surface-2">
+      <div className={online ? "relative overflow-hidden" : "relative overflow-hidden rounded-xl border border-tactical-border bg-tactical-surface-2"}>
         <svg
           viewBox={`0 0 ${schematic.width} ${schematic.height}`}
           role="img"
           aria-label={`个人轨迹回放，共 ${replay.points.length} 个轨迹点`}
           className="block h-auto w-full"
-          style={{ maxHeight: 480 }}
+          style={{ maxHeight: 480, height: online ? 360 : undefined }}
         >
+          {image && <image href={image.url} width={schematic.width} height={schematic.height} opacity={image.opacity} onError={onImageError} />}
           <rect
             x={0}
             y={0}
@@ -553,34 +596,7 @@ export function PersonalTrackCanvas({
             height={schematic.height}
             fill="transparent"
           />
-          {effectiveProfile.hasValidPace && coloredSegments.length > 0
-            ? coloredSegments.map((seg, index) => (
-                <polyline
-                  key={`personal-track-pace-${seg.groupIndex}-${index}`}
-                  data-track-group={seg.groupIndex}
-                  data-pace-color={seg.color}
-                  points={seg.points}
-                  fill="none"
-                  stroke={seg.color}
-                  strokeWidth={2.4}
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                  vectorEffect="non-scaling-stroke"
-                />
-              ))
-            : polylines.map((points, index) => (
-                <polyline
-                  key={`personal-track-group-${index}`}
-                  data-track-group={index}
-                  points={points}
-                  fill="none"
-                  stroke={PACE_COLOR_FALLBACK}
-                  strokeWidth={2.2}
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                  vectorEffect="non-scaling-stroke"
-                />
-              ))}
+          {trackLines}
           {projectedCheckpoints.map(({ checkpoint, point }) => {
             const key = `checkpoint-${checkpoint.kind}-${checkpoint.seq}`;
             const title =
@@ -1348,7 +1364,92 @@ export function shouldAutoLoadRecordTrack(
   return autoLoadedKey !== `${athleteId}:${kind}:${recordId}`;
 }
 
+const EMPTY_CHECKPOINTS: AthleteRecordCheckpoint[] = [];
+
+type MapEvent = Pick<AthleteRecordDetail['event'], 'id' | 'map_mode'>;
+interface ImageMap {
+  projection: SchematicFrame;
+  url: string;
+  degraded: boolean;
+}
+
+type MapControls = { real: boolean; opacity: number; notice: string };
+type MapAction = { type: 'toggle' | 'failed' } | { type: 'opacity'; value: number };
+
+export function changeReplayMap(state: MapControls, action: MapAction): MapControls {
+  switch (action.type) {
+    case 'toggle': return { ...state, real: !state.real, notice: '' };
+    case 'failed': return { ...state, real: false, notice: '真实底图加载失败，已切换到纯轨迹画布。' };
+    case 'opacity': return { ...state, opacity: action.value };
+  }
+}
+
+export function RecordReplayMap({ event, scope, ...track }: PersonalTrackCanvasProps & {
+  event?: MapEvent; scope?: RecordKind;
+}) {
+  const [{ real, opacity, notice }, dispatch] = useReducer(changeReplayMap, {
+    real: true, opacity: 0.65, notice: '',
+  });
+  const [image, setImage] = useState<ImageMap | null>(null);
+  const fail = useCallback(() => dispatch({ type: 'failed' }), []);
+  const id = event?.id;
+  const mode = event?.map_mode;
+  useEffect(() => {
+    if (!real || mode !== 'IMAGE' || !id) return;
+    const controller = new AbortController();
+    let url: string | undefined;
+    void (async () => {
+      const [detail, blob, analysis] = await Promise.all([
+        getAdminEvent(id, controller.signal),
+        fetchEventBaseImage(id),
+        getEventAnalysis(id, scope, controller.signal).catch(() => null),
+      ]);
+      if (controller.signal.aborted) return;
+      const meta = detail.image_meta;
+      if (!meta || meta.width_px <= 0 || meta.height_px <= 0) throw new Error('missing image dimensions');
+      const projector = createImageProjector({ imageMeta: meta, checkpoints: detail.checkpoints, registration: analysis?.registration });
+      url = URL.createObjectURL(blob);
+      setImage({ url, degraded: !projector, projection: {
+        width: meta.width_px, height: meta.height_px,
+        project: projector?.toPixelGcj ?? (() => ({ x: NaN, y: NaN })),
+      } });
+    })().catch(() => { if (!controller.signal.aborted) fail(); });
+    return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
+  }, [real, mode, id, scope, fail]);
+
+  const bounds = useMemo((): [[number, number], [number, number]] => {
+    let west = Infinity, south = Infinity, east = -Infinity, north = -Infinity;
+    const include = (lng: number, lat: number) => {
+      west = Math.min(west, lng); east = Math.max(east, lng);
+      south = Math.min(south, lat); north = Math.max(north, lat);
+    };
+    for (const point of track.replay.points) include(...wgs84ToGcj02(point.lngWgs84, point.latWgs84));
+    for (const cp of track.checkpoints) if (cp.lng_gcj02 != null && cp.lat_gcj02 != null) include(cp.lng_gcj02, cp.lat_gcj02);
+    return [[west, south], [east, north]];
+  }, [track.replay, track.checkpoints]);
+
+  if (!event) return <PersonalTrackCanvas {...track} />;
+  return <div className="grid gap-2">
+    <div className="flex flex-wrap items-center gap-3 text-sm">
+      <button className="rounded-lg border border-tactical-border px-3 py-2 font-bold" type="button" aria-label="真实底图 / 纯轨迹画布" aria-pressed={real} onClick={() => { setImage(null); dispatch({ type: 'toggle' }); }}>
+        {real ? '真实底图 ✓ / 纯轨迹画布' : '真实底图 / 纯轨迹画布 ✓'}
+      </button>
+      <label>底图透明度 <input type="range" min="0" max="1" step="0.05" value={opacity} disabled={!real}
+        onChange={e => dispatch({ type: 'opacity', value: Number(e.target.value) })} /></label>
+    </div>
+    {notice && <p role="status">{notice}</p>}
+    {real && mode === 'ONLINE'
+      ? <OnlineReplayMap bounds={bounds} opacity={opacity} onFailure={fail} renderOverlay={projection =>
+          <PersonalTrackCanvas {...track} projection={projection ?? undefined} online={!!projection} />} />
+      : <PersonalTrackCanvas {...track} projection={real && image ? image.projection : undefined}
+          image={real && image ? { ...image, opacity } : undefined} onImageError={fail} />}
+    {real && image?.degraded && <p role="status">当前仅展示底图与点位，不叠加轨迹</p>}
+  </div>;
+}
+
 export interface RecordTrackSectionProps {
+  event?: MapEvent;
+  scope?: RecordKind;
   trackStatus: AthleteRecordDetail['summary']['track_status'];
   trackLoaded: boolean;
   trackLoading: boolean;
@@ -1369,6 +1470,7 @@ export interface RecordTrackSectionProps {
 }
 
 export function RecordTrackSection({
+  event, scope,
   trackStatus,
   trackLoaded,
   trackLoading,
@@ -1465,7 +1567,7 @@ export function RecordTrackSection({
         </p>
       ) : (
         <div className="grid gap-3">
-          <PersonalTrackCanvas
+          <RecordReplayMap key={event?.id} event={event} scope={scope}
             replay={replay}
             frame={frame}
             checkpoints={checkpoints}
@@ -1852,14 +1954,14 @@ export function AthleteRecordDetailPage() {
             </MotionGridItem>
 
             <MotionGridItem>
-              <RecordTrackSection
+              <RecordTrackSection event={detail.event} scope={detail.summary.kind}
                 trackStatus={detail.summary.track_status}
                 trackLoaded={trackLoaded}
                 trackLoading={trackLoading}
                 trackError={trackError}
                 replay={replay}
                 frame={replayFrame}
-                checkpoints={detail.event.checkpoints ?? []}
+                checkpoints={detail.event.checkpoints ?? EMPTY_CHECKPOINTS}
                 stops={stops}
                 paceProfile={paceProfile}
                 playing={playing}
