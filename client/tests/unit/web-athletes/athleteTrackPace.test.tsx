@@ -175,4 +175,43 @@ describe('athlete track pace helpers', () => {
     );
     expect(emptyChartHtml).toBe('');
   });
+
+  it('keeps pace-colored polyline edges continuous when points exceed 4000 (drawStep >= 2)', () => {
+    const n = 4001;
+    const points = Array.from({ length: n }, (_, i) => ({
+      lng: 116.3 + i * 0.00001,
+      lat: 39.9 + (i % 50) * 0.000002,
+      chainElapsedMs: i * 1000,
+    }));
+    const track = makeTrack(points);
+    const profile = computeTrackPaceProfile(track);
+    const html = renderToStaticMarkup(
+      <PersonalTrackCanvas
+        replay={track}
+        frame={replayFrameAt(track, 0)}
+        checkpoints={[]}
+        stops={[]}
+        paceProfile={profile}
+      />,
+    );
+    const matches = [...html.matchAll(/data-pace-color="[^"]+"\s+points="([^"]+)"/g)];
+    expect(matches.length).toBeGreaterThan(0);
+
+    const drawStep = Math.max(1, Math.ceil(n / 4000));
+    const expectedSampledCount = Math.ceil(n / drawStep) + ((n - 1) % drawStep !== 0 ? 1 : 0);
+    const expectedEdges = expectedSampledCount - 1;
+
+    let drawnEdges = 0;
+    let prevEndCoord: string | null = null;
+    for (const match of matches) {
+      const coords = match[1].trim().split(/\s+/);
+      expect(coords.length).toBeGreaterThanOrEqual(2);
+      if (prevEndCoord !== null) {
+        expect(coords[0]).toBe(prevEndCoord);
+      }
+      drawnEdges += coords.length - 1;
+      prevEndCoord = coords[coords.length - 1];
+    }
+    expect(drawnEdges).toBe(expectedEdges);
+  });
 });

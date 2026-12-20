@@ -444,6 +444,15 @@ export function PersonalTrackCanvas({
         pointIndexMap.set(replay.points[i], i);
       }
       groups.forEach((group, groupIndex) => {
+        if (group.length < 2) return;
+        const sampledPoints: ReplayPoint[] = [];
+        for (let i = 0; i < group.length; i += drawStep) {
+          sampledPoints.push(group[i]);
+        }
+        const last = group[group.length - 1];
+        if (last && sampledPoints[sampledPoints.length - 1] !== last) {
+          sampledPoints.push(last);
+        }
         let currentColor = '';
         let currentCoords: string[] = [];
         const flushRun = () => {
@@ -455,9 +464,9 @@ export function PersonalTrackCanvas({
             });
           }
         };
-        for (let i = 1; i < group.length; i += drawStep) {
-          const prev = group[i - 1];
-          const curr = group[i];
+        for (let i = 1; i < sampledPoints.length; i += 1) {
+          const prev = sampledPoints[i - 1];
+          const curr = sampledPoints[i];
           const globalIdx = pointIndexMap.get(curr);
           const color =
             globalIdx !== undefined
@@ -467,7 +476,11 @@ export function PersonalTrackCanvas({
           const p1 = projectWgs(curr.lngWgs84, curr.latWgs84);
           const c0 = `${p0.x.toFixed(1)},${p0.y.toFixed(1)}`;
           const c1 = `${p1.x.toFixed(1)},${p1.y.toFixed(1)}`;
-          if (color === currentColor && currentCoords.length > 0 && currentCoords[currentCoords.length - 1] === c0) {
+          if (
+            color === currentColor &&
+            currentCoords.length > 0 &&
+            currentCoords[currentCoords.length - 1] === c0
+          ) {
             currentCoords.push(c1);
           } else {
             flushRun();
@@ -671,9 +684,9 @@ export function PersonalTrackCanvas({
               }}
             />
             <span className="tabular-nums">
-              快 {formatInstantPace(effectiveProfile.fastThresholdMps)} · 中{' '}
-              {formatInstantPace(effectiveProfile.midThresholdMps)} · 慢{' '}
-              {formatInstantPace(effectiveProfile.slowRefMps)}
+              快 ≥{formatInstantPace(effectiveProfile.fastThresholdMps)} · 中{' '}
+              {formatInstantPace(effectiveProfile.midThresholdMps)} · 慢 &lt;
+              {formatInstantPace(effectiveProfile.midThresholdMps)}
             </span>
           </span>
         ) : (
