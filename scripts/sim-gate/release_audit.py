@@ -379,18 +379,6 @@ def is_signature_noise(name: str) -> bool:
     return upper.endswith(tuple(suffix.upper() for suffix in _SIGNATURE_SUFFIXES))
 
 
-def resolve_resource_file(resources_out: str, resource_name: str = "xml/network_security_config") -> str:
-    lines = resources_out.splitlines()
-    for index, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped.startswith("resource ") and stripped.split()[-1] == resource_name:
-            for follow in lines[index + 1 : index + 6]:
-                match = re.search(r"\(file\)\s+(\S+)", follow)
-                if match:
-                    return match.group(1)
-    return ""
-
-
 def inspect_apk_zip(apk_path: str | Path, baseline: dict[str, Any]) -> dict[str, Any]:
     entries: list[str] = []
     assets: dict[str, str] = {}
@@ -701,12 +689,7 @@ def audit_release_apk(
         report["issues"].append(_issue("AAPT2_DUMP_FAILED", f"aapt2 manifest parse failed: {exc}"))
         return report
 
-    network_target = inventory.get("network_config_entry") or ""
-    if not network_target:
-        resources_code, resources_out, _ = run([resolved_aapt2, "dump", "resources", str(apk)])
-        if resources_code == 0:
-            network_target = resolve_resource_file(resources_out)
-    network_target = network_target or "res/xml/network_security_config.xml"
+    network_target = inventory.get("network_config_entry") or "res/xml/network_security_config.xml"
     network_code, network_out, network_err = run(
         [resolved_aapt2, "dump", "xmltree", str(apk), "--file", network_target]
     )

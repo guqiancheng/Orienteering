@@ -6,14 +6,9 @@
 function Get-SimGateGitState {
     param([Parameter(Mandatory = $true)][string]$RepoRoot)
     $root = [IO.Path]::GetFullPath($RepoRoot)
-    # Do not pipe native git output into Select-Object -First: under Windows PowerShell 5.1
-    # the early pipeline stop can kill git and set $LASTEXITCODE to -1 even on success.
-    $commitLines = @(& git -C $root rev-parse HEAD 2>$null)
-    $commitExit = $LASTEXITCODE
-    $commit = if ($commitLines.Count -gt 0) { [string]$commitLines[0] } else { '' }
-    if ($commitExit -ne 0 -or -not $commit.Trim()) { throw "Not a git repository: $root" }
-    $branchLines = @(& git -C $root rev-parse --abbrev-ref HEAD 2>$null)
-    $branch = if ($branchLines.Count -gt 0) { [string]$branchLines[0] } else { '' }
+    $commit = (& git -C $root rev-parse HEAD 2>$null | Select-Object -First 1)
+    if ($LASTEXITCODE -ne 0 -or -not $commit) { throw "Not a git repository: $root" }
+    $branch = (& git -C $root rev-parse --abbrev-ref HEAD 2>$null | Select-Object -First 1)
     $status = @(& git -C $root status --porcelain 2>$null | Where-Object { $_ -and $_.Trim() })
     return [pscustomobject]@{
         Root = $root
@@ -199,21 +194,6 @@ function Resolve-SimGateAndroidHome {
     return ''
 }
 
-function Get-SimGateCommandFirstLine {
-    param([Parameter(Mandatory = $true)][string]$Exe, [string[]]$Arguments = @())
-    $previousErrorAction = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        $lines = @(& $Exe @Arguments 2>&1 | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
-        if ($lines.Count -gt 0) { return [string]$lines[0] }
-    } catch {
-        return ''
-    } finally {
-        $ErrorActionPreference = $previousErrorAction
-    }
-    return ''
-}
-
 function Get-SimGateToolchain {
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
@@ -227,25 +207,25 @@ function Get-SimGateToolchain {
     if ($JavaHome) {
         $javaExe = Join-Path $JavaHome 'bin\java.exe'
         if (Test-Path -LiteralPath $javaExe) {
-            $java = Get-SimGateCommandFirstLine -Exe $javaExe -Arguments @('-version')
+            $java = ((& $javaExe -version 2>&1 | Select-Object -First 1) -as [string]).Trim()
         }
     }
     $pythonVersion = ''
     if ($python) {
-        $pythonVersion = Get-SimGateCommandFirstLine -Exe $python -Arguments @('--version')
+        $pythonVersion = ((& $python --version 2>&1 | Select-Object -First 1) -as [string]).Trim()
     }
     $pnpmVersion = ''
     if ($pnpm) {
-        $pnpmVersion = Get-SimGateCommandFirstLine -Exe $pnpm -Arguments @('--version')
+        $pnpmVersion = ((& $pnpm --version 2>&1 | Select-Object -First 1) -as [string]).Trim()
     }
     $nodeVersion = ''
     if ($node) {
-        $nodeVersion = Get-SimGateCommandFirstLine -Exe $node -Arguments @('--version')
+        $nodeVersion = ((& $node --version 2>&1 | Select-Object -First 1) -as [string]).Trim()
     }
     $gitVersion = ''
     $git = Resolve-SimGateCommand -Name 'git.exe'
     if ($git) {
-        $gitVersion = Get-SimGateCommandFirstLine -Exe $git -Arguments @('--version')
+        $gitVersion = ((& $git --version 2>&1 | Select-Object -First 1) -as [string]).Trim()
     }
     $adbFallback = @()
     if ($AndroidHome) { $adbFallback += (Join-Path $AndroidHome 'platform-tools\adb.exe') }

@@ -58,26 +58,18 @@ function Invoke-CapturedScript {
         [string[]]$ScriptArgs = @(),
         [Parameter(Mandatory = $true)][string]$LogPath
     )
-    # Native stderr redirected with 2>&1 becomes an error record under Windows PowerShell 5.1;
-    # keep Continue locally so child diagnostics are captured instead of aborting the run.
-    $previousErrorAction = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        $watch = [System.Diagnostics.Stopwatch]::StartNew()
-        $global:LASTEXITCODE = 0
-        $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ScriptPath @ScriptArgs 2>&1
-        $code = $LASTEXITCODE
-        $watch.Stop()
-        if ($null -eq $code) { $code = 1 }
-        $text = ($output | Out-String)
-        [IO.File]::WriteAllText($LogPath, $text, (New-Object System.Text.UTF8Encoding($false)))
-        return [pscustomobject]@{
-            exit_code = [int]$code
-            duration_s = [math]::Round($watch.Elapsed.TotalSeconds, 2)
-            log = $LogPath
-        }
-    } finally {
-        $ErrorActionPreference = $previousErrorAction
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $global:LASTEXITCODE = 0
+    $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ScriptPath @ScriptArgs 2>&1
+    $code = $LASTEXITCODE
+    $watch.Stop()
+    if ($null -eq $code) { $code = 1 }
+    $text = ($output | Out-String)
+    [IO.File]::WriteAllText($LogPath, $text, (New-Object System.Text.UTF8Encoding($false)))
+    return [pscustomobject]@{
+        exit_code = [int]$code
+        duration_s = [math]::Round($watch.Elapsed.TotalSeconds, 2)
+        log = $LogPath
     }
 }
 
@@ -88,34 +80,28 @@ function Invoke-CapturedCommand {
         [Parameter(Mandatory = $true)][string]$WorkingDirectory,
         [Parameter(Mandatory = $true)][string]$LogPath
     )
-    $previousErrorAction = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $global:LASTEXITCODE = 0
+    $code = 1
+    $output = $null
+    Push-Location $WorkingDirectory
     try {
-        $watch = [System.Diagnostics.Stopwatch]::StartNew()
-        $global:LASTEXITCODE = 0
+        $output = & $FilePath @Arguments 2>&1
+        $code = $LASTEXITCODE
+    } catch {
+        $output = @("ERROR: " + $_.Exception.Message)
         $code = 1
-        $output = $null
-        Push-Location $WorkingDirectory
-        try {
-            $output = & $FilePath @Arguments 2>&1
-            $code = $LASTEXITCODE
-        } catch {
-            $output = @("ERROR: " + $_.Exception.Message)
-            $code = 1
-        } finally {
-            Pop-Location
-        }
-        $watch.Stop()
-        if ($null -eq $code) { $code = 1 }
-        $text = ($output | Out-String)
-        [IO.File]::WriteAllText($LogPath, $text, (New-Object System.Text.UTF8Encoding($false)))
-        return [pscustomobject]@{
-            exit_code = [int]$code
-            duration_s = [math]::Round($watch.Elapsed.TotalSeconds, 2)
-            log = $LogPath
-        }
     } finally {
-        $ErrorActionPreference = $previousErrorAction
+        Pop-Location
+    }
+    $watch.Stop()
+    if ($null -eq $code) { $code = 1 }
+    $text = ($output | Out-String)
+    [IO.File]::WriteAllText($LogPath, $text, (New-Object System.Text.UTF8Encoding($false)))
+    return [pscustomobject]@{
+        exit_code = [int]$code
+        duration_s = [math]::Round($watch.Elapsed.TotalSeconds, 2)
+        log = $LogPath
     }
 }
 
@@ -275,20 +261,13 @@ function Invoke-FinalReport {
     $reportScript = Join-Path $RepoRoot 'scripts\sim-gate\report.py'
     $reportLog = Join-Path $logsDir 'report.log'
     $python = Resolve-SimGatePython -RepoRoot $RepoRoot
-    $previousErrorAction = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $code = 3
-    try {
-        $watch = [System.Diagnostics.Stopwatch]::StartNew()
-        $global:LASTEXITCODE = 0
-        $output = & $python -B $reportScript --workspace $runRoot --manifest $Manifest 2>&1
-        $code = $LASTEXITCODE
-        $watch.Stop()
-        if ($null -eq $code) { $code = 3 }
-        [IO.File]::WriteAllText($reportLog, (($output | Out-String)), (New-Object System.Text.UTF8Encoding($false)))
-    } finally {
-        $ErrorActionPreference = $previousErrorAction
-    }
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $global:LASTEXITCODE = 0
+    $output = & $python -B $reportScript --workspace $runRoot --manifest $Manifest 2>&1
+    $code = $LASTEXITCODE
+    $watch.Stop()
+    if ($null -eq $code) { $code = 3 }
+    [IO.File]::WriteAllText($reportLog, (($output | Out-String)), (New-Object System.Text.UTF8Encoding($false)))
     Write-Host ("SIM-GATE {0} exit={1} reports={2}" -f $Mode, $code, $workspace.Reports)
     return [int]$code
 }
@@ -557,20 +536,13 @@ if ($diagnostic) {
             '-B', $auditScript, '--apk', $apkPath, '--manifest', $Manifest, '--out', $auditOut,
             '--commit', $commit, '--branch', $branch, '--build-meta', $buildMetaPath, '--build-gradle', $gradleFile
         )
-        $previousErrorAction = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        $auditCode = 3
-        try {
-            $watch = [System.Diagnostics.Stopwatch]::StartNew()
-            $global:LASTEXITCODE = 0
-            $auditOutput = & $PythonExe @auditArgs 2>&1
-            $auditCode = $LASTEXITCODE
-            $watch.Stop()
-            if ($null -eq $auditCode) { $auditCode = 3 }
-            [IO.File]::WriteAllText($auditLog, (($auditOutput | Out-String)), (New-Object System.Text.UTF8Encoding($false)))
-        } finally {
-            $ErrorActionPreference = $previousErrorAction
-        }
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        $global:LASTEXITCODE = 0
+        $auditOutput = & $PythonExe @auditArgs 2>&1
+        $auditCode = $LASTEXITCODE
+        $watch.Stop()
+        if ($null -eq $auditCode) { $auditCode = 3 }
+        [IO.File]::WriteAllText($auditLog, (($auditOutput | Out-String)), (New-Object System.Text.UTF8Encoding($false)))
         $topology.release.exit_code = [int]$auditCode
         $topology.release.log = $auditLog
         $topology.release.apk = $apkPath
