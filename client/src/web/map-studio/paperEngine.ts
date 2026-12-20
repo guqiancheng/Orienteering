@@ -3175,7 +3175,7 @@ export class MapStudioEngine {
     this.gpxData = null;
   }
 
-  /* ───────── 矢量编辑：填写或使边界 / 合并 / 挖洞裁剪 ───────── */
+  /* ───────── 矢量编辑：填充 / 仅描边 / 合并 / 挖洞裁剪 ───────── */
 
   private absArea(primary: paper.Item): number {
     try {
@@ -3273,9 +3273,9 @@ export class MapStudioEngine {
     }
 
     if (objSym.kind === 'area' && active.kind === 'area') {
-      this.toast('当前画笔是面符号；请先选择一个线符号，才能将面对象「使边界」为轮廓线', 'warn');
+      this.toast('当前画笔是面符号；请先选择一个线符号，才能将面对象「仅描边」为轮廓线', 'warn');
     } else if (objSym.kind === 'line' && active.kind === 'line') {
-      this.toast('当前画笔是线符号；请先选择一个面符号，才能将闭合线「填写」为面', 'warn');
+      this.toast('当前画笔是线符号；请先选择一个面符号，才能将闭合线「填充」为面', 'warn');
     } else {
       this.toast(
         '「填充 / 仅描边」适用于：面对象 + 线符号（仅描边），或闭合线对象 + 面符号（填充为面）',

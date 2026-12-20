@@ -123,7 +123,7 @@ export function EventCoursePage() {
       <header className="relative z-20 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-tactical-border bg-[var(--tactical-glass-strong,rgba(17,19,24,0.88))] px-4 py-3 backdrop-blur-xl sm:px-6">
         <div className="min-w-0 flex-1">
           <p className="text-xs font-bold uppercase tracking-widest text-tactical-muted">
-            Orienteering · 网页制图端
+            Orienteering · 网页管理端
           </p>
           <h1 className="mt-0.5 truncate text-lg font-bold sm:text-xl">
             {event ? `路线编辑 · ${event.name}` : '路线编辑'}
