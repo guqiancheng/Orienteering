@@ -6,7 +6,7 @@
 
 - **当前持有人**：2026-12-20（UTC+8）负责人指定本 Antigravity 会话接管主控台；前持有人已停止派发、转交和主控写入。接管前 master 为 `d26fb31`、主目录 clean；未合并分支与现场保留待核实，不因此变更任务状态。此前持有人写入前须核对本记录。
 - **分项验收现场**：负责人批准前置 `60051a5` 与 R3 `3dad7d3` 合入，三份验收文档冲突按 R3 逐设备恢复口径解决，合入 commit `ed6707d`；代码树与 R3 一致。正式验收未启动；业务可行性探针尚需同候选真实证据，历史报告保留原位。
-- **独立验收历史现场**：原独立工具工作树 `C:/Users/Administrator/.codex/worktrees/v2-release-acceptance/Orienteering`（`15aeaa9`）及原始报告保留；负责人已批准工具前置恢复并随 `ed6707d` 合入 master。统一报告 SHA-256 清单位于 `C:/Users/Administrator/.codex/tmp/orienteering-acceptance-handoff-75d685a.json`。
+- **独立验收历史现场**：原独立工具工作树 `C:/Users/Administrator/.codex/worktrees/v2-release-acceptance/Orienteering`（`15aeaa9`）已注销 Git worktree（仅目录因 Windows 长路径残留，分支 `codex/v2-release-acceptance` 保留）；负责人已批准工具前置恢复并随 `ed6707d` 合入 master。统一报告 SHA-256 清单位于 `C:/Users/Administrator/.codex/tmp/orienteering-acceptance-handoff-75d685a.json`。
 - **本机构建与真机工具链**：JDK `C:/Users/Administrator/.jdks/ms-21.0.10`；`ANDROID_HOME` `C:/Users/Administrator/AppData/Local/Android/Sdk`；ADB `C:/Users/Administrator/AppData/Local/Android/Sdk/platform-tools/adb.exe`；常用测试机 小米 17 Ultra（ADB `8ef364e5`）、小米 12 Ultra（ADB `ca3b0b06`）。调试包构建：在 `client` 执行 `pnpm run build:mobile`、`pnpm exec cap sync android`，在 `client/android` 执行 `gradlew.bat assembleDebug`；安装前确认手机无在途拍摄/上传，禁止默认清空数据。
 - **本地预览服务**（观察记录，使用前复核）：前端 Vite `127.0.0.1:5173`，后端 uvicorn `127.0.0.1:18000`（`DATA_DIR=server/data`，管理员口令见根 `.env`）。
 - **运行隔离**：SIM-PC 预留 15661/15662、18661/18662，SIM-DEVICE 独占双机及 15663/18663，目录分别在 %USERPROFILE%/.codex/tmp/orienteering-sim/pc 和 device 下按运行分开。
@@ -19,7 +19,7 @@
   6. `SIM-PC` R2 — worktree `C:/Users/Administrator/.codex/worktrees/sim-pc/Orienteering`（HEAD `9841292`，clean）、分支 `feat/sim-pc`、收件箱 `docs/reviews/inbox/`（R1/R2 报告，忽略目录）。
   7. `SIM-GATE` R3 — worktree `C:/Users/Administrator/.codex/worktrees/sim-gate/Orienteering`（HEAD `5f95007`，clean）、分支 `feat/sim-gate`、收件箱 `docs/reviews/inbox/`（R1/R2/R3 报告，忽略目录）。
   8. `V2-TRACK-ORDER-FIX` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-track-order-fix/Orienteering`（HEAD `743557e`，clean）、分支 `feat/v2-track-order-fix`、收件箱 `docs/reviews/inbox/`（R1 报告，忽略目录）；检验临时副本 `C:/Users/Administrator/AppData/Local/Temp/track-review-9a78f07b10744578a16b9ab8571dcedc`。
-  9. `V2-DEVICE-DIAGNOSTICS` R1 — 移植候选 worktree `C:/Users/Administrator/.codex/tmp/v2-device-integration-candidate`、分支 `codex/v2-device-integration`（HEAD `7bd2805`）及收件箱报告；原开发 worktree `C:/Users/Administrator/.codex/worktrees/v2-device-diagnostics/Orienteering`、分支 `codex/v2-device-diagnostics`（HEAD `db6283a`）及原收件箱报告，原开发分支未整体合入，仅移植差异已合入；清理前按归属和祖先关系单独核实，不能按已合并分支自动删除。
+  9. `V2-DEVICE-DIAGNOSTICS` R1 — 移植候选 worktree `v2-device-integration-candidate` 与已合并分支 `codex/v2-device-integration`（`7bd2805`）已清理；原开发 worktree `v2-device-diagnostics` 已注销释放名额，未整体合入分支 `codex/v2-device-diagnostics`（`db6283a`）保留。
   10. `V2-STAGED-ACCEPTANCE` R3 — 任务 worktree `C:/Users/Administrator/.codex/worktrees/v2-staged-acceptance/Orienteering`、分支 `codex/v2-staged-acceptance`（HEAD `3dad7d3`）及 R1–R3 收件箱；合入候选 worktree `C:/Users/Administrator/.codex/tmp/v2-staged-merge-candidate`、分支 `codex/v2-staged-merge-candidate`（HEAD `ed6707d`）。快速合入，清理延后；既有外部验收证据和未合并独立验收工作树不在此清理范围。
   11. `V2-ATHLETE-TRACK-AUTOLOAD` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-autoload` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-autoload/Orienteering` 仍存在，归属及清理由主控台复核。
   12. `V2-ATHLETE-TRACK-REALMAP` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-realmap` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-realmap/Orienteering` 仍存在，归属及清理由主控台复核。
