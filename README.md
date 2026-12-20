@@ -1,37 +1,54 @@
-# Orienteering — 校园定向越野制图与赛事系统
+# Orienteering — 校园定向越野赛事系统
 
-面向学校运动会定向越野比赛的系统：管理员在网页端基于高德在线地图选点制图，或使用**无高德图片制图**（上传 JPG/PNG 旧底图或成品图，全流程不加载高德、无需高德 Key）结合 **App 离线采点**生成高清可打印比赛地图与点标卡片；选手使用 Android App 扫码免注册参赛，按顺序拍照打卡，GPS 与本地 OCR 双重判分；管理员在 App 内完成草稿离线采点、现场监控、核时、仲裁与关赛，网页端提供只读历史榜单。v1.2 起，比赛地图增加正北参考网格、分段距离标注与路线分段表；App 提供纯离线定向指南针（赛前自检、锁定方向、全屏表盘），指南针不参与判分与上传。v1.3 起，新增无高德图片制图（旧底图/成品图）与 App 离线采点（断网本机留存、集合管理与联网幂等上传）。v2.0–v2.2 起，新增队员模式与轻量模式同场混排、网页「队员管理」（建档、编辑、停用、重置口令与 CSV 批量导入）与单人「个人战绩」页、历史详情全员参赛明细 / 参与模式筛选 / 赛后复用训练开关 / 一键清理本场过期原片、非草稿赛事「教练分析台」（正式赛 / 训练 / 对比轨迹热力叠图、IMAGE 像素配准精度、分段绕行系数、停顿热点与按需懒加载的分段回放）以及战报长图可选轨迹热力缩略图。
+从地图制作、手机打卡到成绩仲裁和轨迹复盘，覆盖一场校园定向赛的完整流程。Web 管理端与 Capacitor Android 客户端共用 FastAPI 后端；支持在线地图和离线图片制图。
 
-## 快速了解
+![赛事个人轨迹在线地图回放](docs/images/showcase/01-record-replay-online.png)
 
-- [项目图文介绍（3 分钟了解系统）](docs/SHOWCASE.md) — 从实时赛事指挥台、个人轨迹回放，到手机打卡与赛后分析。
+| 图片地图回放 | 教练分析台 |
+| --- | --- |
+| ![图片地图回放](docs/images/showcase/02-record-replay-image.png) | ![教练分析台](docs/images/showcase/03-coach-analysis.png) |
+| **运动员趋势** | **图片地图制图** |
+| ![运动员趋势](docs/images/showcase/04-athlete-trends.png) | ![图片地图制图](docs/images/showcase/08-image-course-editor.png) |
 
-## 使用指南
+[查看完整图文介绍](docs/SHOWCASE.md) · [管理员指南](docs/user-guides/admin.md) · [选手指南](docs/user-guides/player.md) · [更新记录](CHANGELOG.md)
 
-- [管理员使用指南](docs/user-guides/admin.md)
-- [选手使用指南](docs/user-guides/player.md)
-- [运动员立式海报与六页 A5 小册子](docs/user-guides/player-illustrated/guide-v2.html)
-  （界面示意版，非真实截图）
+## 核心工程难点与量化指标
 
-## 项目文档
+- **移动端连续采集**：Android 锁屏定位服务、离线分段持久化与弱网续传；双真机正式自动验收仍待通过，不能将设计能力等同于 Gate 通过。
+- **地图与轨迹对齐**：WGS-84 与 GCJ-02 坐标转换；图片地图采用 3 点相似变换或 4 点及以上仿射矩阵配准。
+- **混排并发**：G27 在 50 人混排、150 次上传、25 条轨迹及关赛竞争场景中记录零错乱；这是指定测试场景结果，不代表任意负载保证。
+- **分析性能**：G28 的 90,000 点三次采样 p95 为 1,160.91 ms，SQLite 原生内存峰值 8.53 MB；数据来自候选 `82fc8b3` 的基准报告，机器与数据规模会影响结果。详见 [任务记录](docs/TASKS.csv) 和 [门禁索引](docs/testing/v2-gates-reference.md)。
+- **契约与验收**：OpenAPI 与生成的 TypeScript 类型执行严格零漂移检查；无人值守双真机自动门禁按同一候选、同批次分项取证，正式放行条件见 [验收指南](docs/testing/v2-acceptance-guide.md)。
 
-- [v1.8.1 更新说明](docs/releases/v1.8.1.md)
-- [v1.8.0 更新说明](docs/releases/v1.8.0.md)
-- [v1.7.1 更新说明](docs/releases/v1.7.1.md)
-- [v1.7.0 更新说明](docs/releases/v1.7.0.md)
-- [v1.5.0 更新说明](docs/releases/v1.5.0.md)
-- [产品需求](docs/PRD.md)
-- [技术方案与接口契约](docs/TECH_PLAN.md)
-- [v2 自动化 Gate 清单与实测映射](docs/testing/v2-gates.md)
-- [v2 设计与实现方案（历史与队员模式）](docs/design-proposals/history-and-member-mode.md)
-- [运动员图解设计记录](docs/user-guides/player-illustrated/DESIGN-LOG.md)
+## 系统架构
 
-## 授权与声明
+```mermaid
+flowchart LR
+  Web[Web 管理端] --> API[FastAPI]
+  App[Capacitor Android] --> API
+  App --> Local[本地轨迹与续传]
+  API --> DB[(SQLite WAL)]
+  API --> Files[地图与媒体存储]
+  API --> Align[坐标与像素配准引擎]
+  Align --> Render[地图渲染与分析]
+  Files --> Render
+  Render --> Web
+```
 
-- [MIT 许可证](LICENSE)
-- [第三方资源说明](THIRD_PARTY_NOTICES.md)
+## 快速启动
 
-## 环境要求
+需要 Python 3.10+、uv、Node.js 20+ 与 pnpm 11+；在仓库根目录配置 `.env` 后分别启动两个终端：
+
+```bash
+cp .env.example .env
+cd server && uv sync && uv run alembic upgrade head && uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
+cd client && pnpm install && pnpm dev:web  # 另一个终端，从仓库根目录运行
+```
+
+<details>
+<summary>环境配置、部署与开发说明</summary>
+
+### 环境要求
 
 | 组件 | 要求 |
 | --- | --- |
@@ -97,7 +114,7 @@ uv run --project server python scripts/seed_demo.py ... --reset
 | 【演示】短距离冲刺·已结束 | ENDED | 6 个点标、8 条记录：VALID 已确认 / 锁榜 / 核时批准 / 同用时并列、INVALID 申诉驳回、弃权、DNF、强制关赛缺件 |
 | 【演示】中距离·草稿 | DRAFT | 9 个点标，可用于制图编辑器演示 |
 
-- 演示赛事 App 管理员 PIN 默认 `246810`（`--admin-pin` 可改）；网页登录口令由 `ADMIN_PASSWORD` 环境变量配置。
+- 演示赛事 App 管理员 PIN 可通过 `--admin-pin` 配置；网页登录口令由 `ADMIN_PASSWORD` 环境变量配置。
 - `--public-base-url` 会写入参赛二维码，必须填手机实际可达的地址。
 - 启动服务时把 `DATA_DIR`、`DATABASE_URL` 指向同一隔离目录即可读取演示数据；多任务并行时每个 worktree 使用独立目录与端口。
 - 演示库由脚本直接建表（`Base.metadata.create_all`），**没有 `alembic_version`**，属一次性库：请勿对其执行 `uv run alembic upgrade head`（会因表已存在报错）；需要重建时删除整个隔离目录即可。
@@ -158,43 +175,9 @@ v2.0 起，网页历史详情提供「清理本场过期原片」（`purge-media
 5. 通知选手与工作人员清理本机赛事照片、缓存、下载及分享副本，并逐一核实。
 6. 演示环境的演示数据：`seed_demo.py --reset` 是“删除演示赛事后立即重建”，并非单纯清除；如只需彻底清除，直接删除 `--data-dir` 指向的整个隔离目录（含数据库、媒体与产物文件）即可。
 
-## 测试
 
-分层测试规范见 TECH_PLAN §6.3，重型操作错峰执行：
+</details>
 
-```bash
-# 轻量（每个小功能收尾一次）
-cd server && uv run pytest -m "not heavy"
-cd client && pnpm test          # vitest 单元测试
-pnpm typecheck
+## 文档与协作
 
-# 重型（大批调整后或合入前统一执行）
-cd server && uv run pytest -m heavy
-cd client && pnpm test:e2e --config tests/e2e/playwright.config.ts  # Playwright
-
-# v2 真机回归前自动化门禁统一汇总（G01–G31，严格要求退出码 0 且强制 skipped == 0）
-powershell -ExecutionPolicy Bypass -File scripts/run_pre_device_gates.ps1
-# 聚焦排查可传 -Gates G27,G28,G31；报告输出到隔离根 pre-device-gates-report.md / .json
-
-# v2 统一无人值守验收（同一干净候选提交；仅 Release 可签收）
-powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Mode Quick      # 全链路快速诊断
-powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Mode Release    # 正式放行
-powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Mode Diagnostic -Scenario D05  # 聚焦排查
-# 报告写到外部运行根 reports/：acceptance.md、acceptance.json、coverage.json、release-audit.json、evidence.sha256
-```
-
-- 统一门禁脚本会自动准备隔离运行根（默认 `%TEMP%\orienteering-pre-device-gates`），输出 commit、环境版本、逐 Gate 通过数 / 跳过数 / 耗时 / 性能阈值（含 G27 50 人混排并发、G28 90000 点分析 3 次采样 p95 < 1.5s 与 SQLite 原生内存探针）及失败步骤日志尾部。
-- v2 GATE-V2.2-AUTO 的 G27 / G28 / G31 重型用例已随仓库提供：`server/tests/heavy/test_g27_mixed_concurrency.py`、`server/tests/heavy/test_g28_analysis_perf.py`、`client/tests/e2e/v2-pre-device-gates.spec.ts`；G31 使用隔离 `IMAGE` 演示赛事，无需高德 Key。
-- 统一无人值守验收 `scripts/run_v2_acceptance.ps1` 在仓库外新建运行根，串联 L0 `G01–G31`（G27/G28 单独运行）、L1 SIM-PC `S01–S06`、L2 SIM-DEVICE 双真机 `D01–D06` 与 R Release APK 审计 `R01–R03`（applicationId、非调试、HTTPS/明文/混合内容、无测试桥/素材/附加权限/导出组件/调试入口、基线与签名/提交/版本/工具链绑定）；`Release` 模式要求强制项全部通过、失败与 `skipped = 0`、双机各锁屏 5 分钟（300s）且覆盖率/采样完整率 `≥95%`、`release_eligible = true`，无签名材料仅诊断并以 `BLOCKED_ENV` 阻断。退出码：`0 PASS / 1 NEEDS_FIX / 2 BLOCKED_ENV / 3 INVALID_EVIDENCE / 4 RESTORE_FAILED`。详见 `docs/testing/v2-simulation-acceptance.md`。
-- 汇总判定与 Release 审计的轻量单测：`python -B -m unittest scripts/sim-gate/test_report.py scripts/sim-gate/test_release_audit.py`。
-
-## 已知限制与待办
-
-- `PUBLIC_BASE_URL` 留空时，手机可能无法访问请求主机或自动探测到的地址。多网卡、VPN 环境建议显式配置，公网部署须指定固定可信的 HTTPS 地址。
-- 选手版路线旁及底表显示按 PDF 实际输出尺寸换算的纸面厘米（保留一位小数），工作人员版路线旁仍显示实际米数。
-- 全屏指南针支持横屏双列布局，空间不足时可滚动查看表盘与操作按钮。
-- 图片制图模式仅接收 JPG / PNG 底图（不支持直接上传 PDF），全程不加载高德、无需配置高德 Key；需先配齐全部点位圆心才可生成整套产物。
-- App 离线采点集合仅保存在本机，不会自动联网上传；已上传集合为只读，如需修改需复制为新集合后编辑并重新上传。
-- Playwright 的旧版高德选点与出图用例（`admin-flow.spec.ts`）缺少高德配置时会跳过；v2 G31 用例（`v2-pre-device-gates.spec.ts`）使用隔离 `IMAGE` 赛事，不依赖高德。
-- 网页「清理本场过期原片」只覆盖服务器原片与逐点定位，个人轨迹清理只删除该队员的连续轨迹分段；已下载、转发或设备本地留存的副本仍需管理员人工清点回收。
-- G17 / G18 的原生设备层已由 SIM-DEVICE 双真机场景自动覆盖（`D01`/`D06`/`D04` 锁屏驻留与 `D05` 受控强杀/重启），由 `scripts/run_v2_acceptance.ps1 -Mode Release` 统一汇总签收；不再设置人工功能点测或户外人工跑测，人工仅按需审查 UI 视觉风格。
+[产品需求](docs/PRD.md) · [技术方案](docs/TECH_PLAN.md) · [自动验收](docs/testing/v2-acceptance-guide.md) · [门禁与用例](docs/testing/v2-gates-reference.md) · [协作规则](AGENTS.md) · [协作手册](docs/PLAYBOOK.md) · [任务表](docs/TASKS.csv) · [许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)

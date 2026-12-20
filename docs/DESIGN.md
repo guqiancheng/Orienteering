@@ -1,6 +1,6 @@
 # 视觉与共享组件规范
 
-M1-3 风格提案，供 Gate 1 人工确认；静态预览见 [ui_demo.html](ui_demo.html)，组件实现见 `client/src/shared/ui/`。预览为示意数据，不代表比赛状态或业务流程已经实现。
+M1-3 风格提案，供 Gate 1 人工确认；组件实现见 `client/src/shared/ui/`。
 
 ## 方向与适用场景
 
