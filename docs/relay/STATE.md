@@ -23,4 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | — | — | — | — | 在途：SEED-DEMO-FIX / DOCS-BATTERY-GUIDE | — | — | DOCS-OPEN-T-POLISH（d0cae25）已快速合入待清理 | 2026-12-21 |
+| — | — | — | — | — | 无在途任务 | — | — | DOCS-OPEN-T-POLISH（d0cae25）/ DOCS-BATTERY-GUIDE（85b1d41）/ SEED-DEMO-FIX（b30560a）均已快速合入待清理 | 2026-12-21 |
