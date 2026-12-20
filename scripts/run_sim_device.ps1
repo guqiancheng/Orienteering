@@ -182,6 +182,8 @@ try {
         }
         $argString = (($Arguments | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' ')
         $p = Start-Process -FilePath $resolved -ArgumentList $argString -WorkingDirectory $WorkDir -NoNewWindow -PassThru -RedirectStandardOutput ($buildLog + '.out') -RedirectStandardError ($buildLog + '.err')
+        # PS 5.1: without -Wait the Process object only caches ExitCode when its handle is read before exit.
+        $null = $p.Handle
         $p.WaitForExit()
         $out = ''
         if (Test-Path ($buildLog + '.out')) { $out += [IO.File]::ReadAllText($buildLog + '.out') }
