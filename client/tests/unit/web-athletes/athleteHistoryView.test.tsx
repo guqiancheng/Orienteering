@@ -292,6 +292,7 @@ describe('athlete history rendering', () => {
         <table>
           <tbody>
             <AthleteRecordRow
+              athleteId={5}
               record={makeSummary({
                 kind: 'RACE',
                 id: 1,
@@ -328,6 +329,7 @@ describe('athlete history rendering', () => {
         <table>
           <tbody>
             <AthleteRecordRow
+              athleteId={5}
               record={makeSummary({ kind: 'RACE', id: 2, outcome: 'VALID', phase: 'CLOSED' })}
               historyGroup={null}
               distanceM={null}
@@ -344,6 +346,7 @@ describe('athlete history rendering', () => {
         <table>
           <tbody>
             <AthleteRecordRow
+              athleteId={5}
               record={makeSummary({
                 kind: 'TRAINING',
                 id: 3,
@@ -434,13 +437,17 @@ describe('athlete history rendering', () => {
     expect(html).toContain('正在加载队员战绩...');
   });
 
-  it('renders cross-page source links for race and training records and falls back when event_id is invalid', () => {
-    const renderRow = (overrides: Partial<AthleteRunSummary> & Pick<AthleteRunSummary, 'kind' | 'id'>) =>
+  it('links race and training records to the athlete record detail page and falls back when ids are invalid', () => {
+    const renderRow = (
+      overrides: Partial<AthleteRunSummary> & Pick<AthleteRunSummary, 'kind' | 'id'>,
+      athleteId = 9,
+    ) =>
       renderToStaticMarkup(
         <MemoryRouter>
           <table>
             <tbody>
               <AthleteRecordRow
+                athleteId={athleteId}
                 record={makeSummary(overrides)}
                 historyGroup="A组"
                 distanceM={2000}
@@ -459,7 +466,7 @@ describe('athlete history rendering', () => {
       provisional: false,
       effective_duration_ms: 600_000,
     });
-    expect(endedRaceHtml).toContain('href="/history/12"');
+    expect(endedRaceHtml).toContain('href="/athletes/9/records/RACE/1"');
 
     const liveRaceHtml = renderRow({
       kind: 'RACE',
@@ -470,7 +477,7 @@ describe('athlete history rendering', () => {
       provisional: true,
       effective_duration_ms: 600_000,
     });
-    expect(liveRaceHtml).toContain('href="/events/13"');
+    expect(liveRaceHtml).toContain('href="/athletes/9/records/RACE/2"');
 
     const trainingHtml = renderRow({
       kind: 'TRAINING',
@@ -480,15 +487,18 @@ describe('athlete history rendering', () => {
       training_status: 'SUBMITTED',
       outcome: 'VALID',
     });
-    expect(trainingHtml).toContain('href="/events/14/analysis?scope=TRAINING"');
+    expect(trainingHtml).toContain('href="/athletes/9/records/TRAINING/3"');
 
-    const invalidIdHtml = renderRow({
-      kind: 'RACE',
-      id: 4,
-      event_id: 0,
-      event_status: 'ENDED',
-      outcome: 'VALID',
-    });
+    const invalidIdHtml = renderRow(
+      {
+        kind: 'RACE',
+        id: 4,
+        event_id: 12,
+        event_status: 'ENDED',
+        outcome: 'VALID',
+      },
+      0,
+    );
     expect(invalidIdHtml).not.toContain('<a ');
     expect(invalidIdHtml).toContain('校园定向赛');
   });

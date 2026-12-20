@@ -1,0 +1,1368 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Download,
+  Image as ImageIcon,
+  Pause,
+  Play,
+  RotateCcw,
+  ShieldAlert,
+} from 'lucide-react';
+import { Badge, Button, Card } from '../../shared/ui';
+import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard } from '../ui';
+import {
+  WEB_ROUTES,
+  athleteHistoryPath,
+  eventCoachAnalysisPath,
+  eventDetailPath,
+} from '../paths';
+import { AdminLayout } from './AdminLayout';
+import {
+  fetchAdminAthleteRecordPoster,
+  getAdminAthleteRecordDetail,
+  getTrackSegments,
+  type AthleteRecordCheckpoint,
+  type AthleteRecordComparison,
+  type AthleteRecordControl,
+  type AthleteRecordDetail,
+  type AthleteRecordReview,
+  type AthleteRunSummary,
+  type TrackOwnerType,
+  type TrackSegments,
+} from './adminApi';
+import { useAdminFailure } from './useAdminFailure';
+import { EntryModeBadge, formatDurationMs, formatPace } from './HistoryPage';
+import {
+  ATHLETE_KIND_META,
+  TRACK_STATUS_META,
+  classifyAthleteRecord,
+  computePaceSecPerKm,
+  effectiveDurationMs,
+  recordTimestamp,
+  type BadgeTone,
+} from './athleteHistoryView';
+import { formatMeters, formatTimestamp } from './view';
+import {
+  REPLAY_SPEED_OPTIONS,
+  advanceReplayTimeline,
+  buildReplayTrack,
+  createSchematicFrame,
+  formatReplayClock,
+  groupReplaySegments,
+  replayFrameAt,
+  wgs84ToGcj02,
+  type ReplayFrame,
+  type ReplayPoint,
+  type ReplaySpeed,
+  type ReplayTrack,
+  type SchematicFrame,
+} from '../analysis';
+import { haversineM } from '../../shared/geo/haversine';
+
+export type RecordKind = 'RACE' | 'TRAINING';
+
+export function normalizeRecordKind(value?: string | null): RecordKind | null {
+  const upper = value?.trim().toUpperCase();
+  return upper === 'RACE' || upper === 'TRAINING' ? upper : null;
+}
+
+function parsePositiveInt(value?: string): number | null {
+  if (!value || !/^\d+$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+/** 总绕行系数 = 实跑轨迹距离 / 赛事路线距离。 */
+export function computeDetourRatio(
+  actualDistanceM?: number | null,
+  routeDistanceM?: number | null,
+): number | null {
+  if (
+    typeof actualDistanceM !== 'number' ||
+    !Number.isFinite(actualDistanceM) ||
+    actualDistanceM <= 0 ||
+    typeof routeDistanceM !== 'number' ||
+    !Number.isFinite(routeDistanceM) ||
+    routeDistanceM <= 0
+  ) {
+    return null;
+  }
+  return actualDistanceM / routeDistanceM;
+}
+
+/** 带符号差值（当前用时 − 对比基准用时，毫秒）。 */
+export function formatDurationDeltaMs(ms?: number | null): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '—';
+  if (Math.abs(ms) < 50) return '持平';
+  return ms > 0 ? `+${formatDurationMs(ms)}` : `-${formatDurationMs(-ms)}`;
+}
+
+export const CLOCK_REVIEW_STATE_LABELS: Record<string, string> = {
+  NONE: '未触发核时',
+  PENDING: '待核时',
+  APPROVED: '已核准',
+  REJECTED: '核时驳回',
+};
+
+export const APPEAL_STATE_LABELS: Record<string, string> = {
+  NONE: '无申诉',
+  CONFIRMED: '已确认',
+  APPEALED: '申诉中',
+  ACCEPTED: '申诉成立',
+  REJECTED: '申诉驳回',
+  AUTO_LOCKED: '自动锁定',
+};
+
+const FAILURE_REASON_LABELS: Record<string, string> = {
+  MISSING: '缺件',
+  NOT_PASSED: '未通过',
+  OUT_OF_ORDER: '顺序错误',
+};
+
+const VERIFY_METHOD_META: Record<string, { label: string; tone: BadgeTone }> = {
+  GPS_PASS: { label: 'GPS', tone: 'success' },
+  OCR_PASS: { label: 'OCR', tone: 'neutral' },
+  PASSED: { label: '已通过', tone: 'success' },
+  MISSED: { label: '未通过', tone: 'danger' },
+};
+
+export function verifyMethodMeta(control: AthleteRecordControl): {
+  label: string;
+  tone: BadgeTone;
+} {
+  if (!control.passed) return VERIFY_METHOD_META.MISSED;
+  const method = control.verify_method ?? (control.gps_pass ? 'GPS_PASS' : control.ocr_pass ? 'OCR_PASS' : 'PASSED');
+  return VERIFY_METHOD_META[method] ?? { label: '已通过', tone: 'success' };
+}
+
+export interface PersonalStopPoint {
+  lngGcj02: number;
+  latGcj02: number;
+  durationMs: number;
+  pointCount: number;
+}
+
+/** 从完整回放轨迹中识别停顿点：同一连续区间内停留半径内持续达到阈值的点簇。 */
+export function computeStopPoints(
+  replay: ReplayTrack,
+  minDurationMs = 5_000,
+  radiusM = 4,
+): PersonalStopPoint[] {
+  const stops: PersonalStopPoint[] = [];
+  let run: ReplayPoint[] = [];
+  let anchor: ReplayPoint | null = null;
+
+  const flush = () => {
+    if (run.length >= 2 && anchor) {
+      const durationMs = run[run.length - 1].chainElapsedMs - run[0].chainElapsedMs;
+      if (durationMs >= minDurationMs) {
+        const meanLng = run.reduce((sum, point) => sum + point.lngWgs84, 0) / run.length;
+        const meanLat = run.reduce((sum, point) => sum + point.latWgs84, 0) / run.length;
+        const [lngGcj02, latGcj02] = wgs84ToGcj02(meanLng, meanLat);
+        stops.push({ lngGcj02, latGcj02, durationMs, pointCount: run.length });
+      }
+    }
+    run = [];
+    anchor = null;
+  };
+
+  for (const point of replay.points) {
+    if (!anchor || anchor.chainIndex !== point.chainIndex) {
+      flush();
+      anchor = point;
+      run = [point];
+      continue;
+    }
+    const distanceM = haversineM(
+      [anchor.lngWgs84, anchor.latWgs84],
+      [point.lngWgs84, point.latWgs84],
+    );
+    if (distanceM <= radiusM) {
+      run.push(point);
+    } else {
+      flush();
+      anchor = point;
+      run = [point];
+    }
+  }
+  flush();
+  return stops.sort((a, b) => b.durationMs - a.durationMs).slice(0, 40);
+}
+
+function buildPersonalTrackFrame(
+  replay: ReplayTrack,
+  checkpoints: AthleteRecordCheckpoint[],
+): SchematicFrame | null {
+  const extra: Array<[number, number]> = [];
+  const points = replay.points;
+  const sampleStep = Math.max(1, Math.ceil(points.length / 600));
+  for (let index = 0; index < points.length; index += sampleStep) {
+    const point = points[index];
+    extra.push(wgs84ToGcj02(point.lngWgs84, point.latWgs84));
+  }
+  const last = points[points.length - 1];
+  if (last) extra.push(wgs84ToGcj02(last.lngWgs84, last.latWgs84));
+  for (const checkpoint of checkpoints) {
+    if (
+      typeof checkpoint.lng_gcj02 === 'number' &&
+      Number.isFinite(checkpoint.lng_gcj02) &&
+      typeof checkpoint.lat_gcj02 === 'number' &&
+      Number.isFinite(checkpoint.lat_gcj02)
+    ) {
+      extra.push([checkpoint.lng_gcj02, checkpoint.lat_gcj02]);
+    }
+  }
+  return createSchematicFrame(null, extra);
+}
+
+export interface PersonalTrackCanvasProps {
+  replay: ReplayTrack;
+  frame: ReplayFrame | null;
+  checkpoints: AthleteRecordCheckpoint[];
+  stops: PersonalStopPoint[];
+}
+
+export function PersonalTrackCanvas({
+  replay,
+  frame,
+  checkpoints,
+  stops,
+}: PersonalTrackCanvasProps) {
+  const geometry = useMemo(() => {
+    const schematic =
+      buildPersonalTrackFrame(replay, checkpoints) ??
+      (createSchematicFrame([0, 0, 1, 1], []) as SchematicFrame);
+    const groups = groupReplaySegments(replay);
+    const drawStep = Math.max(1, Math.ceil(replay.points.length / 4_000));
+    const projectWgs = (lngWgs84: number, latWgs84: number) => {
+      const [lng, lat] = wgs84ToGcj02(lngWgs84, latWgs84);
+      return schematic.project(lng, lat);
+    };
+    const polylines = groups
+      .map((group) => {
+        const coordinates: string[] = [];
+        for (let index = 0; index < group.length; index += drawStep) {
+          const projected = projectWgs(group[index].lngWgs84, group[index].latWgs84);
+          coordinates.push(`${projected.x.toFixed(1)},${projected.y.toFixed(1)}`);
+        }
+        const last = group[group.length - 1];
+        if (last && (group.length - 1) % drawStep !== 0) {
+          const projected = projectWgs(last.lngWgs84, last.latWgs84);
+          coordinates.push(`${projected.x.toFixed(1)},${projected.y.toFixed(1)}`);
+        }
+        return coordinates.join(' ');
+      })
+      .filter(Boolean);
+    const projectedCheckpoints = checkpoints
+      .map((checkpoint) => {
+        if (
+          typeof checkpoint.lng_gcj02 !== 'number' ||
+          !Number.isFinite(checkpoint.lng_gcj02) ||
+          typeof checkpoint.lat_gcj02 !== 'number' ||
+          !Number.isFinite(checkpoint.lat_gcj02)
+        ) {
+          return null;
+        }
+        return {
+          checkpoint,
+          point: schematic.project(checkpoint.lng_gcj02, checkpoint.lat_gcj02),
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+    const projectedStops = stops
+      .map((stop) => ({ stop, point: schematic.project(stop.lngGcj02, stop.latGcj02) }))
+      .filter(
+        ({ point }) => Number.isFinite(point.x) && Number.isFinite(point.y),
+      );
+    const markerPoint = frame
+      ? projectWgs(frame.lngWgs84, frame.latWgs84)
+      : null;
+    return { schematic, polylines, projectedCheckpoints, projectedStops, markerPoint };
+  }, [replay, checkpoints, stops, frame]);
+
+  const { schematic, polylines, projectedCheckpoints, projectedStops, markerPoint } = geometry;
+  const stopRadius = Math.min(5, Math.max(2, Math.min(schematic.width, schematic.height) / 28));
+  const markerRadius = Math.min(4.5, Math.max(2, Math.min(schematic.width, schematic.height) / 32));
+
+  return (
+    <div className="grid gap-3" data-testid="personal-track-canvas">
+      <div className="relative overflow-hidden rounded-xl border border-tactical-border bg-tactical-surface-2">
+        <svg
+          viewBox={`0 0 ${schematic.width} ${schematic.height}`}
+          role="img"
+          aria-label={`个人轨迹回放，共 ${replay.points.length} 个轨迹点`}
+          className="block h-auto w-full"
+          style={{ maxHeight: 480 }}
+        >
+          <rect
+            x={0}
+            y={0}
+            width={schematic.width}
+            height={schematic.height}
+            fill="transparent"
+          />
+          {polylines.map((points, index) => (
+            <polyline
+              key={`personal-track-group-${index}`}
+              data-track-group={index}
+              points={points}
+              fill="none"
+              stroke="#a626aa"
+              strokeWidth={2.2}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+          {projectedCheckpoints.map(({ checkpoint, point }) => {
+            const key = `checkpoint-${checkpoint.kind}-${checkpoint.seq}`;
+            const title =
+              checkpoint.kind === 'START'
+                ? `起点${checkpoint.code ? ` · 编号 ${checkpoint.code}` : ''}`
+                : checkpoint.kind === 'FINISH'
+                  ? `终点${checkpoint.code ? ` · 编号 ${checkpoint.code}` : ''}`
+                  : `第 ${checkpoint.seq} 点${checkpoint.code ? ` · 编号 ${checkpoint.code}` : ''}`;
+            if (checkpoint.kind === 'FINISH') {
+              return (
+                <g
+                  key={key}
+                  data-checkpoint-kind="FINISH"
+                  data-checkpoint-seq={checkpoint.seq}
+                >
+                  <circle
+                    cx={point.x}
+                    cy={point.y}
+                    r={4}
+                    fill="none"
+                    stroke="#ef4444"
+                    strokeWidth={1.5}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <circle
+                    cx={point.x}
+                    cy={point.y}
+                    r={2.2}
+                    fill="none"
+                    stroke="#ef4444"
+                    strokeWidth={1.2}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <title>{title}</title>
+                </g>
+              );
+            }
+            return (
+              <g
+                key={key}
+                data-checkpoint-kind={checkpoint.kind}
+                data-checkpoint-seq={checkpoint.seq}
+              >
+                <circle
+                  cx={point.x}
+                  cy={point.y}
+                  r={checkpoint.kind === 'START' ? 3.2 : 3}
+                  fill={checkpoint.kind === 'START' ? '#10B981' : 'none'}
+                  stroke={checkpoint.kind === 'START' ? '#ffffff' : '#a626aa'}
+                  strokeWidth={1.5}
+                  vectorEffect="non-scaling-stroke"
+                />
+                <title>{title}</title>
+              </g>
+            );
+          })}
+          {projectedStops.map(({ stop, point }, index) => (
+            <g key={`stop-${index}`} data-stop-point={index}>
+              <circle
+                cx={point.x}
+                cy={point.y}
+                r={stopRadius}
+                fill="rgba(239, 68, 68, 0.28)"
+                stroke="#ef4444"
+                strokeWidth={1.4}
+                vectorEffect="non-scaling-stroke"
+              />
+              <title>{`停顿点：停留 ${(stop.durationMs / 1000).toFixed(1)} 秒`}</title>
+            </g>
+          ))}
+          {markerPoint ? (
+            <circle
+              data-testid="personal-track-replay-marker"
+              data-in-gap={frame?.inGap ? 'true' : 'false'}
+              cx={markerPoint.x}
+              cy={markerPoint.y}
+              r={markerRadius}
+              fill={frame?.inGap ? '#f59e0b' : '#10B981'}
+              stroke="#ffffff"
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+            >
+              <title>当前回放位置</title>
+            </circle>
+          ) : null}
+        </svg>
+      </div>
+      <div
+        className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-tactical-muted"
+        aria-label="个人轨迹图例"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-0.5 w-4" style={{ background: '#a626aa' }} />
+          个人轨迹
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full border" style={{ borderColor: '#a626aa' }} />
+          检查点
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full border border-tactical-danger bg-tactical-surface-2" />
+          停顿点
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full bg-tactical-green" />
+          当前位置
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export interface RecordReplayControlsProps {
+  replay: ReplayTrack;
+  frame: ReplayFrame | null;
+  playing: boolean;
+  speed: ReplaySpeed;
+  playbackMs: number;
+  onToggle: () => void;
+  onReset: () => void;
+  onSpeedChange: (speed: ReplaySpeed) => void;
+  onScrub: (timelineMs: number) => void;
+}
+
+export function RecordReplayControls({
+  replay,
+  frame,
+  playing,
+  speed,
+  playbackMs,
+  onToggle,
+  onReset,
+  onSpeedChange,
+  onScrub,
+}: RecordReplayControlsProps) {
+  const totalPoints = replay.points.length;
+  const safePlaybackMs = Math.max(0, Math.min(playbackMs, replay.playbackDurationMs));
+  return (
+    <div className="grid gap-3" data-testid="personal-track-replay-controls">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          variant="secondary"
+          data-testid="record-replay-toggle"
+          disabled={totalPoints < 2 || replay.playbackDurationMs <= 0}
+          onClick={onToggle}
+        >
+          {playing ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
+          {playing ? '暂停' : '播放'}
+        </Button>
+        <Button variant="secondary" data-testid="record-replay-reset" onClick={onReset}>
+          <RotateCcw size={16} aria-hidden="true" />
+          重置
+        </Button>
+        <label htmlFor="record-replay-speed" className="text-xs text-tactical-muted">
+          倍速
+        </label>
+        <select
+          id="record-replay-speed"
+          data-testid="record-replay-speed"
+          value={speed}
+          onChange={(event) => onSpeedChange(Number(event.target.value) as ReplaySpeed)}
+          className="min-h-10 rounded-lg border border-tactical-border bg-tactical-surface-2 px-2 text-xs text-tactical-ink"
+        >
+          {REPLAY_SPEED_OPTIONS.map((option) => (
+            <option key={option} value={option}>
+              {option}×
+            </option>
+          ))}
+        </select>
+        <label htmlFor="record-replay-progress" className="sr-only">
+          回放进度
+        </label>
+        <input
+          id="record-replay-progress"
+          data-testid="record-replay-progress"
+          type="range"
+          min={0}
+          max={replay.playbackDurationMs}
+          step={100}
+          value={Math.round(safePlaybackMs)}
+          onChange={(event) => onScrub(Number(event.target.value))}
+          aria-valuetext={`${formatReplayClock(safePlaybackMs)} / ${formatReplayClock(replay.playbackDurationMs)}`}
+          className="min-w-[160px] flex-1 accent-[var(--tactical-accent,#10B981)]"
+        />
+        <span
+          data-testid="record-replay-clock"
+          className="text-xs tabular-nums text-tactical-muted"
+        >
+          {frame?.inGap ? '断档示意' : `计时 ${formatReplayClock(frame?.chainElapsedMs ?? 0)}`}
+          {frame ? ` · 点 ${frame.pointIndex + 1}/${totalPoints}` : ''}
+        </span>
+      </div>
+      <p className="text-xs leading-5 text-tactical-muted">
+        按真实时间轴推进（{speed}× 倍速）；跨开机周期、跨设备或缺失分段处按断档示意停留，不计入有效时长。
+      </p>
+    </div>
+  );
+}
+
+export interface RecordComparisonCardProps {
+  kind: TrackOwnerType;
+  summary: AthleteRunSummary;
+  comparison: AthleteRecordComparison;
+}
+
+function ComparisonStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-tactical-divider bg-tactical-surface-2 p-3">
+      <dt className="text-xs text-tactical-muted">{label}</dt>
+      <dd className="mt-1 text-lg font-bold tabular-nums text-tactical-ink">{value}</dd>
+    </div>
+  );
+}
+
+export function RecordComparisonCard({ kind, summary, comparison }: RecordComparisonCardProps) {
+  const personalDuration = effectiveDurationMs(summary);
+
+  if (kind === 'TRAINING') {
+    const raceDuration = comparison.latest_valid_race_duration_ms ?? null;
+    const delta =
+      comparison.delta_ms ??
+      (personalDuration !== null && raceDuration !== null
+        ? personalDuration - raceDuration
+        : null);
+    if (raceDuration === null && comparison.delta_ms == null) {
+      return (
+        <div className="grid gap-3" data-testid="record-comparison-training">
+          <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <ComparisonStat label="本次训练用时" value={formatDurationMs(personalDuration)} />
+          </dl>
+          <p
+            data-testid="record-comparison-training-empty"
+            className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted"
+          >
+            暂无正式赛对比
+          </p>
+        </div>
+      );
+    }
+    return (
+      <div className="grid gap-3" data-testid="record-comparison-training">
+        <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <ComparisonStat label="本次训练用时" value={formatDurationMs(personalDuration)} />
+          <ComparisonStat label="本人正式赛成绩" value={formatDurationMs(raceDuration)} />
+          <ComparisonStat label="差值（训练 − 正式赛）" value={formatDurationDeltaMs(delta)} />
+        </dl>
+        <p className="text-xs leading-5 text-tactical-muted">
+          取该队员在本赛事最近一次可见有效的正式赛成绩；正差值表示训练用时更长。
+        </p>
+      </div>
+    );
+  }
+
+  const championDuration = comparison.champion_duration_ms ?? null;
+  const delta =
+    personalDuration !== null && championDuration !== null
+      ? personalDuration - championDuration
+      : null;
+  return (
+    <div className="grid gap-3" data-testid="record-comparison-race">
+      <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <ComparisonStat label="个人用时" value={formatDurationMs(personalDuration)} />
+        <ComparisonStat label="冠军用时" value={formatDurationMs(championDuration)} />
+        <ComparisonStat label="与冠军差值" value={formatDurationDeltaMs(delta)} />
+        <ComparisonStat
+          label="同组均值"
+          value={formatDurationMs(comparison.group_average_duration_ms)}
+        />
+        <ComparisonStat
+          label="全场均值"
+          value={formatDurationMs(comparison.average_duration_ms)}
+        />
+        <ComparisonStat
+          label="有效完赛人数"
+          value={
+            typeof comparison.valid_finisher_count === 'number'
+              ? String(comparison.valid_finisher_count)
+              : '—'
+          }
+        />
+      </dl>
+      <p className="text-xs leading-5 text-tactical-muted">
+        均值与冠军用时仅统计该赛事可见有效成绩；正差值表示个人用时慢于冠军。
+      </p>
+    </div>
+  );
+}
+
+export function RecordControlsTable({ controls }: { controls: AthleteRecordControl[] }) {
+  if (controls.length === 0) {
+    return (
+      <p
+        data-testid="record-controls-empty"
+        className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted"
+      >
+        该记录暂无逐点打卡明细。
+      </p>
+    );
+  }
+  const rows = [...controls].sort((a, b) => a.seq - b.seq);
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-left text-sm" data-testid="record-controls-table">
+        <thead>
+          <tr className="border-b border-tactical-border text-tactical-muted">
+            <th scope="col" className="py-2 pr-4">
+              序号
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              点位编号
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              打卡时间
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              路段用时
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              GPS 距离（m）
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              校验方式
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((control) => {
+            const verify = verifyMethodMeta(control);
+            const punchTime =
+              typeof control.captured_at_device === 'number' && control.captured_at_device > 0
+                ? formatTimestamp(control.captured_at_device)
+                : typeof control.captured_elapsed_ms === 'number'
+                  ? formatReplayClock(control.captured_elapsed_ms)
+                  : '—';
+            const failureReason = control.failure_reason
+              ? FAILURE_REASON_LABELS[control.failure_reason] ?? control.failure_reason
+              : !control.passed && control.status && control.status !== 'MISSED'
+                ? FAILURE_REASON_LABELS[control.status] ?? control.status
+                : null;
+            return (
+              <tr
+                key={control.seq}
+                data-control-seq={control.seq}
+                className="border-b border-tactical-divider last:border-b-0"
+              >
+                <td className="py-3 pr-4 tabular-nums">{control.seq}</td>
+                <td className="py-3 pr-4 tabular-nums">{control.code ?? '—'}</td>
+                <td className="py-3 pr-4 tabular-nums">{punchTime}</td>
+                <td className="py-3 pr-4 tabular-nums">
+                  {formatDurationMs(control.leg_duration_ms)}
+                </td>
+                <td className="py-3 pr-4 tabular-nums">
+                  {typeof control.distance_m === 'number' && Number.isFinite(control.distance_m)
+                    ? Math.round(control.distance_m)
+                    : '—'}
+                </td>
+                <td className="py-3 pr-4">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge tone={verify.tone} className="whitespace-nowrap">
+                      {verify.label}
+                    </Badge>
+                    {!control.passed && failureReason ? (
+                      <span className="text-xs text-tactical-muted">{failureReason}</span>
+                    ) : null}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export interface RecordReviewSectionProps {
+  kind: TrackOwnerType;
+  review: AthleteRecordReview | null;
+  posterUrl: string | null;
+  posterBusy: boolean;
+  posterError: string;
+  onPreviewPoster: () => void;
+  onDownloadPoster: () => void;
+}
+
+export function RecordReviewSection({
+  kind,
+  review,
+  posterUrl,
+  posterBusy,
+  posterError,
+  onPreviewPoster,
+  onDownloadPoster,
+}: RecordReviewSectionProps) {
+  if (kind === 'TRAINING' || review === null) {
+    return (
+      <p
+        data-testid="record-review-empty"
+        className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted"
+      >
+        训练记录无核时或申诉备注；单人战报仅支持正式赛有效成绩。
+      </p>
+    );
+  }
+
+  const clockStateLabel =
+    CLOCK_REVIEW_STATE_LABELS[review.clock_review_state] ?? review.clock_review_state;
+  const appealStateLabel = APPEAL_STATE_LABELS[review.appeal_state] ?? review.appeal_state;
+  const hasNotes = Boolean(
+    review.clock_review_note?.trim() ||
+      review.appeal_reason?.trim() ||
+      review.resolve_note?.trim(),
+  );
+
+  return (
+    <div className="grid gap-4" data-testid="record-review-section">
+      <div className="flex flex-wrap items-center gap-2">
+        {review.clock_anomaly ? (
+          <Badge tone="warning" className="whitespace-nowrap">
+            时钟异常
+          </Badge>
+        ) : null}
+        <Badge
+          tone={
+            review.clock_review_state === 'APPROVED'
+              ? 'success'
+              : review.clock_review_state === 'REJECTED' || review.clock_review_state === 'PENDING'
+                ? 'warning'
+                : 'neutral'
+          }
+          className="whitespace-nowrap"
+        >
+          核时：{clockStateLabel}
+        </Badge>
+        <Badge
+          tone={
+            review.appeal_state === 'NONE' || review.appeal_state === 'CONFIRMED'
+              ? 'neutral'
+              : review.appeal_state === 'ACCEPTED'
+                ? 'success'
+                : 'warning'
+          }
+          className="whitespace-nowrap"
+        >
+          申诉：{appealStateLabel}
+        </Badge>
+      </div>
+
+      {hasNotes ? (
+        <dl className="grid gap-2 rounded-xl border border-tactical-divider bg-tactical-surface-2 p-3 text-sm">
+          {review.clock_review_note?.trim() ? (
+            <div className="grid gap-1">
+              <dt className="text-xs font-bold text-tactical-muted">核时备注</dt>
+              <dd className="leading-6 text-tactical-ink">{review.clock_review_note}</dd>
+            </div>
+          ) : null}
+          {review.appeal_reason?.trim() ? (
+            <div className="grid gap-1">
+              <dt className="text-xs font-bold text-tactical-muted">申诉原因</dt>
+              <dd className="leading-6 text-tactical-ink">{review.appeal_reason}</dd>
+            </div>
+          ) : null}
+          {review.resolve_note?.trim() ? (
+            <div className="grid gap-1">
+              <dt className="text-xs font-bold text-tactical-muted">处理说明</dt>
+              <dd className="leading-6 text-tactical-ink">{review.resolve_note}</dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : (
+        <p className="text-sm leading-6 text-tactical-muted">该记录无核时异常或申诉备注。</p>
+      )}
+
+      <div className="grid gap-3 rounded-xl border border-tactical-divider bg-tactical-surface-2 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-bold text-tactical-ink">单人战报 PNG</h3>
+            <p className="mt-1 text-xs leading-5 text-tactical-muted">
+              战报由服务端按需即时渲染，不写入媒体目录；预览与下载均携带管理端鉴权即时获取。
+            </p>
+          </div>
+          {review.poster_available ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                data-testid="record-poster-preview"
+                disabled={posterBusy}
+                onClick={onPreviewPoster}
+              >
+                <ImageIcon size={16} aria-hidden="true" />
+                {posterBusy ? '正在生成…' : posterUrl ? '重新预览战报' : '预览战报 PNG'}
+              </Button>
+              <Button
+                variant="secondary"
+                data-testid="record-poster-download"
+                disabled={posterBusy}
+                onClick={onDownloadPoster}
+              >
+                <Download size={16} aria-hidden="true" />
+                下载战报 PNG
+              </Button>
+            </div>
+          ) : null}
+        </div>
+        {review.poster_available ? (
+          <>
+            {posterError ? (
+              <p role="alert" className="text-sm font-bold text-tactical-danger">
+                战报生成失败：{posterError}
+              </p>
+            ) : null}
+            {posterUrl ? (
+              <img
+                data-testid="record-poster-image"
+                src={posterUrl}
+                alt="单人战报 PNG 预览"
+                className="mx-auto max-h-[560px] w-auto max-w-full rounded-lg border border-tactical-border bg-tactical-surface-2"
+              />
+            ) : (
+              <p className="text-xs leading-5 text-tactical-muted">
+                点击「预览战报 PNG」即时生成并展示单人战报，或直接下载 PNG 文件。
+              </p>
+            )}
+          </>
+        ) : (
+          <p
+            data-testid="record-poster-unavailable"
+            className="text-sm leading-6 text-tactical-muted"
+          >
+            当前记录暂不可生成单人战报（仅有效且未核时隐藏的正式赛支持）。
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = 'noopener';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function recordEventTargetPath(detail: AthleteRecordDetail): string {
+  if (detail.summary.kind === 'RACE') {
+    const status = classifyAthleteRecord(detail.summary);
+    if (detail.event.status === 'ENDED' && !status.provisional) {
+      return WEB_ROUTES.HISTORY_DETAIL.replace(':eventId', String(detail.event.id));
+    }
+  }
+  return eventDetailPath(detail.event.id);
+}
+
+export function AthleteRecordDetailPage() {
+  const params = useParams();
+  const reportFailure = useAdminFailure();
+
+  const athleteId = parsePositiveInt(params.athleteId);
+  const kind = normalizeRecordKind(params.kind);
+  const recordId = parsePositiveInt(params.recordId);
+  const paramsValid = athleteId !== null && kind !== null && recordId !== null;
+  const invalidMessage =
+    athleteId === null
+      ? '队员 ID 无效。'
+      : kind === null
+        ? '记录类型无效，仅支持 RACE 或 TRAINING。'
+        : recordId === null
+          ? '记录 ID 无效。'
+          : '';
+
+  const [detail, setDetail] = useState<AthleteRecordDetail | null>(null);
+  const [error, setError] = useState('');
+
+  const [trackSegments, setTrackSegments] = useState<TrackSegments | null>(null);
+  const [trackLoading, setTrackLoading] = useState(false);
+  const [trackError, setTrackError] = useState('');
+  const [playing, setPlaying] = useState(false);
+  const [playbackMs, setPlaybackMs] = useState(0);
+  const [speed, setSpeed] = useState<ReplaySpeed>(4);
+  const requestIdRef = useRef(0);
+
+  const [posterBlob, setPosterBlob] = useState<Blob | null>(null);
+  const [posterUrl, setPosterUrl] = useState<string | null>(null);
+  const [posterBusy, setPosterBusy] = useState(false);
+  const [posterError, setPosterError] = useState('');
+
+  useEffect(() => {
+    requestIdRef.current += 1;
+    setTrackSegments(null);
+    setTrackLoading(false);
+    setTrackError('');
+    setPlaying(false);
+    setPlaybackMs(0);
+    setSpeed(4);
+    setPosterBlob(null);
+    setPosterError('');
+    setPosterBusy(false);
+
+    if (!paramsValid || athleteId === null || kind === null || recordId === null) {
+      setDetail(null);
+      setError(invalidMessage);
+      return;
+    }
+    const controller = new AbortController();
+    setDetail(null);
+    setError('');
+    getAdminAthleteRecordDetail(athleteId, kind, recordId, controller.signal)
+      .then((response) => {
+        if (!controller.signal.aborted) setDetail(response);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setDetail(null);
+        setError(reportFailure(err));
+      });
+    return () => controller.abort();
+  }, [athleteId, kind, recordId, paramsValid, invalidMessage, reportFailure]);
+
+  useEffect(() => {
+    if (!posterBlob) {
+      setPosterUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(posterBlob);
+    setPosterUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [posterBlob]);
+
+  const loadTrackSegments = useCallback(async () => {
+    if (athleteId === null || kind === null || recordId === null || trackLoading) return;
+    const requestId = requestIdRef.current + 1;
+    requestIdRef.current = requestId;
+    setTrackLoading(true);
+    setTrackError('');
+    try {
+      const response = await getTrackSegments(kind, recordId);
+      if (requestId !== requestIdRef.current) return;
+      setTrackSegments(response);
+      setPlaybackMs(0);
+      setPlaying(false);
+    } catch (err) {
+      if (requestId !== requestIdRef.current) return;
+      setTrackError(reportFailure(err));
+    } finally {
+      if (requestId === requestIdRef.current) setTrackLoading(false);
+    }
+  }, [athleteId, kind, recordId, trackLoading, reportFailure]);
+
+  const replay = useMemo(() => buildReplayTrack(trackSegments), [trackSegments]);
+  const trackLoaded = trackSegments !== null;
+  const replayFrame = useMemo(() => replayFrameAt(replay, playbackMs), [replay, playbackMs]);
+  const stops = useMemo(() => computeStopPoints(replay), [replay]);
+
+  useEffect(() => {
+    if (!playing || replay.playbackDurationMs <= 0) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const delta = Math.max(0, now - last);
+      last = now;
+      setPlaybackMs((current) => advanceReplayTimeline(replay, current, delta, speed).timelineMs);
+      raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [playing, replay, speed]);
+
+  useEffect(() => {
+    if (playing && replay.points.length > 0 && playbackMs >= replay.playbackDurationMs) {
+      setPlaying(false);
+    }
+  }, [playing, playbackMs, replay]);
+
+  const togglePlayback = useCallback(() => {
+    if (replay.points.length < 2 || replay.playbackDurationMs <= 0) return;
+    if (!playing && playbackMs >= replay.playbackDurationMs) setPlaybackMs(0);
+    setPlaying((value) => !value);
+  }, [playing, playbackMs, replay]);
+
+  const resetPlayback = useCallback(() => {
+    setPlaying(false);
+    setPlaybackMs(0);
+  }, []);
+
+  const scrubPlayback = useCallback(
+    (timelineMs: number) => {
+      setPlaying(false);
+      const safe = Number.isFinite(timelineMs) ? timelineMs : 0;
+      setPlaybackMs(Math.max(0, Math.min(replay.playbackDurationMs, safe)));
+    },
+    [replay.playbackDurationMs],
+  );
+
+  const handlePreviewPoster = useCallback(async () => {
+    if (!detail || posterBusy) return;
+    setPosterBusy(true);
+    setPosterError('');
+    try {
+      const blob = await fetchAdminAthleteRecordPoster(detail.athlete.id, detail.summary.id);
+      setPosterBlob(blob);
+    } catch (err) {
+      setPosterError(reportFailure(err));
+    } finally {
+      setPosterBusy(false);
+    }
+  }, [detail, posterBusy, reportFailure]);
+
+  const handleDownloadPoster = useCallback(async () => {
+    if (!detail || posterBusy) return;
+    setPosterBusy(true);
+    setPosterError('');
+    try {
+      const blob =
+        posterBlob ?? (await fetchAdminAthleteRecordPoster(detail.athlete.id, detail.summary.id));
+      triggerBlobDownload(blob, `athlete-${detail.athlete.id}-record-${detail.summary.id}-poster.png`);
+    } catch (err) {
+      setPosterError(reportFailure(err));
+    } finally {
+      setPosterBusy(false);
+    }
+  }, [detail, posterBlob, posterBusy, reportFailure]);
+
+  const controls = useMemo(() => detail?.controls ?? [], [detail]);
+  const status = detail ? classifyAthleteRecord(detail.summary) : null;
+  const durationMs = detail ? effectiveDurationMs(detail.summary) : null;
+  const routeDistanceM = detail?.event.total_distance_m ?? null;
+  const actualDistanceM = trackLoaded ? replay.totalDistanceM : null;
+  const detourRatio = computeDetourRatio(actualDistanceM, routeDistanceM);
+  const pace = computePaceSecPerKm(durationMs, routeDistanceM);
+  const trackMeta = TRACK_STATUS_META[detail?.summary.track_status ?? 'NONE'];
+  const passedControls = controls.filter((control) => control.passed).length;
+  const expectedControlCount = useMemo(() => {
+    const checkpointControls = (detail?.event.checkpoints ?? []).filter(
+      (checkpoint) => checkpoint.kind === 'CONTROL',
+    ).length;
+    return checkpointControls > 0 ? checkpointControls : controls.length;
+  }, [detail, controls]);
+
+  const rankHint = detail
+    ? detail.summary.kind === 'TRAINING'
+      ? '训练记录无排名'
+      : detail.summary.rank != null
+        ? `第 ${detail.summary.rank} 名`
+        : '暂无有效名次'
+    : '—';
+
+  return (
+    <AdminLayout
+      title={detail ? `${detail.athlete.name} · 单场复盘` : '队员单场复盘'}
+      description="查看该队员单场正式赛或训练的专属轨迹回放、横向对比、逐点打卡拆解、核时申诉备注与单人战报。"
+    >
+      <MotionGrid className="grid gap-4">
+        {error ? (
+          <MotionGridItem>
+            <p
+              role="alert"
+              data-testid="record-detail-error"
+              className="flex items-start gap-2 rounded-xl border border-tactical-danger bg-tactical-surface-2 p-3 text-sm font-bold text-tactical-danger"
+            >
+              <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+              {error}
+            </p>
+          </MotionGridItem>
+        ) : null}
+
+        {!detail && !error ? (
+          <MotionGridItem>
+            <Card aria-busy="true">
+              <p className="text-sm leading-6 text-tactical-muted">正在加载队员单场复盘...</p>
+            </Card>
+          </MotionGridItem>
+        ) : null}
+
+        {!detail && error ? (
+          <MotionGridItem>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to={WEB_ROUTES.ATHLETES}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-tactical-border px-3 py-1.5 text-sm font-bold text-tactical-ink transition-colors hover:border-tactical-border-strong hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+              >
+                <ArrowLeft size={16} aria-hidden="true" />
+                返回队员列表
+              </Link>
+            </div>
+          </MotionGridItem>
+        ) : null}
+
+        {detail && status ? (
+          <>
+            <MotionGridItem>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  to={athleteHistoryPath(detail.athlete.id)}
+                  data-testid="record-back-to-history"
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-tactical-border px-3 py-1.5 text-sm font-bold text-tactical-ink transition-colors hover:border-tactical-border-strong hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                >
+                  <ArrowLeft size={16} aria-hidden="true" />
+                  {detail.athlete.name} · 战绩趋势
+                </Link>
+                <Link
+                  to={recordEventTargetPath(detail)}
+                  data-testid="record-open-event"
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-tactical-border px-3 py-1.5 text-sm font-bold text-tactical-ink transition-colors hover:border-tactical-border-strong hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                >
+                  查看整场赛事 / 榜单
+                </Link>
+                <Link
+                  to={`${eventCoachAnalysisPath(detail.event.id)}?scope=${detail.summary.kind}`}
+                  data-testid="record-open-analysis"
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-tactical-border px-3 py-1.5 text-sm font-bold text-tactical-ink transition-colors hover:border-tactical-border-strong hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                >
+                  在教练分析台对比
+                </Link>
+              </div>
+            </MotionGridItem>
+
+            <MotionGridItem>
+              <SpotlightCard interactive={false} className="grid gap-3 p-6">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="grid gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-xl font-bold text-tactical-ink">
+                        {detail.athlete.name}
+                      </h2>
+                      <Badge tone="neutral" className="whitespace-nowrap">
+                        {detail.athlete.member_code}
+                      </Badge>
+                      <Badge tone="neutral" className="whitespace-nowrap">
+                        {detail.athlete.group_name ?? '未分组'}
+                      </Badge>
+                    </div>
+                    <p className="text-base font-bold text-tactical-ink">{detail.event.name}</p>
+                    <p className="text-xs text-tactical-muted tabular-nums">
+                      {formatTimestamp(recordTimestamp(detail.summary))} · 记录 #{detail.summary.id}
+                      {detail.summary.bib ? ` · 参赛号 ${detail.summary.bib}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone="neutral" className="whitespace-nowrap">
+                      {ATHLETE_KIND_META[detail.summary.kind].label}
+                    </Badge>
+                    <span className="whitespace-nowrap">
+                      <EntryModeBadge mode={detail.summary.entry_mode} />
+                    </span>
+                    <Badge tone={status.tone} className="whitespace-nowrap">
+                      {status.label}
+                    </Badge>
+                    {status.provisional ? (
+                      <Badge tone="warning" className="whitespace-nowrap">
+                        暂定
+                      </Badge>
+                    ) : null}
+                    {status.clockHidden ? (
+                      <Badge tone="warning" className="whitespace-nowrap">
+                        核时隐藏
+                      </Badge>
+                    ) : null}
+                    {status.expired ? (
+                      <Badge tone="warning" className="whitespace-nowrap">
+                        已过期
+                      </Badge>
+                    ) : null}
+                  </div>
+                </div>
+              </SpotlightCard>
+            </MotionGridItem>
+
+            <MotionGridItem>
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <MetricTile
+                  label="总用时与名次"
+                  value={status.clockHidden ? '—' : formatDurationMs(durationMs)}
+                  hint={status.clockHidden ? '核时隐藏，暂不计入' : rankHint}
+                  tone="green"
+                />
+                <MetricTile
+                  label="路线距离 / 实跑距离"
+                  value={`${formatMeters(routeDistanceM)} / ${formatMeters(actualDistanceM)}`}
+                  hint={`总绕行系数 ${detourRatio != null ? `${detourRatio.toFixed(2)}×` : '—'}`}
+                  tone="default"
+                />
+                <MetricTile
+                  label="平均配速"
+                  value={formatPace(pace)}
+                  hint="按路线距离换算"
+                  tone="magenta"
+                />
+                <MetricTile
+                  label="轨迹状态与打卡通过"
+                  value={`${passedControls} / ${expectedControlCount}`}
+                  unit="点"
+                  hint={`轨迹状态：${trackMeta.label}`}
+                  tone="amber"
+                />
+              </div>
+            </MotionGridItem>
+
+            <MotionGridItem>
+              <Card className="grid gap-4" aria-labelledby="record-track-title">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 id="record-track-title" className="text-lg font-bold">
+                      个人专属轨迹与时间轴回放
+                    </h2>
+                    <p className="mt-1 text-sm leading-6 text-tactical-muted">
+                      仅高亮当前选手的轨迹，叠加检查点与停顿点；完整分段按需懒加载，支持播放/暂停与倍速切换。
+                    </p>
+                  </div>
+                  {detail.summary.track_status !== 'NONE' && trackLoaded ? (
+                    <Button
+                      variant="secondary"
+                      className="min-h-10 px-3 py-1.5 text-sm"
+                      disabled={trackLoading}
+                      onClick={() => void loadTrackSegments()}
+                    >
+                      {trackLoading ? '正在加载个人轨迹…' : '重新加载个人轨迹'}
+                    </Button>
+                  ) : null}
+                </div>
+
+                {detail.summary.track_status === 'NONE' && !trackLoaded ? (
+                  <p
+                    data-testid="record-track-empty"
+                    className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted"
+                  >
+                    该记录暂无个人轨迹（尚未上传或已删除）。
+                  </p>
+                ) : !trackLoaded ? (
+                  <div className="grid gap-3">
+                    <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+                      个人轨迹分段采用按需懒加载，点击下方按钮后请求该选手的完整有序分段用于画布与时间轴回放。
+                    </p>
+                    <div>
+                      <Button
+                        variant="secondary"
+                        data-testid="record-load-track"
+                        disabled={trackLoading}
+                        onClick={() => void loadTrackSegments()}
+                      >
+                        {trackLoading ? '正在加载个人轨迹…' : '加载个人轨迹'}
+                      </Button>
+                    </div>
+                  </div>
+                ) : replay.points.length === 0 ? (
+                  <p
+                    data-testid="record-track-empty"
+                    className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted"
+                  >
+                    该记录尚未上传有效轨迹分段。
+                  </p>
+                ) : (
+                  <div className="grid gap-3">
+                    <PersonalTrackCanvas
+                      replay={replay}
+                      frame={replayFrame}
+                      checkpoints={detail.event.checkpoints ?? []}
+                      stops={stops}
+                    />
+                    <RecordReplayControls
+                      replay={replay}
+                      frame={replayFrame}
+                      playing={playing}
+                      speed={speed}
+                      playbackMs={playbackMs}
+                      onToggle={togglePlayback}
+                      onReset={resetPlayback}
+                      onSpeedChange={setSpeed}
+                      onScrub={scrubPlayback}
+                    />
+                    <p className="text-xs leading-5 text-tactical-muted tabular-nums">
+                      已加载 {replay.segmentCount} 段 / {replay.points.length} 点 / 实跑总距离{' '}
+                      {formatMeters(replay.totalDistanceM)}
+                    </p>
+                  </div>
+                )}
+
+                {trackError ? (
+                  <p role="alert" className="text-sm font-bold text-tactical-danger">
+                    轨迹加载失败：{trackError}
+                  </p>
+                ) : null}
+              </Card>
+            </MotionGridItem>
+
+            <MotionGridItem>
+              <Card className="grid gap-4" aria-labelledby="record-comparison-title">
+                <div>
+                  <h2 id="record-comparison-title" className="text-lg font-bold">
+                    横向对比
+                  </h2>
+                  <p className="mt-1 text-sm leading-6 text-tactical-muted">
+                    {detail.summary.kind === 'RACE'
+                      ? '对比个人用时、冠军用时、同组均值与全场均值。'
+                      : '对比本次训练用时与本人正式赛成绩。'}
+                  </p>
+                </div>
+                <RecordComparisonCard
+                  kind={detail.summary.kind}
+                  summary={detail.summary}
+                  comparison={detail.comparison}
+                />
+              </Card>
+            </MotionGridItem>
+
+            <MotionGridItem>
+              <Card className="grid gap-4" aria-labelledby="record-controls-title">
+                <div>
+                  <h2 id="record-controls-title" className="text-lg font-bold">
+                    逐点打卡与分段拆解
+                  </h2>
+                  <p className="mt-1 text-sm leading-6 text-tactical-muted">
+                    展示每个点位的打卡时间、路段用时、GPS 距离与校验方式（GPS / OCR / 未通过）。
+                  </p>
+                </div>
+                <RecordControlsTable controls={controls} />
+              </Card>
+            </MotionGridItem>
+
+            <MotionGridItem>
+              <Card className="grid gap-4" aria-labelledby="record-review-title">
+                <div>
+                  <h2 id="record-review-title" className="text-lg font-bold">
+                    核时 / 申诉备注与单人战报
+                  </h2>
+                  <p className="mt-1 text-sm leading-6 text-tactical-muted">
+                    展示服务端记录的核时审核状态、申诉理由与处理说明；有效且未核时隐藏的正式赛可即时生成单人战报 PNG。
+                  </p>
+                </div>
+                <RecordReviewSection
+                  kind={detail.summary.kind}
+                  review={detail.review ?? null}
+                  posterUrl={posterUrl}
+                  posterBusy={posterBusy}
+                  posterError={posterError}
+                  onPreviewPoster={() => void handlePreviewPoster()}
+                  onDownloadPoster={() => void handleDownloadPoster()}
+                />
+              </Card>
+            </MotionGridItem>
+          </>
+        ) : null}
+      </MotionGrid>
+    </AdminLayout>
+  );
+}

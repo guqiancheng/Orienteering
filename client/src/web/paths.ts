@@ -15,6 +15,7 @@ export const WEB_ROUTES = {
   HISTORY_DETAIL: '/history/:eventId',
   ATHLETES: '/athletes',
   ATHLETE_HISTORY: '/athletes/:athleteId/history',
+  ATHLETE_RECORD_DETAIL: '/athletes/:athleteId/records/:kind/:recordId',
   JOIN_FALLBACK: '/join',
 } as const;
 
@@ -40,4 +41,14 @@ export function eventMapStudioPath(
 
 export function athleteHistoryPath(athleteId: number): string {
   return WEB_ROUTES.ATHLETE_HISTORY.replace(':athleteId', String(athleteId));
+}
+
+export function athleteRecordDetailPath(
+  athleteId: number,
+  kind: 'RACE' | 'TRAINING',
+  recordId: number,
+): string {
+  return WEB_ROUTES.ATHLETE_RECORD_DETAIL.replace(':athleteId', String(athleteId))
+    .replace(':kind', kind)
+    .replace(':recordId', String(recordId));
 }

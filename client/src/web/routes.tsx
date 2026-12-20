@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-r
 import { Compass } from 'lucide-react';
 import { StatusPulse, TopoBeamsBackground } from './ui';
 import { AthleteHistoryPage } from './pages/AthleteHistoryPage';
+import { AthleteRecordDetailPage } from './pages/AthleteRecordDetailPage';
 import { AthletesPage } from './pages/AthletesPage';
 import { EventCoursePage } from './pages/EventCoursePage';
 import { EventDetailPage } from './pages/EventDetailPage';
@@ -15,6 +16,7 @@ import { WEB_ROUTES } from './paths';
 export {
   WEB_ROUTES,
   athleteHistoryPath,
+  athleteRecordDetailPath,
   eventCoachAnalysisPath,
   eventCoursePath,
   eventDetailPath,
@@ -55,6 +57,7 @@ export interface WebRouteElements {
   historyDetail?: ReactNode;
   athletes?: ReactNode;
   athleteHistory?: ReactNode;
+  athleteRecordDetail?: ReactNode;
   joinFallback?: ReactNode;
 }
 
@@ -88,7 +91,7 @@ function JoinFallbackNotice() {
   );
 }
 
-function WebRoutes({ elements = {} }: { elements?: WebRouteElements }) {
+export function WebRoutes({ elements = {} }: { elements?: WebRouteElements }) {
   return (
     <Routes>
       <Route path="/" element={<Navigate to={WEB_ROUTES.EVENTS} replace />} />
@@ -145,6 +148,10 @@ function WebRoutes({ elements = {} }: { elements?: WebRouteElements }) {
       <Route
         path={WEB_ROUTES.ATHLETE_HISTORY}
         element={elements.athleteHistory ?? <AthleteHistoryPage />}
+      />
+      <Route
+        path={WEB_ROUTES.ATHLETE_RECORD_DETAIL}
+        element={elements.athleteRecordDetail ?? <AthleteRecordDetailPage />}
       />
       <Route
         path={WEB_ROUTES.JOIN_FALLBACK}
