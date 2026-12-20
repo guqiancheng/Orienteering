@@ -545,7 +545,7 @@ export function HistoryPage() {
             <div className="flex items-start gap-2 rounded-xl border border-tactical-border bg-tactical-surface-2 p-4 text-sm leading-6 text-tactical-muted">
               <History size={18} className="mt-0.5 shrink-0 text-tactical-accent" aria-hidden="true" />
               <p>
-                网页历史为只读聚合视图：展示全员参赛明细、点位通过率与分段统计，支持导出 CSV、生成战报长图并由管理员清理本场过期原片；现场仲裁仍在 App 管理员端完成。
+                网页历史为只读聚合视图：展示全员参赛明细、点位通过率与分段统计，支持导出 CSV、生成战报长图并由管理员清理本场全部原片；现场仲裁仍在 App 管理员端完成。
               </p>
             </div>
 

@@ -288,6 +288,7 @@ function StudioWorkbench() {
   const reportFailure = useAdminFailure();
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const exportMenuRef = useRef<HTMLDetailsElement | null>(null);
   const gridRef = useRef<HTMLCanvasElement | null>(null);
   const paperRef = useRef<HTMLCanvasElement | null>(null);
   const hudRef = useRef<HTMLCanvasElement | null>(null);
@@ -820,7 +821,7 @@ function StudioWorkbench() {
               <option value="2">2×</option>
               <option value="3">3×</option>
             </select>
-            <details className="relative">
+            <details ref={exportMenuRef} className="relative">
               <summary
                 className="btn primary list-none cursor-pointer"
                 title="导出 PNG / SVG / .omap"
@@ -847,7 +848,10 @@ function StudioWorkbench() {
                   className="btn justify-start"
                   role="menuitem"
                   title="按白色纸张背景导出高清 PNG"
-                  onClick={() => void handleExportPng()}
+                  onClick={() => {
+                    if (exportMenuRef.current) exportMenuRef.current.open = false;
+                    void handleExportPng();
+                  }}
                 >
                   导出 PNG ({pngScale}×)
                 </button>
@@ -855,7 +859,10 @@ function StudioWorkbench() {
                   className="btn justify-start"
                   role="menuitem"
                   title="导出矢量 SVG（Paper.js exportSVG）"
-                  onClick={handleExportSvg}
+                  onClick={() => {
+                    if (exportMenuRef.current) exportMenuRef.current.open = false;
+                    handleExportSvg();
+                  }}
                 >
                   导出 SVG
                 </button>
@@ -863,7 +870,10 @@ function StudioWorkbench() {
                   className="btn justify-start"
                   role="menuitem"
                   title="导出 OpenOrienteering Mapper XML (.omap)"
-                  onClick={handleExportOmap}
+                  onClick={() => {
+                    if (exportMenuRef.current) exportMenuRef.current.open = false;
+                    handleExportOmap();
+                  }}
                 >
                   导出 .omap
                 </button>

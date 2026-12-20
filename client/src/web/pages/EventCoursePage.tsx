@@ -251,7 +251,7 @@ export function EventCoursePage() {
             {event && isDraft && isImageMode && !event.image_meta ? (
               <>
                 <h2 id="image-draft-guard-title" className="text-xl font-bold text-tactical-ink">
-                  该赛事为图片制图，尚未导入底图
+                  该赛事为图片底图模式，尚未导入底图
                 </h2>
                 <p className="text-sm leading-6">
                   请先到赛事详情导入 A 纯净底图或 B 成品图（支持本地上传或从线上底图库导入），再回到本页布点并绑定真实坐标。

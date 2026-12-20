@@ -189,12 +189,12 @@ export function describeApiError(error: unknown): string {
   if (error.code === 'IMAGE_COORDINATES_UNBOUND') {
     const missing = missingDetailLabels(error.details);
     const suffix = missing ? `：${missing}` : '';
-    return `还有路线点位未绑定真实 GPS 坐标${suffix}，请先在图片制图编辑器完成坐标绑定后再出图或发布。`;
+    return `还有路线点位未绑定真实 GPS 坐标${suffix}，请先在图片底图编辑器完成坐标绑定后再出图或发布。`;
   }
   if (error.code === 'IMAGE_MARKERS_INCOMPLETE') {
     const missing = missingDetailLabels(error.details);
     const suffix = missing ? `：${missing}` : '';
-    return `还有路线点位未标圆心${suffix}，请先在图片制图编辑器补齐圆心后再出图或发布。`;
+    return `还有路线点位未标圆心${suffix}，请先在图片底图编辑器补齐圆心后再出图或发布。`;
   }
   if (error.code === 'IMAGE_NOT_UPLOADED') {
     return '该赛事尚未导入底图，请先在赛事详情导入 A 纯净底图或 B 成品图。';

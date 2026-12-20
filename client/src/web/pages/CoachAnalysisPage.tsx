@@ -9,6 +9,7 @@ import {
   fetchEventBaseImage,
   getAdminEvent,
   getEventAnalysis,
+  getEventHistory,
   type AdminEventDetail,
 } from './adminApi';
 import { useAdminFailure } from './useAdminFailure';
@@ -29,6 +30,24 @@ import {
   type TrackPreview,
 } from '../analysis';
 
+export type TrackOwnerInfo = {
+  bib?: string | null;
+  player_name?: string | null;
+};
+
+export function formatTrackPreviewOwner(
+  preview: Pick<TrackPreview, 'owner_type' | 'owner_id'>,
+  runOwners: Record<number, TrackOwnerInfo>,
+): string {
+  const meta = preview.owner_type === 'RACE' ? runOwners[preview.owner_id] : undefined;
+  const bib = meta?.bib?.trim();
+  const playerName = meta?.player_name?.trim();
+  if (bib && playerName) return `#${bib} ${playerName}`;
+  if (playerName) return playerName;
+  if (bib) return `#${bib}`;
+  return `#${preview.owner_id}`;
+}
+
 export function CoachAnalysisPage() {
   const params = useParams();
   const navigate = useNavigate();
@@ -42,6 +61,7 @@ export function CoachAnalysisPage() {
   const [event, setEvent] = useState<AdminEventDetail | null>(null);
   const [loadingEvent, setLoadingEvent] = useState(true);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [runOwners, setRunOwners] = useState<Record<number, TrackOwnerInfo>>({});
 
   const [analysis, setAnalysis] = useState<EventAnalysis | null>(null);
   const [loadingAnalysis, setLoadingAnalysis] = useState(true);
@@ -65,6 +85,18 @@ export function CoachAnalysisPage() {
         const detail = await getAdminEvent(eventId);
         if (cancelled) return;
         setEvent(detail);
+        try {
+          const history = await getEventHistory(eventId);
+          if (!cancelled) {
+            const owners: Record<number, TrackOwnerInfo> = {};
+            for (const run of history.all_runs ?? []) {
+              owners[run.run_id] = { bib: run.bib, player_name: run.player_name };
+            }
+            setRunOwners(owners);
+          }
+        } catch {
+          if (!cancelled) setRunOwners({});
+        }
         if (detail.map_mode === 'IMAGE') {
           try {
             const blob = await fetchEventBaseImage(eventId);
@@ -328,16 +360,7 @@ export function CoachAnalysisPage() {
                 >
                   {previews.map((preview) => {
                     const key = previewKey(preview);
-                    const meta = preview as typeof preview & {
-                      bib?: string | null;
-                      player_name?: string | null;
-                    };
-                    const bib = meta.bib?.trim();
-                    const playerName = meta.player_name?.trim();
-                    const ownerLabel =
-                      bib && playerName
-                        ? `#${bib} ${playerName}`
-                        : playerName || (bib ? `#${bib}` : `#${preview.owner_id}`);
+                    const ownerLabel = formatTrackPreviewOwner(preview, runOwners);
                     return (
                       <Button
                         key={key}

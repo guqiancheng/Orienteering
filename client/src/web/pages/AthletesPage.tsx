@@ -286,7 +286,7 @@ export function AthletesPage() {
     });
   }, [athletes, groupFilter, searchQuery]);
   const handleDownloadCsvTemplate = useCallback(() => {
-    const csv = 'member_code,name,group_name,pin\nA001,示例队员,男子组,1234\n';
+    const csv = '\uFEFFmember_code,name,group_name,pin\nA001,示例队员,男子组,1234\n';
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -825,7 +825,7 @@ export function AthletesPage() {
           </Button>
         }
       >
-        <div className="grid gap-4 rounded-xl bg-tactical-surface p-1 text-tactical-ink">
+        <div className="grid gap-4">
           <Field
             id="edit-athlete-name"
             label="姓名 *"
@@ -864,18 +864,16 @@ export function AthletesPage() {
           </Button>
         }
       >
-        <div className="rounded-xl bg-tactical-surface p-1 text-tactical-ink">
-          <Field
-            id="reset-athlete-pin"
-            label="新口令（4–32 个字符） *"
-            required
-            type="password"
-            autoComplete="new-password"
-            value={resetPin}
-            onChange={(inputEvent) => setResetPin(inputEvent.target.value)}
-            error={resetError}
-          />
-        </div>
+        <Field
+          id="reset-athlete-pin"
+          label="新口令（4–32 个字符） *"
+          required
+          type="password"
+          autoComplete="new-password"
+          value={resetPin}
+          onChange={(inputEvent) => setResetPin(inputEvent.target.value)}
+          error={resetError}
+        />
       </Dialog>
 
       <Dialog

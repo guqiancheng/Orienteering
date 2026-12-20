@@ -50,7 +50,7 @@ export function EventDetailPage() {
   const [error, setError] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [pendingAppealsCount, setPendingAppealsCount] = useState<number | null>(null);
+  const [pendingAppealsCount, setPendingAppealsCount] = useState<number | null | undefined>(undefined);
   const numericId = Number(eventId);
 
   const load = useCallback(
@@ -158,7 +158,11 @@ export function EventDetailPage() {
               <div>
                 <dt className="text-tactical-muted">待核申诉</dt>
                 <dd className="font-bold tabular-nums">
-                  {pendingAppealsCount !== null ? `${pendingAppealsCount} 条` : '加载中…'}
+                  {pendingAppealsCount === undefined
+                    ? '加载中…'
+                    : pendingAppealsCount === null
+                      ? '暂不可用'
+                      : `${pendingAppealsCount} 条`}
                 </dd>
               </div>
               <div>
@@ -263,7 +267,7 @@ export function EventDetailPage() {
                   赛后历史与复用设置
                 </h2>
                 <p className="text-sm leading-6 text-tactical-muted">
-                  赛事已结束，可前往历史详情查看全员明细、导出 CSV 与战报长图、设置赛后复用训练或清理本场过期原片。
+                  赛事已结束，可前往历史详情查看全员明细、导出 CSV 与战报长图、设置赛后复用训练或清理本场全部原片。
                 </p>
                 <div>
                   <Button

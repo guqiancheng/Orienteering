@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Compass, History as HistoryIcon, ListChecks, LogOut, Map as MapIcon, Plus, Users, Waves } from 'lucide-react';
 import { AnimatedTabs, cn, StatusPulse, TopoBeamsBackground } from '../ui';
@@ -45,6 +45,13 @@ export function AdminLayout({ title, description, actions, children }: AdminLayo
   const [backgroundPaused, setBackgroundPaused] = useState(
     () => typeof window !== 'undefined' && window.sessionStorage?.getItem(backgroundKey) === 'true',
   );
+
+  useEffect(() => {
+    document.body.classList.add('web-tactical');
+    return () => {
+      document.body.classList.remove('web-tactical');
+    };
+  }, []);
 
   if (!hasValidAdminToken()) {
     return <Navigate to={WEB_ROUTES.LOGIN} replace state={{ from: location.pathname }} />;

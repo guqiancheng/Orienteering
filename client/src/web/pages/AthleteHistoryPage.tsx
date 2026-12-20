@@ -552,7 +552,7 @@ export function AthleteHistoryPage() {
         }
       >
         <p className="text-sm leading-6 text-tactical-muted">
-          删除后受影响场次的轨迹状态重置为「无轨迹」，重复执行返回 0 段删除并保持幂等。
+          删除后受影响场次的轨迹状态重置为「无轨迹」，重复点击不会产生额外影响。
         </p>
       </Dialog>
     </AdminLayout>

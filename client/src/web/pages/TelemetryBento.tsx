@@ -4,13 +4,21 @@ import { apiClient } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
 import { MetricTile, SpotlightCard } from '../ui';
 import { useTacticalReducedMotion } from '../ui/useTacticalReducedMotion';
+import { getEventHistory, type HistoryRunItem } from './adminApi';
 import { formatTimestamp } from './view';
 
 type Snapshot = {
   feed: components['schemas']['TelemetryFeed'];
   summary: components['schemas']['TelemetrySummary'];
+  runs: HistoryRunItem[] | null;
   updatedAt: number;
 };
+
+export function formatEntryModeLabel(entryMode?: string | null): string {
+  if (entryMode === 'MEMBER') return '队员模式';
+  if (entryMode === 'LIGHTWEIGHT') return '轻量模式';
+  return '—';
+}
 
 export function formatTelemetryPace(seconds: number | null) {
   if (seconds === null) return '—';
@@ -23,7 +31,7 @@ export function TelemetryBento({
   onPendingAppealsChange,
 }: {
   eventId: number;
-  onPendingAppealsChange?: (count: number) => void;
+  onPendingAppealsChange?: (count: number | null) => void;
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [failed, setFailed] = useState(false);
@@ -45,19 +53,28 @@ export function TelemetryBento({
       pending = controller;
       const options = { pathParams: { event_id: eventId }, signal: controller.signal };
       try {
-        const [feed, summary] = await Promise.all([
+        const [feed, summary, historyResult] = await Promise.all([
           apiClient.request('get', '/api/v1/admin/events/{event_id}/telemetry/feed', {
             ...options, query: { limit: 8 },
           }),
           apiClient.request('get', '/api/v1/admin/events/{event_id}/telemetry/summary', options),
+          getEventHistory(eventId, controller.signal).catch(() => null),
         ]);
         if (!controller.signal.aborted) {
-          setSnapshot({ feed, summary, updatedAt: Date.now() });
+          setSnapshot({
+            feed,
+            summary,
+            runs: historyResult?.all_runs ?? null,
+            updatedAt: Date.now(),
+          });
           setFailed(false);
           onPendingAppealsChange?.(summary.pending_appeals_count);
         }
       } catch {
-        if (!controller.signal.aborted) setFailed(true);
+        if (!controller.signal.aborted) {
+          setFailed(true);
+          onPendingAppealsChange?.(null);
+        }
       } finally {
         if (pending === controller) {
           controller.abort();
@@ -80,12 +97,13 @@ export function TelemetryBento({
   }, [eventId, onPendingAppealsChange]);
 
   const summary = snapshot?.summary;
-  const leaderboardEntries = snapshot
-    ? [...snapshot.feed.entries].sort((a, b) => {
-        if (a.elapsed_ms === null && b.elapsed_ms === null) return 0;
-        if (a.elapsed_ms === null) return 1;
-        if (b.elapsed_ms === null) return -1;
-        return a.elapsed_ms - b.elapsed_ms;
+  const fullRuns = snapshot?.runs ?? null;
+  const leaderboardEntries = fullRuns
+    ? [...fullRuns].sort((a, b) => {
+        if (a.rank != null && b.rank != null) return a.rank - b.rank;
+        if (a.rank != null) return -1;
+        if (b.rank != null) return 1;
+        return 0;
       })
     : [];
   return (
@@ -143,7 +161,11 @@ export function TelemetryBento({
                 </button>
               </div>
               <span className="text-xs text-tactical-muted tabular-nums">
-                {leaderboardEntries.length} 条完赛记录
+                {viewMode === 'feed'
+                  ? `最近 ${snapshot.feed.entries.length} 条完赛`
+                  : fullRuns
+                    ? `共 ${leaderboardEntries.length} 名选手`
+                    : '完整榜单暂不可用'}
               </span>
             </div>
             {viewMode === 'feed' ? (
@@ -168,7 +190,9 @@ export function TelemetryBento({
                 </ol>
               </>
             ) : leaderboardEntries.length === 0 ? (
-              <p className="mt-2 text-sm text-tactical-muted">暂无完赛记录</p>
+              <p className="mt-2 text-sm text-tactical-muted">
+                {fullRuns ? '暂无参赛成绩记录' : '完整榜单暂不可用（请稍后刷新或查看历史详情）。'}
+              </p>
             ) : (
               <div className="mt-2 overflow-x-auto">
                 <table className="w-full border-collapse text-left text-sm" aria-label="实时成绩榜（全员）">
@@ -182,19 +206,23 @@ export function TelemetryBento({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/10">
-                    {leaderboardEntries.map((entry, idx) => (
-                      <tr key={entry.id}>
-                        <td className="py-2 pr-3 font-semibold tabular-nums">{entry.elapsed_ms !== null ? idx + 1 : '—'}</td>
-                        <td className="py-2 pr-3 font-semibold">#{entry.bib} {entry.player_name}</td>
+                    {leaderboardEntries.map((run) => (
+                      <tr key={run.run_id}>
+                        <td className="py-2 pr-3 font-semibold tabular-nums">{run.rank ?? '—'}</td>
+                        <td className="py-2 pr-3 font-semibold">#{run.bib} {run.player_name}</td>
                         <td className="py-2 pr-3">
                           <span className="inline-flex items-center whitespace-nowrap rounded-md border border-tactical-border bg-tactical-surface-2 px-2 py-0.5 text-xs text-tactical-muted">
-                            {('entry_mode' in entry && entry.entry_mode === 'MEMBER') ? '队员模式' : '轻量模式'}
+                            {formatEntryModeLabel(run.entry_mode)}
                           </span>
                         </td>
                         <td className="py-2 pr-3 tabular-nums">
-                          {entry.elapsed_ms !== null ? formatTelemetryPace(entry.elapsed_ms / 1000) : '—'}
+                          {run.effective_duration_ms != null
+                            ? formatTelemetryPace(run.effective_duration_ms / 1000)
+                            : '—'}
                         </td>
-                        <td className="py-2 text-tactical-muted tabular-nums">{formatTimestamp(entry.occurred_at)}</td>
+                        <td className="py-2 text-tactical-muted tabular-nums">
+                          {run.finished_at_device != null ? formatTimestamp(run.finished_at_device) : '—'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

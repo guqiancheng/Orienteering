@@ -131,7 +131,7 @@ export function describeRegistration(
       tone: 'neutral',
       overlayEnabled: false,
       summary: '在线底图模式无需像素配准，轨迹与热力按 GCJ-02 经纬度投影作示意叠图。',
-      detail: 'IMAGE 模式的 3 点相似 / 4 点仿射配准仅对图片底图赛事生效。',
+      detail: '图片底图模式的 3 点相似 / 4 点仿射配准仅对图片底图赛事生效。',
       degradedReason: null,
     };
   }
