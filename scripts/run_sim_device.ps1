@@ -181,7 +181,8 @@ try {
             if ($cmd) { $resolved = $cmd.Source }
         }
         $argString = (($Arguments | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' ')
-        $p = Start-Process -FilePath $resolved -ArgumentList $argString -WorkingDirectory $WorkDir -NoNewWindow -Wait -PassThru -RedirectStandardOutput ($buildLog + '.out') -RedirectStandardError ($buildLog + '.err')
+        $p = Start-Process -FilePath $resolved -ArgumentList $argString -WorkingDirectory $WorkDir -NoNewWindow -PassThru -RedirectStandardOutput ($buildLog + '.out') -RedirectStandardError ($buildLog + '.err')
+        $p.WaitForExit()
         $out = ''
         if (Test-Path ($buildLog + '.out')) { $out += [IO.File]::ReadAllText($buildLog + '.out') }
         if (Test-Path ($buildLog + '.err')) { $out += [IO.File]::ReadAllText($buildLog + '.err') }
