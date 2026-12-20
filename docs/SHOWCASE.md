@@ -88,8 +88,10 @@
 | --- | --- | --- |
 | ![选手扫码加入赛事](user-guides/images/player/02b-join-scan.png) | ![候赛时的离线指南针](user-guides/images/player/04b-lobby-compass.png) | ![在检查点拍照打卡](user-guides/images/player/06-race-capture.png) |
 | *扫描报名入口，进入对应赛事。* | *在校园路口用指南针核对方向。* | *记录点标照片，配合定位核验。* |
+
 | 确认打卡 | 断网待补传 | 现场管理员 |
-| ![核对本次打卡照片](user-guides/images/player/07-race-confirm.png) | ![手机保存待上传记录](user-guides/images/player/10-upload-pending.png) | ![现场看板的六张态势指标卡](user-guides/images/admin/10-app-monitor.png) |
+| --- | --- | --- |
+| ![核对本次打卡照片](user-guides/images/player/07-race-confirm.png) | ![手机保存待上传记录](user-guides/images/player/10-upload-pending.png) | ![现场看板的六张态势指标卡](images/showcase/10-app-monitor-kpi.png) |
 | *检查照片后确认或重拍。* | *网络恢复后继续上传本机留存的记录。* | *裁判用六张指标卡巡视现场进度。* |
 
 ## 赛后资料与选手端新增能力
