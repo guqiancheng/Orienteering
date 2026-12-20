@@ -109,7 +109,11 @@ App 管理员登录用赛事 ID 或赛事码加该场 PIN。网页允许 4–32 
 uv run --project server python scripts/seed_demo.py --data-dir /tmp/orienteering-demo/data --database-url sqlite:////tmp/orienteering-demo/data/app.db --public-base-url http://127.0.0.1:8100
 ```
 
-- 示例仅适用于本机 Bash。实际选用全新、独占、仓库外的目录和端口。SQLite 文件必须位于 `--data-dir` 下。不得使用主仓库、其他 worktree 或其数据目录。手机报名时替换成手机可达的地址。
+```powershell
+uv run --project server python scripts/seed_demo.py --data-dir "$env:TEMP\orienteering-demo\data" --database-url "sqlite:///$($env:TEMP -replace '\\','/')/orienteering-demo/data/app.db" --public-base-url http://127.0.0.1:8100
+```
+
+- 示例仅适用于本机。实际选用全新、独占、仓库外的目录和端口。SQLite 文件必须位于 `--data-dir` 下。不得使用主仓库、其他 worktree 或其数据目录。手机报名时替换成手机可达的地址。
 - 脚本以固定随机种子设计三场带「【演示】」前缀的赛事。百米定向为进行中，含报名二维码与占位物料；短距离冲刺为已结束，含 6 个点标、8 条不同成绩状态的记录；中距离为草稿，含 9 个点标。图片均为合成占位素材，不请求真实高德底图。不要据此期待完整 V2 轨迹和教练分析数据。
 - `--admin-pin` 指定演示赛事 PIN，网页仍用 `ADMIN_PASSWORD`。启动时将 `DATA_DIR`、`DATABASE_URL` 和服务端口指向同一隔离环境。
 - 脚本设计为已有演示赛事时跳过，写入异常时回滚并清理本次文件。`--reset` 会删除演示赛事及关联文件后重建，不是清空。不要在含真实数据的库上使用。

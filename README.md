@@ -47,7 +47,7 @@
 
 ## 快速启动
 
-全新本地空库使用 Python 3.10+、uv、Node.js 和 pnpm。推荐 Node 24.9.0、pnpm 12.28.0。
+全新本地空库使用 Python 3.10+、uv、Node.js 和 pnpm。推荐 Node 24.9.0、pnpm 12.28.0（最低 Node 20+、pnpm 11+）。
 以下为 Bash，两个终端均从仓库根目录开始。另见 [PowerShell 步骤](docs/deployment.md#windows-powershell)和[已有数据升级](docs/deployment.md#备份与升级)。
 
 ```bash
