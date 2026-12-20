@@ -14,11 +14,11 @@
 
 ## 核心工程难点与量化指标
 
-- **移动端连续采集**：Android `TrackRecorderService` 前台定位服务 + `5 分钟` / `500 点` 分段轮转 + `72 h` 补传窗，配合离线分段持久化与弱网续传；双真机正式自动验收仍待通过，不能将设计能力等同于 Gate 通过。
+- **队员连续轨迹**：Android `TrackRecorderService` 前台定位服务将轨迹分段保存在本地，默认每 5 分钟或 500 点轮转。正式赛默认可在关赛后 72 小时内补传。轻量参赛不支持连续轨迹上传。
 - **地图与轨迹对齐**：WGS-84 与 GCJ-02 坐标转换；图片制图（IMAGE）支持纯净底图（BASE_MAP）与成品图（FINISHED_MAP），采用 3 点相似变换或 4 点及以上仿射矩阵配准。
-- **混排并发**：G27 在 50 人混排、150 次上传、25 条轨迹及关赛竞争场景中记录零错乱；这是指定测试场景结果，不代表任意负载保证。
+- **混排并发**：G27 R2（候选 `82fc8b3`）在 50 人混排、150 次打卡上传、25 条正式赛轨迹及关赛竞争场景中记录零错乱。结果仅适用于该测试场景。
 - **分析性能**：G28 的 90,000 点三次采样 p95 为 1,160.91 ms（候选 `82fc8b3` R2 复测），SQLite 原生内存峰值 8.53 MB；机器与数据规模会影响结果。详见 [任务记录](docs/TASKS.csv) 和 [门禁索引](docs/testing/v2-gates-reference.md)。
-- **契约与验收**：OpenAPI 与生成的 TypeScript 类型执行严格零漂移检查；无人值守双真机自动门禁按同一候选、同批次分项取证，正式放行条件见 [验收指南](docs/testing/v2-acceptance-guide.md)。
+- **契约与验收**：OpenAPI 与生成的 TypeScript 类型执行严格零漂移检查。V2 各阶段及对应 AUTO 门禁已有历史通过记录，含双真机验证。当前候选仍需按[验收指南](docs/testing/v2-acceptance-guide.md)在同一批次完成正式验收并获发布批准。Android 源码为 2.0.1，V2 正式 APK 尚未公开发布，详见[更新记录](CHANGELOG.md)。
 
 ## 系统架构
 
@@ -37,7 +37,7 @@ flowchart LR
 
 ## 快速启动
 
-需要 Python 3.10+、uv、Node.js 20+ 与 pnpm 11+；在仓库根目录配置 `.env` 后分别启动两个终端：
+需要 Python 3.10+、uv、Node.js 20+ 与 pnpm 11+。首次运行先在仓库根目录复制配置文件，将 `ADMIN_PASSWORD` 占位值替换为自己的非空 Web 管理员口令，再分别启动两个终端。已有 `.env` 时跳过复制。
 
 ```bash
 cp .env.example .env
@@ -61,7 +61,7 @@ cd client && pnpm install && pnpm dev:web  # 另一个终端，从仓库根目�
 
 上方「快速启动」已完成最小前后端联调；补充配置如下：
 
-- **可选环境变量**：后端全部配置项以 `server/app/config.py` 为准（`.env` 不提交）；仅在线高德（ONLINE）需在 `client/.env.local` 填写 `VITE_AMAP_JS_KEY` 和 `VITE_AMAP_SECURITY_CODE`，修改前端配置后需重启开发服务器或重新构建网页。
+- **高德配置**：后端和 Vite 均读取仓库根目录的 `.env`（不提交）。仅 ONLINE 需要后端 `AMAP_WEB_SERVICE_KEY` 与前端 `VITE_AMAP_JS_KEY`。本地开发可用 `VITE_AMAP_SECURITY_CODE`，生产构建忽略此项，需另行核实高德 JS API 代理及 `serviceHost` 接入。IMAGE 无需高德配置。后端配置变更后重启服务，前端变更后重启开发服务器或重新构建网页。
 - **代理目标**：Web 开发服务器（默认 `5173`）将 `/api` 代理到后端，可用 `VITE_API_PROXY_TARGET` 覆盖（默认 `http://127.0.0.1:8000`）。
 - **单端口演示形态**：`cd client && pnpm build:web` 输出 `client/dist-web`，由 FastAPI 在 `/` 直接托管，只需启动后端。
 - **Android 双构建隔离**：默认调试包通过 `pnpm android:build` 构建；自动化测试与正式发布分别使用 `simDebug`（`com.orienteering.app.sim`，含独立测试桥，允许局域网明文 HTTP 与模拟 GPS）和 `release`（`com.orienteering.app`，禁用明文 HTTP、混合内容与模拟 GPS，由外部注入签名材料）。详见 [Android 壳工程说明](client/android/README.md)。
@@ -125,7 +125,7 @@ uv run --project server python scripts/seed_demo.py ... --reset
   ```
   脚本从本机 `.env` 读取真实高德配置写入输出包，**脚本与仓库本身不含任何密钥**；生成的包默认输出到 `%LOCALAPPDATA%\Orienteering\private-package`，可用 `-OutputDir` 指定，`-Zip` 额外打包并打印 SHA256。真实密钥只能进入本机生成的私人包或本机配置，禁止提交 Git、任务附件或公开源码包。
 - **朋友使用**：解压后双击根目录 `启动.cmd`。首次运行需联网（下载运行时与依赖），可能弹出防火墙或权限提示，按提示允许即可；部署完成后自动打开浏览器访问 `http://127.0.0.1:8000/`。
-- **不覆盖既有数据**：已存在的 `.env`、`client/.env.local`、`server/data`（数据库与照片）默认保留；已构建的 `client/dist-web` 默认复用，加 `-ForceRebuild` 可强制重建。关闭部署窗口即停止服务。
+- **不覆盖既有数据**：私人部署脚本默认保留已有 `.env`、`client/.env.local` 和 `server/data`。脚本可从根目录 `.env` 生成 `client/.env.local`，但当前 Vite 的 `envDir` 指向仓库根目录，单改该副本不会更新网页配置。修改根目录配置后用 `-ForceRebuild` 重建网页，否则默认复用已有 `client/dist-web`。关闭部署窗口即停止服务。
 - **手机扫码**：在 Windows 防火墙放行服务端口，用同一 Wi-Fi 下的手机试扫报名二维码。若手机无法解析电脑名、地址仍是回环地址或多网卡/VPN 导致选错地址，请在 `.env` 中将 `PUBLIC_BASE_URL` 设为手机可访问的电脑地址（如 `http://192.168.1.23:8000`）并重启服务。同一已发布版本重试会保留原链接。尚无人报名时，可撤回后重新发布并试扫新二维码。
 - **开源源码发布**：公开包不包含 `.env` 与 `client/.env.local`，高德配置保留 `.env.example` 占位，由使用者自行填写。
 
