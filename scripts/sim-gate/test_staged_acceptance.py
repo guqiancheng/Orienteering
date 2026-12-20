@@ -54,18 +54,36 @@ class StagedFixture(unittest.TestCase):
         self.tmp.cleanup()
 
     # --- common fixtures -------------------------------------------------
-    def probe_doc(self, *, status="PASS", real="PASS", emulator="PASS", web="BLOCKED_ENV"):
+    def probe_doc(self, *, status="PASS", real="PASS", emulator="PASS", web="BLOCKED_ENV", commit=COMMIT, evidence_kind="business_feasibility"):
+        def _cap(cap_name, cap_status, reason):
+            if cap_name == "web_browser":
+                return {"status": cap_status, "evidence_kind": "static_only", "reason": "" if cap_status == "PASS" else reason}
+            return {
+                "status": cap_status,
+                "evidence_kind": evidence_kind if cap_status == "PASS" else "static_only",
+                "reason": "" if cap_status == "PASS" else reason,
+                "static_checks": {"status": cap_status, "blockers": [] if cap_status == "PASS" else [reason]},
+                "business_feasibility": {
+                    "status": cap_status if evidence_kind == "business_feasibility" else "BLOCKED_ENV",
+                    "evidence_kind": "business_feasibility",
+                    "candidate_commit": commit if cap_status == "PASS" and evidence_kind == "business_feasibility" else "",
+                    "checks": {},
+                    "blockers": [] if (cap_status == "PASS" and evidence_kind == "business_feasibility") else [reason],
+                },
+            }
+
         return {
             "schema_version": 2,
             "kind": staged.PROBE_KIND,
             "generated_at": iso(self.batch_ts),
             "scope": "all",
+            "candidate_commit": commit,
             "status": status,
             "blockers": [] if status == "PASS" else ["simulated blocker"],
             "capabilities": {
-                "real_device": {"status": real, "reason": "" if real == "PASS" else "real site blocked"},
-                "android_emulator": {"status": emulator, "reason": "" if emulator == "PASS" else "emulator blocked"},
-                "web_browser": {"status": web, "reason": "" if web == "PASS" else "web browser not probed"},
+                "real_device": _cap("real_device", real, "real site blocked"),
+                "android_emulator": _cap("android_emulator", emulator, "emulator blocked"),
+                "web_browser": _cap("web_browser", web, "web browser not probed"),
             },
         }
 
@@ -1264,10 +1282,16 @@ class StagedAcceptanceTests(StagedFixture):
         lock = staged.acquire_device_lock(self.batch_dir, "A", "PHONE-A", "real_device", "stage-A2", lock_root=lock_root, chain_id="D02-A-B-A", now_ts=self.now)
         self.assertEqual(lock["stage_id"], "stage-A2")
         staged.release_device_lock(self.batch_dir, "PHONE-A", "stage-A2", lock_root=lock_root, now_ts=self.now)
-        # Non-deferred pending restore blocks even same-batch same-chain continuation.
+        # Non-deferred pending restore blocks even same-batch same-chain continuation,
+        # while an explicit same-batch restore-only call may recover it (other batches stay blocked).
         staged.mark_device_restore_pending(lock_root, "PHONE-A", batch_id, "stage-A2", "failed restore", now_ts=self.now)
         with self.assertRaises(staged.PendingRestoreError):
             staged.acquire_device_lock(self.batch_dir, "A", "PHONE-A", "real_device", "stage-A3", lock_root=lock_root, chain_id="D02-A-B-A", now_ts=self.now)
+        with self.assertRaises(staged.PendingRestoreError):
+            staged.acquire_device_lock(other_batch, "A", "PHONE-A", "real_device", "stage-other-ro", lock_root=lock_root, chain_id="D02-A-B-A", restore_only=True, now_ts=self.now)
+        ro_lock = staged.acquire_device_lock(self.batch_dir, "A", "PHONE-A", "real_device", "stage-A2-restore", lock_root=lock_root, chain_id="D02-A-B-A", restore_only=True, now_ts=self.now)
+        self.assertEqual(ro_lock["stage_id"], "stage-A2-restore")
+        staged.release_device_lock(self.batch_dir, "PHONE-A", "stage-A2-restore", lock_root=lock_root, now_ts=self.now)
         # Real restore completion clears the shared block for every batch.
         staged.mark_device_restore_complete(lock_root, "PHONE-A", batch_id, "stage-A2", now_ts=self.now)
         staged.acquire_device_lock(other_batch, "A", "PHONE-A", "real_device", "stage-y", lock_root=lock_root, now_ts=self.now)
@@ -1417,50 +1441,92 @@ class StagedAcceptanceTests(StagedFixture):
              mock.patch.object(staged, "_adb_device_inventory", return_value=fake_devices), \
              mock.patch.object(staged, "_run_command", side_effect=fake_run), \
              mock.patch.object(staged, "_port_free", return_value=(True, "")):
+            # Static checks alone NEVER produce PASS without business feasibility evidence.
             out = self.root / "probe.json"
             result = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH, output=out)
-            self.assertEqual(result["status"], "PASS")
-            self.assertEqual(result["capabilities"]["real_device"]["status"], "PASS")
-            self.assertEqual(result["capabilities"]["android_emulator"]["status"], "PASS")
+            self.assertEqual(result["status"], "BLOCKED_ENV")
+            self.assertEqual(result["capabilities"]["real_device"]["static_checks"]["status"], "PASS")
+            self.assertEqual(result["capabilities"]["real_device"]["status"], "BLOCKED_ENV")
+            self.assertEqual(result["capabilities"]["real_device"]["evidence_kind"], "static_only")
+            self.assertEqual(result["capabilities"]["android_emulator"]["static_checks"]["status"], "PASS")
+            self.assertEqual(result["capabilities"]["android_emulator"]["status"], "BLOCKED_ENV")
+            self.assertEqual(result["capabilities"]["android_emulator"]["evidence_kind"], "static_only")
             self.assertFalse(result["formal_signoff"])
             self.assertTrue(out.is_file())
             self.assertFalse((self.root / "reports").exists())
-            # Staged acceptance may connect one role at a time: a single valid role still passes.
+            # Valid same-candidate business feasibility evidence allows PASS.
+            biz_ok = {
+                "android_emulator": {
+                    "evidence_kind": "business_feasibility",
+                    "status": "PASS",
+                    "candidate_commit": COMMIT,
+                    "checks": {"real_mobile_client": True, "scan": True, "location": True, "takeover": True, "isolation": True},
+                },
+                "real_device": {
+                    "evidence_kind": "business_feasibility",
+                    "status": "PASS",
+                    "candidate_commit": COMMIT,
+                    "checks": {"staged_a_b_a_continuity": True, "natural_token_ttl": True, "non_concurrent_roles": True},
+                },
+            }
+            full_ok = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH, business_evidence=biz_ok, candidate_commit=COMMIT)
+            self.assertEqual(full_ok["status"], "PASS")
+            self.assertEqual(full_ok["capabilities"]["real_device"]["evidence_kind"], "business_feasibility")
+            self.assertEqual(full_ok["capabilities"]["android_emulator"]["evidence_kind"], "business_feasibility")
+            # Single valid online role passes static checks and, with business evidence, passes real-site.
             with mock.patch.object(staged, "_adb_device_inventory", return_value=fake_devices[:1]):
-                partial = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH)
+                partial = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH, business_evidence=biz_ok, candidate_commit=COMMIT)
                 self.assertEqual(partial["status"], "PASS")
-                self.assertEqual(partial["capabilities"]["real_device"]["status"], "PASS")
-                self.assertEqual(partial["capabilities"]["real_device"]["checks"]["staged_online_roles"], ["A"])
-                self.assertTrue(partial["capabilities"]["real_device"]["checks"]["staged_single_role_online"])
-                self.assertEqual(partial["capabilities"]["android_emulator"]["status"], "PASS")
-                emu = staged.run_probe(scope="emulator", manifest_path=MANIFEST_PATH)
-                self.assertEqual(emu["status"], "PASS")
-            with mock.patch.object(staged, "_adb_device_inventory", return_value=fake_devices[1:]):
-                only_b = staged.run_probe(scope="real-site", manifest_path=MANIFEST_PATH)
-                self.assertEqual(only_b["status"], "PASS")
-                self.assertEqual(only_b["capabilities"]["real_device"]["checks"]["staged_online_roles"], ["B"])
-            # No real device online blocks real-site while emulator capability remains static PASS.
+                self.assertEqual(partial["capabilities"]["real_device"]["static_checks"]["staged_online_roles"], ["A"])
+                self.assertTrue(partial["capabilities"]["real_device"]["static_checks"]["staged_single_role_online"])
+                partial_static = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH)
+                self.assertEqual(partial_static["status"], "BLOCKED_ENV")
+                self.assertEqual(partial_static["capabilities"]["real_device"]["static_checks"]["status"], "PASS")
+                self.assertEqual(partial_static["capabilities"]["real_device"]["status"], "BLOCKED_ENV")
+            # Missing required check or mismatched commit stays BLOCKED_ENV.
+            bad_commit = {"android_emulator": {**biz_ok["android_emulator"], "candidate_commit": "0" * 40}}
+            mismatch = staged.run_probe(scope="emulator", manifest_path=MANIFEST_PATH, business_evidence=bad_commit, candidate_commit=COMMIT)
+            self.assertEqual(mismatch["status"], "BLOCKED_ENV")
+            missing_check = {"android_emulator": {**biz_ok["android_emulator"], "checks": {"real_mobile_client": True, "scan": True}}}
+            incomplete = staged.run_probe(scope="emulator", manifest_path=MANIFEST_PATH, business_evidence=missing_check, candidate_commit=COMMIT)
+            self.assertEqual(incomplete["status"], "BLOCKED_ENV")
+            # No real device online blocks real-site static checks even with business evidence.
             with mock.patch.object(staged, "_adb_device_inventory", return_value=[]):
-                none_online = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH)
+                none_online = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH, business_evidence=biz_ok, candidate_commit=COMMIT)
                 self.assertEqual(none_online["status"], "BLOCKED_ENV")
+                self.assertEqual(none_online["capabilities"]["real_device"]["static_checks"]["status"], "BLOCKED_ENV")
                 self.assertEqual(none_online["capabilities"]["real_device"]["status"], "BLOCKED_ENV")
                 self.assertEqual(none_online["capabilities"]["android_emulator"]["status"], "PASS")
             # Duplicate role identities or a shared A/B serial stay blocked.
             duplicate_a = fake_devices + [{**fake_devices[0], "serial": "PHONE-A2"}]
             with mock.patch.object(staged, "_adb_device_inventory", return_value=duplicate_a):
-                dup = staged.run_probe(scope="real-site", manifest_path=MANIFEST_PATH)
+                dup = staged.run_probe(scope="real-site", manifest_path=MANIFEST_PATH, business_evidence=biz_ok, candidate_commit=COMMIT)
                 self.assertEqual(dup["capabilities"]["real_device"]["status"], "BLOCKED_ENV")
                 self.assertTrue(any("online count=2" in blocker for blocker in dup["capabilities"]["real_device"]["blockers"]))
             same_serial = [fake_devices[0], {**fake_devices[1], "serial": "PHONE-A"}]
             with mock.patch.object(staged, "_adb_device_inventory", return_value=same_serial):
-                shared = staged.run_probe(scope="real-site", manifest_path=MANIFEST_PATH)
+                shared = staged.run_probe(scope="real-site", manifest_path=MANIFEST_PATH, business_evidence=biz_ok, candidate_commit=COMMIT)
                 self.assertEqual(shared["capabilities"]["real_device"]["status"], "BLOCKED_ENV")
                 self.assertTrue(any("serials must be distinct" in blocker for blocker in shared["capabilities"]["real_device"]["blockers"]))
-            for name in ("real_device", "android_emulator"):
-                with mock.patch.object(staged, "_run_command", side_effect=lambda cmd, timeout=30, n=name: (0, "accel:\n0\nacceleration not usable") if "-accel-check" in cmd else fake_run(cmd, timeout)):
-                    if name == "android_emulator":
-                        bad = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH)
-                        self.assertEqual(bad["capabilities"]["android_emulator"]["status"], "BLOCKED_ENV")
+            with mock.patch.object(staged, "_run_command", side_effect=lambda cmd, timeout=30: (0, "accel:\n0\nacceleration not usable") if "-accel-check" in cmd else fake_run(cmd, timeout)):
+                bad = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH, business_evidence=biz_ok, candidate_commit=COMMIT)
+                self.assertEqual(bad["capabilities"]["android_emulator"]["static_checks"]["status"], "BLOCKED_ENV")
+                self.assertEqual(bad["capabilities"]["android_emulator"]["status"], "BLOCKED_ENV")
+
+    def test_probe_static_only_and_commit_mismatch_blocked_by_capability_gate(self):
+        static_only = self.probe_doc(evidence_kind="static_only")
+        batch = {"candidate": {"commit": COMMIT}, "probe": {**static_only, "sha256": "a" * 64}}
+        issues = staged.Issues()
+        staged._probe_capability(batch, "android_emulator", issues, "D01/android_emulator")
+        self.assertTrue(any(item["code"] == "PROBE_STATIC_ONLY" for item in issues.items))
+        self.assertEqual(issues.status, "BLOCKED_ENV")
+
+        wrong_commit = self.probe_doc(commit="0" * 40, evidence_kind="business_feasibility")
+        batch2 = {"candidate": {"commit": COMMIT}, "probe": {**wrong_commit, "sha256": "a" * 64}}
+        issues2 = staged.Issues()
+        staged._probe_capability(batch2, "real_device", issues2, "D04")
+        self.assertTrue(any(item["code"] == "PROBE_COMMIT_MISMATCH" for item in issues2.items))
+        self.assertEqual(issues2.status, "INVALID_EVIDENCE")
 
     def test_cli_exit_codes_and_legacy_command(self):
         self.make_batch()

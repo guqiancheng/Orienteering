@@ -52,3 +52,10 @@
 - 单机阶段设备发现/预检只需当前角色真机在线：`run_sim_device.ps1` / `preflight.ps1` / `adb.ps1` 按活动角色匹配并预检，另一角色从批次持久真机身份（`register-device`，角色/型号/serial 冲突与 A/B 同 serial 均拒绝）或链状态校验；`device-runner.ts` 仅要求活动角色 serial。只读探针改为按当前在线的 A/B 角色逐个校验（重复角色或同 serial 仍阻断），不再要求两机同时在线。
 - 共享待恢复与待续：D02 `A1`/`B` 在共享锁根持久登记 `pending_resume + chain_id` 并同步批次待恢复；仅同批次同链后续阶段可继续占用，其他批次与普通设备任务在真实恢复并核验前拒绝使用该设备；`A2` 基线恢复成功后清除双机待恢复，失败保持待恢复阻断。
 - 清理 `staged.py` 文件末尾多余空行；同步 `test_staged_acceptance.py` 单测，不改变任何冻结断言、阈值或裁决边界。
+
+## 实现同步（R3，非裁决变更）
+
+- 统一逐设备锁与恢复状态机：`restoration.ps1` `Restore-SimPair` 支持 `-PreserveOtherPending` 按角色/serial 合并更新恢复清单并返回 `targets_complete`；单机阶段遇含其他角色的 `pending-restore.json` 直接拒绝阻断，并在执行单机补恢复前先持 OS 锁。
+- D02 `A2` 仅对当前在线且已加锁的 `A` 执行一次基线恢复（消除重复 `Restore-SimPair` 与对离线/无锁 `B` 的越权触碰），`A1`/`B` 写入共享 `restore-pending` 时同步登记 `batch-restore-pending`，`A2` 真实恢复失败不再附加 `--pending-resume --chain-id`；默认锁根统一回退至 `staged-locks`。
+- 新增独立分时基线恢复入口（`run_sim_device.ps1 -RestoreOnly` / `run_v2_acceptance.ps1 -Action RestoreChainRole`、`staged.py lock-acquire --restore-only`）：仅同批次允许持锁恢复待恢复链设备，D02 仅在双端与链阶段 A/B 均核实恢复完成时才写入 `recovery.complete=true` 并封存阶段。
+- 探针拆分 `static_checks` 与 `business_feasibility`：缺同候选可追溯业务探针证据时，`android_emulator` 与 `real_device` 均保持 `BLOCKED_ENV`，`_probe_capability` 阻断仅静态或跨提交探针放行；同步单测与探针说明，不改变负责人裁决与冻结判据。

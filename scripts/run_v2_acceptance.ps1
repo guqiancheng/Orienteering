@@ -15,6 +15,7 @@ Actions:
   CreateBatch  create a new isolated batch root and pre-declared item plan
   BuildBatch   freeze fixed test APKs + formal release APK/signature binding
   RunItem      execute one item/stage part (D04 -DeviceRole, D02 -ChainPhase)
+  RestoreChainRole restore one pending D02 chain device baseline (A or B) and seal D02 once all roles restore
   PauseBatch   bounded pause with continuity snapshot
   ResumeBatch  resume only when batch identity/continuity matches
   Finalize     mark batch finalized and write aggregate reports
@@ -25,7 +26,7 @@ Exit codes: 0 PASS, 1 NEEDS_FIX, 2 BLOCKED_ENV, 3 INVALID_EVIDENCE, 4 RESTORE_FA
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Probe', 'CreateBatch', 'BuildBatch', 'RunItem', 'PauseBatch', 'ResumeBatch', 'Finalize', 'Status', 'Legacy')]
+    [ValidateSet('Probe', 'CreateBatch', 'BuildBatch', 'RunItem', 'RestoreChainRole', 'PauseBatch', 'ResumeBatch', 'Finalize', 'Status', 'Legacy')]
     [string]$Action = 'Status',
     [string]$BatchDir = '',
     [ValidateSet('', 'G01', 'G02', 'G03', 'G04', 'G05', 'G06', 'G07', 'G08', 'G09', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'G16', 'G17', 'G18', 'G19', 'G20', 'G21', 'G22', 'G23', 'G24', 'G25', 'G26', 'G27', 'G28', 'G29', 'G30', 'G31', 'S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'D01', 'D02', 'D03', 'D04', 'D05', 'D06', 'R01', 'R02', 'R03')]
@@ -458,6 +459,134 @@ if ($Action -eq 'Status') {
     exit $r.exit_code
 }
 
+function Get-D02RecoverySnapshot {
+    param(
+        [string]$ChainRoot,
+        $DualInfo,
+        [bool]$DualPortsBlocked
+    )
+    $dualRestoreOk = $true
+    if (-not $DualInfo -or $DualInfo.restore_complete -eq $false -or $DualPortsBlocked) { $dualRestoreOk = $false }
+    $dualEndpoints = @()
+    if ($DualInfo -and $DualInfo.preflight) {
+        $dualEndpoints = @(Get-DeviceEndpointsFromPreflight -Preflight $DualInfo.preflight)
+    }
+    $baselineDir = Join-Path $ChainRoot 'baseline'
+    $manifest = Read-JsonFile (Join-Path $baselineDir 'restore-manifest.json')
+    $chainMeta = Read-JsonFile (Join-Path $ChainRoot 'chain.json')
+    $chainPendingRoles = @()
+    if ($manifest -and $manifest.pending) {
+        foreach ($entry in @($manifest.pending)) {
+            if (-not $entry) { continue }
+            $er = $(if ($entry.PSObject.Properties.Name -contains 'role' -and $entry.role) { [string]$entry.role } else { [string]$entry.Role })
+            if ($er) { $chainPendingRoles += $er }
+        }
+    }
+    $chainRoles = @()
+    if ($chainMeta) {
+        if ($chainMeta.serial_a) { $chainRoles += [pscustomobject]@{ role = 'A'; serial = [string]$chainMeta.serial_a } }
+        if ($chainMeta.serial_b) { $chainRoles += [pscustomobject]@{ role = 'B'; serial = [string]$chainMeta.serial_b } }
+    }
+    $chainRoleOk = @{}
+    foreach ($cr in $chainRoles) {
+        $roleReport = Read-JsonFile (Join-Path $baselineDir ("restore-$($cr.role).json"))
+        $ok = ($roleReport -and $roleReport.ok -eq $true -and ($chainPendingRoles -notcontains $cr.role))
+        $chainRoleOk[$cr.role] = $ok
+        if (-not $ok -and ($chainPendingRoles -notcontains $cr.role)) {
+            $chainPendingRoles += $cr.role
+        }
+    }
+    $chainPendingRoles = @($chainPendingRoles | Select-Object -Unique)
+    $byKey = [ordered]@{}
+    foreach ($ep in $dualEndpoints) {
+        if (-not $ep -or -not $ep.serial) { continue }
+        $key = ([string]$ep.role + '|' + [string]$ep.serial)
+        $byKey[$key] = [ordered]@{ role = [string]$ep.role; serial = [string]$ep.serial; restore_complete = [bool]$dualRestoreOk }
+    }
+    foreach ($cr in $chainRoles) {
+        $key = ($cr.role + '|' + $cr.serial)
+        $ok = [bool]$chainRoleOk[$cr.role]
+        if ($byKey.Contains($key)) {
+            $byKey[$key].restore_complete = ([bool]$byKey[$key].restore_complete -and $ok)
+        } else {
+            $byKey[$key] = [ordered]@{ role = $cr.role; serial = $cr.serial; restore_complete = $ok }
+        }
+    }
+    $recoveryDevices = @($byKey.Values)
+    $allRestored = ($dualRestoreOk -and $chainPendingRoles.Count -eq 0 -and ($chainRoles.Count -eq 2))
+    return [pscustomobject]@{
+        dual_restore_ok = $dualRestoreOk
+        dual_endpoints = $dualEndpoints
+        chain_pending_roles = $chainPendingRoles
+        recovery_devices = $recoveryDevices
+        all_restored = $allRestored
+    }
+}
+
+function Save-StageMetaAndCompleteFor {
+    param(
+        $Batch,
+        [string]$StageId,
+        [string]$ScratchDir,
+        [string]$LogsDir,
+        [string]$ItemName,
+        $Meta
+    )
+    $metaPath = Join-Path $ScratchDir ('meta-' + [guid]::NewGuid().ToString('N') + '.json')
+    Write-SimGateJson -Path $metaPath -Object $Meta
+    $complete = Invoke-StagedCli -Arguments @('complete', '--batch-dir', $Batch.Root, '--manifest', $Manifest, '--stage-id', $StageId, '--meta', $metaPath) -LogPath (Join-Path $LogsDir ("complete-" + $ItemName + '.log'))
+    return $complete.exit_code
+}
+
+if ($Action -eq 'RestoreChainRole') {
+    $batch = Get-BatchInfo
+    if ($Item -ne 'D02') { Write-Host 'BLOCKED_ENV: RestoreChainRole only supports -Item D02'; exit 2 }
+    if (-not $DeviceRole) { Write-Host 'BLOCKED_ENV: RestoreChainRole requires -DeviceRole A or B'; exit 2 }
+    $openStages = @($batch.Json.stages | Where-Object { $_ -and $_.item -eq 'D02' -and $_.status -in @('IN_PROGRESS', 'PAUSED') })
+    if ($openStages.Count -eq 0) { Write-Host 'BLOCKED_ENV: no open D02 stage awaiting chain baseline restore'; exit 2 }
+    $stageRec = $openStages[-1]
+    if ($stageRec.status -eq 'PAUSED') { Write-Host 'BLOCKED_ENV: D02 stage is PAUSED; resume batch first'; exit 2 }
+    $stageId = [string]$stageRec.stage_id
+    $stageDir = Join-Path $batch.Root ('stages\' + $stageId)
+    $scratch = Join-Path $batch.Root ('scratch\' + $stageId)
+    $logsRoot = Join-Path $batch.Root 'logs'
+    [void](New-Item -ItemType Directory -Path $logsRoot -Force)
+    $chainRoot = Join-Path $scratch 'chain'
+    $restoreRun = Join-Path $scratch ('restore-' + $DeviceRole + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+    $rargs = @('-RestoreOnly', '-DeviceRole', $DeviceRole, '-ChainDir', $chainRoot, '-BatchDir', $batch.Root, '-StageId', $stageId, '-LockRoot', $StagedLockRoot, '-RuntimeDir', $restoreRun, '-PythonExe', $PythonExe)
+    $res = Invoke-ScriptFile -ScriptPath (Join-Path $RepoRoot 'scripts\run_sim_device.ps1') -ScriptArgs $rargs -LogPath (Join-Path $logsRoot ("D02-restore-" + $DeviceRole + '.log'))
+    $restoreDeviceJson = Read-JsonFile (Join-Path $restoreRun 'device.json')
+    $roleOk = ($res.exit_code -eq 0 -and $restoreDeviceJson -and $restoreDeviceJson.restore_complete -eq $true)
+    $dualInfo = Read-JsonFile (Join-Path $scratch 'dual-device.json')
+    $dualPortsBlocked = (Test-Path -LiteralPath (Join-Path $scratch 'dual-ports.json'))
+    $snap = Get-D02RecoverySnapshot -ChainRoot $chainRoot -DualInfo $dualInfo -DualPortsBlocked $dualPortsBlocked
+    $stageJson = Read-JsonFile (Join-Path $stageDir 'stage.json')
+    $awaitPath = Join-Path $chainRoot 'awaiting-stage-close.json'
+    if ($snap.all_restored -and (Test-Path -LiteralPath $awaitPath)) {
+        $commit = [string]$batch.Json.candidate.commit
+        $mode = [string]$batch.Json.mode
+        $fixedTest = Get-FixedTestBuild -Batch $batch
+        $meta = [ordered]@{
+            commit = $commit; mode = $mode
+            started_at = $(if ($stageJson -and $stageJson.started_at) { [string]$stageJson.started_at } else { (Get-Date).ToString('o') })
+            completed_at = (Get-Date).ToString('o')
+            tool_version = [string]$batch.Json.tool_version
+            build = [ordered]@{ candidate_commit = $commit; test_build = $fixedTest }
+            device_endpoints = $snap.dual_endpoints
+            recovery = [ordered]@{ complete = $true; pending = @(); devices = $snap.recovery_devices }
+        }
+        $closeExit = Save-StageMetaAndCompleteFor -Batch $batch -StageId $stageId -ScratchDir $scratch -LogsDir $logsRoot -ItemName 'D02' -Meta $meta
+        if ($res.exit_code -ne 0 -and $closeExit -eq 0) { $closeExit = $res.exit_code }
+        exit $closeExit
+    }
+    if (-not $roleOk) {
+        Write-Host ("RESTORE_FAILED: D02 chain role {0} baseline restore incomplete (pending={1})" -f $DeviceRole, ($snap.chain_pending_roles -join ','))
+        exit 4
+    }
+    Write-Host ("D02 chain role {0} restored; awaiting remaining roles: {1}" -f $DeviceRole, ($snap.chain_pending_roles -join ','))
+    exit 0
+}
+
 # ---------------------------------------------------------------------------
 # RunItem: one independently executed/archived item stage (or staged sub-run)
 # ---------------------------------------------------------------------------
@@ -777,35 +906,34 @@ if ($Item.StartsWith('D')) {
             if ($partCode -ne 0) { exit $partCode }
             if ($ChainPhase -eq 'A2') {
                 $dualInfo = Read-JsonFile (Join-Path $scratch 'dual-device.json')
-                if (-not $dualInfo -or $dualInfo.restore_complete -eq $false) { $phaseRestoreOk = $false }
-                if (Test-Path -LiteralPath (Join-Path $scratch 'dual-ports.json')) { $phaseRestoreOk = $false }
-                $dualEndpoints = @(Get-DeviceEndpointsFromPreflight -Preflight $dualInfo.preflight)
-                $recoveryDevices = @()
-                $all = @($dualEndpoints) + @($phaseEndpoints)
-                $seen = @{}
-                foreach ($ep in $all) {
-                    $key = ([string]$ep.role + '|' + [string]$ep.serial)
-                    if (-not $seen.ContainsKey($key)) {
-                        $seen[$key] = $true
-                        $recoveryDevices += [ordered]@{ role = $ep.role; serial = $ep.serial; restore_complete = [bool]$phaseRestoreOk }
+                $dualPortsBlocked = (Test-Path -LiteralPath (Join-Path $scratch 'dual-ports.json'))
+                $snap = Get-D02RecoverySnapshot -ChainRoot $chainRoot -DualInfo $dualInfo -DualPortsBlocked $dualPortsBlocked
+                $awaitPath = Join-Path $chainRoot 'awaiting-stage-close.json'
+                if ($snap.all_restored) {
+                    $stageJson = Read-JsonFile (Join-Path $stageDir 'stage.json')
+                    $meta = [ordered]@{
+                        commit = $commit; mode = $mode; started_at = $(if ($stageJson -and $stageJson.started_at) { [string]$stageJson.started_at } else { $startedAt }); completed_at = (Get-Date).ToString('o')
+                        tool_version = [string]$batch.Json.tool_version
+                        build = [ordered]@{ candidate_commit = $commit; test_build = $fixedTest }
+                        device_endpoints = $snap.dual_endpoints
+                        recovery = [ordered]@{ complete = $true; pending = @(); devices = $snap.recovery_devices }
                     }
-                }
-                foreach ($ep in $dualEndpoints) {
-                    if ($phaseRestoreOk) {
-                        [void](Invoke-StagedCli -Arguments @('batch-restore-complete', '--batch-dir', $batch.Root, '--serial', [string]$ep.serial, '--role', [string]$ep.role) -Quiet)
+                    $itemExit = Save-StageMetaAndComplete -Meta $meta
+                } else {
+                    Write-SimGateJson -Path $awaitPath -Object ([ordered]@{
+                        kind = 'v2-d02-awaiting-restore'
+                        stage_id = $stageId
+                        pending_roles = $snap.chain_pending_roles
+                        dual_restore_ok = $snap.dual_restore_ok
+                        at = (Get-Date).ToString('o')
+                    })
+                    if (-not $phaseRestoreOk) {
+                        $itemExit = 4
+                        Write-Host ("RESTORE_FAILED: D02 A2 restore incomplete for active role {0}; pending chain roles: {1}" -f $phaseRole, ($snap.chain_pending_roles -join ','))
                     } else {
-                        [void](Invoke-StagedCli -Arguments @('batch-restore-pending', '--batch-dir', $batch.Root, '--serial', [string]$ep.serial, '--role', [string]$ep.role, '--detail', 'D02 A2 restore failed') -Quiet)
+                        Write-Host ("D02 A2 completed; awaiting independent chain baseline restore via -Action RestoreChainRole -Item D02 -DeviceRole {0}" -f ($snap.chain_pending_roles -join ','))
                     }
                 }
-                $stageJson = Read-JsonFile (Join-Path $stageDir 'stage.json')
-                $meta = [ordered]@{
-                    commit = $commit; mode = $mode; started_at = $(if ($stageJson -and $stageJson.started_at) { [string]$stageJson.started_at } else { $startedAt }); completed_at = (Get-Date).ToString('o')
-                    tool_version = [string]$batch.Json.tool_version
-                    build = [ordered]@{ candidate_commit = $commit; test_build = $fixedTest }
-                    device_endpoints = $dualEndpoints
-                    recovery = [ordered]@{ complete = [bool]$phaseRestoreOk; pending = $(if ($phaseRestoreOk) { @() } else { @('D02 chain restore failed') }); devices = $recoveryDevices }
-                }
-                $itemExit = Save-StageMetaAndComplete -Meta $meta
             }
         }
         if ($res.exit_code -ne 0 -and $itemExit -eq 0) { $itemExit = $res.exit_code }

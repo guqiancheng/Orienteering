@@ -478,6 +478,7 @@ def set_probe(
         "path": "probes/probe.json",
         "sha256": sha256_file(target),
         "scope": probe_data.get("scope", "all"),
+        "candidate_commit": str(probe_data.get("candidate_commit", "")),
         "generated_at": probe_data.get("generated_at", ""),
     }
     _save_batch(batch_dir, batch, now_ts)
@@ -730,6 +731,7 @@ def acquire_device_lock(
     *,
     lock_root: str | Path | None = None,
     chain_id: str = "",
+    restore_only: bool = False,
     now_ts: float | None = None,
 ) -> dict[str, Any]:
     batch = _load_batch(batch_dir)
@@ -741,13 +743,20 @@ def acquire_device_lock(
         except (OSError, ValueError) as exc:
             raise PendingRestoreError(f"restore journal unreadable for {serial}: {exc}") from exc
         if restore.get("pending_restore"):
+            same_batch = str(restore.get("batch_id", "")) == str(batch["batch_id"])
+            stored_chain = str(restore.get("chain_id", ""))
             continuation = (
                 restore.get("pending_resume") is True
                 and bool(chain_id)
-                and str(restore.get("batch_id", "")) == str(batch["batch_id"])
-                and str(restore.get("chain_id", "")) == chain_id
+                and same_batch
+                and stored_chain == chain_id
             )
-            if not continuation:
+            allowed_restore = (
+                restore_only is True
+                and same_batch
+                and (not stored_chain or stored_chain == chain_id)
+            )
+            if not continuation and not allowed_restore:
                 raise PendingRestoreError(f"device {serial} has pending restoration; recover before use")
     path = _lock_path(root, serial)
     if path.is_file():
@@ -1629,6 +1638,25 @@ def _probe_capability(batch: dict[str, Any], endpoint_type: str, issues: Issues,
             f"probe does not prove endpoint capability {endpoint_type}",
             detail=cap.get("reason") or cap.get("blockers") or cap,
         )
+        return
+    if endpoint_type in ("android_emulator", "real_device"):
+        business = cap.get("business_feasibility") if isinstance(cap.get("business_feasibility"), dict) else {}
+        if cap.get("evidence_kind") != "business_feasibility" or business.get("status") != "PASS":
+            issues.add(
+                "BLOCKED_ENV",
+                "PROBE_STATIC_ONLY",
+                f"probe for {endpoint_type} only records static checks; business feasibility evidence is required",
+                detail=business.get("blockers") or business or cap.get("static_checks"),
+            )
+            return
+        expected_commit = str((batch.get("candidate") or {}).get("commit", ""))
+        probe_commit = str(business.get("candidate_commit") or probe.get("candidate_commit") or "")
+        if expected_commit and probe_commit != expected_commit:
+            issues.add(
+                "INVALID_EVIDENCE",
+                "PROBE_COMMIT_MISMATCH",
+                f"business feasibility probe commit {probe_commit!r} does not match candidate {expected_commit!r}",
+            )
 
 
 def _verify_probe_file(batch: dict[str, Any], batch_dir: Path, issues: Issues) -> None:
@@ -3116,6 +3144,49 @@ def _adb_device_inventory(adb: str) -> list[dict[str, Any]]:
     return devices
 
 
+def _evaluate_business_feasibility(
+    cap_name: str,
+    evidence: dict[str, Any] | None,
+    candidate_commit: str,
+) -> dict[str, Any]:
+    required_checks = {
+        "android_emulator": ("real_mobile_client", "scan", "location", "takeover", "isolation"),
+        "real_device": ("staged_a_b_a_continuity", "natural_token_ttl", "non_concurrent_roles"),
+    }[cap_name]
+    blockers: list[str] = []
+    checks: dict[str, Any] = {}
+    ev_commit = ""
+    if not isinstance(evidence, dict) or not evidence:
+        blockers.append(
+            "emulator business feasibility probe not executed (requires real mobile client scan/location/takeover/isolation)"
+            if cap_name == "android_emulator"
+            else "cross-stage A->B->A real-site business feasibility probe not executed"
+        )
+    else:
+        ev_commit = str(evidence.get("candidate_commit", "")).strip()
+        if evidence.get("evidence_kind") != "business_feasibility":
+            blockers.append("business feasibility evidence_kind must be 'business_feasibility'")
+        if evidence.get("status") != "PASS":
+            blockers.append(f"business feasibility status is {evidence.get('status')!r}")
+        if not ev_commit or not _SHA_RE.match(ev_commit):
+            blockers.append("business feasibility candidate_commit must be a full 40-char SHA")
+        elif candidate_commit and ev_commit != candidate_commit:
+            blockers.append(f"business feasibility commit {ev_commit} does not match candidate {candidate_commit}")
+        raw_checks = evidence.get("checks") if isinstance(evidence.get("checks"), dict) else {}
+        checks = dict(raw_checks)
+        missing = [key for key in required_checks if raw_checks.get(key) is not True]
+        if missing:
+            blockers.append("business feasibility checks not passed: " + ", ".join(missing))
+    return {
+        "status": "PASS" if not blockers else "BLOCKED_ENV",
+        "evidence_kind": "business_feasibility",
+        "candidate_commit": ev_commit,
+        "checks": checks,
+        "blockers": blockers,
+        "reason": "; ".join(blockers),
+    }
+
+
 def run_probe(
     *,
     scope: str = "all",
@@ -3124,12 +3195,15 @@ def run_probe(
     adb: str = "",
     evidence_root: str | Path | None = None,
     output: str | Path | None = None,
+    business_evidence: dict[str, Any] | str | Path | None = None,
+    candidate_commit: str = "",
     now_ts: float | None = None,
 ) -> dict[str, Any]:
     """Read-only feasibility probe for emulator and staged real-device site.
 
-    Never boots an emulator, never toggles device state and never writes to the
-    repository; only the explicitly requested output JSON (if any) is written.
+    Splits ``static_checks`` (local tool/device readiness) from
+    ``business_feasibility`` (traceable same-candidate business probe evidence).
+    Without passed business feasibility evidence, capabilities stay BLOCKED_ENV.
     """
     if scope not in ("all", "emulator", "real-site"):
         raise StagedError(f"invalid probe scope: {scope}")
@@ -3139,6 +3213,17 @@ def run_probe(
         ports_cfg = (manifest.get("staged_acceptance") or {}).get("ports") or {}
     else:
         ports_cfg = {"device_backend": 18663, "pc_backend": 15663, "gates_backend": 18543, "gates_frontend": 15543}
+    biz_map: dict[str, Any] = {}
+    if isinstance(business_evidence, (str, Path)):
+        biz_path = Path(business_evidence)
+        if not biz_path.is_file():
+            raise StagedError(f"business feasibility evidence missing: {biz_path}")
+        loaded_biz = load_json(biz_path)
+        if not isinstance(loaded_biz, dict):
+            raise StagedError("business feasibility evidence must be a JSON object")
+        biz_map = loaded_biz
+    elif isinstance(business_evidence, dict):
+        biz_map = business_evidence
     adb_path = _find_adb(adb, android_home)
     emulator_path = _find_emulator(android_home)
     devices = _adb_device_inventory(adb_path) if adb_path else []
@@ -3151,18 +3236,18 @@ def run_probe(
         free, detail = _port_free(port)
         ports[f"{name}:{port}"] = {"port": port, "free": free, "detail": detail}
     ports_free = all(item["free"] for item in ports.values()) if ports else False
-    # Emulator capability
-    emulator_blockers: list[str] = []
+    # Emulator capability: static readiness vs business feasibility
+    emulator_static_blockers: list[str] = []
     avds: list[str] = []
     accel_detail = ""
     accel_ok = False
     if not emulator_path:
-        emulator_blockers.append("emulator binary not found")
+        emulator_static_blockers.append("emulator binary not found")
     if emulator_path:
         code, avd_out = _run_command([emulator_path, "-list-avds"], 20)
         avds = [line.strip() for line in avd_out.splitlines() if line.strip() and not line.startswith("INFO")]
         if code != 0 or not avds:
-            emulator_blockers.append("no AVD available")
+            emulator_static_blockers.append("no AVD available")
         acode, accel_detail = _run_command([emulator_path, "-accel-check"], 20)
         lowered = accel_detail.lower()
         accel_ok = (
@@ -3172,39 +3257,49 @@ def run_probe(
             and "not installed" not in lowered
         )
         if not accel_ok:
-            emulator_blockers.append("emulator acceleration not usable: " + (accel_detail.splitlines()[-1] if accel_detail else "unknown"))
+            emulator_static_blockers.append("emulator acceleration not usable: " + (accel_detail.splitlines()[-1] if accel_detail else "unknown"))
+    emulator_biz = _evaluate_business_feasibility("android_emulator", biz_map.get("android_emulator"), candidate_commit)
+    emulator_blockers = list(emulator_static_blockers) + list(emulator_biz["blockers"])
     emulator_cap = {
         "status": "PASS" if not emulator_blockers else "BLOCKED_ENV",
+        "evidence_kind": "business_feasibility" if emulator_biz["status"] == "PASS" else "static_only",
         "reason": "; ".join(emulator_blockers),
         "blockers": emulator_blockers,
+        "static_checks": {
+            "status": "PASS" if not emulator_static_blockers else "BLOCKED_ENV",
+            "blockers": emulator_static_blockers,
+            "binary": emulator_path,
+            "avds": avds,
+            "accel_ok": accel_ok,
+            "accel_detail": accel_detail,
+        },
+        "business_feasibility": emulator_biz,
         "checks": {
             "binary": emulator_path,
             "avds": avds,
             "accel_ok": accel_ok,
             "accel_detail": accel_detail,
-            "note": "read-only capability probe; emulator is not booted and formal D01/D02 non-real use still requires stage-time device markers",
+            "note": "static checks alone never pass; traceable same-candidate business feasibility evidence is required",
         },
     }
-    # Real-device staged site capability
-    real_blockers: list[str] = []
+    # Real-device staged site capability: static readiness vs business feasibility
+    real_static_blockers: list[str] = []
     online = [device for device in devices if device.get("state") == "device"]
     real_online = [device for device in online if device.get("endpoint_type") == "real_device"]
     emulator_online = [device for device in online if device.get("endpoint_type") == "android_emulator"]
     role_a = [d for d in real_online if d.get("model") == "25128PNA1C" or d.get("product") == "nezha"]
     role_b = [d for d in real_online if d.get("model") == "2203121C" or d.get("product") == "thor"]
-    # Staged acceptance may connect one role at a time (D04 per-device, D02 A->B->A phases).
-    # Validate every online role's identity now without requiring both roles online together.
     if len(role_a) > 1:
-        real_blockers.append(f"real device A (Xiaomi 17 Ultra) online count={len(role_a)}")
+        real_static_blockers.append(f"real device A (Xiaomi 17 Ultra) online count={len(role_a)}")
     if len(role_b) > 1:
-        real_blockers.append(f"real device B (Xiaomi 12 Ultra) online count={len(role_b)}")
+        real_static_blockers.append(f"real device B (Xiaomi 12 Ultra) online count={len(role_b)}")
     if not role_a and not role_b:
-        real_blockers.append("no real device online (role A or role B required; stages may connect one role at a time)")
+        real_static_blockers.append("no real device online (role A or role B required; stages may connect one role at a time)")
     if role_a and role_b and role_a[0]["serial"] == role_b[0]["serial"]:
-        real_blockers.append("real device A/B serials must be distinct")
+        real_static_blockers.append("real device A/B serials must be distinct")
     if not ports_free:
         busy = [name for name, item in ports.items() if not item["free"]]
-        real_blockers.append("required ports busy: " + ", ".join(busy))
+        real_static_blockers.append("required ports busy: " + ", ".join(busy))
     device_readouts: list[dict[str, Any]] = []
     if adb_path:
         for device in online:
@@ -3221,10 +3316,21 @@ def run_probe(
                 "wakefulness": power.strip(),
                 "keyguard": keyguard.strip(),
             })
+    real_biz = _evaluate_business_feasibility("real_device", biz_map.get("real_device"), candidate_commit)
+    real_blockers = list(real_static_blockers) + list(real_biz["blockers"])
     real_cap = {
         "status": "PASS" if not real_blockers else "BLOCKED_ENV",
+        "evidence_kind": "business_feasibility" if real_biz["status"] == "PASS" else "static_only",
         "reason": "; ".join(real_blockers),
         "blockers": real_blockers,
+        "static_checks": {
+            "status": "PASS" if not real_static_blockers else "BLOCKED_ENV",
+            "blockers": real_static_blockers,
+            "staged_online_roles": [role for role, rows in (("A", role_a), ("B", role_b)) if rows],
+            "staged_single_role_online": (bool(role_a) != bool(role_b)),
+            "ports_free": ports_free,
+        },
+        "business_feasibility": real_biz,
         "checks": {
             "required_pair": {"A": "25128PNA1C/nezha", "B": "2203121C/thor"},
             "real_online": [{"serial": d["serial"], "model": d.get("model", ""), "product": d.get("product", "")} for d in real_online],
@@ -3238,12 +3344,13 @@ def run_probe(
     }
     web_cap = {
         "status": "BLOCKED_ENV",
+        "evidence_kind": "static_only",
         "reason": "web_browser endpoint requires per-item approval and was not probed",
         "blockers": ["web_browser not probed"],
     }
     capabilities = {"real_device": real_cap, "android_emulator": emulator_cap, "web_browser": web_cap}
     selected = {"emulator": ["android_emulator"], "real-site": ["real_device"], "all": ["android_emulator", "real_device"]}[scope]
-    blockers = [f"{name}: {blockers}" for name in selected for blockers in capabilities[name].get("blockers", [])]
+    blockers = [f"{name}: {blocker}" for name in selected for blocker in capabilities[name].get("blockers", [])]
     status = "PASS" if not blockers else "BLOCKED_ENV"
     old_root = Path(evidence_root) if evidence_root else Path.home() / ".codex" / "tmp" / "orienteering-sim"
     old_entries = []
@@ -3257,10 +3364,20 @@ def run_probe(
         "kind": PROBE_KIND,
         "generated_at": generated_at,
         "scope": scope,
+        "candidate_commit": candidate_commit,
         "status": status,
         "blockers": blockers,
+        "static_checks": {
+            "android_emulator": emulator_cap["static_checks"],
+            "real_device": real_cap["static_checks"],
+        },
+        "business_feasibility": {
+            "android_emulator": emulator_biz,
+            "real_device": real_biz,
+        },
         "warnings": [
             "probe is read-only: it does not boot emulators, toggle networks, install APKs, or modify devices",
+            "static environment checks never pass formal feasibility; traceable same-candidate business probe evidence is required",
             "emulator capability does not prove vendor power/native-service/notification/system-location behavior",
         ],
         "capabilities": capabilities,
@@ -3343,6 +3460,8 @@ def build_parser() -> argparse.ArgumentParser:
     probe.add_argument("--android-home", default="")
     probe.add_argument("--adb", default="")
     probe.add_argument("--evidence-root", default="")
+    probe.add_argument("--business-evidence", default="")
+    probe.add_argument("--commit", default="")
 
     set_probe = sub.add_parser("set-probe")
     set_probe.add_argument("--batch-dir", required=True)
@@ -3384,6 +3503,7 @@ def build_parser() -> argparse.ArgumentParser:
     lock_acq.add_argument("--stage-id", required=True)
     lock_acq.add_argument("--lock-root", default="")
     lock_acq.add_argument("--chain-id", default="")
+    lock_acq.add_argument("--restore-only", action="store_true")
 
     lock_rel = sub.add_parser("lock-release")
     lock_rel.add_argument("--batch-dir", required=True)
@@ -3476,6 +3596,8 @@ def main(argv: list[str] | None = None) -> int:
                 adb=args.adb,
                 evidence_root=args.evidence_root or None,
                 output=args.output or None,
+                business_evidence=args.business_evidence or None,
+                candidate_commit=args.commit,
             )
             summary = {
                 "ok": probe["status"] == "PASS",
@@ -3526,6 +3648,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.stage_id,
                 lock_root=args.lock_root or None,
                 chain_id=args.chain_id,
+                restore_only=bool(args.restore_only),
             )
             _print({"ok": True, "lock": lock})
             return 0
