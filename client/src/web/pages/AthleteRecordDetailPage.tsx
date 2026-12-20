@@ -216,11 +216,189 @@ function buildPersonalTrackFrame(
   return createSchematicFrame(null, extra);
 }
 
+export const PACE_COLOR_FAST = '#10b981';
+export const PACE_COLOR_MID = '#f59e0b';
+export const PACE_COLOR_SLOW = '#ef4444';
+export const PACE_COLOR_FALLBACK = '#a626aa';
+export const STOP_SPEED_MPS = 0.4;
+
+export interface TrackPaceSample {
+  /** 瞬时平滑速度（m/s）；首点、跨链断档或零时间差时为 null。 */
+  speedMps: number | null;
+  /** 累计实跑距离（米）；跨链不累加断档跳跃。 */
+  cumulativeDistanceM: number;
+}
+
+export interface TrackPaceProfile {
+  samples: TrackPaceSample[];
+  /** 是否具备有效配速色阶（至少存在正时间差且有效速度样本）。 */
+  hasValidPace: boolean;
+  /** 快/中/慢参考速度阈值（m/s）。 */
+  fastThresholdMps: number | null;
+  midThresholdMps: number | null;
+  slowRefMps: number | null;
+}
+
+function quantile(sorted: number[], q: number): number | null {
+  if (sorted.length === 0) return null;
+  const clamped = Math.max(0, Math.min(1, q));
+  const index = (sorted.length - 1) * clamped;
+  const lo = Math.floor(index);
+  const hi = Math.ceil(index);
+  if (lo === hi) return sorted[lo];
+  const weight = index - lo;
+  return sorted[lo] * (1 - weight) + sorted[hi] * weight;
+}
+
+/**
+ * 基于已加载的有序回放轨迹计算每个点的累计距离与平滑瞬时速度（m/s）。
+ * - 跨链（chainIndex 变化）或 gapBefore 处不连线、不计入异常速度与距离。
+ * - 时间差 <= 0 时置为 null，避免 NaN / Infinity。
+ * - 对同链内的有效速度做轻量滑动窗口平滑（默认 5 点，限制在 3–5 范围）。
+ */
+export function computeTrackPaceProfile(
+  replay: ReplayTrack,
+  smoothWindow = 5,
+): TrackPaceProfile {
+  const points = replay.points;
+  const n = points.length;
+  if (n === 0) {
+    return {
+      samples: [],
+      hasValidPace: false,
+      fastThresholdMps: null,
+      midThresholdMps: null,
+      slowRefMps: null,
+    };
+  }
+
+  const windowSize = Math.max(3, Math.min(5, Math.round(smoothWindow)));
+  const half = Math.floor(windowSize / 2);
+  const rawSpeeds: Array<number | null> = Array.from({ length: n }, () => null);
+  const cumDistances: number[] = Array.from({ length: n }, () => 0);
+
+  let cumulative = 0;
+  for (let i = 1; i < n; i += 1) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    const sameChain = curr.chainIndex === prev.chainIndex && !curr.gapBefore;
+    if (sameChain) {
+      const distM = haversineM(
+        [prev.lngWgs84, prev.latWgs84],
+        [curr.lngWgs84, curr.latWgs84],
+      );
+      if (Number.isFinite(distM) && distM >= 0) {
+        cumulative += distM;
+      }
+      const dtMs = curr.chainElapsedMs - prev.chainElapsedMs;
+      if (Number.isFinite(dtMs) && dtMs > 0 && Number.isFinite(distM) && distM >= 0) {
+        const speed = distM / (dtMs / 1000);
+        rawSpeeds[i] = Number.isFinite(speed) ? speed : null;
+      }
+    }
+    cumDistances[i] = cumulative;
+  }
+
+  const samples: TrackPaceSample[] = Array.from({ length: n }, () => ({
+    speedMps: null,
+    cumulativeDistanceM: 0,
+  }));
+  const validMovingSpeeds: number[] = [];
+  let hasAnyValidSpeed = false;
+
+  for (let i = 0; i < n; i += 1) {
+    const raw = rawSpeeds[i];
+    if (raw === null) {
+      samples[i] = { speedMps: null, cumulativeDistanceM: cumDistances[i] };
+      continue;
+    }
+    const chain = points[i].chainIndex;
+    let sum = 0;
+    let count = 0;
+    const start = Math.max(0, i - half);
+    const end = Math.min(n - 1, i + half);
+    for (let j = start; j <= end; j += 1) {
+      if (points[j].chainIndex !== chain) continue;
+      const v = rawSpeeds[j];
+      if (v !== null && Number.isFinite(v)) {
+        sum += v;
+        count += 1;
+      }
+    }
+    const smoothed = count > 0 ? sum / count : null;
+    if (smoothed !== null && Number.isFinite(smoothed)) {
+      hasAnyValidSpeed = true;
+      if (smoothed >= STOP_SPEED_MPS) {
+        validMovingSpeeds.push(smoothed);
+      }
+    }
+    samples[i] = { speedMps: smoothed, cumulativeDistanceM: cumDistances[i] };
+  }
+
+  if (!hasAnyValidSpeed || n < 2) {
+    return {
+      samples,
+      hasValidPace: false,
+      fastThresholdMps: null,
+      midThresholdMps: null,
+      slowRefMps: null,
+    };
+  }
+
+  const sorted = validMovingSpeeds.sort((a, b) => a - b);
+  return {
+    samples,
+    hasValidPace: true,
+    fastThresholdMps: quantile(sorted, 0.75),
+    midThresholdMps: quantile(sorted, 0.4),
+    slowRefMps: quantile(sorted, 0.15),
+  };
+}
+
+/** 将平滑速度（m/s）映射为配速色阶：快(翠绿) → 中(琥珀黄) → 慢/停顿(珊瑚红)。 */
+export function speedToPaceColor(
+  speedMps: number | null | undefined,
+  profile: TrackPaceProfile,
+): string {
+  if (!profile.hasValidPace || speedMps == null || !Number.isFinite(speedMps)) {
+    return PACE_COLOR_FALLBACK;
+  }
+  if (speedMps < STOP_SPEED_MPS) {
+    return PACE_COLOR_SLOW;
+  }
+  if (profile.fastThresholdMps !== null && speedMps >= profile.fastThresholdMps) {
+    return PACE_COLOR_FAST;
+  }
+  if (profile.midThresholdMps !== null && speedMps >= profile.midThresholdMps) {
+    return PACE_COLOR_MID;
+  }
+  return PACE_COLOR_SLOW;
+}
+
+/** 格式化瞬时配速为 `m:ss /km`；停顿显示 `停顿`；无效值显示 `—`。 */
+export function formatInstantPace(speedMps: number | null | undefined): string {
+  if (speedMps == null || !Number.isFinite(speedMps) || speedMps < 0) {
+    return '—';
+  }
+  if (speedMps < STOP_SPEED_MPS) {
+    return '停顿';
+  }
+  const secPerKm = 1000 / speedMps;
+  if (!Number.isFinite(secPerKm) || secPerKm <= 0) {
+    return '—';
+  }
+  const rounded = Math.round(secPerKm);
+  const minutes = Math.floor(rounded / 60);
+  const seconds = rounded % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')} /km`;
+}
+
 export interface PersonalTrackCanvasProps {
   replay: ReplayTrack;
   frame: ReplayFrame | null;
   checkpoints: AthleteRecordCheckpoint[];
   stops: PersonalStopPoint[];
+  paceProfile?: TrackPaceProfile;
 }
 
 export function PersonalTrackCanvas({
@@ -228,7 +406,12 @@ export function PersonalTrackCanvas({
   frame,
   checkpoints,
   stops,
+  paceProfile,
 }: PersonalTrackCanvasProps) {
+  const effectiveProfile = useMemo(
+    () => paceProfile ?? computeTrackPaceProfile(replay),
+    [paceProfile, replay],
+  );
   const geometry = useMemo(() => {
     const schematic =
       buildPersonalTrackFrame(replay, checkpoints) ??
@@ -254,6 +437,47 @@ export function PersonalTrackCanvas({
         return coordinates.join(' ');
       })
       .filter(Boolean);
+    const coloredSegments: Array<{ points: string; color: string; groupIndex: number }> = [];
+    if (effectiveProfile.hasValidPace) {
+      const pointIndexMap = new Map<ReplayPoint, number>();
+      for (let i = 0; i < replay.points.length; i += 1) {
+        pointIndexMap.set(replay.points[i], i);
+      }
+      groups.forEach((group, groupIndex) => {
+        let currentColor = '';
+        let currentCoords: string[] = [];
+        const flushRun = () => {
+          if (currentCoords.length >= 2) {
+            coloredSegments.push({
+              points: currentCoords.join(' '),
+              color: currentColor || PACE_COLOR_FALLBACK,
+              groupIndex,
+            });
+          }
+        };
+        for (let i = 1; i < group.length; i += drawStep) {
+          const prev = group[i - 1];
+          const curr = group[i];
+          const globalIdx = pointIndexMap.get(curr);
+          const color =
+            globalIdx !== undefined
+              ? speedToPaceColor(effectiveProfile.samples[globalIdx]?.speedMps, effectiveProfile)
+              : PACE_COLOR_FALLBACK;
+          const p0 = projectWgs(prev.lngWgs84, prev.latWgs84);
+          const p1 = projectWgs(curr.lngWgs84, curr.latWgs84);
+          const c0 = `${p0.x.toFixed(1)},${p0.y.toFixed(1)}`;
+          const c1 = `${p1.x.toFixed(1)},${p1.y.toFixed(1)}`;
+          if (color === currentColor && currentCoords.length > 0 && currentCoords[currentCoords.length - 1] === c0) {
+            currentCoords.push(c1);
+          } else {
+            flushRun();
+            currentColor = color;
+            currentCoords = [c0, c1];
+          }
+        }
+        flushRun();
+      });
+    }
     const projectedCheckpoints = checkpoints
       .map((checkpoint) => {
         if (
@@ -278,10 +502,24 @@ export function PersonalTrackCanvas({
     const markerPoint = frame
       ? projectWgs(frame.lngWgs84, frame.latWgs84)
       : null;
-    return { schematic, polylines, projectedCheckpoints, projectedStops, markerPoint };
-  }, [replay, checkpoints, stops, frame]);
+    return {
+      schematic,
+      polylines,
+      coloredSegments,
+      projectedCheckpoints,
+      projectedStops,
+      markerPoint,
+    };
+  }, [replay, checkpoints, stops, frame, effectiveProfile]);
 
-  const { schematic, polylines, projectedCheckpoints, projectedStops, markerPoint } = geometry;
+  const {
+    schematic,
+    polylines,
+    coloredSegments,
+    projectedCheckpoints,
+    projectedStops,
+    markerPoint,
+  } = geometry;
   const stopRadius = Math.min(5, Math.max(2, Math.min(schematic.width, schematic.height) / 28));
   const markerRadius = Math.min(4.5, Math.max(2, Math.min(schematic.width, schematic.height) / 32));
 
@@ -302,19 +540,34 @@ export function PersonalTrackCanvas({
             height={schematic.height}
             fill="transparent"
           />
-          {polylines.map((points, index) => (
-            <polyline
-              key={`personal-track-group-${index}`}
-              data-track-group={index}
-              points={points}
-              fill="none"
-              stroke="#a626aa"
-              strokeWidth={2.2}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
+          {effectiveProfile.hasValidPace && coloredSegments.length > 0
+            ? coloredSegments.map((seg, index) => (
+                <polyline
+                  key={`personal-track-pace-${seg.groupIndex}-${index}`}
+                  data-track-group={seg.groupIndex}
+                  data-pace-color={seg.color}
+                  points={seg.points}
+                  fill="none"
+                  stroke={seg.color}
+                  strokeWidth={2.4}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))
+            : polylines.map((points, index) => (
+                <polyline
+                  key={`personal-track-group-${index}`}
+                  data-track-group={index}
+                  points={points}
+                  fill="none"
+                  stroke={PACE_COLOR_FALLBACK}
+                  strokeWidth={2.2}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
           {projectedCheckpoints.map(({ checkpoint, point }) => {
             const key = `checkpoint-${checkpoint.kind}-${checkpoint.seq}`;
             const title =
@@ -406,10 +659,29 @@ export function PersonalTrackCanvas({
         className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-tactical-muted"
         aria-label="个人轨迹图例"
       >
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-0.5 w-4" style={{ background: '#a626aa' }} />
-          个人轨迹
-        </span>
+        {effectiveProfile.hasValidPace ? (
+          <span
+            className="inline-flex items-center gap-1.5"
+            data-testid="personal-track-pace-legend"
+          >
+            <span
+              className="h-1.5 w-14 rounded-full"
+              style={{
+                background: `linear-gradient(90deg, ${PACE_COLOR_FAST}, ${PACE_COLOR_MID}, ${PACE_COLOR_SLOW})`,
+              }}
+            />
+            <span className="tabular-nums">
+              快 {formatInstantPace(effectiveProfile.fastThresholdMps)} · 中{' '}
+              {formatInstantPace(effectiveProfile.midThresholdMps)} · 慢{' '}
+              {formatInstantPace(effectiveProfile.slowRefMps)}
+            </span>
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0.5 w-4" style={{ background: PACE_COLOR_FALLBACK }} />
+            个人轨迹
+          </span>
+        )}
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-full border" style={{ borderColor: '#a626aa' }} />
           检查点
@@ -427,12 +699,115 @@ export function PersonalTrackCanvas({
   );
 }
 
+export interface MiniPaceChartProps {
+  replay: ReplayTrack;
+  paceProfile: TrackPaceProfile;
+  playbackMs: number;
+  onScrub: (timelineMs: number) => void;
+}
+
+export function MiniPaceChart({
+  replay,
+  paceProfile,
+  playbackMs,
+  onScrub,
+}: MiniPaceChartProps) {
+  const duration = replay.playbackDurationMs;
+  const chart = useMemo(() => {
+    const width = 320;
+    const height = 40;
+    const points = replay.points;
+    if (!paceProfile.hasValidPace || points.length < 2 || duration <= 0) {
+      return { width, height, bars: [] as Array<{ x: number; w: number; h: number; color: string; timelineMs: number }>, maxSpeed: 1 };
+    }
+    const maxBars = 120;
+    const step = Math.max(1, Math.ceil(points.length / maxBars));
+    let maxSpeed = 0;
+    for (const s of paceProfile.samples) {
+      if (s.speedMps !== null && Number.isFinite(s.speedMps) && s.speedMps > maxSpeed) {
+        maxSpeed = s.speedMps;
+      }
+    }
+    if (maxSpeed <= 0) maxSpeed = 1;
+    const bars: Array<{ x: number; w: number; h: number; color: string; timelineMs: number }> = [];
+    const barW = Math.max(1.5, width / Math.ceil(points.length / step));
+    for (let i = 0; i < points.length; i += step) {
+      const point = points[i];
+      const sample = paceProfile.samples[i];
+      const speed = sample?.speedMps;
+      const ratio = speed !== null && Number.isFinite(speed) ? Math.max(0.08, Math.min(1, speed / maxSpeed)) : 0;
+      const h = speed !== null && Number.isFinite(speed) ? ratio * (height - 4) : 2;
+      const x = (point.timelineMs / duration) * width;
+      bars.push({
+        x: Math.max(0, Math.min(width - barW, x)),
+        w: barW,
+        h,
+        color: speedToPaceColor(speed, paceProfile),
+        timelineMs: point.timelineMs,
+      });
+    }
+    return { width, height, bars, maxSpeed };
+  }, [replay, paceProfile, duration]);
+
+  if (!paceProfile.hasValidPace || chart.bars.length === 0) {
+    return null;
+  }
+
+  const safeMs = Math.max(0, Math.min(playbackMs, duration));
+  const cursorX = (safeMs / duration) * chart.width;
+
+  return (
+    <div className="grid gap-1" data-testid="mini-pace-chart">
+      <div className="flex items-center justify-between text-[11px] text-tactical-muted">
+        <span>配速变化</span>
+        <span>点击柱条跳转时刻</span>
+      </div>
+      <svg
+        viewBox={`0 0 ${chart.width} ${chart.height}`}
+        preserveAspectRatio="none"
+        role="img"
+        aria-label="迷你配速变化条，点击可跳转回放时刻"
+        className="block h-10 w-full cursor-pointer rounded-md border border-tactical-divider bg-tactical-surface-2"
+        onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          if (rect.width <= 0) return;
+          const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+          onScrub(ratio * duration);
+        }}
+      >
+        {chart.bars.map((bar, index) => (
+          <rect
+            key={`pace-bar-${index}`}
+            x={bar.x}
+            y={chart.height - bar.h}
+            width={Math.max(1, bar.w - 0.5)}
+            height={bar.h}
+            fill={bar.color}
+            opacity={bar.timelineMs <= safeMs ? 0.95 : 0.4}
+          />
+        ))}
+        <line
+          data-testid="mini-pace-cursor"
+          x1={cursorX}
+          y1={0}
+          x2={cursorX}
+          y2={chart.height}
+          stroke="#ffffff"
+          strokeWidth={1.5}
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+    </div>
+  );
+}
+
 export interface RecordReplayControlsProps {
   replay: ReplayTrack;
   frame: ReplayFrame | null;
   playing: boolean;
   speed: ReplaySpeed;
   playbackMs: number;
+  paceProfile?: TrackPaceProfile;
   onToggle: () => void;
   onReset: () => void;
   onSpeedChange: (speed: ReplaySpeed) => void;
@@ -445,15 +820,40 @@ export function RecordReplayControls({
   playing,
   speed,
   playbackMs,
+  paceProfile,
   onToggle,
   onReset,
   onSpeedChange,
   onScrub,
 }: RecordReplayControlsProps) {
+  const effectiveProfile = useMemo(
+    () => paceProfile ?? computeTrackPaceProfile(replay),
+    [paceProfile, replay],
+  );
   const totalPoints = replay.points.length;
   const safePlaybackMs = Math.max(0, Math.min(playbackMs, replay.playbackDurationMs));
+  const currentSample =
+    frame && frame.pointIndex >= 0 && frame.pointIndex < effectiveProfile.samples.length
+      ? effectiveProfile.samples[frame.pointIndex]
+      : null;
+  const instantPaceText = frame?.inGap ? '—' : formatInstantPace(currentSample?.speedMps);
+  const totalDistM = Number.isFinite(replay.totalDistanceM) ? replay.totalDistanceM : 0;
+  const cumDistM =
+    currentSample && Number.isFinite(currentSample.cumulativeDistanceM)
+      ? currentSample.cumulativeDistanceM
+      : 0;
+  const distanceReadout =
+    totalDistM > 0
+      ? `${(cumDistM / 1000).toFixed(2)} / ${(totalDistM / 1000).toFixed(2)} km`
+      : '—';
   return (
     <div className="grid gap-3" data-testid="personal-track-replay-controls">
+      <MiniPaceChart
+        replay={replay}
+        paceProfile={effectiveProfile}
+        playbackMs={safePlaybackMs}
+        onScrub={onScrub}
+      />
       <div className="flex flex-wrap items-center gap-3">
         <Button
           variant="secondary"
@@ -505,6 +905,18 @@ export function RecordReplayControls({
         >
           {frame?.inGap ? '断档示意' : `计时 ${formatReplayClock(frame?.chainElapsedMs ?? 0)}`}
           {frame ? ` · 点 ${frame.pointIndex + 1}/${totalPoints}` : ''}
+        </span>
+        <span
+          data-testid="record-replay-pace"
+          className="text-xs font-bold tabular-nums text-tactical-ink"
+        >
+          配速 {instantPaceText}
+        </span>
+        <span
+          data-testid="record-replay-distance"
+          className="text-xs tabular-nums text-tactical-muted"
+        >
+          {distanceReadout}
         </span>
       </div>
       <p className="text-xs leading-5 text-tactical-muted">
@@ -973,6 +1385,7 @@ export function AthleteRecordDetailPage() {
   const trackLoaded = trackSegments !== null;
   const replayFrame = useMemo(() => replayFrameAt(replay, playbackMs), [replay, playbackMs]);
   const stops = useMemo(() => computeStopPoints(replay), [replay]);
+  const paceProfile = useMemo(() => computeTrackPaceProfile(replay), [replay]);
 
   useEffect(() => {
     if (!playing || replay.playbackDurationMs <= 0) return;
@@ -1278,6 +1691,7 @@ export function AthleteRecordDetailPage() {
                       frame={replayFrame}
                       checkpoints={detail.event.checkpoints ?? []}
                       stops={stops}
+                      paceProfile={paceProfile}
                     />
                     <RecordReplayControls
                       replay={replay}
@@ -1285,6 +1699,7 @@ export function AthleteRecordDetailPage() {
                       playing={playing}
                       speed={speed}
                       playbackMs={playbackMs}
+                      paceProfile={paceProfile}
                       onToggle={togglePlayback}
                       onReset={resetPlayback}
                       onSpeedChange={setSpeed}
