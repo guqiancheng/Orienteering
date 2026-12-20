@@ -1467,6 +1467,107 @@ class AthleteHistoryResponse(BaseModel):
     items: list[AthleteRunSummary] = Field(default_factory=list)
 
 
+class AdminAthleteRecordAthlete(BaseModel):
+    """Minimal athlete profile embedded in the single-record review detail."""
+
+    id: int
+    member_code: str
+    name: str
+    group_name: str | None = None
+    is_active: bool = True
+
+
+class AdminAthleteRecordCheckpoint(BaseModel):
+    """Course point exposed with the record detail for map/track playback."""
+
+    kind: CheckpointKind
+    seq: int
+    code: str | None = None
+    lng_gcj02: float | None = None
+    lat_gcj02: float | None = None
+    image_x: float | None = None
+    image_y: float | None = None
+
+
+class AdminAthleteRecordEvent(BaseModel):
+    """Event and course metadata for one reviewed record."""
+
+    id: int
+    name: str
+    status: EventStatus
+    map_mode: MapMode
+    rule_version: RuleVersion
+    total_distance_m: float | None = None
+    gps_radius_m: int
+    checkpoints: list[AdminAthleteRecordCheckpoint] = Field(default_factory=list)
+
+
+class AdminAthleteRecordControl(BaseModel):
+    """One per-control punch row for either a race run or a training run.
+
+    ``verify_method`` is ``GPS_PASS`` / ``OCR_PASS`` / ``MISSED`` (``PASSED``
+    only for a passed attempt without either flag); ``leg_duration_ms`` is the
+    monotonic elapsed delta since the previous passed control (or start);
+    ``distance_m`` is the GPS distance carried by the punch attempt.
+    """
+
+    seq: int
+    code: str | None = None
+    passed: bool = False
+    #: ``PASSED`` / failure reason (``MISSING`` / ``NOT_PASSED`` / ``OUT_OF_ORDER``) / ``MISSED``.
+    status: str | None = None
+    failure_reason: str | None = None
+    verify_method: str | None = None
+    captured_at_device: int | None = None
+    captured_elapsed_ms: int | None = None
+    leg_duration_ms: int | None = None
+    distance_m: float | None = None
+    gps_pass: bool = False
+    ocr_pass: bool = False
+
+
+class AdminAthleteRecordComparison(BaseModel):
+    """Cross-run comparison metrics for the reviewed record.
+
+    RACE fills the leaderboard metrics (valid finishers, champion, event and
+    same-group averages, personal rank); TRAINING fills the athlete's latest
+    visible valid formal race duration on the same event plus the training
+    delta (training duration minus race duration, ms).
+    """
+
+    valid_finisher_count: int | None = None
+    champion_duration_ms: int | None = None
+    average_duration_ms: int | None = None
+    group_average_duration_ms: int | None = None
+    rank: int | None = None
+    latest_valid_race_duration_ms: int | None = None
+    delta_ms: int | None = None
+
+
+class AdminAthleteRecordReview(BaseModel):
+    """Clock-review, appeal and poster state for one formal race record."""
+
+    clock_anomaly: bool = False
+    clock_review_state: ClockReviewState
+    clock_review_note: str | None = None
+    appeal_state: AppealState
+    appeal_reason: str | None = None
+    resolve_note: str | None = None
+    poster_available: bool = False
+
+
+class AdminAthleteRecordDetailResponse(BaseModel):
+    """Web-admin single-record review detail; strictly read-only."""
+
+    athlete: AdminAthleteRecordAthlete
+    summary: AthleteRunSummary
+    event: AdminAthleteRecordEvent
+    controls: list[AdminAthleteRecordControl] = Field(default_factory=list)
+    comparison: AdminAthleteRecordComparison
+    #: ``None`` for training records; populated for every formal race record.
+    review: AdminAthleteRecordReview | None = None
+
+
 # ---------------------------------------------------------------------------
 # 5.9 V2 Post-event training and track segments (P4/P5)
 # ---------------------------------------------------------------------------
