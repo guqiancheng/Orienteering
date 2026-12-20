@@ -29,6 +29,7 @@
   11. `SIM-DEVICE-D04-D05-FIX` R1 — worktree `C:/Users/Administrator/.codex/worktrees/sim-device-d04-d05-fix/Orienteering`（HEAD `4f1ee79`，clean）、分支 `feat/sim-device-d04-d05-fix`、收件箱 `docs/reviews/inbox/SIM-DEVICE-D04-D05-FIX-R1-Gemini-171445.md`（已清理）。
   12. `V2-APP-UI-POLISH` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-app-ui-polish/Orienteering`（已注销清理）、分支 `feat/v2-app-ui-polish`（已删）。
   13. `V2-WEB-UI-POLISH` R3 — worktree `C:/Users/Administrator/.codex/worktrees/v2-web-ui-polish/Orienteering`（已注销清理）、分支 `feat/v2-web-ui-polish`（已删）。
+  14. `V2-WEB-HISTORY-LINKS` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-web-history-links/Orienteering`（HEAD `42116b0`，clean）、分支 `feat/v2-web-history-links`、收件箱 `docs/reviews/inbox/V2-WEB-HISTORY-LINKS-R1-DeepSeek-185242.md`（快速合入 `a982f95`，待清理）。
 - **本地工作区**：主目录 clean；更早清理记录见 Git 历史。
 
 ## 待裁决与延后事项入口
