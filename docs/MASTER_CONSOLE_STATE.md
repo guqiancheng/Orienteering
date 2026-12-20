@@ -33,6 +33,8 @@
   15. `V2-ATHLETE-RECORD-DETAIL-BE` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-athlete-record-detail-be/Orienteering`（已注销清理）、分支 `feat/v2-athlete-record-detail-be`（已删）。
   16. `V2-ATHLETE-RECORD-DETAIL-WEB` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-athlete-record-detail-web/Orienteering`（已注销清理）、分支 `feat/v2-athlete-record-detail-web`（已删）。
   17. `V2-ATHLETE-TRACK-PACE` R2 — worktree `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-pace/Orienteering`（已注销清理）、分支 `feat/v2-athlete-track-pace`（已删）。
+  18. `V2-ATHLETE-TRACK-AUTOLOAD` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-autoload/Orienteering`（HEAD `f359660`，clean）、分支 `feat/v2-athlete-track-autoload`、收件箱 `docs/reviews/inbox/V2-ATHLETE-TRACK-AUTOLOAD-R1-Gemini-205700.md`（快速合入 `947eef6`，待清理）。
+  19. `V2-ATHLETE-TRACK-REALMAP` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-realmap/Orienteering`（HEAD `ed2b08d`，clean）、分支 `feat/v2-athlete-track-realmap`、收件箱 `docs/reviews/inbox/V2-ATHLETE-TRACK-REALMAP-R1-Gemini-204929.md`（快速合入 `ba7956b`，待清理；待 `5175` 预览停服后统一清理）。
 - **本地工作区**：主目录 clean；更早清理记录见 Git 历史。
 
 ## 待裁决与延后事项入口
