@@ -23,6 +23,7 @@
   10. `V2-STAGED-ACCEPTANCE` R3 — 任务 worktree `C:/Users/Administrator/.codex/worktrees/v2-staged-acceptance/Orienteering`、分支 `codex/v2-staged-acceptance`（HEAD `3dad7d3`）及 R1–R3 收件箱；合入候选 worktree `C:/Users/Administrator/.codex/tmp/v2-staged-merge-candidate`、分支 `codex/v2-staged-merge-candidate`（HEAD `ed6707d`）。快速合入，清理延后；既有外部验收证据和未合并独立验收工作树不在此清理范围。
   11. `V2-ATHLETE-TRACK-AUTOLOAD` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-autoload` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-autoload/Orienteering` 仍存在，归属及清理由主控台复核。
   12. `V2-ATHLETE-TRACK-REALMAP` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-realmap` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-realmap/Orienteering` 仍存在，归属及清理由主控台复核。
+  13. `DOCS-GITHUB-SOCIAL` R1 — worktree `C:/Users/Administrator/.codex/worktrees/docs-github-social/Orienteering`（HEAD `c71ec96`，clean）、分支 `codex/docs-github-social`、收件箱 `docs/reviews/inbox/DOCS-GITHUB-SOCIAL-R1-Codex-014711.md`（快速合入 `f4c1de4`，待清理）。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
