@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
+  Activity,
   ArrowLeft,
   Download,
   History,
@@ -15,7 +16,7 @@ import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, cn } from '../ui
 import { apiClient } from '../../shared/api';
 import type { components } from '../../shared/api/schema';
 import { formatLeaderboardName } from '../../shared/time';
-import { WEB_ROUTES } from '../paths';
+import { WEB_ROUTES, athleteHistoryPath, eventCoachAnalysisPath } from '../paths';
 import { AdminLayout } from './AdminLayout';
 import {
   exportEventHistoryCsv,
@@ -252,7 +253,19 @@ export function AllRunsTable({
               >
                 <td className="py-3 pr-4 align-top tabular-nums">{run.bib}</td>
                 <th scope="row" className="py-3 pr-4 text-left align-top text-base font-bold">
-                  {formatLeaderboardName(run)}
+                  {run.entry_mode === 'MEMBER' &&
+                  typeof run.athlete_id === 'number' &&
+                  Number.isInteger(run.athlete_id) &&
+                  run.athlete_id > 0 ? (
+                    <Link
+                      to={athleteHistoryPath(run.athlete_id)}
+                      className="text-tactical-ink underline decoration-tactical-border underline-offset-4 transition-colors hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                    >
+                      {formatLeaderboardName(run)}
+                    </Link>
+                  ) : (
+                    formatLeaderboardName(run)
+                  )}
                 </th>
                 <td className="py-3 pr-4 align-top">
                   <EntryModeBadge mode={run.entry_mode} />
@@ -675,6 +688,20 @@ export function HistoryDetailPage() {
 
   const allRuns = useMemo(() => history?.all_runs ?? [], [history]);
   const leaderboard = useMemo(() => history?.leaderboard ?? [], [history]);
+  const athleteIdByRunId = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const run of allRuns) {
+      if (
+        run.entry_mode === 'MEMBER' &&
+        typeof run.athlete_id === 'number' &&
+        Number.isInteger(run.athlete_id) &&
+        run.athlete_id > 0
+      ) {
+        map.set(run.run_id, run.athlete_id);
+      }
+    }
+    return map;
+  }, [allRuns]);
   const filteredRuns = useMemo(() => filterRunsByMode(allRuns, modeFilter), [allRuns, modeFilter]);
   const filteredEntries = useMemo(
     () => filterLeaderboardByMode(leaderboard, modeFilter),
@@ -830,6 +857,16 @@ export function HistoryDetailPage() {
             <ArrowLeft size={18} aria-hidden="true" />
             返回历史列表
           </Button>
+          {history ? (
+            <Link
+              to={eventCoachAnalysisPath(history.event_id)}
+              data-testid="history-coach-analysis-entry"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-tactical-border px-3 py-1.5 text-sm font-bold text-tactical-ink transition-colors hover:border-tactical-border-strong hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+            >
+              <Activity size={16} aria-hidden="true" />
+              教练分析台
+            </Link>
+          ) : null}
           {isPurged ? <Badge tone="success">原片已清理</Badge> : null}
         </div>
 
@@ -1063,7 +1100,16 @@ export function HistoryDetailPage() {
                               </span>
                             </td>
                             <th scope="row" className="py-3 pr-4 text-left align-top text-base font-bold">
-                              {formatLeaderboardName(entry)}
+                              {entry.entry_mode === 'MEMBER' && athleteIdByRunId.has(entry.run_id) ? (
+                                <Link
+                                  to={athleteHistoryPath(athleteIdByRunId.get(entry.run_id)!)}
+                                  className="text-tactical-ink underline decoration-tactical-border underline-offset-4 transition-colors hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                                >
+                                  {formatLeaderboardName(entry)}
+                                </Link>
+                              ) : (
+                                formatLeaderboardName(entry)
+                              )}
                             </th>
                             <td className="py-3 pr-4 align-top">
                               <EntryModeBadge mode={entry.entry_mode} />
