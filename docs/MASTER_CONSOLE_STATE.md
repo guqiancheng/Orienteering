@@ -32,5 +32,5 @@
 ## 未闭环事项
 
 - `GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 及对应 AUTO 门禁均已在 `docs/TASKS.csv` 登记为「已通过」（L0/L1/R01–R03 依据 `81721d5`，D04/D05 复验依据 `61782e4`）；历史诊断与验收证据目录只读保留。
-- 外部阅读导航 `D:/Learning _projects/定向越野文档/我的定向越野资料导航.md` 及相关快照待主控台同步。
+- 外部阅读导航 `D:/Learning _projects/定向越野文档/我的定向越野资料导航.md` 已于 2026-12-21 完成同步并闭环（`EXT-NAV-SYNC` R1 PASS，SHA-256 `202975E08E546F5CF8AC1CA38AFE482A10309B671BCCEE1704FA08BC91FF6D7D`，修复 13 处失效链接、补登 4 份核心入口，35 条链接零失效，无 Git merge/worktree）。
 - 未闭环的 T 级建议、历史设备诊断和发布授权见 Git 历史及任务表；v2.0.0 尚未正式发布。
