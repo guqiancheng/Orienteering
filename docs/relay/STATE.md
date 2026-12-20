@@ -23,4 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | — | — | — | — | 在途：SEED-DEMO-FIX / DOCS-OPEN-T-POLISH / DOCS-BATTERY-GUIDE | — | — | 三项路径零重叠并行推进 | 2026-12-21 |
+| — | — | — | — | — | 在途：SEED-DEMO-FIX / DOCS-BATTERY-GUIDE | — | — | DOCS-OPEN-T-POLISH（d0cae25）已快速合入待清理 | 2026-12-21 |
