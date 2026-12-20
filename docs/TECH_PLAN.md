@@ -1,7 +1,7 @@
-# Orienteering MVP v1 技术实现方案（TECH_PLAN）
+# Orienteering 技术实现方案（TECH_PLAN）
 
 > 基准需求：[`docs/PRD.md`](./PRD.md)；协作与测试规范：[`AGENTS.md`](../AGENTS.md)。
-> 本文已完成多模型交叉评审与全部决策拍板，作为 MVP v1 编码实现的唯一技术基准，不包含业务代码。
+> 本文以 MVP v1 编码实现为基线，并持续同步 v1.2–v1.8 已落地能力；v2 架构增补见 §4.9，不包含业务代码。
 
 ---
 
@@ -13,12 +13,13 @@
 | 后端 | Python 3.10+ / FastAPI / SQLAlchemy 2.0 + Alembic / SQLite（WAL，`busy_timeout=5000`，`foreign_keys=ON`）/ Pillow / RapidOCR（`rapidocr-onnxruntime`）/ httpx |
 | 契约同步 | FastAPI 自动生成 OpenAPI → `openapi-typescript` 生成前端类型，**禁止手写 DTO 类型** |
 | 坐标系 | 管理员点位按高德 **GCJ-02** 存储；手机原始 **WGS-84**（含选手打卡与 App 离线采点）原样存储，**只在后端**转换为 GCJ-02（打卡判分时或网页确认载入采集集合写入 `checkpoints` 时唯一一次转换） |
-| 打印地图 | 在线高德模式由后端调用高德**静态地图 API**（选手图与布点图共用同一次底图响应）；v1.3 起支持 `IMAGE` 模式（旧底图 `BASE_MAP` / 成品图 `FINISHED_MAP`），直接读取服务端校验并 EXIF 归一化的 JPG/PNG 底图，全流程不加载高德；Pillow 在 300 dpi 画布上叠加矢量图层 |
+| 打印地图 | 在线高德模式由后端调用高德**静态地图 API**（选手图与布点图共用同一次底图响应）；v1.3 起支持 `IMAGE` 模式（纯净底图 `BASE_MAP`，旧称：旧底图 / 成品图 `FINISHED_MAP`），直接读取服务端校验并 EXIF 归一化的 JPG/PNG 底图，全流程不加载高德；Pillow 在 300 dpi 画布上叠加矢量图层 |
 | 离线采点 | v1.3 起，App 管理员在草稿态（`DRAFT`）登录直接进入离线采点页；本地三态持久化（`local` / `uploading` / `uploaded`），不自动联网；同 `batch_id` 幂等上传重试、同 ID 异内容返 `409` |
 | 顺序判定 | 赛事固化 `rule_version`；LEGACY 保留贪心通过链，RETAKE_V2 以首次确认判断顺序、独立采纳各点最早通过记录，保留全部尝试 |
 | 报名与退出（v1.4） | 报名免填参赛号，单事务内分配 3 位纯数字顺序号；容量按当前占位（`REGISTERED/RUNNING/FINISHING`）计算。选手可自助退出候赛/重跑，离线仅清本机；高风险确认（退出/放弃/停表/确认成绩）统一长按 3 秒直接执行 |
-| 离线指南针 | Android 原生 `NativeCompassPlugin`（`TYPE_ROTATION_VECTOR` 优先，加速度+磁场兜底）→ 单例传感器流 + 引用计数，桥接固定 **20 Hz**，JS 单侧 **1500 ms** 看门狗；磁北为基准，有效非模拟定位才修正真北；纯离线，不参与判分 |
+| 离线指南针 | Android 原生 `NativeCompassPlugin`（`TYPE_ROTATION_VECTOR` 优先，加速度+磁场兜底）→ 单例传感器流 + 引用计数，桥接固定 **20 Hz**，JS 单侧 **1,500 ms** 看门狗；磁北为基准，有效非模拟定位才修正真北；纯离线，不参与判分 |
 | 部署 | 私人使用可采用可信 LAN 和调试包。公网访问使用可信 HTTPS，release 签名构建按实际分发需要启用 |
+| v2 增补 | 队员模式（`MEMBER`）与轻量模式（`LIGHTWEIGHT`）同榜混排、连续轨迹与个人复盘、赛后复用训练、`IMAGE` 像素配准与教练分析台；验收按同候选分项批次；详见 §4.9 |
 
 ---
 
@@ -27,62 +28,83 @@
 ```text
 Orienteering/
 ├─ AGENTS.md
-├─ README.md                 快速开始 / 演示数据 / 部署 / 隐私清理说明（M5-2）
-├─ docs/                      PRD.md / TECH_PLAN.md / PLAYBOOK.md / TASKS.csv / DESIGN.md（M1-3）/ MASTER_CONSOLE_STATE.md
-├─ scripts/                   sync_tasks_xlsx.py（任务表视图）/ seed_demo.py（隔离演示数据，M5-2）
+├─ README.md                 快速开始 / 演示数据 / 部署 / 隐私清理说明
+├─ tools/sim-location/       独立定位 App（仅自动化测试使用的可编排 test provider）
+├─ docs/                      PRD.md / TECH_PLAN.md / PLAYBOOK.md / TASKS.csv / DESIGN.md / MASTER_CONSOLE_STATE.md
+│  ├─ testing/                v2-acceptance-guide.md（分项验收裁决与操作）/ v2-gates-reference.md（G/S/D/R 与断言索引）
+│  └─ user-guides/            管理员指南 admin.md、选手指南 player.md 与截图
+├─ scripts/                   run_v2_acceptance.ps1（分项验收入口）/ run_pre_device_gates.ps1（G01–G31）/
+│                             run_sim_pc.ps1 / run_sim_device.ps1 / sim-gate/（staged.py、manifest.json、report.py、
+│                             release_audit.py）/ sim-device/ / sync_tasks_xlsx.py / seed_demo.py / simulate_runners.py
 ├─ fixtures/
 │  └─ geo_cases.json          TS 与 Python 共用的测距/坐标转换测试向量
 ├─ client/                    共享前端（Web 管理端 + Android App）
 │  ├─ capacitor.config.ts
 │  ├─ android/                cap add android 生成，提交到 git（不含 build 输出）
-│  ├─ vite.config.ts
+│  ├─ tailwind.config.ts      tactical / mobile 双端主题色板
+│  ├─ vite.config.ts          envDir 指向仓库根，按 mode web|mobile 构建
 │  ├─ src/
+│  │  ├─ index.css            三套隔离主题 Token（.web-tactical / .mobile-outdoor / .mobile-night）
 │  │  ├─ main.tsx             按 VITE_TARGET 懒加载 web/ 或 mobile/ 路由树
 │  │  ├─ shared/
 │  │  │  ├─ api/              client.ts（fetch 封装、鉴权头、错误映射）+ schema.d.ts（生成，勿手改）
 │  │  │  ├─ geo/haversine.ts  前端实时总距离
 │  │  │  ├─ codes/            点标符号生成 + 校验（与后端规则一致）
-│  │  │  ├─ storage/          离线采点集合与只读参考图本地持久化（v1.3）
-│  │  │  └─ ui/               按钮、卡片、对话框、长按按钮等基础组件
+│  │  │  ├─ storage/          离线采点集合与只读参考图本地持久化
+│  │  │  ├─ time.ts           排行榜 `姓名 (HH:MM)` 展示格式化
+│  │  │  └─ ui/               按钮、卡片、对话框、HoldButton、ExitRunDialog 等基础组件
 │  │  ├─ web/                 管理员制图网页
-│  │  │  ├─ routes.tsx       M1-1 建立并冻结网页路由表
+│  │  │  ├─ routes.tsx / paths.ts   网页路由表与路径常量
 │  │  │  ├─ amap/             JS API 加载器、安全密钥配置（仅 ONLINE 模式加载）
 │  │  │  ├─ course-editor/    高德在线选点 / 拖拽 / 插入 / 删除 / 实时距离
-│  │  │  ├─ image-editor/     无高德图片制图编辑器（按 map_mode 懒加载，v1.3）
-│  │  │  └─ pages/            赛事列表、赛事详情（底图/产物与发布）、历史复盘
+│  │  │  ├─ image-editor/     无高德图片制图编辑器（按 map_mode 懒加载）
+│  │  │  ├─ map-studio/       制图台 Web-OCAD Lite（Paper.js 引擎、符号与 PNG/SVG/.omap 导出）
+│  │  │  ├─ analysis/         教练分析台（热力网格、分段绕行、停顿热点与分段回放）
+│  │  │  ├─ ui/               Web 动效原语（SpotlightCard、MotionGrid、MetricTile 等）
+│  │  │  └─ pages/            赛事列表/详情、历史、队员与战绩复盘、页面路由与管理员页面
 │  │  └─ mobile/
-│  │     ├─ routes.tsx       M1-1 建立并冻结 App 路由表
+│  │     ├─ routes.tsx / paths.ts   App 路由表与路径常量
 │  │     ├─ native/           camera.ts、location.ts、files.ts、scanner.ts、compass.ts（只封装原生能力）
 │  │     ├─ compass/          指南针会话、表盘、锁定与转向提示、全屏表盘、页面状态矩阵
-│  │     ├─ survey/           草稿采点二维码解析、写入流与幂等上传（v1.3）
-│  │     ├─ race/             raceStore（状态 + 持久化）、uploadQueue（集中上传 + 重试）
-│  │     └─ pages/            加入、候赛、比赛、上传、结果、管理员（PIN/离线采点/监控/仲裁/排行榜）、设置
-│  └─ tests/                  unit/（vitest）、e2e/（playwright，重型）
+│  │     ├─ survey/           草稿采点二维码解析、写入流与幂等上传
+│  │     ├─ race/             raceStore、uploadQueue、trackRecorder、trackSegments、trackUploadQueue、exitRun/exitNotifyQueue
+│  │     ├─ session/          选手会话与队员登录会话持久化
+│  │     ├─ training/         赛后复用训练 prepare / 计时 / 提交 / 清理状态
+│  │     └─ pages/            加入、候赛、比赛、上传、结果、训练、管理员（PIN/离线采点/监控/仲裁/排行榜）、设置
+│  └─ tests/                  unit/（vitest）、e2e/（playwright、sim-pc/、sim-device/，重型）
 └─ server/
-   ├─ pyproject.toml          uv 管理依赖
-   ├─ alembic/
+   ├─ pyproject.toml          uv 管理依赖（ruff 配置）
+   ├─ alembic/versions/       0001–0008 增量迁移
    ├─ app/
    │  ├─ main.py              挂载路由、CORS、静态托管 client/dist-web
    │  ├─ config.py            环境变量（见 1.3）
    │  ├─ db.py / models.py / schemas.py
-   │  ├─ api/                 __init__.py、admin_auth.py、admin_events.py、admin_artifacts.py、player.py、event_admin.py、media.py
+   │  ├─ api/                 __init__.py、admin_auth.py、admin_events.py、admin_artifacts.py、admin_image_course.py、
+   │  │                       admin_map_library.py、admin_athletes.py、admin_analysis.py、admin_telemetry.py、
+   │  │                       event_admin.py、event_views.py、run_views.py、player.py、media.py、athlete.py、tracks.py、training.py
    │  ├─ domain/              纯函数，无 IO：geo.py、codes.py、scoring.py、state.py、render_math.py
-   │  ├─ services/            amap_client.py、render_map.py、render_cards.py、qr.py、ocr.py、storage.py
+   │  ├─ services/            amap_client.py、render_map.py、render_geo_map.py、render_image_map.py、render_cards.py、
+   │  │                       render_primitives.py、image_registration.py、poster.py、qr.py、ocr.py、storage.py、
+   │  │                       tracks.py、training.py、verification.py、analysis.py、athlete_auth.py、athlete_history.py
    │  └─ assets/fonts/        打包字体（如 DejaVu Sans Bold），不依赖系统字体路径
-   ├─ data/                   gitignore：app.db、media/、artifacts/
+   ├─ data/                   gitignore：app.db、media/、artifacts/（运行时数据目录）
    ├─ scripts/                spike_amap.py / spike_ocr.py（Gate 0 探针）
-   └─ tests/                  unit/、heavy/、fixtures/（实拍点标照片样本）
+   └─ tests/                  unit/、heavy/（含 sim_pc/）、fixtures/（实拍点标照片样本）
 ```
 
 ### 1.1 前端依赖
 
+以下以 `client/package.json` 与 `client/pnpm-lock.yaml` 为准（包管理器 `pnpm@12.28.0`，Node ≥ 20）：
+
 | 用途 | 选型 | 备注 |
 | --- | --- | --- |
-| 路由 / 数据 | React Router、TanStack Query、Zustand | Zustand 存比赛状态，配合持久化中间件 |
-| UI | Tailwind + shadcn/ui（Radix） | 视觉与交互按 `.agents/skills/ui-ux-pro-max/` 检查；移动端触控目标 ≥ 48dp |
-| 地图 | `@amap/amap-jsapi-loader`（JS API 2.0） | 需要 **Web 端 Key + securityJsCode** |
-| 原生能力 | `@capacitor/camera`、`@capacitor/filesystem`、`@capacitor/preferences`、`@capacitor/app` + 自定义 `NativeGpsPlugin` | 定位**不装** `@capacitor/geolocation`，直接用约 60–80 行 Kotlin/Java 封装 Android 原生 `LocationManager`（不依赖 GMS），LAN 调试包附带室内模拟 GPS 开关 |
-| 扫码 | 纯 JS 解码（如 `@zxing/browser`） | **不用依赖 Google Play 服务的 ML Kit 扫码**，国产手机常没有 GMS；同时保留手输赛事码 |
+| 路由 / 状态 | `react-router-dom`、`zustand` | 轻量客户端路由与比赛状态持久化；未引入额外服务端缓存库，服务端数据由 `shared/api/client.ts` 的 fetch 封装按页面直接请求 |
+| UI / 动效 | Tailwind CSS 3、`@radix-ui/react-dialog`、`lucide-react`、`framer-motion`、`clsx`、`tailwind-merge`、`tailwindcss-animate` | 共享组件在 `client/src/shared/ui/`，Web 动效原语在 `client/src/web/ui/`；不引入 Ant Design、MUI 等重型框架；触控目标 ≥ 48dp |
+| 制图引擎 | `paper` | 仅制图台（Web-OCAD Lite）矢量画布与导出使用 |
+| 地图 | `@amap/amap-jsapi-loader`（JS API 2.0） | 需要 **Web 端 Key + securityJsCode**（仅 ONLINE 模式加载） |
+| 原生能力 | `@capacitor/core`、`@capacitor/android`、`@capacitor/camera`、`@capacitor/filesystem`、`@capacitor/preferences`、`@capacitor/app` + 自定义 `NativeGpsPlugin` / `NativeCompassPlugin` | 定位**不装** `@capacitor/geolocation`，直接用 Kotlin/Java 封装 Android 原生 `LocationManager`（不依赖 GMS），LAN 调试包附带室内模拟 GPS 开关；`@capacitor/local-notifications` 未安装，前台服务通知由原生代码直接发布 |
+| 扫码 | 纯 JS 解码：`@zxing/browser` + `@zxing/library` | **不用依赖 Google Play 服务的 ML Kit 扫码**，国产手机常没有 GMS；同时保留手输赛事码 |
+| 构建 / 检查 / 测试 | `vite`、`@vitejs/plugin-react`、`typescript`、`vitest`、`@playwright/test`、`oxlint`、`openapi-typescript` | `package.json` 声明 `openapi-typescript ^7.4.0`，`pnpm-lock.yaml` 锁定 **7.13.0**；类型检查 `pnpm typecheck`、静态检查 `pnpm lint` |
 
 ### 1.2 后端依赖
 
@@ -99,6 +121,9 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 | `REVIEW_WINDOW_SECONDS` | 查看与申诉窗口，正整数，默认 120 秒 |
 | `PUBLIC_BASE_URL` | 手机可访问的服务器地址，例如 `http://192.168.1.23:8000`，写入赛事二维码。显式配置时始终优先且原样使用。留空时，发布二维码优先使用请求中的非回环主机名或域名；通过 `localhost` 或回环 IP 访问时，后端尝试探测本机局域网 IPv4，探测失败再回退请求主机；协议和端口沿用请求。多网卡、VPN 或公网部署应显式配置固定可信 HTTPS 地址 |
 | `DATA_DIR` | 数据库、照片、产物的存储目录，默认 `server/data` |
+| `DATABASE_URL` | SQLAlchemy 数据库连接串；留空时使用 `sqlite:///<DATA_DIR>/app.db`（隔离测试与历史环境可显式指定独立数据库） |
+| `CORS_ORIGINS` | 逗号分隔的允许跨域来源列表；留空默认 `*`（本地演示与 LAN 调试），公网部署按需收紧为固定可信源 |
+| `TRACK_UPLOAD_GRACE_HOURS` | 赛事结束（`events.ended_at`）后允许补传轨迹段的小时数，正整数，默认 `72`；逾期上传返回 `410 TRACK_WINDOW_CLOSED` |
 
 ### 1.4 本地运行形态
 
@@ -231,7 +256,7 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 | id / event_id | int PK / int FK UNIQUE | 每场 `IMAGE` 赛事绑定一张当前底图，与 `events.basemap_meta` 解耦 |
 | storage_key / original_filename | text / text | 存储层稳定对象键 / 原始文件名 |
 | mime_type | text | 仅允许 `image/jpeg` / `image/png` |
-| render_mode | text | `BASE_MAP`（旧底图，系统绘圈/号/线）/ `FINISHED_MAP`（成品图，保留原图仅叠分段距离） |
+| render_mode | text | `BASE_MAP`（纯净底图，旧称：旧底图，系统绘圈/号/线）/ `FINISHED_MAP`（成品图，保留原图仅叠分段距离） |
 | size_bytes / content_sha256 | int / text | 文件字节数与 SHA-256 摘要 |
 | width_px / height_px | int | EXIF 方向归一化后的像素宽高，与 `checkpoints.image_x/y` 对应 |
 | exif_orientation / created_at | int / int | 原始 EXIF 方向值（1..8）与上传时间 |
@@ -316,7 +341,7 @@ stateDiagram-v2
 
 - `wgs84_to_gcj02(lng, lat)`：国测局标准偏移公式；中国境外坐标原样返回。
 - `gcj02_to_wgs84(lng, lat)`：迭代反解，误差 < 0.5 m（只用于导出和调试）。
-- `haversine_m(a, b)`：地球半径 6371008.8 m。
+- `haversine_m(a, b)`：地球半径 6,371,008.8 m。
 - **判定口径**：`distance_m = haversine(wgs84_to_gcj02(选手原始坐标), 点位GCJ02)`。
 - 前端总距离直接用 GCJ-02 点算 Haversine（局部偏移近似平移，对距离影响 < 0.1%），后端保存时再算一次权威值。
 - `fixtures/geo_cases.json` 由两端测试共同读取，保证 TS 与 Python 结果一致。
@@ -342,7 +367,7 @@ stateDiagram-v2
 - **字符集**（已排除 `0 O 1 I L 2 Z 5 S 6 9 8 B Q W M`）：
   - 数字：`3 4 7`（3 个）。
   - 字母：`A C D E F G H J K N P R T U V X Y`（17 个）。
-  - 共 17 × 3 × 2 = **102 种组合**，彻底消除 `Q/O/0` 与倒置 `W/M` 歧义，远超单场 30 个点上限。
+  - 共 17 × 3 × 2 = **102 种组合**，消除 `Q/O/0` 与倒置 `W/M` 歧义，远超单场 30 个点上限。
 - **生成与校验**：前端按 PRD 生成；后端在 `PUT course` 时按同一规则校验（格式、字符集、唯一性），**后端是唯一可信来源**。
 - **OCR 友好的不变量**：符号必定是“1 字母 + 1 数字”。卡面只印一个 2 位符号和右上角赛事名，不印点位编号或纯数字序号，因此不会与符号混淆。
 - **卡片版式**：A4 竖版，每页 2 张（A5 横向），带裁切线。
@@ -358,7 +383,7 @@ stateDiagram-v2
 2. `PUT /runs/{id}/attempts/{client_attempt_id}` 只接受清单中的 ID。服务端通过存储接口写临时文件并计算 `content_sha256`，进程内协调同一 ID 的写入。已有 ID 须比较文件摘要和全部打卡元数据，包括 `seq / attempt_seq / captured_* / lng / lat`、精度、定位年龄及提供者。同内容重发成功，异内容或序号冲突返回 `409`。
 3. 临时文件原子 rename 到本次上传的稳定对象键后，短事务写入 `punch_attempts`，并发关赛后拒绝提交。最后一件在该事务置 `upload_state=VERIFYING`，提交后由进程内单写协调的有界执行器取件。主流程收齐后按 `finish_type` 分流，`ABANDONED` 直接判弃权，`FINISHED` 执行 `score_run`。启动时扫描 `runs.upload_state=VERIFYING` 及 `punch_attempts.ocr_status=PENDING` 两类未完任务。后者按所属 run 区分主核验与已 `READY` 记录的仲裁补跑，避免给同一尝试重复排队。清理孤儿临时文件及无引用的残留文件。核验和补跑写回均须在写事务内复查 `events.status=PUBLISHED`，关赛后禁止更新成绩或 `punch_attempts` 仲裁证据。
 4. 先算 `gps_pass`。GPS 通过默认置 `SKIPPED_GPS_PASS`，结果文案“GPS 已通过，未执行 OCR”。GPS 未通过置 `PENDING` 并执行 OCR，成功记录 `DONE`（含未识别到匹配项），执行失败置 `FAILED`。管理员补跑时先入库置 `PENDING` 再排队，排队和执行中均保持该状态。M3-1 提供主核验与补跑共用的调度入口，M4-1 通过该入口提交补跑任务。有界队列满时保留持久化待处理状态，空出容量后继续取件。推理使用单实例与有界任务队列，在 SQLite 写事务之外执行。
-5. OCR 沿用 R2 验证口径。按 EXIF 校正方向、长边压缩至 <= 1280 px，执行 BGR 通道转换。对 102 字符集做规范化精确匹配，处理 `NO\d+` 等标签粘连。正向未命中时尝试 90° / 270° / 180°。经验置信度门槛为 0.50，后续实拍校准。
+5. OCR 沿用 R2 验证口径。按 EXIF 校正方向、长边压缩至 <= 1,280 px，执行 BGR 通道转换。对 102 字符集做规范化精确匹配，处理 `NO\d+` 等标签粘连。正向未命中时尝试 90° / 270° / 180°。经验置信度门槛为 0.50，后续实拍校准。
 6. v1.4 退出并发：主核验与补跑 OCR 写回均在 `BEGIN IMMEDIATE` 事务内复查 `events.status=PUBLISHED` 且记录未被退出关闭；已 `phase=CLOSED` 的记录保持既有证据与结果，不重开、不写回成绩，`VERIFYING` 陈旧状态不会阻塞关赛（占位查询同时排除 `SUBMITTED/CLOSED`）。启动恢复只扫描仍未关闭且处于 `FINISHING / VERIFYING` 的记录。
 
 **纯函数 `score_run`**
@@ -383,9 +408,9 @@ stateDiagram-v2
 ### 4.6 离线定向指南针（`NativeCompassPlugin` + `mobile/compass/`）
 
 - **原生采集**：`client/android/.../NativeCompassPlugin.java` 优先 `TYPE_ROTATION_VECTOR`，缺失时降级 `TYPE_ACCELEROMETER + TYPE_MAGNETIC_FIELD`，不使用 `TYPE_GAME_ROTATION_VECTOR`。统一按 `SENSOR_DELAY_GAME` 采样，桥接固定 **20 Hz** 推送；不再按页面在 12/24 Hz 间切换。原生侧只保留降级双流守卫，不承担前端看门狗职责。
-- **前端看门狗**：JS 单侧 **1500 ms** 新鲜度看门狗。每收到一帧合格读数重新计时；超时未收到新帧或从未收到首帧时立即撤回方向判断，页面显示“读数已过期或暂不可用，方向判断已暂停”，不得继续显示对准结果。
+- **前端看门狗**：JS 单侧 **1,500 ms** 新鲜度看门狗。每收到一帧合格读数重新计时；超时未收到新帧或从未收到首帧时立即撤回方向判断，页面显示“读数已过期或暂不可用，方向判断已暂停”，不得继续显示对准结果。
 - **单一传感器流**：`mobile/native/compass.ts` 用全局单例 + 引用计数管理同一条原生流。首个会话启动，最后一个会话释放才停止；路由切换、全屏与内联卡片共享同一流，不允许因页面切换重启或改变速率。应用进入后台时原生强制停流并清除亮屏标记，回前台只有仍然需要读数的页面才重新启动。`generation` 用于拒绝旧流的迟到帧。
-- **可靠性与姿态**：一帧可用于锁定需同时满足：朝向有效、未过期（1500 ms 内）、精度为高或中、倾角不超过 60°。倾斜过大、精度低/不可靠、读数过期、启动失败、无传感器分别给出文案；`unavailable`、`failed`、`tilt`、`stale`、`calibrate` 的提示优先级固定，磁北提示仅在无其他异常时出现。
+- **可靠性与姿态**：一帧可用于锁定需同时满足：朝向有效、未过期（1,500 ms 内）、精度为高或中、倾角不超过 60°。倾斜过大、精度低/不可靠、读数过期、启动失败、无传感器分别给出文案；`unavailable`、`failed`、`tilt`、`stale`、`calibrate` 的提示优先级固定，磁北提示仅在无其他异常时出现。
 - **北向基准**：内部始终以磁北保存朝向与锁定目标。取得有效、非 `mock`、在有效期内的定位后，按该点磁偏角换算真北并标注“真北（已离线修正）”；无定位、`mock` 定位或定位过期时回到磁北并标注“磁北（与地图正北可能存在偏差）”。锁定目标存磁北角度，切换北向基准不改变物理指向。
 - **锁定与转向**：仅在读数可靠时允许锁定；解锁始终允许。锁定后按最短角差给出“向右转 N° / 向左转 N°”，绝对值 ≤10° 显示“方向对准”；读数不可靠、倾角过大或过期时暂停判断并保留目标，恢复后继续。确认打卡成功、手动切换点位、停表、换人或主动解锁会清除锁定；重拍、取消拍摄、收起卡片、关闭全屏保留锁定。
 - **页面状态矩阵**：未报名、未起表、已停表、待确认照片、照片恢复失败时隐藏卡片并停止传感器；相机拉起期间保留占位区域并暂停传感器，避免页面跳动；停表/弃权确认弹窗打开或相机占用时暂停交互；正常打卡期间内联显示，可切换为收起条或全屏。保持亮屏与传感器会话同生命周期，收起或进入后台自动关闭。
@@ -411,6 +436,18 @@ stateDiagram-v2
 - **退出确认弹窗**：共享 `ExitRunDialog` 组件，使用 Radix Dialog（焦点约束、Escape/遮罩关闭仅在非 busy 时允许），`initialFocusCancel` 默认聚焦取消/留在此页；常规档中性边框、强警告档 4px 红框 + 红色警告框；弹窗内容依次为标题、说明、警告（强档）、离线提示（如有）、后续影响说明（退出后本机无法再查看本次结果或发起新申诉，已提交申诉与待核时仍由管理员处理）、隐私说明（“本机当前无其他选手的个人参赛记录与照片。”）。清理失败关闭弹窗页内展示“重试清理”，并递增 `resetKey` 解锁长按按钮避免卡死。
 - **页面接线**：`RacePage`、`UploadPage`、`ResultPage`、`SettingsPage`、`LobbyPage` 使用 `useExitFlow`；`routes.tsx` 注册退出导航器并在启动时执行残留清理；`JoinPage` 报名表单移除参赛号输入并提示自动分配 3 位顺序号；排行榜与历史页使用共享 `formatLeaderboardName` 展示 `姓名 (HH:MM)` / `姓名 (开始时间未知)`。
 
+### 4.9 v2 架构增补摘要（v1.5–v1.8、v2.0–v2.2）
+
+> 本节汇总 v1.5 之后已落地的结构性增补，v1–v1.4 的坐标、出图、判分与收件设计继续有效；迁移 `0007`（线上底图库与点位坐标绑定）与 `0008`（队员、参与模式、训练与轨迹契约）均为增量迁移。
+
+- **前端分层与视觉主题（v1.5–v1.8）**：`client/src/index.css` 定义 `.web-tactical` / `.mobile-outdoor` / `.mobile-night` 三套隔离主题，`client/tailwind.config.ts` 暴露 `tactical` / `mobile` 色板；Web 动效原语位于 `client/src/web/ui/`，共享控件位于 `client/src/shared/ui/`；制图台（`client/src/web/map-studio/`，Paper.js 矢量引擎与 `exporters.ts`）导出 PNG、SVG 与 `.omap`；实时遥测由只读接口 `GET /api/v1/admin/events/{event_id}/telemetry/summary` 与 `/feed` 提供，不新增写路径。
+- **线上底图库与底图绑定（v1.7，迁移 0007）**：`map_library_assets` 存储纯净底图/成品图素材；赛事底图仍由 `base_images` 绑定单张当前底图，从底图库导入时复制到赛事；图片点位通过 `survey_point_id` 与 `checkpoints` 绑定真实 GCJ-02 坐标，出图与发布前强制校验全部点位已绑定且已标圆心。
+- **队员与参与模式（v2.0–v2.1，迁移 0008）**：`athletes` 保存队员编号、姓名、组别、口令哈希、启用状态与会话版本；`runs.entry_mode` 为 `MEMBER`（绑定 `athlete_id`）或 `LIGHTWEIGHT`（匿名临时报名），同榜混排并冻结 `group_name_snapshot`；队员登录使用独立队员令牌，与网页管理员、赛事管理员、选手、训练上传凭证隔离，并实施规范化编号 + IP 双维度限流。
+- **轨迹采集、上传与复盘（v2.0–v2.2）**：原生前台服务 `TrackRecorderService` 与 `NativeGpsPlugin` 负责连续定位、分段与 6 小时自停；`run_tracks` 统一承载 `RACE` 与 `TRAINING` 归属的轨迹段（含 `owner_type`、`boot_id`、段序与断档标记），补传窗口由 `TRACK_UPLOAD_GRACE_HOURS`（默认 72 小时）控制；服务端执行 gzip 载荷边界校验，`services/analysis.py` 聚合热力网格、分段绕行系数、停顿热点与按需分段回放；`services/poster.py` 支持战报热力缩略图。
+- **赛后复用训练（v2.2）**：`events.allow_post_event_training` 在 `ENDED` 赛事开放「赛后复用训练」，`training_runs` 独立保存训练记录与两步幂等提交，固定窗口约束且与正式赛物理隔离，不写入正式榜单、不占参赛名额、不改正式赛事 `state_version`。
+- **IMAGE 像素配准（v2.2，`services/image_registration.py`）**：控制点为同时具备归一化圆心（乘以 `BaseImage` 实际像素宽高得到像素平面）与 GCJ-02 坐标的点位，投影到局部东/北米平面后拟合 2×3 矩阵；不足 3 点或近共线等不可用情形返回 `DEGRADED`（仅展示底图与点位，不叠轨迹）；恰 3 点拟合 4 参数相似变换（同时尝试正向与反射，取残差更小者，兼容北向朝上的非正方形底图）；4 点及以上拟合 6 参数仿射变换并做秩、条件数与覆盖率检查，输出残差 RMS 与每像素米数供教练分析台与复盘叠图。
+- **在线/图片链路隔离与测试边界**：`ONLINE` 与 `IMAGE` 赛事创建后固定 `map_mode`，图片制图全流程不加载高德；统计与导出（CSV BOM、公式前缀中和、战报 PNG）保持只读；自动化验收按同一候选与固定构建的 46 项分项批次签收（见 §6.3 与 [验收指南](./testing/v2-acceptance-guide.md)）。
+
 ---
 
 ## 5. REST API 契约（前缀 `/api/v1`）
@@ -421,7 +458,7 @@ stateDiagram-v2
 
 ### 5.1 网页管理员
 
-`admin_auth.py` 负责登录。`admin_events.py` 负责赛事列表、创建、详情、编辑、删除及赛程编辑。`admin_artifacts.py` 负责出图、发布、撤回发布及产物下载。`event_admin.py` 注册网页历史接口，使用网页管理员权限。替换占位 handler 的任务归属见 §6.2。
+`admin_auth.py` 负责登录。`admin_events.py` 负责赛事列表、创建、详情、编辑、删除及赛程编辑。`admin_artifacts.py` 负责出图、发布、撤回发布及产物下载。`event_admin.py` 注册网页历史接口，使用网页管理员权限。早期占位 handler 的替换历史见 `docs/TASKS.csv` 与 Git 提交记录。
 
 | 方法 | 路径 | 允许状态与行为 |
 | --- | --- | --- |
@@ -458,7 +495,7 @@ stateDiagram-v2
 
 ### 5.3 App 赛事管理员
 
-`event_admin.py` 统一注册本节接口及 §5.2 的匿名接管领用接口，均由 M4-1 接管。
+`event_admin.py` 统一注册本节接口及 §5.2 的匿名接管领用接口。
 
 | 方法 | 路径 | 允许状态、重试与错误 |
 | --- | --- | --- |
@@ -483,34 +520,11 @@ stateDiagram-v2
 
 正常关赛在同一事务复查缺件、待核时、待申诉和查看申诉窗口。强制关赛按预览逐类确认，保留缺件回执与原因，未处理申诉按确认处置维持原判。已显式确认的待核时名单在关赛事务内统一写 `clock_review_state=REJECTED`、`outcome=INVALID`、`phase=CLOSED`、`appeal_state=REJECTED` 和驳回说明，移出榜单。关赛冻结剩余 `appeal_state=NONE` 的记录为 `AUTO_LOCKED`。
 
-## 6. 里程碑、任务依赖与测试计划
+## 6. 里程碑、契约同步与测试计划
 
-### 6.1 排期（10 个工作日）
+> 历史里程碑（M0–M5）与早期任务接管明细已归档在 Git 历史与 [`docs/TASKS.csv`](TASKS.csv)；Gate 0–5 历史清单见 [PLAYBOOK.md](PLAYBOOK.md)，当前版本任务与实际分工以 master 任务表和 [AGENTS.md](../AGENTS.md) 为准。
 
-| 时间 | 可演示成果与验收 |
-| --- | --- |
-| D1–2 | Gate 0 实拍正负例清单、校准图实印尺量、相机回收探针及 3 点拍照测速。完成 Gate 1 的可调用带类型路由、OpenAPI 生成 `schema.d.ts`、前端编译、核心单测和精简设计规范确认，冻结契约。 |
-| D3–4 | Gate 1 后并行推进 M2 制图和 M3 核心切片，跑通三点真机纵向最小闭环，完成首份正式双图与卡片和 Gate 2 出图发布打印核对。 |
-| D5–6 | 完成重拍、杀进程恢复至待确认页、断网续传与停表防 DNF，覆盖弃权、申诉和核时。 |
-| D7–8 | 3–5 机实地走点，验证管理员流程和收件中关赛并发行为，执行 50 人仿真压测。 |
-| D9–10 | 复用 M5-1 重型回归及 50 人压测证据，在实际私人部署完成小规模真机赛，巡检文档及源码发布快照并验收 Gate 5。 |
-
-Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围见 [TASKS.csv](TASKS.csv)。
-
-### 6.2 任务依赖与顺序接管
-
-授权路径及长期分工见 master 的 TASKS.csv，实际分工按 AGENTS.md 当前执行口径。
-
-- **M0-4** 实施 Gate 0 补丁并安装 `@capacitor/app`，M3-2 复用该依赖，不修改锁文件。
-- **M1-1** 冻结模块化 router、表结构与 OpenAPI 生成类型。建立两端 `routes.tsx`，由 `App.tsx` 按构建目标接入。后续任务按冻结路由约定提供各自授权页面，同一入口只注册一次。建立 `server/app/services/storage.py`，提供稳定对象键、临时文件写入与原子 rename、孤儿文件清理接口。M2-2 与 M3-1A 均调用该接口。
-- **M2-1** 接管 `admin_auth.py` 的 `POST /admin/login` 和 `admin_events.py` 的 `GET/POST /admin/events`、`GET/PATCH/DELETE /admin/events/{id}`、`PUT /admin/events/{id}/course`，并优先顺序接管 `server/tests/unit/test_openapi_contract.py` 中本任务已落地接口的 501 占位测试。
-- **M2-3 → M2-2**。M2-3 先合入独立的 `render_cards.py`。M2-2 保持整包（含 `qr.py`），接管 `admin_artifacts.py` 的 `POST /admin/events/{id}/render`、`POST /admin/events/{id}/publish`、`POST /admin/events/{id}/unpublish`、`GET /admin/events/{id}/artifacts/{name}`，调用卡片渲染，联调并验收整套三件。
-- **M2-4 → M2-5**。M2-4 保持整包（含高德 SDK 加载器），仅导出编辑器组件；M2-5 负责 `client/src/web/routes.tsx` 的 Web 路由统一接线。
-- **M3-1A / M3-1B（Gate 1 后拆分）**。`M3-1A` 接管 `player.py`、`media.py` 的报名、打卡、停表收件、后台调度及媒体鉴权接口，补充 `server/app/main.py` 启动恢复接线授权，并在 M2-1 之后顺序接管 `server/tests/unit/test_openapi_contract.py` 中本任务已落地接口的 501 占位测试；`M3-1B` 独立负责 `server/app/services/ocr.py` 识别适配与 `server/tests/unit/test_ocr_match.py`。
-- **M3-2 / M3-3 / M4-1 / M4-2**。`M3-2` 保持整包；`M3-3` 负责 `client/src/mobile/routes.tsx` 的选手端页面最终接线（待 M3-2 引擎接口稳定后评估整包降级），`M4-2` 后续顺序接管两端路由；`M4-1` 在 `event_admin.py` 接管 §5.3 全部 App 管理员接口、`GET /admin/events/{id}/history` 及 `POST /takeover/redeem`，并补齐 `server/tests/unit/test_event_admin.py`（待 Gate 2 后复评只读查询层拆分，暂不新增任务行）。
-- **共享契约与并行隔离**。共享契约（`models.py`、`schemas.py`、`schema.d.ts`、`domain/` 等）对后续业务任务保持只读，所有配套授权均在 `docs/TASKS.csv` 明确登记；活跃开发 worktree 上限见主目录 AGENTS.md 当前执行口径，`master` 串行合入，每个 worktree 隔离数据库、存储目录、服务端口与运行状态。
-
-#### 6.2.1 统一契约同步（API-SYNC）
+### 6.2.1 统一契约同步（API-SYNC）
 
 **默认自闭环与 API-SYNC 适用条件（v2.1+ 负责人裁决）**。串行推进且无并行契约写冲突的后端路由任务，主控台派发定稿范围时默认将 `server/app/api/__init__.py`（如需挂载新 router）、`server/tests/unit/test_openapi_contract.py`（仅本任务新增/改动路由的冻结清单与断言）及隔离环境用锁定 `openapi-typescript` 自动再生成的 `client/src/shared/api/schema.d.ts`（严禁手改）一并纳入该任务授权，实现单任务自闭环开发、独立检验与合入，不再另立 `API-SYNC`。仅当多个并行后端任务同时新增/改动路由或 OpenAPI Schema 存在共享文件写冲突时（或在途既有批次如 `API-SYNC-3`），才在派发前预先规划并按本节固定组合流程串行同步。
 
@@ -539,7 +553,7 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 | `test_artifact_revision.py` / `test_receipts.py` | 并发版本过期时拒绝回写和发布，停表类型与清单变更拒绝、零照片弃权同步出分、重复回执不改清单、不匹配的上传不覆盖原件 |
 | `test_ocr_match.py` | 用伪造的 OCR 输出测试规范化与命中规则（不加载模型） |
 | `client/tests/unit` | `haversine.ts`（共用 fixture）、`codes`、`raceStore` 导航与追加重拍规则、`uploadQueue` 的缺件补传、幂等重试、409 冲突与 410 停传（mock fetch） |
-| `client/src/mobile/native/compass.test.ts` / `client/src/mobile/compass/*.test.ts` | 角度归一与最短角差、锁角跨 0°/359°、±10° 对准、1500 ms 过期撤回、低精度/倾角暂停、单例引用计数与迟到帧隔离、全屏/收起/相机状态矩阵；Java 侧 `CompassMathTest` 覆盖原生纯计算 |
+| `client/src/mobile/native/compass.test.ts` / `client/src/mobile/compass/*.test.ts` | 角度归一与最短角差、锁角跨 0°/359°、±10° 对准、1,500 ms 过期撤回、低精度/倾角暂停、单例引用计数与迟到帧隔离、全屏/收起/相机状态矩阵；Java 侧 `CompassMathTest` 覆盖原生纯计算 |
 | `test_event_admin.py` | 核时批准和最终驳回、确认限制和榜单筛选、接管签发及领用、核验与补跑 OCR 拒关、强制关赛待核时名单确认 |
 | `test_openapi_contract.py` | 检查完整路径、无重复挂载、请求和响应类型可生成 |
 | 界面快照 | 只为本次改动的那一个页面，用 Playwright 加 mock API 截一张图 |
@@ -556,18 +570,18 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 | API 端到端：建赛、发布、选手报名、停表回执和续传、按需 OCR、申诉、仲裁、核时、关赛与排行榜 | `uv run pytest tests/heavy/test_e2e_flow.py` |
 | 网页端到端（Playwright）：登录 → 选点 → 出图 → 下载 | `pnpm test:e2e --config tests/e2e/playwright.config.ts` |
 | 并发回归及 50 人仿真压测 | 验证 finish-intent / end、confirm / appeal、重复上传、后台核验和关赛竞争 |
-| Android 双包、双机自动化验收与 release 审计 | `assembleDebug` + `scripts/run_sim_device.ps1` 双真机 `D01–D06`；分发 release 包由 `scripts/run_v2_acceptance.ps1 -Mode Release` 构建并执行 `release_audit.py` 隔离审计 |
+| Android 双包、双机自动化验收与 release 审计 | `assembleDebug` + `scripts/run_sim_device.ps1` 双真机 `D01–D06`；分发 release 包由 `scripts/run_v2_acceptance.ps1` 的 `BuildBatch` 在隔离克隆中固定构建，`RunItem` 逐项调用 `scripts/sim-gate/release_audit.py` 隔离审计 |
 
 **明确不写的测试**：按钮文案、DTO 字段赋值、纯样式渲染、对第三方库行为的重复验证。
 
 **自动化验收与设备替代（v2 及后续，全无人值守）**
 
-- 永久取消人工功能点测和户外人工跑测，人工仅按需审查 UI 视觉风格；`GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 保持原 ID，但均改为按自动化证据签收，不再进行人工真机实地回归。
-- 冻结方案见 `docs/testing/v2-sim-plan.md`、`v2-sim-pc.md`、`v2-sim-device.md`；落地后的统一入口、报告契约、退出码与三 Gate 判据见 `docs/testing/v2-simulation-acceptance.md`。
-- 统一入口 `scripts/run_v2_acceptance.ps1` 在同一干净候选提交上运行：L0 `G01–G31`（`G27`/`G28` 单独运行不争资源）、L1 SIM-PC `S01–S06`、L2 SIM-DEVICE 双真机 `D01–D06`（`D04` Release 每机真实锁屏 300s）、R Release APK 审计 `R01–R03`（applicationId、非调试、HTTPS/明文/混合内容策略、无测试桥/素材/附加权限/导出组件/调试入口，批准基线差异与签名/提交/版本/工具链/APK SHA-256 绑定）。
-- 模式：`Quick`（全链路快速诊断，`D04` 120s，非正式，`release_eligible = false`）、`Release`（唯一可签收：强制项全部通过、`failed = 0`、`skipped = 0`、双机覆盖率与采样完整率 `≥95%`、`release_eligible = true`）、`Diagnostic -Scenario D05`（单场景聚焦排查）。
-- 退出码：`0 PASS`、`1 NEEDS_FIX`、`2 BLOCKED_ENV`、`3 INVALID_EVIDENCE`、`4 RESTORE_FAILED`（按严重度取最高）。运行根固定在仓库外 `%USERPROFILE%\.codex\tmp\orienteering-sim\acceptance\...`，按固定提交建立独立 clone；`reports/` 写出 `acceptance.md`、`acceptance.json`、`coverage.json`、`release-audit.json`、`evidence.sha256`。
-- 轻量验证：`python -B -m unittest scripts/sim-gate/test_report.py scripts/sim-gate/test_release_audit.py`；正式放行仍按授权规则单独批准与发布，无签名材料时 Release 审计仅诊断并阻断签收。
+- 永久取消人工功能点测和户外人工跑测，人工仅按需审查 UI 视觉风格；`GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 保持原 ID，均按自动化证据签收，不再进行人工真机实地回归。
+- 裁决与边界、逐断言覆盖映射、分项批次操作与报告契约见 [v2-acceptance-guide.md](./testing/v2-acceptance-guide.md)；G01–G31 细则与 S01–S06 / D01–D06 场景命令映射见 [v2-gates-reference.md](./testing/v2-gates-reference.md)。
+- 分项批次入口 `scripts/run_v2_acceptance.ps1`：`Probe`（只读探针）→ `CreateBatch`（仓库外新批次根，预声明 46 项 `G01–G31` / `S01–S06` / `D01–D06` / `R01–R03`）→ `BuildBatch`（在隔离克隆中固定测试 APK、正式 APK 与签名绑定，并调用 `release_audit.py`）→ 逐项 `RunItem`（一次仅一个 `-Item`；失败或证据无效项可单项重测并保留历史，已 PASS 项拒绝重测）→ `PauseBatch` / `ResumeBatch`（连续性校验）→ `Finalize` / `Status`（同批次汇总与只读状态）；旧运行根仅 `Legacy` 只读解析且始终 `release_eligible = false`。批次模式固定为 `Release`（唯一可签收）或 `Quick`（研发诊断，不可签收）；`D04` 按 `-DeviceRole A|B` 分两台真机非重叠分时执行，`D02` 按 `-ChainPhase A1|B|A2` 分时执行同一业务链并保留双端业务证据。
+- 正式放行要求同一候选提交、同一批次与固定构建下 46 项最终采纳全部通过，`failed = 0`、`skipped = 0`，全部 W/M/F 断言覆盖；`D04` 每机固定 300 秒分母（采样 ≥285/300、5 秒窗 ≥57/60、覆盖率与采样完整率 ≥95%、注入完整率 ≥99%、最长缺失 ≤30 秒）；`R01–R03` 冻结正式 APK 隔离审计、签名与构建绑定（applicationId、非调试、HTTPS/明文/混合内容策略、无测试桥/素材/附加权限/导出组件/调试入口）。
+- 退出码：`0 PASS`、`1 NEEDS_FIX`、`2 BLOCKED_ENV` / `IN_PROGRESS`、`3 INVALID_EVIDENCE`、`4 RESTORE_FAILED`（按严重度取最高）。批次根位于仓库外；`Finalize` 在 `<batch>/reports/` 写出 `batch-acceptance.md`、`batch-acceptance.json`、`batch-coverage.json`、`batch-evidence.sha256`，历史统一运行根的旧报告只读兼容且不可拼接为新批次。
+- 轻量验证：`python -B -m unittest scripts/sim-gate/test_report.py scripts/sim-gate/test_release_audit.py scripts/sim-gate/test_staged_acceptance.py`；正式放行仍按授权规则单独批准与发布，无签名材料时 `Release` 批次审计仅诊断并阻断签收。
 
 ---
 
@@ -578,9 +592,9 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 | 阶段 | 构建与网络 |
 | --- | --- |
 | 家庭宽带 PC 室内演示 | `assembleDebug` 生成 LAN 调试包。允许局域网明文 HTTP、`server.androidScheme: 'http'`、`cleartext`、调试 CORS 及模拟 GPS。Windows 演示步骤包含端口 8000 的入站放行。 |
-| 可选 release 构建 | `assembleRelease` 生成正式签名包。只允许固定可信 HTTPS，禁用明文 HTTP、混合内容与模拟 GPS。M5-1 覆盖现有 Android 主构建的明文网络设置；`scripts/run_v2_acceptance.ps1 -Mode Release` 在隔离克隆中设置 `CAP_RELEASE=1` 构建并由 `scripts/sim-gate/release_audit.py` 复核 release 合并后的 Manifest、网络安全配置、批准基线、签名与报告绑定。高德 JS 安全密钥经生产代理。采用独立公网部署时，核对手机联通和数据持久化。 |
+| 可选 release 构建 | `assembleRelease` 生成正式签名包。只允许固定可信 HTTPS，禁用明文 HTTP、混合内容与模拟 GPS。M5-1 覆盖现有 Android 主构建的明文网络设置；`scripts/run_v2_acceptance.ps1` 的 `BuildBatch` 在隔离克隆中设置 `CAP_RELEASE=1` 构建，`RunItem` 逐项执行 `R01–R03` 并由 `scripts/sim-gate/release_audit.py` 复核 release 合并后的 Manifest、网络安全配置、批准基线、签名与报告绑定。高德 JS 安全密钥经生产代理。采用独立公网部署时，核对手机联通和数据持久化。 |
 
-两包均使用原生 `LocationManager` 和纯 JS 扫码，覆盖无 GMS 设备。相机回收、拒权与磁盘写入故障遵循 §4.5，定位缺失由 OCR 补判。媒体鉴权、清理与令牌接管见 §5。源码发布验收由 `scripts/run_v2_acceptance.ps1 -Mode Release` 全无人值守完成（仿真业务 + 双真机自动场景 + Release APK 审计），不再安排人工功能点测或户外人工跑测；物理镜头、户外卫星条件及续航边界不另设人工闸门。
+两包均使用原生 `LocationManager` 和纯 JS 扫码，覆盖无 GMS 设备。相机回收、拒权与磁盘写入故障遵循 §4.5，定位缺失由 OCR 补判。媒体鉴权、清理与令牌接管见 §5。源码发布验收由 `scripts/run_v2_acceptance.ps1` 分项批次全无人值守完成（`BuildBatch` 固定构建 + 逐项 `RunItem` 执行自动门禁、PC 故事、双真机场景与 Release APK 审计 + `Finalize` 同批次汇总签收），不再安排人工功能点测或户外人工跑测；物理镜头、户外卫星条件及续航边界不另设人工闸门。
 
 私人部署、可选公网 HTTPS、release 签名和隐私清理见 [README.md](../README.md)。
 
@@ -588,7 +602,7 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 
 | 风险 | 对策 |
 | --- | --- |
-| 静态图 API **只有标准样式、没有卫星图** | v1 打印使用标准样式；卫星图只用于网页选点时参考（见 8.1） |
+| 静态图 API **只有标准样式、没有卫星图** | v1 打印使用标准样式；卫星图只用于网页选点时参考（见 §8 已确认决策记录） |
 | 高德 Key 类型配错（Web 端 Key 与 Web服务 Key 不能混用） | 1.3 节已区分；M0 两个 Key 都要实测 |
 | 小场地底图放大后发虚 | 叠加图层在 300 dpi 直接绘制，保证圈、线、字清晰；底图发虚不影响相对位置 |
 | OCR 误识 | 字符集规避易混字符 + 多角度旋转重试 + GPS 二选一兜底 + 人工申诉 |
@@ -600,7 +614,7 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 | --- | --- |
 | 无磁力计、磁吸壳或金属环境导致读数失真 | 优先旋转矢量；低精度/不可靠时提示取下磁吸壳并画 8 字校准；持续不可靠时暂停锁定；无传感器提示改用实体指北针 |
 | 页面切换或全屏导致重复启动、速率争抢 | 全局单例传感器流 + 引用计数，固定 20 Hz；最后释放才停流；旧 generation 的迟到帧丢弃 |
-| 后台、相机或弹窗期间读数过期仍显示对准 | 原生后台强制停流；JS 单侧 1500 ms 看门狗撤回；不可靠时转向提示暂停，不以颜色单独表达 |
+| 后台、相机或弹窗期间读数过期仍显示对准 | 原生后台强制停流；JS 单侧 1,500 ms 看门狗撤回；不可靠时转向提示暂停，不以颜色单独表达 |
 | 磁北与纸面图正北偏差 | 仅用有效非模拟定位修正真北并标注；定位失效回到磁北并提示偏差；锁定目标按磁北存储 |
 | 全屏指南针横屏布局 | 全屏指南针支持横屏双列布局，空间不足时可滚动查看表盘与操作按钮（已于 GATE-V1.2 完成真机横竖屏与锁角验收） |
 
@@ -625,8 +639,8 @@ Gate 0–5 的验收清单见 [PLAYBOOK.md](PLAYBOOK.md)，状态和授权范围
 6. **结束比赛时的未处理申诉**。正常关赛先处理，强制关赛由管理员确认后维持原判。
 7. **定位实现**：直接封装 Android 原生 `LocationManager`，不依赖谷歌服务；室内开发阶段借助家庭 Wi-Fi 局域网与开发版模拟 GPS 开关调通。
 8. **指南针速率**：取消按页面在 12/24 Hz 间切换，所有页面统一固定 **20 Hz** 桥接推送；原生始终按 `SENSOR_DELAY_GAME` 采样。
-9. **指南针看门狗**：合并原生与 JS 双看门狗为 JS 单侧 **1500 ms** 新鲜度看门狗；原生只保留降级双流守卫。
+9. **指南针看门狗**：合并原生与 JS 双看门狗为 JS 单侧 **1,500 ms** 新鲜度看门狗；原生只保留降级双流守卫。
 10. **指南针会话**：全局单例传感器流 + 引用计数，首个会话启动、最后一个释放停止；后台强制停流，回前台仅由仍需要读数的页面恢复。
 11. **比赛地图参考增强**：正北参考网格、分段距离标注、路线分段表与指北箭头衬底作为 v1.2 增补；选手版路线旁及底表显示按 PDF 实际输出尺寸换算的纸面厘米（保留一位小数），工作人员版路线旁仍显示实际米数。
-12. **无高德图片制图与 App 离线采点（v1.3）**：图片模式仅接收 JPG/PNG 并与高德 `basemap_meta` 解耦，全流程不加载高德；App 离线采点仅存 WGS-84，网页确认载入采集集合时由服务端唯一一次转换为 GCJ-02；集合本地三态持久化与同 `batch_id` 幂等上传，已上传只读需复制编辑；旧底图/成品图共用标圆心拦截出图流程，分段距离文字样式与选手版底表开关独立保存、互不覆盖。
+12. **无高德图片制图与 App 离线采点（v1.3）**：图片模式仅接收 JPG/PNG 并与高德 `basemap_meta` 解耦，全流程不加载高德；App 离线采点仅存 WGS-84，网页确认载入采集集合时由服务端唯一一次转换为 GCJ-02；集合本地三态持久化与同 `batch_id` 幂等上传，已上传只读需复制编辑；纯净底图/成品图共用标圆心拦截出图流程，分段距离文字样式与选手版底表开关独立保存、互不覆盖。
 13. **自动顺序号、自助退出与长按确认（v1.4）**：报名免填参赛号，服务端在 `BEGIN IMMEDIATE` 事务内分配 3 位纯数字顺序号且重名不拦截；容量只按当前占位（`REGISTERED/RUNNING/FINISHING` 与未关闭的 `VERIFYING`）计算，候赛取消与全部 `CLOSED` 不占位；同一设备可退出候赛后换人报名或重跑，离线退出只清本机；`CANCEL_REGISTRATION` 仅限未起表候赛，`ABANDON` 关闭未提交记录并置 `ABANDONED`，已提交结果保持；高风险最终确认统一长按 3 秒直接执行且无单击旁路，已知无障碍限制被接受；排行榜展示层以 `姓名 (HH:MM)`（Asia/Shanghai，缺失为 `开始时间未知`）区分同名，存储的 `player_name` 不改写。
