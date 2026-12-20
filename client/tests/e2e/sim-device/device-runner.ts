@@ -105,8 +105,8 @@ async function main(): Promise<number> {
   const dir = requireEnv('SIM_SCENARIO_DIR');
   const baseUrl = requireEnv('SIM_SERVER_URL');
   const dbPath = requireEnv('SIM_DB_PATH');
-  const serialA = requireEnv('SIM_SERIAL_A');
-  const serialB = requireEnv('SIM_SERIAL_B');
+  const serialA = process.env.SIM_SERIAL_A || '';
+  const serialB = process.env.SIM_SERIAL_B || '';
   const runId = process.env.SIM_RUN_ID || path.basename(dir);
   const commit = process.env.SIM_COMMIT || '';
   const stageRoleRaw = (process.env.SIM_STAGE_ROLE || '').toUpperCase();
@@ -119,6 +119,11 @@ async function main(): Promise<number> {
     : scenario === 'D02' && chainPhase
       ? [chainPhase === 'B' ? 'B' : 'A']
       : ['A', 'B'];
+  for (const role of activeRoles) {
+    if (!(role === 'A' ? serialA : serialB)) {
+      throw new Error(`Missing required environment variable SIM_SERIAL_${role}`);
+    }
+  }
   const started = Date.now();
   const report: Record<string, unknown> = {
     run_id: runId,

@@ -21,7 +21,7 @@
 | --- | --- |
 | `scripts/run_v2_acceptance.ps1` | 分项验收入口：`Probe` / `CreateBatch` / `BuildBatch` / `RunItem`（仅单项）/ `PauseBatch` / `ResumeBatch` / `Finalize` / `Status` / `Legacy`；一次性完整 Release 套件执行与签收入口已移除 |
 | `scripts/sim-gate/staged.py` | 分项批次与阶段核心：预声明 46 项计划、阶段不可覆盖证据与清单哈希、固定构建/签名/候选绑定、逐层校验与重测历史、重复采纳阻断、暂停/续跑连续性、共享每机锁与待恢复日志、只读探针、旧报告只读解析、同批次汇总签收 |
-| `scripts/sim-gate/test_staged_acceptance.py` | 分项验收核心轻量单测（22 项，无设备/无 SDK 依赖） |
+| `scripts/sim-gate/test_staged_acceptance.py` | 分项验收核心轻量单测（24 项，无设备/无 SDK 依赖） |
 | `scripts/sim-gate/workspace.ps1` | 隔离工作区辅助：clean/commit 校验、外部新运行根、固定提交 clone、工具链快照、JSON/SHA-256 工具 |
 | `scripts/sim-gate/manifest.json` | 强制清单（G01–G31 / S01–S06 / D01–D06 / R01–R03）、W/M/F 断言映射、三 Gate 判据、阈值、Release 批准基线及 `staged_acceptance`（端点策略、D04 每机阈值、D02 链阶段断言、端口） |
 | `scripts/sim-gate/report.py` | 历史汇总与单 Gate 判定函数；`staged.py` 复用 `_evaluate_single_gate` 等既有断言/阈值判定，不改写原报告契约 |
@@ -76,7 +76,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action L
 1. **探针与批次声明**：`Probe` 只读验证模拟器/真机现场/端口/旧证据根；`CreateBatch` 校验 clean 完整 commit、manifest 存在，在仓库外新目录建 `batch.json`、`events.jsonl`、`plans` 与预声明 46 项清单；探针文件哈希写入批次并在汇总核验。
 2. **固定构建**：`BuildBatch` 在批次 `build/src` 隔离克隆候选 commit，构建/固定 `app-simDebug.apk`、`location-debug.apk` 与正式 `app-release.apk`，调用 `release_audit.py` 写 `build-binding.json`（测试 APK SHA-256、正式 APK SHA-256、签名验证、证书、`binding_digest`）并 `fix-build`；后续 D/R 阶段必须与固定绑定一致，混构建阻断。
 3. **单项执行与不可覆盖归档**：`RunItem` 仅运行一个 Item（D04 单机 `-DeviceRole`、D02 链阶段 `-ChainPhase`/`-ChainDir`），产物写入 `stages/<stage_id>/` 的 `evidence/` 并封存 `manifest.sha256`、`stage.json`（批次账本记录其哈希）；禁止覆盖已有阶段目录。
-4. **设备分时与共享状态**：D04 每机独立阶段部件、独立证据目录与 300s 固定分母；D02 链阶段共享仓库外 `chainRoot` 的真实业务数据、应用离线旧态、`pending-state.json` 待续记录与连续性摘要，A2 按基线恢复双机；每机共享锁根与待恢复日志阻断跨阶段/批次占用；设备/端口恢复失败返回 `RESTORE_FAILED`。
+4. **设备分时与共享状态**：D04 每机独立阶段部件、独立证据目录与 300s 固定分母；单机阶段只连接当前角色，另一角色经批次持久身份/链状态核对；D02 链阶段共享仓库外 `chainRoot` 的真实业务数据、应用离线旧态、`pending-state.json` 待续记录与连续性摘要，A1/B 持久登记共享待恢复（仅同批次同链后续阶段可接续，其他批次与普通设备任务拒绝使用），A2 按基线恢复双机成功后才清除待恢复；每机共享锁根与待恢复日志阻断跨阶段/批次占用；设备/端口恢复失败返回 `RESTORE_FAILED`。
 5. **暂停与续跑**：`PauseBatch` 记录批次身份与 continuity 摘要；`ResumeBatch` 核对身份/continuity，不匹配则将未闭环阶段标为 `INVALID_EVIDENCE` 并阻断；已封存阶段保留。
 6. **只读汇总**：`Status` 不写文件；`Finalize` 标记批次结束后 `aggregate` 重算阶段清单/文件哈希、逐层断言、绑定、阈值、恢复、暂停与重复采纳，写 `reports/` 并给出判定；批次未完成时 `IN_PROGRESS` 且 `release_eligible=false`。
 7. **独立性与历史边界**：独立取证、正式 APK 隔离审计、原 `report.py`/`release_audit.py` 判定与旧报告只读兼容不削弱；历史 Quick/Diagnostic/单场景/跨提交报告不能作为新批次阶段或拼接通过。

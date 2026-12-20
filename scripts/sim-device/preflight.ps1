@@ -28,9 +28,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'adb.ps1')
-# Standalone diagnostics must not change the devices.
-$managed = $Install -and $ExpectedSerialA -and $ExpectedSerialB -and
-    (Test-Path -LiteralPath (Join-Path $SimDir '../restore-manifest.json'))
+# Standalone diagnostics must not change the devices. Single-role staged preflight only
+# requires the active role's expected serial; dual preflight keeps requiring both roles.
+$expectedSerials = @()
+if ($OnlyRole -eq 'A') { $expectedSerials = @($ExpectedSerialA) }
+elseif ($OnlyRole -eq 'B') { $expectedSerials = @($ExpectedSerialB) }
+else { $expectedSerials = @($ExpectedSerialA, $ExpectedSerialB) }
+$expectedReady = (@($expectedSerials | Where-Object { [string]::IsNullOrWhiteSpace([string]$_) }).Count -eq 0)
+$managed = [bool]($Install -and $expectedReady -and
+    (Test-Path -LiteralPath (Join-Path $SimDir '../restore-manifest.json')))
 if (-not $managed) {
     if ($Install -or $ForceInstall) { throw 'Use run_sim_device.ps1 for managed installation' }
     $NoGrant = $true
@@ -85,7 +91,12 @@ try {
 
 $pair = $null
 try {
-    $pair = @(Get-SimDevicePair -ExpectedSerialA $ExpectedSerialA -ExpectedSerialB $ExpectedSerialB -AllowEmulatorB:$AllowEmulatorB -EndpointRoleB $EndpointRoleB)
+    if ($OnlyRole) {
+        $expectedForRole = $(if ($OnlyRole -eq 'A') { $ExpectedSerialA } else { $ExpectedSerialB })
+        $pair = @(Get-SimRoleDevice -Role $OnlyRole -ExpectedSerial $expectedForRole -AllowEmulatorB:$AllowEmulatorB -EndpointRoleB $EndpointRoleB)
+    } else {
+        $pair = @(Get-SimDevicePair -ExpectedSerialA $ExpectedSerialA -ExpectedSerialB $ExpectedSerialB -AllowEmulatorB:$AllowEmulatorB -EndpointRoleB $EndpointRoleB)
+    }
 } catch {
     Add-PreflightBlocker $null 'DEVICE_PAIR_UNAVAILABLE' $_.Exception.Message
 }

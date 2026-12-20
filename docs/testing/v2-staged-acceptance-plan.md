@@ -46,3 +46,9 @@
 - `scripts/run_v2_acceptance.ps1` 移除一次性完整 Release 套件执行与签收入口，改为 `Probe` / `CreateBatch` / `BuildBatch` / `RunItem`（仅单项）/ `PauseBatch` / `ResumeBatch` / `Finalize` / `Status` / `Legacy`；阶段执行后校验端口释放并记录恢复/待恢复、归档 `device.json` 与链阶段 `pending-state.json`；旧历史运行根仅 `Legacy` 只读显示。
 - `run_sim_device.ps1` / `preflight.ps1` / `adb.ps1` 支持显式端点分类与硬件标记、D04 单机角色 `-DeviceRole`、D02 分阶段 `-ChainPhase`/`-ChainDir` 及共享状态、共享每机锁与待恢复日志、固定测试 APK 跳过重建与角色化预检/恢复；`run_sim_pc.ps1` 增加 `-Commit` 支持隔离固定提交单故事执行。
 - `device-runner.ts` / `device-scenarios.ts` 适配 D04 单机完整锁屏与独立证据文件、D02 A1→B→A 分阶段共享业务状态与连续摘要、非真机真实硬件属性标记；D03/D05/D06 保持既有断言与流程。探针实测、阻断结论与 W/M/F 逐断言证据来源见 [v2-staged-acceptance-probe.md](v2-staged-acceptance-probe.md)。
+
+## 实现同步（R2，非裁决变更）
+
+- 单机阶段设备发现/预检只需当前角色真机在线：`run_sim_device.ps1` / `preflight.ps1` / `adb.ps1` 按活动角色匹配并预检，另一角色从批次持久真机身份（`register-device`，角色/型号/serial 冲突与 A/B 同 serial 均拒绝）或链状态校验；`device-runner.ts` 仅要求活动角色 serial。只读探针改为按当前在线的 A/B 角色逐个校验（重复角色或同 serial 仍阻断），不再要求两机同时在线。
+- 共享待恢复与待续：D02 `A1`/`B` 在共享锁根持久登记 `pending_resume + chain_id` 并同步批次待恢复；仅同批次同链后续阶段可继续占用，其他批次与普通设备任务在真实恢复并核验前拒绝使用该设备；`A2` 基线恢复成功后清除双机待恢复，失败保持待恢复阻断。
+- 清理 `staged.py` 文件末尾多余空行；同步 `test_staged_acceptance.py` 单测，不改变任何冻结断言、阈值或裁决边界。

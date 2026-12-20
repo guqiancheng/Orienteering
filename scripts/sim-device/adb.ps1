@@ -156,17 +156,26 @@ function Get-SimDeviceInventory {
     return $devices
 }
 
-function Get-SimDevicePair {
+function Get-SimRoleDevice {
     param(
-        [string]$ExpectedSerialA = '',
-        [string]$ExpectedSerialB = '',
+        [Parameter(Mandatory = $true)][ValidateSet('A', 'B')]
+        [string]$Role,
+        [string]$ExpectedSerial = '',
         [switch]$AllowEmulatorB,
         [ValidateSet('', 'real', 'emulator')]
         [string]$EndpointRoleB = ''
     )
     $inventory = @(Get-SimDeviceInventory)
     $online = @($inventory | Where-Object { $_.AdbState -eq 'device' })
-    $roleA = @($online | Where-Object { $_.Role -eq 'A' -and $_.EndpointType -eq 'real_device' })
+    $desc = ($inventory | ForEach-Object { "$($_.Serial):$($_.Model)[$($_.AdbState)]" }) -join ', '
+    if ($Role -eq 'A') {
+        $roleA = @($online | Where-Object { $_.Role -eq 'A' -and $_.EndpointType -eq 'real_device' })
+        if ($roleA.Count -ne 1) { throw "Expected exactly one real Xiaomi 17 Ultra (role A) online; found: $desc" }
+        if ($ExpectedSerial -and $roleA[0].Serial -ne $ExpectedSerial) {
+            throw "Device A serial mismatch: expected $ExpectedSerial, got $($roleA[0].Serial)"
+        }
+        return $roleA[0]
+    }
     $roleB = @($online | Where-Object { $_.Role -eq 'B' -and $_.EndpointType -eq 'real_device' })
     $emulators = @($online | Where-Object { $_.EndpointType -eq 'android_emulator' })
     $chosenB = $null
@@ -177,10 +186,7 @@ function Get-SimDevicePair {
         $chosenB.Role = 'B'
         $chosenB.Label = 'Android Emulator'
     } elseif ($EndpointRoleB -eq 'real' -or (-not $AllowEmulatorB)) {
-        if ($roleB.Count -ne 1) {
-            $desc = ($inventory | ForEach-Object { "$($_.Serial):$($_.Model)[$($_.AdbState)]" }) -join ', '
-            throw "Expected exactly one Xiaomi 17 Ultra and one Xiaomi 12 Ultra online; found: $desc"
-        }
+        if ($roleB.Count -ne 1) { throw "Expected exactly one real Xiaomi 12 Ultra (role B) online; found: $desc" }
         $chosenB = $roleB[0]
     } else {
         if ($roleB.Count -eq 1) {
@@ -190,21 +196,26 @@ function Get-SimDevicePair {
             $chosenB.Role = 'B'
             $chosenB.Label = 'Android Emulator'
         } else {
-            $desc = ($inventory | ForEach-Object { "$($_.Serial):$($_.Model)[$($_.AdbState)]" }) -join ', '
             throw "Expected one real B phone or one Android emulator with -AllowEmulatorB; found: $desc"
         }
     }
-    if ($roleA.Count -ne 1) {
-        $desc = ($inventory | ForEach-Object { "$($_.Serial):$($_.Model)[$($_.AdbState)]" }) -join ', '
-        throw "Expected exactly one real Xiaomi 17 Ultra (role A) online; found: $desc"
+    if ($ExpectedSerial -and $chosenB.Serial -ne $ExpectedSerial) {
+        throw "Device B serial mismatch: expected $ExpectedSerial, got $($chosenB.Serial)"
     }
-    if ($ExpectedSerialA -and $roleA[0].Serial -ne $ExpectedSerialA) {
-        throw "Device A serial mismatch: expected $ExpectedSerialA, got $($roleA[0].Serial)"
-    }
-    if ($ExpectedSerialB -and $chosenB.Serial -ne $ExpectedSerialB) {
-        throw "Device B serial mismatch: expected $ExpectedSerialB, got $($chosenB.Serial)"
-    }
-    return @($roleA[0], $chosenB)
+    return $chosenB
+}
+
+function Get-SimDevicePair {
+    param(
+        [string]$ExpectedSerialA = '',
+        [string]$ExpectedSerialB = '',
+        [switch]$AllowEmulatorB,
+        [ValidateSet('', 'real', 'emulator')]
+        [string]$EndpointRoleB = ''
+    )
+    $roleA = Get-SimRoleDevice -Role 'A' -ExpectedSerial $ExpectedSerialA
+    $roleB = Get-SimRoleDevice -Role 'B' -ExpectedSerial $ExpectedSerialB -AllowEmulatorB:$AllowEmulatorB -EndpointRoleB $EndpointRoleB
+    return @($roleA, $roleB)
 }
 
 function Get-SimHostLanIp {

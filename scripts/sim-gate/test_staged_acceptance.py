@@ -1214,6 +1214,64 @@ class StagedAcceptanceTests(StagedFixture):
         status = staged.lock_status(lock_root)
         self.assertTrue(any(lock.get("serial") == "PHONE-A" for lock in status["locks"]))
 
+    def test_device_identity_registry_rejects_swap_and_duplicates(self):
+        self.make_batch()
+        ident = staged.register_device(
+            self.batch_dir, "A", "PHONE-A", "real_device", model="25128PNA1C",
+            android_release="17", sdk="37", is_emulator=False, now_ts=self.now,
+        )
+        same = staged.register_device(
+            self.batch_dir, "A", "PHONE-A", "real_device", model="25128PNA1C",
+            android_release="17", sdk="37", is_emulator=False, now_ts=self.now,
+        )
+        self.assertEqual(same["identity_digest"], ident["identity_digest"])
+        with self.assertRaises(staged.StagedError):
+            staged.register_device(self.batch_dir, "A", "PHONE-OTHER", "real_device", model="25128PNA1C", now_ts=self.now)
+        with self.assertRaises(staged.StagedError):
+            staged.register_device(self.batch_dir, "A", "PHONE-A", "real_device", model="2203121C", now_ts=self.now)
+        with self.assertRaises(staged.StagedError):
+            staged.register_device(self.batch_dir, "B", "PHONE-A", "real_device", model="2203121C", now_ts=self.now)
+        staged.register_device(
+            self.batch_dir, "B", "PHONE-B", "real_device", model="2203121C",
+            android_release="15", sdk="35", is_emulator=False, now_ts=self.now,
+        )
+        batch = staged.load_json(self.batch_dir / "batch.json")
+        devices = {entry["role"]: entry for entry in batch["devices"]}
+        self.assertEqual(sorted(devices), ["A", "B"])
+        self.assertEqual(devices["A"]["serial"], "PHONE-A")
+        self.assertEqual(devices["B"]["serial"], "PHONE-B")
+        self.assertEqual(devices["A"]["restore_state"], "unknown")
+
+    def test_deferred_chain_restore_pending_only_same_batch_chain_can_continue(self):
+        self.make_batch()
+        batch_id = staged.load_json(self.batch_dir / "batch.json")["batch_id"]
+        lock_root = self.root / "locks"
+        staged.mark_device_restore_pending(
+            lock_root, "PHONE-A", batch_id, "stage-A1", "deferred",
+            pending_resume=True, chain_id="D02-A-B-A", now_ts=self.now,
+        )
+        # Ordinary device use or a different chain is refused.
+        with self.assertRaises(staged.PendingRestoreError):
+            staged.acquire_device_lock(self.batch_dir, "A", "PHONE-A", "real_device", "stage-D04", lock_root=lock_root, now_ts=self.now)
+        with self.assertRaises(staged.PendingRestoreError):
+            staged.acquire_device_lock(self.batch_dir, "A", "PHONE-A", "real_device", "stage-other", lock_root=lock_root, chain_id="OTHER", now_ts=self.now)
+        # Another batch cannot continue the chain.
+        other_batch = self.root / "other-batch"
+        staged.create_batch(other_batch, MANIFEST_PATH, COMMIT, branch="x", mode="Release", probe=self.probe_doc(), created_at=iso(self.batch_ts), now_ts=self.now)
+        with self.assertRaises(staged.PendingRestoreError):
+            staged.acquire_device_lock(other_batch, "A", "PHONE-A", "real_device", "stage-x", lock_root=lock_root, chain_id="D02-A-B-A", now_ts=self.now)
+        # Same batch + same chain may continue, then release normally.
+        lock = staged.acquire_device_lock(self.batch_dir, "A", "PHONE-A", "real_device", "stage-A2", lock_root=lock_root, chain_id="D02-A-B-A", now_ts=self.now)
+        self.assertEqual(lock["stage_id"], "stage-A2")
+        staged.release_device_lock(self.batch_dir, "PHONE-A", "stage-A2", lock_root=lock_root, now_ts=self.now)
+        # Non-deferred pending restore blocks even same-batch same-chain continuation.
+        staged.mark_device_restore_pending(lock_root, "PHONE-A", batch_id, "stage-A2", "failed restore", now_ts=self.now)
+        with self.assertRaises(staged.PendingRestoreError):
+            staged.acquire_device_lock(self.batch_dir, "A", "PHONE-A", "real_device", "stage-A3", lock_root=lock_root, chain_id="D02-A-B-A", now_ts=self.now)
+        # Real restore completion clears the shared block for every batch.
+        staged.mark_device_restore_complete(lock_root, "PHONE-A", batch_id, "stage-A2", now_ts=self.now)
+        staged.acquire_device_lock(other_batch, "A", "PHONE-A", "real_device", "stage-y", lock_root=lock_root, now_ts=self.now)
+
     def test_pause_resume_continuity_and_invalidation(self):
         self.make_batch()
         self.submit_all()
@@ -1367,14 +1425,37 @@ class StagedAcceptanceTests(StagedFixture):
             self.assertFalse(result["formal_signoff"])
             self.assertTrue(out.is_file())
             self.assertFalse((self.root / "reports").exists())
-            # Only one device online: real site blocks, emulator-only scope still passes.
+            # Staged acceptance may connect one role at a time: a single valid role still passes.
             with mock.patch.object(staged, "_adb_device_inventory", return_value=fake_devices[:1]):
                 partial = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH)
-                self.assertEqual(partial["status"], "BLOCKED_ENV")
-                self.assertEqual(partial["capabilities"]["real_device"]["status"], "BLOCKED_ENV")
+                self.assertEqual(partial["status"], "PASS")
+                self.assertEqual(partial["capabilities"]["real_device"]["status"], "PASS")
+                self.assertEqual(partial["capabilities"]["real_device"]["checks"]["staged_online_roles"], ["A"])
+                self.assertTrue(partial["capabilities"]["real_device"]["checks"]["staged_single_role_online"])
                 self.assertEqual(partial["capabilities"]["android_emulator"]["status"], "PASS")
                 emu = staged.run_probe(scope="emulator", manifest_path=MANIFEST_PATH)
                 self.assertEqual(emu["status"], "PASS")
+            with mock.patch.object(staged, "_adb_device_inventory", return_value=fake_devices[1:]):
+                only_b = staged.run_probe(scope="real-site", manifest_path=MANIFEST_PATH)
+                self.assertEqual(only_b["status"], "PASS")
+                self.assertEqual(only_b["capabilities"]["real_device"]["checks"]["staged_online_roles"], ["B"])
+            # No real device online blocks real-site while emulator capability remains static PASS.
+            with mock.patch.object(staged, "_adb_device_inventory", return_value=[]):
+                none_online = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH)
+                self.assertEqual(none_online["status"], "BLOCKED_ENV")
+                self.assertEqual(none_online["capabilities"]["real_device"]["status"], "BLOCKED_ENV")
+                self.assertEqual(none_online["capabilities"]["android_emulator"]["status"], "PASS")
+            # Duplicate role identities or a shared A/B serial stay blocked.
+            duplicate_a = fake_devices + [{**fake_devices[0], "serial": "PHONE-A2"}]
+            with mock.patch.object(staged, "_adb_device_inventory", return_value=duplicate_a):
+                dup = staged.run_probe(scope="real-site", manifest_path=MANIFEST_PATH)
+                self.assertEqual(dup["capabilities"]["real_device"]["status"], "BLOCKED_ENV")
+                self.assertTrue(any("online count=2" in blocker for blocker in dup["capabilities"]["real_device"]["blockers"]))
+            same_serial = [fake_devices[0], {**fake_devices[1], "serial": "PHONE-A"}]
+            with mock.patch.object(staged, "_adb_device_inventory", return_value=same_serial):
+                shared = staged.run_probe(scope="real-site", manifest_path=MANIFEST_PATH)
+                self.assertEqual(shared["capabilities"]["real_device"]["status"], "BLOCKED_ENV")
+                self.assertTrue(any("serials must be distinct" in blocker for blocker in shared["capabilities"]["real_device"]["blockers"]))
             for name in ("real_device", "android_emulator"):
                 with mock.patch.object(staged, "_run_command", side_effect=lambda cmd, timeout=30, n=name: (0, "accel:\n0\nacceleration not usable") if "-accel-check" in cmd else fake_run(cmd, timeout)):
                     if name == "android_emulator":

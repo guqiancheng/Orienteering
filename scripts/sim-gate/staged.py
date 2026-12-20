@@ -620,8 +620,23 @@ def register_device(
         "is_emulator": is_emulator,
     }
     identity["identity_digest"] = canonical_digest({k: identity[k] for k in ("role", "serial", "model", "endpoint_type")})
+    existing = next((d for d in batch.get("devices", []) if isinstance(d, dict) and d.get("role") == role), None)
+    if existing is not None:
+        for key in ("serial", "endpoint_type"):
+            if str(existing.get(key, "")) != str(identity[key]):
+                raise StagedError(
+                    f"device identity mismatch for role {role}: {key} {existing.get(key)!r} != {identity[key]!r}"
+                )
+        if existing.get("model") and model and str(existing.get("model")) != model:
+            raise StagedError(f"device identity mismatch for role {role}: model {existing.get('model')!r} != {model!r}")
+    for other in batch.get("devices", []):
+        if not isinstance(other, dict) or other.get("role") == role:
+            continue
+        if serial and str(other.get("serial", "")) == serial:
+            raise StagedError(f"device identity mismatch: role {role} serial {serial} duplicates role {other.get('role')}")
+    restore_state = existing.get("restore_state", "unknown") if existing is not None else "unknown"
     devices = [d for d in batch.get("devices", []) if d.get("role") != role]
-    devices.append({**identity, "restore_state": "unknown"})
+    devices.append({**identity, "restore_state": restore_state})
     devices.sort(key=lambda item: item.get("role", ""))
     batch["devices"] = devices
     _save_batch(batch_dir, batch, now_ts)
@@ -714,6 +729,7 @@ def acquire_device_lock(
     stage_id: str,
     *,
     lock_root: str | Path | None = None,
+    chain_id: str = "",
     now_ts: float | None = None,
 ) -> dict[str, Any]:
     batch = _load_batch(batch_dir)
@@ -725,7 +741,14 @@ def acquire_device_lock(
         except (OSError, ValueError) as exc:
             raise PendingRestoreError(f"restore journal unreadable for {serial}: {exc}") from exc
         if restore.get("pending_restore"):
-            raise PendingRestoreError(f"device {serial} has pending restoration; recover before use")
+            continuation = (
+                restore.get("pending_resume") is True
+                and bool(chain_id)
+                and str(restore.get("batch_id", "")) == str(batch["batch_id"])
+                and str(restore.get("chain_id", "")) == chain_id
+            )
+            if not continuation:
+                raise PendingRestoreError(f"device {serial} has pending restoration; recover before use")
     path = _lock_path(root, serial)
     if path.is_file():
         try:
@@ -782,6 +805,8 @@ def mark_device_restore_pending(
     stage_id: str,
     detail: str = "",
     *,
+    pending_resume: bool = False,
+    chain_id: str = "",
     now_ts: float | None = None,
 ) -> dict[str, Any]:
     root = Path(lock_root).resolve()
@@ -793,6 +818,8 @@ def mark_device_restore_pending(
         "batch_id": batch_id,
         "stage_id": stage_id,
         "pending_restore": True,
+        "pending_resume": bool(pending_resume),
+        "chain_id": chain_id,
         "detail": detail,
         "marked_at": now_iso(now_ts),
     }
@@ -3165,10 +3192,14 @@ def run_probe(
     emulator_online = [device for device in online if device.get("endpoint_type") == "android_emulator"]
     role_a = [d for d in real_online if d.get("model") == "25128PNA1C" or d.get("product") == "nezha"]
     role_b = [d for d in real_online if d.get("model") == "2203121C" or d.get("product") == "thor"]
-    if len(role_a) != 1:
+    # Staged acceptance may connect one role at a time (D04 per-device, D02 A->B->A phases).
+    # Validate every online role's identity now without requiring both roles online together.
+    if len(role_a) > 1:
         real_blockers.append(f"real device A (Xiaomi 17 Ultra) online count={len(role_a)}")
-    if len(role_b) != 1:
+    if len(role_b) > 1:
         real_blockers.append(f"real device B (Xiaomi 12 Ultra) online count={len(role_b)}")
+    if not role_a and not role_b:
+        real_blockers.append("no real device online (role A or role B required; stages may connect one role at a time)")
     if role_a and role_b and role_a[0]["serial"] == role_b[0]["serial"]:
         real_blockers.append("real device A/B serials must be distinct")
     if not ports_free:
@@ -3197,6 +3228,9 @@ def run_probe(
         "checks": {
             "required_pair": {"A": "25128PNA1C/nezha", "B": "2203121C/thor"},
             "real_online": [{"serial": d["serial"], "model": d.get("model", ""), "product": d.get("product", "")} for d in real_online],
+            "staged_online_roles": [role for role, rows in (("A", role_a), ("B", role_b)) if rows],
+            "staged_single_role_online": (bool(role_a) != bool(role_b)),
+            "staged_note": "online roles are validated one at a time; stage-time preflight still checks each device against persisted batch identity",
             "emulator_online": [d["serial"] for d in emulator_online],
             "ports": ports,
             "device_readouts": device_readouts,
@@ -3349,6 +3383,7 @@ def build_parser() -> argparse.ArgumentParser:
     lock_acq.add_argument("--endpoint-type", required=True)
     lock_acq.add_argument("--stage-id", required=True)
     lock_acq.add_argument("--lock-root", default="")
+    lock_acq.add_argument("--chain-id", default="")
 
     lock_rel = sub.add_parser("lock-release")
     lock_rel.add_argument("--batch-dir", required=True)
@@ -3362,6 +3397,8 @@ def build_parser() -> argparse.ArgumentParser:
     restore_pending.add_argument("--batch-id", required=True)
     restore_pending.add_argument("--stage-id", required=True)
     restore_pending.add_argument("--detail", default="")
+    restore_pending.add_argument("--pending-resume", action="store_true")
+    restore_pending.add_argument("--chain-id", default="")
 
     restore_done = sub.add_parser("restore-complete")
     restore_done.add_argument("--lock-root", required=True)
@@ -3481,7 +3518,15 @@ def main(argv: list[str] | None = None) -> int:
             _print({"ok": not (batch.get("pause") or {}).get("resume_invalidated"), "pause": batch["pause"]})
             return 0 if not (batch.get("pause") or {}).get("resume_invalidated") else VERDICT_EXIT["INVALID_EVIDENCE"]
         if args.command == "lock-acquire":
-            lock = acquire_device_lock(args.batch_dir, args.role, args.serial, args.endpoint_type, args.stage_id, lock_root=args.lock_root or None)
+            lock = acquire_device_lock(
+                args.batch_dir,
+                args.role,
+                args.serial,
+                args.endpoint_type,
+                args.stage_id,
+                lock_root=args.lock_root or None,
+                chain_id=args.chain_id,
+            )
             _print({"ok": True, "lock": lock})
             return 0
         if args.command == "lock-release":
@@ -3489,7 +3534,15 @@ def main(argv: list[str] | None = None) -> int:
             _print({"ok": True, "lock": lock})
             return 0
         if args.command == "restore-pending":
-            state = mark_device_restore_pending(args.lock_root, args.serial, args.batch_id, args.stage_id, args.detail)
+            state = mark_device_restore_pending(
+                args.lock_root,
+                args.serial,
+                args.batch_id,
+                args.stage_id,
+                args.detail,
+                pending_resume=bool(args.pending_resume),
+                chain_id=args.chain_id,
+            )
             _print({"ok": True, "restore": state})
             return 0
         if args.command == "restore-complete":
@@ -3574,4 +3627,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-

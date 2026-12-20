@@ -195,6 +195,8 @@ $stagedLockRoot = ''
 $stagedBatchId = ''
 $stagedScript = ''
 $stagedLocks = @()
+$chainPreserveState = $false
+$chainId = ''
 $python = ''
 $baselineDir = $(if ($chainMode) { Join-Path $chainRoot 'baseline' } else { '' })
 try {
@@ -208,7 +210,8 @@ try {
             $summary.restore_complete = $false
             $previous = Get-Content -LiteralPath $journal -Encoding UTF8 -Raw | ConvertFrom-Json
             if (-not $previous.complete) {
-                $recovery = Restore-SimPair $previous.directory @(Get-SimDevicePair) $journal
+                $pendingRestorePair = if ($DeviceRole) { @(Get-SimRoleDevice -Role $DeviceRole) } else { @(Get-SimDevicePair) }
+                $recovery = Restore-SimPair $previous.directory $pendingRestorePair $journal
                 if (-not $recovery.complete) { throw 'Pending restoration failed' }
             }
             $summary.restore_complete = $true
@@ -279,12 +282,101 @@ try {
     }
     $python = Join-Path $serverDir '.venv\Scripts\python.exe'
 
+    # Staged metadata: persistent device identity registry, chain state lookup, single-role mode.
+    $stagedLockActive = [bool]($BatchDir -and $StageId)
+    $stagedScript = Join-Path $src 'scripts\sim-gate\staged.py'
+    $stagedBatchId = ''
+    $stagedKnownDevices = @{}
+    $batchJsonPath = ''
+    if ($BatchDir) {
+        $batchJsonPath = Join-Path ([IO.Path]::GetFullPath($BatchDir)) 'batch.json'
+        if (Test-Path -LiteralPath $batchJsonPath) {
+            $batchMeta = Get-Content -LiteralPath $batchJsonPath -Encoding UTF8 -Raw | ConvertFrom-Json
+            $stagedBatchId = [string]$batchMeta.batch_id
+            foreach ($entry in @($batchMeta.devices)) {
+                if ($entry -and $entry.role) { $stagedKnownDevices[[string]$entry.role] = $entry }
+            }
+        } elseif ($stagedLockActive) {
+            throw "Staged lock requires batch.json: $batchJsonPath"
+        }
+    }
+    $stagedSingleRole = ''
+    if ($chainMode) { $stagedSingleRole = $(if ($ChainPhase -eq 'B') { 'B' } else { 'A' }) }
+    elseif ($DeviceRole) { $stagedSingleRole = $DeviceRole }
+    $chainId = $(if ($chainMode) { 'D02-A-B-A' } else { '' })
+    $chainStatePath = $(if ($chainMode) { Join-Path $chainRoot 'chain.json' } else { '' })
+    $existingChain = $null
+    if ($chainMode -and (Test-Path -LiteralPath $chainStatePath)) {
+        try { $existingChain = Get-Content -LiteralPath $chainStatePath -Encoding UTF8 -Raw | ConvertFrom-Json } catch { throw "D02 chain state unreadable: $chainStatePath" }
+    }
+
     # Preflight: match devices (real pair, or real A + marked non-real emulator B when allowed),
-    # install/verify APKs, grant & re-verify permissions.
+    # install/verify APKs, grant & re-verify permissions. Staged single-role phases (D04 A|B,
+    # D02 A1|B|A2) only connect the active role; the other role must match the persisted batch
+    # identity and never the same serial.
     $preflightDir = Join-Path $run 'preflight'
-    # Chain phases always use the real device pair; only the non-chain D01/D02 dual run may
-    # explicitly allow a marked emulator as role B.
-    $pair = @(Get-SimDevicePair -AllowEmulatorB:($AllowEmulatorB -and -not $chainMode) -EndpointRoleB $EndpointRoleB)
+    $discoveredDevices = @()
+    if ($stagedSingleRole) {
+        $role = $stagedSingleRole
+        if (($role -eq 'B') -and ($EndpointRoleB -eq 'emulator')) { throw 'Single-role staged device B must be a real device' }
+        $expectedSerial = ''
+        if ($stagedKnownDevices.ContainsKey($role)) { $expectedSerial = [string]$stagedKnownDevices[$role].serial }
+        if (-not $expectedSerial -and $existingChain) {
+            $expectedSerial = $(if ($role -eq 'A') { [string]$existingChain.serial_a } else { [string]$existingChain.serial_b })
+        }
+        $activeDevice = Get-SimRoleDevice -Role $role -ExpectedSerial $expectedSerial
+        if ([string]$activeDevice.EndpointType -ne 'real_device' -or $activeDevice.IsEmulator -eq $true) { throw "Single-role staged device $role must be a real device" }
+        $discoveredDevices = @($activeDevice)
+        $otherRole = $(if ($role -eq 'A') { 'B' } else { 'A' })
+        $otherSerial = ''
+        $otherModel = ''
+        $otherRelease = ''
+        $otherSdk = ''
+        $otherType = 'real_device'
+        $otherEmu = $false
+        if ($stagedKnownDevices.ContainsKey($otherRole)) {
+            $known = $stagedKnownDevices[$otherRole]
+            $otherSerial = [string]$known.serial
+            $otherModel = [string]$known.model
+            $otherRelease = [string]$known.android_release
+            $otherSdk = [string]$known.sdk
+            if ($known.endpoint_type) { $otherType = [string]$known.endpoint_type }
+            if ($known.is_emulator -eq $true) { $otherEmu = $true }
+        }
+        if (-not $otherSerial -and $existingChain) {
+            $otherSerial = $(if ($otherRole -eq 'A') { [string]$existingChain.serial_a } else { [string]$existingChain.serial_b })
+        }
+        if ($otherSerial -and ($otherSerial -eq [string]$activeDevice.Serial)) {
+            throw "Device identity mismatch: role $role and role $otherRole share serial $otherSerial"
+        }
+        $otherEntry = [pscustomobject]@{
+            Serial = $otherSerial
+            Role = $otherRole
+            Label = $(if ($otherRole -eq 'A') { 'Xiaomi 17 Ultra' } else { 'Xiaomi 12 Ultra' })
+            Model = $otherModel
+            Product = ''
+            AndroidRelease = $otherRelease
+            Sdk = $otherSdk
+            BootId = ''
+            EndpointType = $otherType
+            IsEmulator = $otherEmu
+            HardwareMarkers = @{}
+            Persisted = $true
+        }
+        $pair = if ($role -eq 'A') { @($activeDevice, $otherEntry) } else { @($otherEntry, $activeDevice) }
+    } else {
+        $pair = @(Get-SimDevicePair -AllowEmulatorB:($AllowEmulatorB -and -not $chainMode) -EndpointRoleB $EndpointRoleB)
+        $discoveredDevices = @($pair)
+    }
+    if ($stagedLockActive) {
+        foreach ($dev in $discoveredDevices) {
+            if (-not $dev -or -not $dev.Serial) { continue }
+            if ([string]$dev.EndpointType -ne 'real_device' -or $dev.IsEmulator -eq $true) { continue }
+            $regArgs = @('-B', $stagedScript, 'register-device', '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)), '--role', [string]$dev.Role, '--serial', [string]$dev.Serial, '--endpoint-type', 'real_device', '--model', ([string]$dev.Model), '--android-release', ([string]$dev.AndroidRelease), '--sdk', ([string]$dev.Sdk), '--is-emulator', 'false')
+            $regOut = & $python @regArgs 2>&1
+            if ($LASTEXITCODE -ne 0) { throw ("Device identity rejected: " + (($regOut | Out-String).Trim())) }
+        }
+    }
     $activeRoles = @('A', 'B')
     if ($chainMode) { $activeRoles = @($(if ($ChainPhase -eq 'B') { 'B' } else { 'A' })) }
     elseif ($DeviceRole) { $activeRoles = @($DeviceRole) }
@@ -294,6 +386,7 @@ try {
     # staged lock root so locks and pending restoration are auditable across stages/batches.
     foreach ($role in $activeRoles) {
         $lockSerial = [string](@($pair | Where-Object { $_.Role -eq $role })[0].Serial)
+        if (-not $lockSerial) { throw "Missing device serial for active role $role" }
         $safe = $lockSerial -replace '[^A-Za-z0-9_.-]', '_'
         $lockPath = Join-Path $locksDir ("device-$safe.lock")
         try {
@@ -304,21 +397,39 @@ try {
             throw "Device $lockSerial is locked by another stage/batch ($lockPath)"
         }
     }
-    $stagedLockActive = [bool]($BatchDir -and $StageId)
+    # Shared pending-restoration block: any active device left pending by an earlier staged chain
+    # phase (or failed restore) is refused unless this is the same batch continuing the same chain.
+    $pendingRestoreRoots = @()
+    if ($LockRoot) { $pendingRestoreRoots += [IO.Path]::GetFullPath($LockRoot) }
+    $pendingRestoreRoots += (Join-Path $journalDir 'staged-locks')
+    $pendingRestoreRoots = @($pendingRestoreRoots | Select-Object -Unique)
+    foreach ($role in $activeRoles) {
+        $phone = @($pair | Where-Object { $_.Role -eq $role })[0]
+        if (-not $phone -or -not $phone.Serial) { continue }
+        $safeSerial = ([string]$phone.Serial) -replace '[^A-Za-z0-9_.-]', '_'
+        foreach ($pendRoot in $pendingRestoreRoots) {
+            $restoreFile = Join-Path $pendRoot ("restore-$safeSerial.json")
+            if (-not (Test-Path -LiteralPath $restoreFile)) { continue }
+            $restoreRec = $null
+            try { $restoreRec = Get-Content -LiteralPath $restoreFile -Encoding UTF8 -Raw | ConvertFrom-Json } catch { throw "Pending restore journal unreadable for $($phone.Serial): $restoreFile" }
+            if ($restoreRec.pending_restore -eq $true) {
+                $continuation = ($stagedLockActive -and $chainMode -and $restoreRec.pending_resume -eq $true -and ([string]$restoreRec.batch_id -eq $stagedBatchId) -and ([string]$restoreRec.chain_id -eq $chainId))
+                if (-not $continuation) {
+                    throw "Device $($phone.Serial) has pending restoration from batch $($restoreRec.batch_id); restore before reuse"
+                }
+            }
+        }
+    }
     $stagedLockRoot = ''
-    $stagedBatchId = ''
-    $stagedScript = Join-Path $src 'scripts\sim-gate\staged.py'
     $stagedLocks = @()
     if ($stagedLockActive) {
-        $batchJsonPath = Join-Path ([IO.Path]::GetFullPath($BatchDir)) 'batch.json'
-        if (-not (Test-Path -LiteralPath $batchJsonPath)) { throw "Staged lock requires batch.json: $batchJsonPath" }
-        $stagedBatchId = [string](Get-Content -LiteralPath $batchJsonPath -Encoding UTF8 -Raw | ConvertFrom-Json).batch_id
         $stagedLockRoot = if ($LockRoot) { [IO.Path]::GetFullPath($LockRoot) } else { Join-Path ([IO.Path]::GetFullPath($BatchDir)) 'locks' }
         if (-not (Test-Path -LiteralPath $stagedLockRoot)) { [void](New-Item -ItemType Directory -Path $stagedLockRoot -Force) }
         foreach ($role in $activeRoles) {
             $phone = @($pair | Where-Object { $_.Role -eq $role })[0]
             $endpointType = $(if ($phone.EndpointType) { [string]$phone.EndpointType } else { 'real_device' })
             $lockArgs = @('-B', $stagedScript, 'lock-acquire', '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)), '--role', $role, '--serial', [string]$phone.Serial, '--endpoint-type', $endpointType, '--stage-id', $StageId, '--lock-root', $stagedLockRoot)
+            if ($chainId) { $lockArgs += @('--chain-id', $chainId) }
             $lockOut = & $python @lockArgs 2>&1
             if ($LASTEXITCODE -ne 0) { throw ("Staged device lock refused for ${role}/${($phone.Serial)}: " + (($lockOut | Out-String).Trim())) }
             $stagedLocks += [pscustomobject]@{ role = $role; serial = [string]$phone.Serial; endpoint_type = $endpointType }
@@ -327,20 +438,33 @@ try {
 
     if ($chainMode) {
         if (-not (Test-Path -LiteralPath $baselineDir)) { New-Item -ItemType Directory -Path $baselineDir -Force | Out-Null }
+        $runRestoreManifest = @{ kind = 'restore-manifest'; directory = $run; complete = $false; pending = @($activeRoles | ForEach-Object { $r = $_; [pscustomobject]@{ Role = $r; Serial = [string](@($pair | Where-Object { $_.Role -eq $r })[0].Serial) } }) }
+        Write-SimJson (Join-Path $run 'restore-manifest.json') $runRestoreManifest
         foreach ($role in $activeRoles) {
             $phone = @($pair | Where-Object { $_.Role -eq $role })[0]
+            if (-not $phone -or -not $phone.Serial) { throw "D02 chain phase $ChainPhase requires device $role serial" }
             $statePath = Join-Path $baselineDir "state-$role.json"
             if (($ChainPhase -eq 'A1' -and $role -eq 'A') -or -not (Test-Path -LiteralPath $statePath)) {
                 [void](Save-SimDeviceState $phone.Serial $phone.Role $statePath)
             }
         }
         if ($ChainPhase -eq 'A1') {
-            $chainInitial = @{ kind = 'restore-manifest'; directory = $baselineDir; complete = $false; pending = @($pair | Select-Object Role,Serial) }
+            $chainInitial = @{ kind = 'restore-manifest'; directory = $baselineDir; complete = $false; pending = @($pair | Where-Object { $_.Serial } | Select-Object Role,Serial) }
             Write-SimJson (Join-Path $baselineDir 'restore-manifest.json') $chainInitial
         } elseif ($ChainPhase -eq 'A2' -and (-not (Test-Path -LiteralPath (Join-Path $baselineDir 'state-A.json')) -or -not (Test-Path -LiteralPath (Join-Path $baselineDir 'state-B.json')))) {
             throw "D02 chain baseline state missing in $baselineDir"
         } elseif (-not (Test-Path -LiteralPath (Join-Path $baselineDir 'state-A.json'))) {
             throw "D02 chain baseline state A missing in $baselineDir"
+        }
+        if ($ChainPhase -in @('A1', 'B')) {
+            $chainPreserveState = $true
+            if ($stagedLockActive) {
+                foreach ($lockInfo in $stagedLocks) {
+                    $pendArgs = @('-B', $stagedScript, 'restore-pending', '--lock-root', $stagedLockRoot, '--serial', $lockInfo.serial, '--batch-id', $stagedBatchId, '--stage-id', $StageId, '--detail', 'D02 chain phase deferred apply', '--pending-resume', '--chain-id', $chainId)
+                    $pendOut = & $python @pendArgs 2>&1
+                    if ($LASTEXITCODE -ne 0) { throw ("Unable to persist deferred restore state: " + (($pendOut | Out-String).Trim())) }
+                }
+            }
         }
     } else {
         foreach ($role in $activeRoles) {
@@ -353,10 +477,10 @@ try {
         Write-SimJson $journal $initial
         $armed = $true
     }
-    $preflightOnlyRole = ''
-    if ($DeviceRole) { $preflightOnlyRole = $DeviceRole }
-    elseif ($chainMode) { $preflightOnlyRole = $(if ($ChainPhase -eq 'B') { 'B' } else { 'A' }) }
-    $preflightArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $src 'scripts\sim-device\preflight.ps1'), '-SimDir', $preflightDir, '-ApkSim', $apkSim, '-ApkLocation', $apkLocation, '-Install', '-ExpectedSerialA', $pair[0].Serial, '-ExpectedSerialB', $pair[1].Serial, '-JsonOnly')
+    $preflightOnlyRole = $stagedSingleRole
+    $preflightArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $src 'scripts\sim-device\preflight.ps1'), '-SimDir', $preflightDir, '-ApkSim', $apkSim, '-ApkLocation', $apkLocation, '-Install', '-JsonOnly')
+    if ($pair[0].Serial) { $preflightArgs += @('-ExpectedSerialA', [string]$pair[0].Serial) }
+    if ($pair[1].Serial) { $preflightArgs += @('-ExpectedSerialB', [string]$pair[1].Serial) }
     if ($AllowEmulatorB) { $preflightArgs += '-AllowEmulatorB' }
     if ($EndpointRoleB) { $preflightArgs += @('-EndpointRoleB', $EndpointRoleB) }
     if ($preflightOnlyRole) { $preflightArgs += @('-OnlyRole', $preflightOnlyRole) }
@@ -371,27 +495,32 @@ try {
     $preflightDevices = @($summary.preflight.devices)
     $deviceA = @($preflightDevices | Where-Object { $_.role -eq 'A' })[0]
     $deviceB = @($preflightDevices | Where-Object { $_.role -eq 'B' })[0]
-    if (-not $deviceA) {
+    if (-not $deviceA -and $pair[0].Serial) {
         $p = $pair[0]
-        $deviceA = [pscustomobject]@{ role = 'A'; serial = $p.Serial; model = $p.Model; android_release = $p.AndroidRelease; sdk = $p.Sdk; endpoint_type = $p.EndpointType; is_emulator = [bool]$p.IsEmulator; hardware_markers = $p.HardwareMarkers }
+        $deviceA = [pscustomobject]@{ role = 'A'; serial = [string]$p.Serial; model = $p.Model; android_release = $p.AndroidRelease; sdk = $p.Sdk; endpoint_type = $p.EndpointType; is_emulator = [bool]$p.IsEmulator; hardware_markers = $p.HardwareMarkers }
     }
-    if (-not $deviceB) {
+    if (-not $deviceB -and $pair[1].Serial) {
         $p = $pair[1]
-        $deviceB = [pscustomobject]@{ role = 'B'; serial = $p.Serial; model = $p.Model; android_release = $p.AndroidRelease; sdk = $p.Sdk; endpoint_type = $p.EndpointType; is_emulator = [bool]$p.IsEmulator; hardware_markers = $p.HardwareMarkers }
+        $deviceB = [pscustomobject]@{ role = 'B'; serial = [string]$p.Serial; model = $p.Model; android_release = $p.AndroidRelease; sdk = $p.Sdk; endpoint_type = $p.EndpointType; is_emulator = [bool]$p.IsEmulator; hardware_markers = $p.HardwareMarkers }
     }
-    # Keep device.json preflight list aligned with both roles so staged metadata captures actual endpoints.
-    $summary.preflight.devices = @($deviceA, $deviceB)
-    $serialA = [string]$deviceA.serial
-    $serialB = [string]$deviceB.serial
+    # Record actual endpoints; single-role staged phases only touch the active role.
+    if ($stagedSingleRole) {
+        $summary.preflight.devices = @(@($deviceA, $deviceB) | Where-Object { $_ -and $_.role -eq $stagedSingleRole })
+    } else {
+        $summary.preflight.devices = @($deviceA, $deviceB)
+    }
+    $serialA = $(if ($deviceA) { [string]$deviceA.serial } else { '' })
+    $serialB = $(if ($deviceB) { [string]$deviceB.serial } else { '' })
     $baseUrl = "http://${lanIp}:18663"
 
     $chainAdminPassword = [guid]::NewGuid().ToString('N')
-    $chainStatePath = $(if ($chainMode) { Join-Path $chainRoot 'chain.json' } else { '' })
     if ($chainMode) {
         if ($ChainPhase -eq 'A1') {
+            if (-not $serialA) { throw 'D02 chain phase A1 requires device A serial' }
+            if ($serialB -and $serialB -eq $serialA) { throw 'D02 chain devices A/B must be distinct' }
             $chainState = [ordered]@{
                 kind = 'v2-d02-chain'
-                chain_id = 'D02-A-B-A'
+                chain_id = $chainId
                 run_id = $runId
                 commit = $commit
                 mode = $Mode
@@ -406,8 +535,22 @@ try {
         } else {
             if (-not (Test-Path -LiteralPath $chainStatePath)) { throw "D02 chain state missing: $chainStatePath" }
             $chainState = Get-Content -LiteralPath $chainStatePath -Encoding UTF8 -Raw | ConvertFrom-Json
-            if ($chainState.run_id -ne $runId -or $chainState.commit -ne $commit -or $chainState.mode -ne $Mode -or $chainState.serial_a -ne $serialA -or $chainState.serial_b -ne $serialB -or $chainState.base_url -ne $baseUrl) {
+            if ($chainState.run_id -ne $runId -or $chainState.commit -ne $commit -or $chainState.mode -ne $Mode -or [string]$chainState.serial_a -ne $serialA -or $chainState.base_url -ne $baseUrl) {
                 throw 'D02 chain continuity mismatch (run/commit/mode/devices/backend changed)'
+            }
+            if ($ChainPhase -eq 'B') {
+                if (-not $serialB) { throw 'D02 chain phase B requires device B serial' }
+                $storedB = [string]$chainState.serial_b
+                if ($storedB -and $storedB -ne $serialB) { throw 'D02 chain continuity mismatch (device B changed)' }
+                if ($serialB -eq [string]$chainState.serial_a) { throw 'D02 chain devices A/B must be distinct' }
+                if (-not $storedB) {
+                    $chainState.serial_b = $serialB
+                    Write-SimJson $chainStatePath $chainState
+                }
+            } else {
+                if (-not [string]$chainState.serial_b) { throw 'D02 chain state device B missing; run chain phase B first' }
+                if ([string]$chainState.serial_b -ne $serialB) { throw 'D02 chain continuity mismatch (device B changed)' }
+                if ([string]$chainState.serial_b -eq [string]$chainState.serial_a) { throw 'D02 chain devices A/B must be distinct' }
             }
             $chainAdminPassword = [string]$chainState.admin_password
         }
@@ -475,11 +618,11 @@ try {
             $env:SIM_ADMIN_PASSWORD = $adminPassword
             $env:SIM_RUN_ID = $(if ($RunId -or $chainMode) { $runId } else { $runId + '-' + $id })
             $env:SIM_COMMIT = $commit
-            $env:SIM_STAGE_ROLE = $DeviceRole
+            $env:SIM_STAGE_ROLE = $(if ($DeviceRole) { $DeviceRole } elseif ($chainMode) { $stagedSingleRole } else { '' })
             $env:SIM_D02_PHASE = $ChainPhase
             $env:SIM_CHAIN_DIR = $chainRoot
-            $env:SIM_ENDPOINT_TYPE_A = $(if ($deviceA.endpoint_type) { [string]$deviceA.endpoint_type } else { 'real_device' })
-            $env:SIM_ENDPOINT_TYPE_B = $(if ($deviceB.endpoint_type) { [string]$deviceB.endpoint_type } else { 'real_device' })
+            $env:SIM_ENDPOINT_TYPE_A = $(if ($deviceA -and $deviceA.endpoint_type) { [string]$deviceA.endpoint_type } else { 'real_device' })
+            $env:SIM_ENDPOINT_TYPE_B = $(if ($deviceB -and $deviceB.endpoint_type) { [string]$deviceB.endpoint_type } else { 'real_device' })
             $env:SIM_COVERAGE_SCRIPT = (Join-Path $src 'scripts\sim-device\track_coverage.py')
             $env:PYTHONUTF8 = '1'
             $env:PYTHONDONTWRITEBYTECODE = '1'
@@ -512,6 +655,7 @@ try {
                     $pendingPath = Join-Path $chainRoot 'pending-state.json'
                     $activeSerial = $(if ($ChainPhase -eq 'B') { $serialB } else { $serialA })
                     Write-SimJson $pendingPath ([ordered]@{ kind = 'v2-d02-pending'; chain_phase = $ChainPhase; active_serial = $activeSerial; pending_resume = $true; restore_complete = $false; note = 'app data and device state preserved for next staged phase'; updated_at = (Get-Date).ToString('o') })
+                    $summary.restore_complete = $false
                     $recovery = [pscustomobject]@{ complete = $true; pending = @(); deferred_restore = $true }
                 }
             } else {
@@ -601,34 +745,68 @@ try {
             $overall = 4
         }
     }
+    $chainBaselineRestored = $false
     if ($chainMode -and $ChainPhase -eq 'A2' -and $baselineDir -and (Test-Path -LiteralPath (Join-Path $baselineDir 'state-A.json'))) {
         try {
             $finalRestore = Restore-SimPair $baselineDir $pair
             if (-not $finalRestore.complete) { throw 'D02 chain baseline state not restored' }
+            $chainBaselineRestored = $true
         } catch {
             $summary.restore_complete = $false
             $summary['restore_error'] = $_.Exception.Message
             $overall = 4
         }
     }
+    if ($stagedLockActive -and $chainBaselineRestored) {
+        $summary.restore_complete = $true
+        $summary['deferred_restore'] = $false
+        # Baseline restore covers every staged chain device (including role B left pending by phase B).
+        foreach ($dev in @($pair | Where-Object { $_.Serial })) {
+            try {
+                $doneArgs = @('-B', $stagedScript, 'restore-complete', '--lock-root', $stagedLockRoot, '--serial', [string]$dev.Serial, '--batch-id', $stagedBatchId, '--stage-id', $StageId)
+                $null = & $python @doneArgs 2>&1
+                if ($LASTEXITCODE -ne 0) { throw "staged restore journal complete failed ($LASTEXITCODE)" }
+                $batchDoneArgs = @('-B', $stagedScript, 'batch-restore-complete', '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)), '--serial', [string]$dev.Serial, '--role', [string]$dev.Role)
+                $null = & $python @batchDoneArgs 2>&1
+                if ($LASTEXITCODE -ne 0) { throw "batch restore complete failed ($LASTEXITCODE)" }
+            } catch {
+                $summary.restore_complete = $false
+                $summary['staged_lock_error'] = $_.Exception.Message
+                $overall = 4
+            }
+        }
+    }
     if ($stagedLockActive -and $stagedLocks.Count -gt 0) {
+        $deferredChainLocks = [bool]($chainMode -and $chainPreserveState -and ($ChainPhase -in @('A1', 'B')))
+        if ($deferredChainLocks) {
+            $summary.restore_complete = $false
+            $summary['deferred_restore'] = $true
+        }
         $restoreOkForLocks = [bool]$summary.restore_complete
         foreach ($lockInfo in $stagedLocks) {
             try {
                 $lockOk = $true
-                if ($restoreOkForLocks) {
+                if ($deferredChainLocks) {
+                    $restoreArgs = @('-B', $stagedScript, 'restore-pending', '--lock-root', $stagedLockRoot, '--serial', $lockInfo.serial, '--batch-id', $stagedBatchId, '--stage-id', $StageId, '--detail', 'D02 chain phase deferred restore pending', '--pending-resume', '--chain-id', $chainId)
+                } elseif ($restoreOkForLocks) {
                     $restoreArgs = @('-B', $stagedScript, 'restore-complete', '--lock-root', $stagedLockRoot, '--serial', $lockInfo.serial, '--batch-id', $stagedBatchId, '--stage-id', $StageId)
                 } else {
                     $restoreArgs = @('-B', $stagedScript, 'restore-pending', '--lock-root', $stagedLockRoot, '--serial', $lockInfo.serial, '--batch-id', $stagedBatchId, '--stage-id', $StageId, '--detail', 'run_sim_device restore incomplete')
+                    if ($chainMode) { $restoreArgs += @('--pending-resume', '--chain-id', $chainId) }
                 }
                 $null = & $python @restoreArgs 2>&1
                 if ($LASTEXITCODE -ne 0) { throw "staged restore journal update failed ($LASTEXITCODE)" }
                 $releaseArgs = @('-B', $stagedScript, 'lock-release', '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)), '--serial', $lockInfo.serial, '--stage-id', $StageId, '--lock-root', $stagedLockRoot)
                 $null = & $python @releaseArgs 2>&1
                 if ($LASTEXITCODE -ne 0) { throw "staged lock release failed ($LASTEXITCODE)" }
-                if ($restoreOkForLocks) {
+                if ($deferredChainLocks) {
+                    $batchPendingArgs = @('-B', $stagedScript, 'batch-restore-pending', '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)), '--serial', $lockInfo.serial, '--role', $lockInfo.role, '--detail', 'D02 chain phase deferred restore pending')
+                    $null = & $python @batchPendingArgs 2>&1
+                    if ($LASTEXITCODE -ne 0) { throw "batch restore pending failed ($LASTEXITCODE)" }
+                } elseif ($restoreOkForLocks) {
                     $batchReleaseArgs = @('-B', $stagedScript, 'batch-restore-complete', '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)), '--serial', $lockInfo.serial, '--role', $lockInfo.role)
                     $null = & $python @batchReleaseArgs 2>&1
+                    if ($LASTEXITCODE -ne 0) { throw "batch restore complete failed ($LASTEXITCODE)" }
                 }
             } catch {
                 $lockOk = $false

@@ -2,8 +2,10 @@
 
 > **2026-12-20 负责人裁决（独立工作树 R1 已实现，待独立检验与批准合入）**：正式验收按同一候选、同一正式批次逐项执行并独立验证，不再要求完整 Release 套件或失败后整套重跑；双端业务一端可用非真机，两台不同真机可分时完成锁屏与跨真机接管。生效设计与边界见 [分时验收改造方案](v2-staged-acceptance-plan.md)，分项实现入口、探针与断言映射见 [v2-simulation-acceptance.md](v2-simulation-acceptance.md) 与 [v2-staged-acceptance-probe.md](v2-staged-acceptance-probe.md)。**独立检验与批准合入前不得以分阶段结果正式签收**；下文“双机同时在线”及 R2 实跑为历史 Quick/旧模式记录，仅作追溯，冲突时以新方案为准。
 
-## 分项验收设备适配（R1 实现）
+## 分项验收设备适配（R1 实现，R2 修复同步）
 
+- **单机阶段发现与身份核对（R2）**：`-DeviceRole A|B` 与 `-ChainPhase A1|B|A2` 只要求当前角色真机在线，入口与预检不再要求两台手机同时在线；另一角色从批次持久真机身份或 `chain.json` 核对，`register-device` 拒绝角色/型号/serial 变化及 A/B 同 serial。`run_sim_device.ps1` 非批次普通运行也会检查共享锁根的待恢复记录，存在待恢复设备时拒绝使用；设备驱动只要求活动角色 serial 环境变量。探针按当前在线角色逐个校验真机身份（重复角色或同 serial 阻断）。
+- **D02 A1 双端业务边界**：`RunItem -Item D02 -ChainPhase A1` 先执行双端业务，仍需要 A 真机与 B 端点（真实 B 或显式批准并标记的模拟器）；随后链阶段 `A1` 本身只连接 A，`B` 阶段只连接 B，`A2` 只连接 A。A1/B 持久登记共享待恢复（`pending_resume` + `chain_id`）与批次待恢复，仅同批次同链后续阶段可接续，其他批次和普通设备任务被拒绝；A2 基线恢复成功并核验后才清除双机待恢复。
 - **D04 分时单机**：`run_sim_device.ps1 -Scenario D04 -DeviceRole A|B` 只预检/锁/重置/取证/恢复活动角色；驱动从 `SIM_STAGE_ROLE` 进入单机完整锁屏流程（固定 300s 分母，各机独立 285 样本/57 窗/95%/99%/30s 阈值），在场景目录生成阶段校验所需独立文件 `lock-proof.json`、`native-snapshot.ndjson`、`injection.ndjson`、`server-segments.json`（另有 `result.json` 标记 `partial_scope=d04_device` 与 `coverage_<role>`）。两机部件在同一 stage 分时非重叠、serial 不同且仅真实设备，不平均不补造。
 - **D02 双端业务 + A→B→A 链**：双端业务可显式允许一端非真机（`-EndpointRoleB emulator -AllowEmulatorB`，仅 D01/D02，需探针能力 PASS 与真实硬件属性标记一致）；链阶段用 `-Scenario D02 -ChainPhase A1|B|A2 -ChainDir <仓库外共享链目录> -DeviceRole A|B`，共享同一后端数据/应用离线旧态/`chain.json` 连续性与 `pending-state.json` 待续；A1 仅 A 失联起表/旧段/取回码与旧尝试持久化（M12），B 仅 B 领用接管/新段/尝试归属（M13），A2 仅 A 回网旧 token 401/停传与历史/缓存隔离（M08/M09/M14），结果均带顶层 `partial_scope=d02_chain_phase`、`chain_phase`、`chain_id` 与连续 `input/output_state_digest`；中间阶段不清除应用状态，A2 按基线恢复双机。链阶段只接受真实且不同的 A/B 真机，非真机不替代真机观察。
 - **锁/恢复/端点标记**：活动设备预检/安装/基线保存前即取得共享每机锁（`%USERPROFILE%/.codex/tmp/orienteering-sim/device/locks` 与批次共享锁根），退出按恢复结果更新待恢复日志并释放；`device.json` 记录 `device_locks`、`endpoint_sources`、`build`（固定 APK SHA-256）、`stage_role`/`chain_phase` 与逐场景恢复；非真机通过 `getprop` 与预检端点分类如实标记，不得冒充真机。正式批次阶段包归档 `device-run.json` 与链阶段 `pending-state.json`；`admin_password` 仅留在仓库外链目录，不写入阶段证据。
