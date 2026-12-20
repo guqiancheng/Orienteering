@@ -24,6 +24,7 @@
   11. `V2-ATHLETE-TRACK-AUTOLOAD` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-autoload` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-autoload/Orienteering` 仍存在，归属及清理由主控台复核。
   12. `V2-ATHLETE-TRACK-REALMAP` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-realmap` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-realmap/Orienteering` 仍存在，归属及清理由主控台复核。
   13. `DOCS-GITHUB-SOCIAL` R1 — worktree `C:/Users/Administrator/.codex/worktrees/docs-github-social/Orienteering`（HEAD `c71ec96`，clean）、分支 `codex/docs-github-social`、收件箱 `docs/reviews/inbox/DOCS-GITHUB-SOCIAL-R1-Codex-014711.md`（快速合入 `f4c1de4`，待清理）。
+  14. `V2-APP-BATTERY-PROMPT` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-app-battery-prompt/Orienteering`（HEAD `11b6276`，clean）、分支 `codex/v2-app-battery-prompt`、收件箱 `docs/reviews/inbox/V2-APP-BATTERY-PROMPT-R1-Codex-014941.md`（快速合入 `f47ec39`，待清理）；检验临时副本 `C:/Users/ADMINI~1/AppData/Local/Temp/battery-review-f090f4ee66284bd8a4d43b903ddf7025` 及 `battery-review-path.txt` 待清理。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
