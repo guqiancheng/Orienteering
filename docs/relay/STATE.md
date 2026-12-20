@@ -24,3 +24,4 @@
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | V2-WEB-UI-POLISH | feat/v2-web-ui-polish | C:/Users/Administrator/.codex/worktrees/v2-web-ui-polish/Orienteering | 0628cd9 | R1 | 已派发开发窗口 | — | — | 等模板 2 | 2026-12-20 |
+| V2-APP-UI-POLISH | feat/v2-app-ui-polish | C:/Users/Administrator/.codex/worktrees/v2-app-ui-polish/Orienteering | 02bf357 | R1 | 已派发开发窗口 | — | — | 等模板 2 | 2026-12-20 |
