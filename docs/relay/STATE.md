@@ -23,4 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| V2-ATHLETE-RECORD-DETAIL-WEB | feat/v2-athlete-record-detail-web | C:/Users/Administrator/.codex/worktrees/v2-athlete-record-detail-web/Orienteering | 022d592 | R1 | 已派发开发窗口 | — | — | 等模板 2 | 2026-12-20 |
+| V2-ATHLETE-RECORD-DETAIL-WEB | feat/v2-athlete-record-detail-web | C:/Users/Administrator/.codex/worktrees/v2-athlete-record-detail-web/Orienteering | 022d592 | R1 | 已交回主控台合入 | f4e73df | docs/reviews/inbox/V2-ATHLETE-RECORD-DETAIL-WEB-R1-Gemini-192900.md | 等负责人批准快速合入 | 2026-12-20 |
