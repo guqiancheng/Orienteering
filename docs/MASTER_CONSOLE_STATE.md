@@ -27,6 +27,7 @@
   14. `DOCS-OPEN-P1A` R1 — worktree `C:/Users/Administrator/.codex/worktrees/docs-open-p1a/Orienteering`（HEAD `c97b0de`，clean）、分支 `codex/docs-open-p1a`、收件箱 `docs/reviews/inbox/DOCS-OPEN-P1A-R1-GeminiHelium-010239.md`（快速合入 `675a863`，待清理）。
   15. `DOCS-OPEN-P1B` R1 — worktree `C:/Users/Administrator/.codex/worktrees/docs-open-p1b/Orienteering`（HEAD `1137ee4`，clean）、分支 `codex/docs-open-p1b`、收件箱 `docs/reviews/inbox/DOCS-OPEN-P1B-R1-Gemini-011051.md`（快速合入 `4600136`，待清理）。
   16. `DOCS-OPEN-P2` R1 — worktree `C:/Users/Administrator/.codex/worktrees/docs-open-p2/Orienteering`（HEAD `eed2101`，clean）、分支 `codex/docs-open-p2`、收件箱 `docs/reviews/inbox/DOCS-OPEN-P2-R1-Helium-011755.md`（快速合入 `2966ea1`，待清理）。
+  17. `DOCS-OPEN-P3` R1 — worktree `C:/Users/Administrator/.codex/worktrees/docs-open-p3/Orienteering`（HEAD `d4082f6`，clean）、分支 `codex/docs-open-p3`、收件箱 `docs/reviews/inbox/DOCS-OPEN-P3-R1-Gemini-013036.md`（快速合入 `5823183`，待清理）。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
