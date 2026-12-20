@@ -4,7 +4,6 @@
 
 赛事组织与现场管理操作见[管理员使用指南](admin.md)。App 安装与服务部署由管理员负责，见仓库根目录 [README](../../README.md)。
 
-实体张贴与印刷版（界面示意版）：[立式海报与六页 A5 小册子](player-illustrated/guide-v2.html)；设计记录见 [DESIGN-LOG.md](player-illustrated/DESIGN-LOG.md)。
 
 ## 全流程速览
 
