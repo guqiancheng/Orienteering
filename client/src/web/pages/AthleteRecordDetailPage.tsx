@@ -1299,6 +1299,201 @@ function recordEventTargetPath(detail: AthleteRecordDetail): string {
   return eventDetailPath(detail.event.id);
 }
 
+export interface TrackSegmentsRequestHandlers {
+  onStart: () => void;
+  onSuccess: (segments: TrackSegments) => void;
+  onError: (error: unknown) => void;
+  onSettled: () => void;
+}
+
+/** 发起一次个人轨迹分段请求；仅当该请求仍是最新请求时才回调状态更新，避免旧响应覆盖新记录。 */
+export async function requestTrackSegments(
+  requestIdRef: { current: number },
+  kind: RecordKind,
+  recordId: number,
+  handlers: TrackSegmentsRequestHandlers,
+): Promise<void> {
+  const requestId = requestIdRef.current + 1;
+  requestIdRef.current = requestId;
+  handlers.onStart();
+  try {
+    const response = await getTrackSegments(kind, recordId);
+    if (requestId !== requestIdRef.current) return;
+    handlers.onSuccess(response);
+  } catch (err) {
+    if (requestId !== requestIdRef.current) return;
+    handlers.onError(err);
+  } finally {
+    if (requestId === requestIdRef.current) handlers.onSettled();
+  }
+}
+
+/** 详情与当前路由参数一致、存在轨迹且同记录尚未自动请求过时，才自动加载个人轨迹分段。 */
+export function shouldAutoLoadRecordTrack(
+  detail: Pick<AthleteRecordDetail, 'summary' | 'athlete'> | null,
+  athleteId: number | null,
+  kind: RecordKind | null,
+  recordId: number | null,
+  autoLoadedKey: string | null,
+): boolean {
+  if (!detail || athleteId === null || kind === null || recordId === null) return false;
+  if (detail.summary.track_status === 'NONE') return false;
+  if (
+    detail.athlete.id !== athleteId ||
+    detail.summary.kind !== kind ||
+    detail.summary.id !== recordId
+  ) {
+    return false;
+  }
+  return autoLoadedKey !== `${athleteId}:${kind}:${recordId}`;
+}
+
+export interface RecordTrackSectionProps {
+  trackStatus: AthleteRecordDetail['summary']['track_status'];
+  trackLoaded: boolean;
+  trackLoading: boolean;
+  trackError: string;
+  replay: ReplayTrack;
+  frame: ReplayFrame | null;
+  checkpoints: AthleteRecordCheckpoint[];
+  stops: PersonalStopPoint[];
+  paceProfile: TrackPaceProfile;
+  playing: boolean;
+  speed: ReplaySpeed;
+  playbackMs: number;
+  onLoadTrack: () => void;
+  onTogglePlayback: () => void;
+  onResetPlayback: () => void;
+  onSpeedChange: (speed: ReplaySpeed) => void;
+  onScrubPlayback: (timelineMs: number) => void;
+}
+
+export function RecordTrackSection({
+  trackStatus,
+  trackLoaded,
+  trackLoading,
+  trackError,
+  replay,
+  frame,
+  checkpoints,
+  stops,
+  paceProfile,
+  playing,
+  speed,
+  playbackMs,
+  onLoadTrack,
+  onTogglePlayback,
+  onResetPlayback,
+  onSpeedChange,
+  onScrubPlayback,
+}: RecordTrackSectionProps) {
+  return (
+    <Card className="grid gap-4" aria-labelledby="record-track-title">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 id="record-track-title" className="text-lg font-bold">
+            个人专属轨迹与时间轴回放
+          </h2>
+          <p className="mt-1 text-sm leading-6 text-tactical-muted">
+            仅高亮当前选手的轨迹，叠加检查点与停顿点；打开复盘页自动加载完整轨迹分段，支持播放/暂停与倍速切换。
+          </p>
+        </div>
+        {trackStatus !== 'NONE' && trackLoaded ? (
+          <Button
+            variant="secondary"
+            data-testid="record-track-reload"
+            className="min-h-10 px-3 py-1.5 text-sm"
+            disabled={trackLoading}
+            onClick={onLoadTrack}
+          >
+            {trackLoading ? '正在加载个人轨迹…' : '重新加载个人轨迹'}
+          </Button>
+        ) : null}
+      </div>
+
+      {trackError ? (
+        <p
+          role="alert"
+          data-testid="record-track-error"
+          className="text-sm font-bold text-tactical-danger"
+        >
+          轨迹加载失败：{trackError}
+        </p>
+      ) : null}
+
+      {trackStatus === 'NONE' && !trackLoaded ? (
+        <p
+          data-testid="record-track-empty"
+          className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted"
+        >
+          该记录暂无个人轨迹（尚未上传或已删除）。
+        </p>
+      ) : !trackLoaded ? (
+        trackLoading ? (
+          <p
+            data-testid="record-track-loading"
+            aria-busy="true"
+            className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted"
+          >
+            正在加载个人轨迹分段…
+          </p>
+        ) : (
+          <div className="grid gap-3">
+            {trackError ? null : (
+              <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+                打开复盘页后将自动加载该选手的完整有序分段，用于画布与时间轴回放。
+              </p>
+            )}
+            <div>
+              <Button
+                variant="secondary"
+                data-testid="record-load-track"
+                disabled={trackLoading}
+                onClick={onLoadTrack}
+              >
+                {trackError ? '重试加载个人轨迹' : '加载个人轨迹'}
+              </Button>
+            </div>
+          </div>
+        )
+      ) : replay.points.length === 0 ? (
+        <p
+          data-testid="record-track-empty"
+          className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted"
+        >
+          该记录尚未上传有效轨迹分段。
+        </p>
+      ) : (
+        <div className="grid gap-3">
+          <PersonalTrackCanvas
+            replay={replay}
+            frame={frame}
+            checkpoints={checkpoints}
+            stops={stops}
+            paceProfile={paceProfile}
+          />
+          <RecordReplayControls
+            replay={replay}
+            frame={frame}
+            playing={playing}
+            speed={speed}
+            playbackMs={playbackMs}
+            paceProfile={paceProfile}
+            onToggle={onTogglePlayback}
+            onReset={onResetPlayback}
+            onSpeedChange={onSpeedChange}
+            onScrub={onScrubPlayback}
+          />
+          <p className="text-xs leading-5 text-tactical-muted tabular-nums">
+            已加载 {replay.segmentCount} 段 / {replay.points.length} 点 / 实跑总距离{' '}
+            {formatMeters(replay.totalDistanceM)}
+          </p>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export function AthleteRecordDetailPage() {
   const params = useParams();
   const reportFailure = useAdminFailure();
@@ -1326,6 +1521,7 @@ export function AthleteRecordDetailPage() {
   const [playbackMs, setPlaybackMs] = useState(0);
   const [speed, setSpeed] = useState<ReplaySpeed>(4);
   const requestIdRef = useRef(0);
+  const autoLoadKeyRef = useRef<string | null>(null);
 
   const [posterBlob, setPosterBlob] = useState<Blob | null>(null);
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
@@ -1334,6 +1530,7 @@ export function AthleteRecordDetailPage() {
 
   useEffect(() => {
     requestIdRef.current += 1;
+    autoLoadKeyRef.current = null;
     setTrackSegments(null);
     setTrackLoading(false);
     setTrackError('');
@@ -1376,23 +1573,33 @@ export function AthleteRecordDetailPage() {
 
   const loadTrackSegments = useCallback(async () => {
     if (athleteId === null || kind === null || recordId === null || trackLoading) return;
-    const requestId = requestIdRef.current + 1;
-    requestIdRef.current = requestId;
-    setTrackLoading(true);
-    setTrackError('');
-    try {
-      const response = await getTrackSegments(kind, recordId);
-      if (requestId !== requestIdRef.current) return;
-      setTrackSegments(response);
-      setPlaybackMs(0);
-      setPlaying(false);
-    } catch (err) {
-      if (requestId !== requestIdRef.current) return;
-      setTrackError(reportFailure(err));
-    } finally {
-      if (requestId === requestIdRef.current) setTrackLoading(false);
-    }
+    await requestTrackSegments(requestIdRef, kind, recordId, {
+      onStart: () => {
+        setTrackLoading(true);
+        setTrackError('');
+      },
+      onSuccess: (response) => {
+        setTrackSegments(response);
+        setPlaybackMs(0);
+        setPlaying(false);
+      },
+      onError: (err) => {
+        setTrackError(reportFailure(err));
+      },
+      onSettled: () => {
+        setTrackLoading(false);
+      },
+    });
   }, [athleteId, kind, recordId, trackLoading, reportFailure]);
+
+  useEffect(() => {
+    if (athleteId === null || kind === null || recordId === null) return;
+    if (!shouldAutoLoadRecordTrack(detail, athleteId, kind, recordId, autoLoadKeyRef.current)) {
+      return;
+    }
+    autoLoadKeyRef.current = `${athleteId}:${kind}:${recordId}`;
+    void loadTrackSegments();
+  }, [detail, athleteId, kind, recordId, loadTrackSegments]);
 
   const replay = useMemo(() => buildReplayTrack(trackSegments), [trackSegments]);
   const trackLoaded = trackSegments !== null;
@@ -1645,92 +1852,25 @@ export function AthleteRecordDetailPage() {
             </MotionGridItem>
 
             <MotionGridItem>
-              <Card className="grid gap-4" aria-labelledby="record-track-title">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 id="record-track-title" className="text-lg font-bold">
-                      个人专属轨迹与时间轴回放
-                    </h2>
-                    <p className="mt-1 text-sm leading-6 text-tactical-muted">
-                      仅高亮当前选手的轨迹，叠加检查点与停顿点；完整分段按需懒加载，支持播放/暂停与倍速切换。
-                    </p>
-                  </div>
-                  {detail.summary.track_status !== 'NONE' && trackLoaded ? (
-                    <Button
-                      variant="secondary"
-                      className="min-h-10 px-3 py-1.5 text-sm"
-                      disabled={trackLoading}
-                      onClick={() => void loadTrackSegments()}
-                    >
-                      {trackLoading ? '正在加载个人轨迹…' : '重新加载个人轨迹'}
-                    </Button>
-                  ) : null}
-                </div>
-
-                {detail.summary.track_status === 'NONE' && !trackLoaded ? (
-                  <p
-                    data-testid="record-track-empty"
-                    className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted"
-                  >
-                    该记录暂无个人轨迹（尚未上传或已删除）。
-                  </p>
-                ) : !trackLoaded ? (
-                  <div className="grid gap-3">
-                    <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
-                      个人轨迹分段采用按需懒加载，点击下方按钮后请求该选手的完整有序分段用于画布与时间轴回放。
-                    </p>
-                    <div>
-                      <Button
-                        variant="secondary"
-                        data-testid="record-load-track"
-                        disabled={trackLoading}
-                        onClick={() => void loadTrackSegments()}
-                      >
-                        {trackLoading ? '正在加载个人轨迹…' : '加载个人轨迹'}
-                      </Button>
-                    </div>
-                  </div>
-                ) : replay.points.length === 0 ? (
-                  <p
-                    data-testid="record-track-empty"
-                    className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted"
-                  >
-                    该记录尚未上传有效轨迹分段。
-                  </p>
-                ) : (
-                  <div className="grid gap-3">
-                    <PersonalTrackCanvas
-                      replay={replay}
-                      frame={replayFrame}
-                      checkpoints={detail.event.checkpoints ?? []}
-                      stops={stops}
-                      paceProfile={paceProfile}
-                    />
-                    <RecordReplayControls
-                      replay={replay}
-                      frame={replayFrame}
-                      playing={playing}
-                      speed={speed}
-                      playbackMs={playbackMs}
-                      paceProfile={paceProfile}
-                      onToggle={togglePlayback}
-                      onReset={resetPlayback}
-                      onSpeedChange={setSpeed}
-                      onScrub={scrubPlayback}
-                    />
-                    <p className="text-xs leading-5 text-tactical-muted tabular-nums">
-                      已加载 {replay.segmentCount} 段 / {replay.points.length} 点 / 实跑总距离{' '}
-                      {formatMeters(replay.totalDistanceM)}
-                    </p>
-                  </div>
-                )}
-
-                {trackError ? (
-                  <p role="alert" className="text-sm font-bold text-tactical-danger">
-                    轨迹加载失败：{trackError}
-                  </p>
-                ) : null}
-              </Card>
+              <RecordTrackSection
+                trackStatus={detail.summary.track_status}
+                trackLoaded={trackLoaded}
+                trackLoading={trackLoading}
+                trackError={trackError}
+                replay={replay}
+                frame={replayFrame}
+                checkpoints={detail.event.checkpoints ?? []}
+                stops={stops}
+                paceProfile={paceProfile}
+                playing={playing}
+                speed={speed}
+                playbackMs={playbackMs}
+                onLoadTrack={() => void loadTrackSegments()}
+                onTogglePlayback={togglePlayback}
+                onResetPlayback={resetPlayback}
+                onSpeedChange={setSpeed}
+                onScrubPlayback={scrubPlayback}
+              />
             </MotionGridItem>
 
             <MotionGridItem>
