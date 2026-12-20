@@ -23,4 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| V2-ATHLETE-TRACK-PACE | feat/v2-athlete-track-pace | C:/Users/Administrator/.codex/worktrees/v2-athlete-track-pace/Orienteering | d973a2b | R2 | 已转交检验窗口 | f572578 | — | 等 R2 检验报告 | 2026-12-20 |
+| — | — | — | — | — | 当前无在途任务 | — | — | V2-ATHLETE-TRACK-PACE R2 快速合入 a8187c6，待清理 | 2026-12-20 |
