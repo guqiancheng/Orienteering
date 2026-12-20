@@ -107,6 +107,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/athletes/{athlete_id}/records/{kind}/{record_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** View one athlete's single race/training record detail for review (web admin) */
+        get: operations["getAdminAthleteRecordDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/athletes/{athlete_id}/records/RACE/{record_id}/poster.png": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Render one athlete's single formal race record as a poster PNG on demand (web admin) */
+        get: operations["generateAdminAthleteRecordPoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/athlete/login": {
         parameters: {
             query?: never;
@@ -1313,6 +1347,169 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AdminAthleteRecordAthlete
+         * @description Minimal athlete profile embedded in the single-record review detail.
+         */
+        AdminAthleteRecordAthlete: {
+            /** Id */
+            id: number;
+            /** Member Code */
+            member_code: string;
+            /** Name */
+            name: string;
+            /** Group Name */
+            group_name?: string | null;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
+        };
+        /**
+         * AdminAthleteRecordCheckpoint
+         * @description Course point exposed with the record detail for map/track playback.
+         */
+        AdminAthleteRecordCheckpoint: {
+            kind: components["schemas"]["CheckpointKind"];
+            /** Seq */
+            seq: number;
+            /** Code */
+            code?: string | null;
+            /** Lng Gcj02 */
+            lng_gcj02?: number | null;
+            /** Lat Gcj02 */
+            lat_gcj02?: number | null;
+            /** Image X */
+            image_x?: number | null;
+            /** Image Y */
+            image_y?: number | null;
+        };
+        /**
+         * AdminAthleteRecordComparison
+         * @description Cross-run comparison metrics for the reviewed record.
+         *
+         *     RACE fills the leaderboard metrics (valid finishers, champion, event and
+         *     same-group averages, personal rank); TRAINING fills the athlete's latest
+         *     visible valid formal race duration on the same event plus the training
+         *     delta (training duration minus race duration, ms).
+         */
+        AdminAthleteRecordComparison: {
+            /** Valid Finisher Count */
+            valid_finisher_count?: number | null;
+            /** Champion Duration Ms */
+            champion_duration_ms?: number | null;
+            /** Average Duration Ms */
+            average_duration_ms?: number | null;
+            /** Group Average Duration Ms */
+            group_average_duration_ms?: number | null;
+            /** Rank */
+            rank?: number | null;
+            /** Latest Valid Race Duration Ms */
+            latest_valid_race_duration_ms?: number | null;
+            /** Delta Ms */
+            delta_ms?: number | null;
+        };
+        /**
+         * AdminAthleteRecordControl
+         * @description One per-control punch row for either a race run or a training run.
+         *
+         *     ``verify_method`` is ``GPS_PASS`` / ``OCR_PASS`` / ``MISSED`` (``PASSED``
+         *     only for a passed attempt without either flag); ``leg_duration_ms`` is the
+         *     monotonic elapsed delta since the previous passed control (or start);
+         *     ``distance_m`` is the GPS distance carried by the punch attempt.
+         */
+        AdminAthleteRecordControl: {
+            /** Seq */
+            seq: number;
+            /** Code */
+            code?: string | null;
+            /**
+             * Passed
+             * @default false
+             */
+            passed: boolean;
+            /** Status */
+            status?: string | null;
+            /** Failure Reason */
+            failure_reason?: string | null;
+            /** Verify Method */
+            verify_method?: string | null;
+            /** Captured At Device */
+            captured_at_device?: number | null;
+            /** Captured Elapsed Ms */
+            captured_elapsed_ms?: number | null;
+            /** Leg Duration Ms */
+            leg_duration_ms?: number | null;
+            /** Distance M */
+            distance_m?: number | null;
+            /**
+             * Gps Pass
+             * @default false
+             */
+            gps_pass: boolean;
+            /**
+             * Ocr Pass
+             * @default false
+             */
+            ocr_pass: boolean;
+        };
+        /**
+         * AdminAthleteRecordDetailResponse
+         * @description Web-admin single-record review detail; strictly read-only.
+         */
+        AdminAthleteRecordDetailResponse: {
+            athlete: components["schemas"]["AdminAthleteRecordAthlete"];
+            summary: components["schemas"]["AthleteRunSummary"];
+            event: components["schemas"]["AdminAthleteRecordEvent"];
+            /** Controls */
+            controls?: components["schemas"]["AdminAthleteRecordControl"][];
+            comparison: components["schemas"]["AdminAthleteRecordComparison"];
+            review?: components["schemas"]["AdminAthleteRecordReview"] | null;
+        };
+        /**
+         * AdminAthleteRecordEvent
+         * @description Event and course metadata for one reviewed record.
+         */
+        AdminAthleteRecordEvent: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            status: components["schemas"]["EventStatus"];
+            map_mode: components["schemas"]["MapMode"];
+            rule_version: components["schemas"]["RuleVersion"];
+            /** Total Distance M */
+            total_distance_m?: number | null;
+            /** Gps Radius M */
+            gps_radius_m: number;
+            /** Checkpoints */
+            checkpoints?: components["schemas"]["AdminAthleteRecordCheckpoint"][];
+        };
+        /**
+         * AdminAthleteRecordReview
+         * @description Clock-review, appeal and poster state for one formal race record.
+         */
+        AdminAthleteRecordReview: {
+            /**
+             * Clock Anomaly
+             * @default false
+             */
+            clock_anomaly: boolean;
+            clock_review_state: components["schemas"]["ClockReviewState"];
+            /** Clock Review Note */
+            clock_review_note?: string | null;
+            appeal_state: components["schemas"]["AppealState"];
+            /** Appeal Reason */
+            appeal_reason?: string | null;
+            /** Resolve Note */
+            resolve_note?: string | null;
+            /**
+             * Poster Available
+             * @default false
+             */
+            poster_available: boolean;
+        };
         /** AdminEventListResponse */
         AdminEventListResponse: {
             /** Items */
@@ -4740,6 +4937,162 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AthleteHistoryResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getAdminAthleteRecordDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                athlete_id: number;
+                kind: components["schemas"]["TrackOwnerType"];
+                record_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAthleteRecordDetailResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    generateAdminAthleteRecordPoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                athlete_id: number;
+                record_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rendered personal race poster PNG (never stored under media/) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "image/png": string;
                 };
             };
             /** @description Authentication required or invalid token */

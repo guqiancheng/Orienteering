@@ -100,6 +100,9 @@ EXPECTED_V1_OPERATIONS: set[tuple[str, str]] = TELEMETRY_OPERATIONS | {
     ("PATCH", "/api/v1/admin/athletes/{id}"),
     ("DELETE", "/api/v1/admin/athletes/{id}/tracks"),
     ("GET", "/api/v1/admin/athletes/{id}/history"),
+    # V2-ATHLETE-RECORD-DETAIL-BE: single-record review detail and poster preview.
+    ("GET", "/api/v1/admin/athletes/{athlete_id}/records/{kind}/{record_id}"),
+    ("GET", "/api/v1/admin/athletes/{athlete_id}/records/RACE/{record_id}/poster.png"),
     # V2-ATHLETE-BACKEND App: member login, profile, history and personal poster.
     ("POST", "/api/v1/athlete/login"),
     ("GET", "/api/v1/athlete/me"),
@@ -264,6 +267,12 @@ V2_ATHLETE_BACKEND_OPERATIONS: set[tuple[str, str]] = {
     ("GET", "/api/v1/athlete/runs/{run_id}/poster.png"),
 }
 
+#: V2-ATHLETE-RECORD-DETAIL-BE mounts the single-record review detail and poster.
+V2_ATHLETE_RECORD_DETAIL_BE_OPERATIONS: set[tuple[str, str]] = {
+    ("GET", "/api/v1/admin/athletes/{athlete_id}/records/{kind}/{record_id}"),
+    ("GET", "/api/v1/admin/athletes/{athlete_id}/records/RACE/{record_id}/poster.png"),
+}
+
 #: V2-TRACK-UPLOAD-PIPELINE mounts the P4 member track segment upload route.
 V2_TRACK_UPLOAD_OPERATIONS: set[tuple[str, str]] = {
     ("PUT", "/api/v1/runs/{id}/track"),
@@ -295,6 +304,7 @@ IMPLEMENTED_OPERATIONS = (
     | V1_7_MAP_LIB_OPERATIONS
     | V2_HISTORY_BACKEND_OPERATIONS
     | V2_ATHLETE_BACKEND_OPERATIONS
+    | V2_ATHLETE_RECORD_DETAIL_BE_OPERATIONS
     | V2_TRACK_UPLOAD_OPERATIONS
     | V2_TRAINING_BACKEND_OPERATIONS
     | V2_COACH_ANALYSIS_BACKEND_OPERATIONS
@@ -393,6 +403,24 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
     assert "429" in athlete_login_op["responses"]
     athlete_poster_op = spec["paths"]["/api/v1/athlete/runs/{run_id}/poster.png"]["get"]
     assert "image/png" in athlete_poster_op["responses"]["200"]["content"]
+    record_detail_op = spec["paths"][
+        "/api/v1/admin/athletes/{athlete_id}/records/{kind}/{record_id}"
+    ]["get"]
+    assert record_detail_op["operationId"] == "getAdminAthleteRecordDetail"
+    assert record_detail_op["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/AdminAthleteRecordDetailResponse",
+    }
+    assert {"401", "403", "404", "422"} <= set(record_detail_op["responses"])
+    kind_param = next(
+        parameter for parameter in record_detail_op["parameters"] if parameter["name"] == "kind"
+    )
+    assert kind_param["schema"]["$ref"].endswith("/TrackOwnerType")
+    record_poster_op = spec["paths"][
+        "/api/v1/admin/athletes/{athlete_id}/records/RACE/{record_id}/poster.png"
+    ]["get"]
+    assert record_poster_op["operationId"] == "generateAdminAthleteRecordPoster"
+    assert "image/png" in record_poster_op["responses"]["200"]["content"]
+    assert {"401", "403", "404", "409", "422"} <= set(record_poster_op["responses"])
 
     # V2-COACH-ANALYSIS-BACKEND: typed P6 coach analysis, lazy segments and track reference.
     analysis_op = spec["paths"]["/api/v1/admin/events/{id}/analysis"]["get"]
@@ -2106,6 +2134,14 @@ V2_SHARED_COMPONENTS = (
     "AthleteRunListResponse",
     "AthleteRunDetailResponse",
     "AthleteHistoryResponse",
+    # V2-ATHLETE-RECORD-DETAIL-BE single-record review
+    "AdminAthleteRecordAthlete",
+    "AdminAthleteRecordCheckpoint",
+    "AdminAthleteRecordEvent",
+    "AdminAthleteRecordControl",
+    "AdminAthleteRecordComparison",
+    "AdminAthleteRecordReview",
+    "AdminAthleteRecordDetailResponse",
     # P4/P5 training and track segments
     "TrainingCourseItem",
     "TrainingCourseListResponse",
@@ -2351,6 +2387,70 @@ def test_v2_shared_dto_contract_frozen_in_openapi(test_settings: Settings) -> No
     assert {"athlete_id", "member_code", "name", "group_name", "is_active", "items"} <= set(
         schemas["AthleteHistoryResponse"]["properties"]
     )
+
+    record_detail = schemas["AdminAthleteRecordDetailResponse"]
+    assert {"athlete", "summary", "event", "controls", "comparison", "review"} <= set(
+        record_detail["properties"]
+    )
+    assert record_detail["properties"]["summary"]["$ref"].endswith("/AthleteRunSummary")
+    assert {
+        "id",
+        "member_code",
+        "name",
+        "group_name",
+        "is_active",
+    } <= set(schemas["AdminAthleteRecordAthlete"]["properties"])
+    assert {
+        "kind",
+        "seq",
+        "code",
+        "lng_gcj02",
+        "lat_gcj02",
+        "image_x",
+        "image_y",
+    } <= set(schemas["AdminAthleteRecordCheckpoint"]["properties"])
+    assert {
+        "id",
+        "name",
+        "status",
+        "map_mode",
+        "rule_version",
+        "total_distance_m",
+        "gps_radius_m",
+        "checkpoints",
+    } <= set(schemas["AdminAthleteRecordEvent"]["properties"])
+    assert {
+        "seq",
+        "code",
+        "passed",
+        "status",
+        "failure_reason",
+        "verify_method",
+        "captured_at_device",
+        "captured_elapsed_ms",
+        "leg_duration_ms",
+        "distance_m",
+        "gps_pass",
+        "ocr_pass",
+    } <= set(schemas["AdminAthleteRecordControl"]["properties"])
+    assert {
+        "valid_finisher_count",
+        "champion_duration_ms",
+        "average_duration_ms",
+        "group_average_duration_ms",
+        "rank",
+        "latest_valid_race_duration_ms",
+        "delta_ms",
+    } <= set(schemas["AdminAthleteRecordComparison"]["properties"])
+    assert {
+        "clock_anomaly",
+        "clock_review_state",
+        "clock_review_note",
+        "appeal_state",
+        "appeal_reason",
+        "resolve_note",
+        "poster_available",
+    } <= set(schemas["AdminAthleteRecordReview"]["properties"])
 
     # --- P4/P5: training courses, prepare/finish, segment uploads ----------
     course = schemas["TrainingCourseItem"]["properties"]

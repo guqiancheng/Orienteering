@@ -6,15 +6,17 @@ import csv
 import io
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.api.admin_auth import ADMIN_ERROR_RESPONSES, require_admin
 from app.api.errors import ApiError
 from app.db import get_db, utc_now_ms
-from app.models import Athlete, Run, RunTrack, TrainingRun
+from app.domain import state
+from app.models import Athlete, Event, Run, RunTrack, TrainingRun
 from app.schemas import (
+    AdminAthleteRecordDetailResponse,
     AthleteAdminResponse,
     AthleteHistoryResponse,
     AthleteImportResponse,
@@ -23,6 +25,7 @@ from app.schemas import (
     AthleteListResponse,
     CreateAthleteRequest,
     DeleteAthleteTracksResponse,
+    TrackOwnerType,
     UpdateAthleteRequest,
 )
 from app.services.athlete_auth import (
@@ -31,13 +34,22 @@ from app.services.athlete_auth import (
     is_valid_member_code,
     normalize_member_code,
 )
-from app.services.athlete_history import build_athlete_history
+from app.services.athlete_history import (
+    build_athlete_history,
+    build_athlete_record_detail,
+)
 from app.services.db_locking import write_transaction as _write_transaction
+from app.services.poster import PosterControlRow, render_athlete_run_poster
 
 router = APIRouter(tags=["admin-athletes"], responses=ADMIN_ERROR_RESPONSES)
 Db = Annotated[Session, Depends(get_db)]
 
 _CSV_REQUIRED_COLUMNS: tuple[str, ...] = ("member_code", "name", "group_name", "pin")
+_FAILURE_REASON_LABELS = {
+    "MISSING": "缺件",
+    "NOT_PASSED": "未通过",
+    "OUT_OF_ORDER": "顺序错误",
+}
 
 
 def _get_athlete(db: Session, athlete_id: int) -> Athlete:
@@ -416,3 +428,132 @@ def get_admin_athlete_history(
         is_active=athlete.is_active,
         items=build_athlete_history(db, athlete),
     )
+
+
+@router.get(
+    "/admin/athletes/{athlete_id}/records/{kind}/{record_id}",
+    response_model=AdminAthleteRecordDetailResponse,
+    operation_id="getAdminAthleteRecordDetail",
+    summary="View one athlete's single race/training record detail for review (web admin)",
+)
+def get_admin_athlete_record_detail(
+    athlete_id: int,
+    kind: TrackOwnerType,
+    record_id: int,
+    request: Request,
+    db: Db,
+) -> AdminAthleteRecordDetailResponse:
+    require_admin(request)
+    athlete = _get_athlete(db, athlete_id)
+    detail = build_athlete_record_detail(db, athlete, kind, record_id)
+    if detail is None:
+        raise ApiError(
+            404,
+            "RECORD_NOT_FOUND",
+            f"{kind.value} record {record_id} not found for athlete {athlete_id}",
+        )
+    return detail
+
+
+def _record_poster_controls(run: Run) -> tuple[list[PosterControlRow], int]:
+    controls: list[PosterControlRow] = []
+    detail = run.result_detail if isinstance(run.result_detail, dict) else {}
+    raw_controls = detail.get("controls") or []
+    if not isinstance(raw_controls, list):
+        return controls, 0
+    control_count = sum(1 for raw in raw_controls if isinstance(raw, dict))
+    if run.result_ready_at:
+        for raw in raw_controls:
+            if not isinstance(raw, dict):
+                continue
+            seq = raw.get("seq")
+            if isinstance(seq, bool) or not isinstance(seq, int):
+                continue
+            expected_code = raw.get("expected_code")
+            failure_reason = raw.get("failure_reason")
+            controls.append(
+                PosterControlRow(
+                    seq=seq,
+                    code=expected_code if isinstance(expected_code, str) else None,
+                    passed=raw.get("passed") is True,
+                    status_text=(
+                        _FAILURE_REASON_LABELS.get(str(failure_reason))
+                        if failure_reason is not None
+                        else None
+                    ),
+                )
+            )
+    return controls, control_count
+
+
+@router.get(
+    "/admin/athletes/{athlete_id}/records/RACE/{record_id}/poster.png",
+    operation_id="generateAdminAthleteRecordPoster",
+    summary="Render one athlete's single formal race record as a poster PNG on demand (web admin)",
+    responses={
+        200: {
+            "description": "Rendered personal race poster PNG (never stored under media/)",
+            "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}},
+        }
+    },
+)
+def generate_admin_athlete_record_poster(
+    athlete_id: int, record_id: int, request: Request, db: Db
+) -> Response:
+    require_admin(request)
+    athlete = _get_athlete(db, athlete_id)
+    run = db.get(Run, record_id)
+    if run is None or run.athlete_id != athlete_id:
+        raise ApiError(
+            404,
+            "RECORD_NOT_FOUND",
+            f"RACE record {record_id} not found for athlete {athlete_id}",
+        )
+    event = db.get(Event, run.event_id)
+    if event is None:
+        raise ApiError(
+            404,
+            "RECORD_NOT_FOUND",
+            f"Event for RACE record {record_id} not found",
+        )
+    hidden = run.clock_review_state in (state.CLOCK_PENDING, state.CLOCK_REJECTED)
+    if run.outcome != state.VALID or hidden:
+        raise ApiError(
+            409,
+            "POSTER_UNAVAILABLE",
+            "Poster is only available for a visible valid race record",
+        )
+    event_runs = list(db.scalars(select(Run).where(Run.event_id == run.event_id)))
+    rows = state.rank_leaderboard(
+        state.LeaderboardCandidate(
+            run_id=item.id,
+            outcome=item.outcome,
+            clock_review_state=item.clock_review_state,
+            duration_ms=item.duration_ms,
+            approved_duration_ms=item.approved_duration_ms,
+            bib=item.bib,
+        )
+        for item in event_runs
+    )
+    rank = next((row.rank for row in rows if row.run_id == run.id), None)
+    duration_ms = state.effective_duration_ms(run.approved_duration_ms, run.duration_ms)
+    controls, control_count = _record_poster_controls(run)
+    try:
+        png = render_athlete_run_poster(
+            event_name=event.name,
+            status=event.status,
+            player_name=run.player_name,
+            bib=run.bib,
+            entry_mode=run.entry_mode,
+            group_name=run.group_name_snapshot,
+            outcome=run.outcome if run.result_ready_at else None,
+            duration_ms=duration_ms,
+            rank=rank,
+            control_count=control_count,
+            controls=controls,
+            ended_at=event.ended_at,
+            member_code=athlete.member_code,
+        )
+    except ValueError as exc:
+        raise ApiError(409, "POSTER_UNAVAILABLE", str(exc)) from exc
+    return Response(content=png, media_type="image/png")
