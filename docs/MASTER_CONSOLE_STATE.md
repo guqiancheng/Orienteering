@@ -26,7 +26,8 @@
   8. `V2-TRACK-ORDER-FIX` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-track-order-fix/Orienteering`（HEAD `743557e`，clean）、分支 `feat/v2-track-order-fix`、收件箱 `docs/reviews/inbox/`（R1 报告，忽略目录）；检验临时副本 `C:/Users/Administrator/AppData/Local/Temp/track-review-9a78f07b10744578a16b9ab8571dcedc`。
   9. `V2-DEVICE-DIAGNOSTICS` R1 — 移植候选 worktree `C:/Users/Administrator/.codex/tmp/v2-device-integration-candidate`、分支 `codex/v2-device-integration`（HEAD `7bd2805`）及收件箱报告；原开发 worktree `C:/Users/Administrator/.codex/worktrees/v2-device-diagnostics/Orienteering`、分支 `codex/v2-device-diagnostics`（HEAD `db6283a`）及原收件箱报告，原开发分支未整体合入，仅移植差异已合入；清理前按归属和祖先关系单独核实，不能按已合并分支自动删除。
   10. `V2-STAGED-ACCEPTANCE` R3 — 任务 worktree `C:/Users/Administrator/.codex/worktrees/v2-staged-acceptance/Orienteering`、分支 `codex/v2-staged-acceptance`（HEAD `3dad7d3`）及 R1–R3 收件箱；合入候选 worktree `C:/Users/Administrator/.codex/tmp/v2-staged-merge-candidate`、分支 `codex/v2-staged-merge-candidate`（HEAD `ed6707d`）。快速合入，清理延后；既有外部验收证据和未合并独立验收工作树不在此清理范围。
-  11. `SIM-DEVICE-D04-D05-FIX` R1 — worktree `C:/Users/Administrator/.codex/worktrees/sim-device-d04-d05-fix/Orienteering`（HEAD `4f1ee79`，clean）、分支 `feat/sim-device-d04-d05-fix`、收件箱 `docs/reviews/inbox/SIM-DEVICE-D04-D05-FIX-R1-Gemini-171445.md`（快速合入 `a2217b9`，待清理）。
+  11. `SIM-DEVICE-D04-D05-FIX` R1 — worktree `C:/Users/Administrator/.codex/worktrees/sim-device-d04-d05-fix/Orienteering`（HEAD `4f1ee79`，clean）、分支 `feat/sim-device-d04-d05-fix`、收件箱 `docs/reviews/inbox/SIM-DEVICE-D04-D05-FIX-R1-Gemini-171445.md`（已清理）。
+  12. `V2-APP-UI-POLISH` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-app-ui-polish/Orienteering`（HEAD `cd25b66`，clean）、分支 `feat/v2-app-ui-polish`、收件箱 `docs/reviews/inbox/V2-APP-UI-POLISH-R1-DeepSeek-184120.md`（快速合入 `b10e23a`，待清理）。
 - **本地工作区**：主目录 clean；更早清理记录见 Git 历史。
 
 ## 待裁决与延后事项入口
