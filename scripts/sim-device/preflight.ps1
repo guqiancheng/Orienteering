@@ -312,6 +312,27 @@ if ($null -ne $pair) {
                 Add-PreflightBlocker $dev 'BATTERY_UNRESTRICTED_FAILED' "Unable to set battery unrestricted for ${SimPackage}: appop=$($dev.battery_unrestricted.sim_run_any_in_background) whitelist=$($dev.battery_unrestricted.sim_deviceidle_whitelisted)"
             }
 
+            # HyperOS 4 (Android 17) GTO/Ssru location optimization drops an app's gps/network
+            # registrations on the outdoor->indoor transition (right after screen off), even for a
+            # foreground service with unrestricted battery. Mark both test packages as Ssru VIP so
+            # the isolated feed and recorder keep receiving locations during the lock-screen window.
+            $ssru = [ordered]@{ supported = $false; sim_vip = $false; location_vip = $false; detail = '' }
+            $ssruProbe = Invoke-SimAdbShell -Serial $device.Serial -Command 'cmd ssru help' -AllowFail
+            if ($ssruProbe.Output -match 'set-vip') {
+                $ssru.supported = $true
+                if (-not $NoGrant) {
+                    $simVip = Invoke-SimAdbShell -Serial $device.Serial -Command "cmd ssru set-vip 0 $SimPackage true" -AllowFail
+                    $locVip = Invoke-SimAdbShell -Serial $device.Serial -Command "cmd ssru set-vip 0 $LocationPackage true" -AllowFail
+                    $ssru.sim_vip = ($simVip.ExitCode -eq 0 -and $simVip.Output -match 'VIP status set to true')
+                    $ssru.location_vip = ($locVip.ExitCode -eq 0 -and $locVip.Output -match 'VIP status set to true')
+                    $ssru.detail = ($simVip.Output.Trim() + ' | ' + $locVip.Output.Trim())
+                    if (-not $ssru.sim_vip -or -not $ssru.location_vip) {
+                        Add-PreflightBlocker $dev 'SSRU_VIP_FAILED' "Unable to set Ssru VIP for test packages: $($ssru.detail)"
+                    }
+                }
+            }
+            $dev.ssru_vip = $ssru
+
             # No adb reverse tunnel: business traffic must use the real LAN.
             $reverseRes = Invoke-SimAdb -Serial $device.Serial -Arguments @('reverse', '--list') -AllowFail
             $reverseEntries = @($reverseRes.StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
