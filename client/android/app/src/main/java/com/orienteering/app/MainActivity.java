@@ -45,6 +45,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NativeClockPlugin.class);
         registerPlugin(NativeQrScannerPlugin.class);
         registerPlugin(NativeCompassPlugin.class);
+        registerPlugin(NativeBatteryPromptPlugin.class);
         super.onCreate(savedInstanceState);
 
         getBridge().getWebView().setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
