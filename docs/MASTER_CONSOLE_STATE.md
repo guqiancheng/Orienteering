@@ -23,14 +23,11 @@
   10. `V2-STAGED-ACCEPTANCE` R3 — 任务 worktree `C:/Users/Administrator/.codex/worktrees/v2-staged-acceptance/Orienteering`、分支 `codex/v2-staged-acceptance`（HEAD `3dad7d3`）及 R1–R3 收件箱；合入候选 worktree `C:/Users/Administrator/.codex/tmp/v2-staged-merge-candidate`、分支 `codex/v2-staged-merge-candidate`（HEAD `ed6707d`）。快速合入，清理延后；既有外部验收证据和未合并独立验收工作树不在此清理范围。
   11. `V2-ATHLETE-TRACK-AUTOLOAD` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-autoload` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-autoload/Orienteering` 仍存在，归属及清理由主控台复核。
   12. `V2-ATHLETE-TRACK-REALMAP` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-realmap` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-realmap/Orienteering` 仍存在，归属及清理由主控台复核。
-  13. `V2-DOCS-POLISH-P0` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-docs-polish-p0/Orienteering`（HEAD `b10f0ae`，clean）、分支 `feat/v2-docs-polish-p0`、收件箱 `docs/reviews/inbox/V2-DOCS-POLISH-P0-R1-Gemini-215117.md`（快速合入 `168fae3`，待清理）。
-  14. `V2-DOCS-POLISH-P1` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-docs-polish-p1/Orienteering`（HEAD `b626398`，clean）、分支 `feat/v2-docs-polish-p1`、收件箱 `docs/reviews/inbox/V2-DOCS-POLISH-P1-R1-Gemini-215411.md`（快速合入 `3fb051d`，待清理）。
-  15. `V2-DOCS-POLISH-P2` R1 — worktree `C:/Users/Administrator/.codex/worktrees/v2-docs-polish-p2/Orienteering`（HEAD `2185f3d`，clean）、分支 `feat/v2-docs-polish-p2`、收件箱 `docs/reviews/inbox/V2-DOCS-POLISH-P2-R1-Gemini-215600.md`（快速合入 `eb02a38`，待清理）。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
 ## 未闭环事项
 
-- 正式分项验收尚未启动，按 [验收指南](testing/v2-acceptance-guide.md) 固定候选与批次；真实业务可行性探针仍需同候选证据。D04 设备 A 息屏冻结、B 机断档及设备电源策略须复核。历史诊断结果不能作为正式放行证据。
+- `GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 及对应 AUTO 门禁均已在 `docs/TASKS.csv` 登记为「已通过」（L0/L1/R01–R03 依据 `81721d5`，D04/D05 复验依据 `61782e4`）；历史诊断与验收证据目录只读保留。
 - 外部阅读导航 `D:/Learning _projects/定向越野文档/我的定向越野资料导航.md` 及相关快照待主控台同步。
 - 未闭环的 T 级建议、历史设备诊断和发布授权见 Git 历史及任务表；v2.0.0 尚未正式发布。
