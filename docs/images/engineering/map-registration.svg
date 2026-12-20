@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 412" width="1080" height="412" role="img" aria-labelledby="title desc">
+  <title id="title">从地理坐标到校园图片轨迹</title>
+  <desc id="desc">左侧为东、北米制坐标。中间用 A、B、C 三个共同地标拟合相似变换。右侧将橙色路线旋转后叠加在校园示意图上。</desc>
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#ccdae3"/>
+    </pattern>
+    <marker id="tip" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0L7 3.5 0 7Z" fill="#34546d"/>
+    </marker>
+    <g id="route">
+      <path d="M0 0L54 -12 47 -42 77 -65 80 -136 123 -134 136 -85 189 -68 196 -18"
+            stroke="#c5420e" stroke-width="5" stroke-linejoin="round" fill="none"/>
+      <g fill="#075e61" stroke="#fff" stroke-width="2">
+        <circle r="13"/><circle cx="80" cy="-136" r="13"/><circle cx="196" cy="-18" r="13"/>
+      </g>
+      <g fill="#fff" font-size="15" text-anchor="middle" font-weight="700">
+        <text y="5">A</text><text x="80" y="-131">B</text><text x="196" y="-13">C</text>
+      </g>
+    </g>
+  </defs>
+  <rect width="1080" height="412" rx="16" fill="#f0f5f8"/>
+  <g font-family="Segoe UI, Microsoft YaHei, sans-serif" fill="#18364b">
+    <g font-size="21" font-weight="700">
+      <text x="28" y="42">01　真实地理坐标</text>
+      <text x="392" y="42">02　匹配共同地标</text>
+      <text x="748" y="42">03　校园图片叠加</text>
+    </g>
+    <rect x="26" y="68" width="304" height="242" rx="10" fill="url(#grid)"/>
+    <g stroke="#34546d" stroke-width="2" fill="none" marker-end="url(#tip)">
+      <path d="M54 278V89"/><path d="M54 278H311"/>
+      <path d="M341 190H376"/><path d="M697 190H732"/>
+    </g>
+    <text x="65" y="99">北 N</text><text x="266" y="300">东 E</text>
+    <use href="#route" x="88" y="250"/>
+    <rect x="388" y="68" width="296" height="242" rx="10" fill="#fff"/>
+    <g text-anchor="middle" font-size="17">
+      <text x="458" y="101">地面 · 米</text><text x="613" y="101">图片 · 像素</text>
+      <path d="M476 137H595M476 181H595M476 225H595" stroke="#528883" stroke-dasharray="5 4" stroke-width="2"/>
+      <g fill="#075e61" font-weight="700">
+        <text x="458" y="143">A</text><text x="613" y="143">A</text>
+        <text x="458" y="187">B</text><text x="613" y="187">B</text>
+        <text x="458" y="231">C</text><text x="613" y="231">C</text>
+      </g>
+      <rect x="406" y="253" width="260" height="42" rx="8" fill="#daf1ec"/>
+      <text x="536" y="280">相似变换　(E, N) → (u, v)</text>
+    </g>
+    <rect x="744" y="68" width="310" height="242" rx="10" fill="#dcebdc"/>
+    <g transform="translate(784 221) rotate(12)">
+      <path d="M-12 0H222M80 30V-146M12 -70H228" stroke="#fff" stroke-width="19" fill="none"/>
+      <g fill="#b5c8d5" stroke="#7895ad" stroke-width="1.5">
+        <path d="M8 -111H58V-87H8ZM98 -49H152V-20H98ZM12 -53H34V-21H12Z"/>
+        <rect x="159" y="-148" width="54" height="61" rx="25" fill="#f8e4cb"/>
+        <rect x="169" y="-138" width="34" height="41" rx="16" fill="#c2dfbf"/>
+      </g>
+      <use href="#route"/>
+    </g>
+    <g text-anchor="middle" font-size="16">
+      <text x="178" y="342">WGS84 → GCJ-02 → 局部米制</text>
+      <text x="536" y="342">三对非共线控制点</text>
+      <text x="899" y="342">同一矩阵变换整段轨迹</text>
+    </g>
+    <circle cx="313" cy="382" r="7" fill="#075e61"/><text x="330" y="388">控制点</text>
+    <path d="M424 382H460" stroke="#c5420e" stroke-width="5"/><text x="473" y="388">队员轨迹</text>
+    <text x="602" y="388" fill="#45617a">原理示意 · 非实测地图</text>
+  </g>
+</svg>
