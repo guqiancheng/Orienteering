@@ -36,6 +36,7 @@ final class TrackSegmentWriter {
     private final String bootId;
     private final FileOutputStream outputStream;
     private final BufferedWriter writer;
+    private long lastElapsedRealtimeNanos;
     private int pointCount;
     private boolean closed;
     private boolean published;
@@ -46,6 +47,7 @@ final class TrackSegmentWriter {
         File publishedFile,
         String publishedRelativePath,
         String bootId,
+        long startedElapsedRealtimeNanos,
         FileOutputStream outputStream,
         BufferedWriter writer
     ) {
@@ -54,6 +56,7 @@ final class TrackSegmentWriter {
         this.publishedFile = publishedFile;
         this.publishedRelativePath = publishedRelativePath;
         this.bootId = bootId;
+        this.lastElapsedRealtimeNanos = startedElapsedRealtimeNanos;
         this.outputStream = outputStream;
         this.writer = writer;
     }
@@ -106,16 +109,22 @@ final class TrackSegmentWriter {
             publishedTarget,
             TRACKS_DIR_NAME + "/" + publishedTarget.getName(),
             normalizedBootId,
+            startedElapsedRealtimeNanos,
             fileOutputStream,
             bufferedWriter
         );
+    }
+
+    synchronized boolean accepts(TrackPoint point) {
+        return point != null && point.isValid()
+            && point.elapsedRealtimeNanos >= lastElapsedRealtimeNanos;
     }
 
     synchronized boolean append(TrackPoint point) throws IOException {
         if (closed) {
             throw new IOException("Track segment is already closed");
         }
-        if (point == null || !point.isValid()) {
+        if (!accepts(point)) {
             return false;
         }
         writer.write(point.toNdjson(bootId));
@@ -124,6 +133,7 @@ final class TrackSegmentWriter {
         // in-flight callback, while the stop path still performs an explicit
         // flush before closing the handle.
         writer.flush();
+        lastElapsedRealtimeNanos = point.elapsedRealtimeNanos;
         pointCount++;
         return true;
     }

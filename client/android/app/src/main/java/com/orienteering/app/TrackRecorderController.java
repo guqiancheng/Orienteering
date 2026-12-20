@@ -233,7 +233,7 @@ final class TrackRecorderController {
                 activeWriter = null;
             } else {
                 activeWriter = writer;
-                shouldRotate = !rotating && point != null && point.isValid() && shouldRotateLocked(
+                shouldRotate = !rotating && activeWriter.accepts(point) && shouldRotateLocked(
                     activeWriter,
                     point.elapsedRealtimeNanos
                 );
