@@ -370,7 +370,7 @@ export function CoachAnalysisMap({
       </div>
       <MapLegend showRegistration={false} />
       <p className="text-xs leading-5 text-tactical-muted">
-        在线底图模式按 GCJ-02 经纬度等距投影作趋势示意；IMAGE 模式将按服务端像素配准矩阵叠加到图片底图。
+        在线底图模式按 GCJ-02 经纬度等距投影作趋势示意；图片底图模式将按服务端像素配准矩阵叠加到图片底图。
       </p>
     </div>
   );

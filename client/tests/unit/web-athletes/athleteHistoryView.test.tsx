@@ -425,6 +425,6 @@ describe('athlete history rendering', () => {
     expect(html).toContain('返回队员列表');
     expect(html).toContain('href="/athletes"');
     expect(html).toMatch(/<a[^>]*aria-current="page"[^>]*href="\/athletes"/);
-    expect(html).toContain('正在加载队员战绩历史…');
+    expect(html).toContain('正在加载队员战绩...');
   });
 });

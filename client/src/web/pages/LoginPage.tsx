@@ -60,7 +60,7 @@ export function LoginPage() {
         </div>
         <h1 className="mt-6 text-2xl font-bold text-tactical-ink">管理员登录</h1>
         <p className="mt-2 text-sm leading-6 text-tactical-muted">
-          网页制图端仅供赛事管理员使用，登录后可创建赛事、选点出图与发布。
+          网页管理端仅供赛事管理员使用，登录后可创建赛事、选点出图与发布。
         </p>
         <form className="mt-6 grid gap-4" onSubmit={onSubmit}>
           <Field
@@ -71,7 +71,7 @@ export function LoginPage() {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             error={error}
-            hint="口令由部署时的 ADMIN_PASSWORD 配置。"
+            hint="口令由系统管理员在部署时配置。"
           />
           <Button type="submit" disabled={submitting} className="w-full">
             {submitting ? '正在登录…' : '登录'}

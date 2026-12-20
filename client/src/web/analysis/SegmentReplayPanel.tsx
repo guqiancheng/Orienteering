@@ -350,7 +350,7 @@ export function SegmentReplayPanel({ preview }: SegmentReplayPanelProps) {
           </Badge>
           <span className="font-bold text-tactical-ink">轨迹 #{preview.owner_id}</span>
           <span className="text-xs text-tactical-muted tabular-nums">
-            {preview.segment_count} 段 · {preview.point_count} 点 · 预览抽稀步长 {preview.decimation_step}
+            {preview.segment_count} 段 · {preview.point_count} 点 · 预览采样精度 {preview.decimation_step}
           </span>
         </div>
         <Button

@@ -328,17 +328,35 @@ export function CoachAnalysisPage() {
                 >
                   {previews.map((preview) => {
                     const key = previewKey(preview);
+                    const meta = preview as typeof preview & {
+                      bib?: string | null;
+                      player_name?: string | null;
+                    };
+                    const bib = meta.bib?.trim();
+                    const playerName = meta.player_name?.trim();
+                    const ownerLabel =
+                      bib && playerName
+                        ? `#${bib} ${playerName}`
+                        : playerName || (bib ? `#${bib}` : `#${preview.owner_id}`);
                     return (
                       <Button
                         key={key}
                         variant={key === selectedKey ? 'primary' : 'secondary'}
                         aria-pressed={key === selectedKey}
                         data-testid={`analysis-preview-${preview.owner_type}-${preview.owner_id}`}
+                        title={`轨迹 ID：${preview.owner_type} #${preview.owner_id}`}
                         className="min-h-10 px-3 py-1.5 text-sm"
                         onClick={() => setSelectedPreviewKey(key)}
                       >
-                        {OWNER_TYPE_LABELS[preview.owner_type]} #{preview.owner_id}（
-                        {preview.segment_count} 段 / {preview.point_count} 点）
+                        <span className="inline-flex flex-col items-start text-left leading-tight">
+                          <span>
+                            {OWNER_TYPE_LABELS[preview.owner_type]} · {ownerLabel}（
+                            {preview.segment_count} 段 / {preview.point_count} 点）
+                          </span>
+                          <span className="text-[11px] font-normal opacity-75">
+                            轨迹 ID #{preview.owner_id}
+                          </span>
+                        </span>
                       </Button>
                     );
                   })}

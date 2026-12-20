@@ -234,7 +234,7 @@ export function AllRunsTable({
               用时
             </th>
             <th scope="col" className="py-2 pr-4">
-              上传
+              轨迹上传
             </th>
             <th scope="col" className="py-2 pr-4">
               备注
@@ -966,7 +966,7 @@ export function HistoryDetailPage() {
                       onClick={() => setPurgeDialogOpen(true)}
                     >
                       <Trash2 size={16} aria-hidden="true" />
-                      {isPurged ? '本场原片已清理' : '清理本场过期原片'}
+                      {isPurged ? '本场原片已清理' : '清理本场全部原片'}
                     </Button>
                   </div>
                 </div>
@@ -1162,7 +1162,7 @@ export function HistoryDetailPage() {
         onOpenChange={(open) => {
           if (!manageBusy) setPurgeDialogOpen(open);
         }}
-        title="确认清理本场过期原片？"
+        title="确认清理本场全部原片？"
         description="将永久删除本赛事全部打卡原片并清空逐点定位坐标，操作不可恢复；基础底图、线上素材库与轨迹不受影响。"
         initialFocusCancel
         actions={
@@ -1177,7 +1177,7 @@ export function HistoryDetailPage() {
         }
       >
         <p className="text-sm leading-6 text-tactical-muted">
-          仅限已结束赛事；清理后本场将标记为「原片已清理」，重复执行保持幂等。
+          仅限已结束赛事；清理后本场将标记为「原片已清理」，重复点击不会产生额外影响。
         </p>
       </Dialog>
     </AdminLayout>

@@ -245,7 +245,7 @@ export function ImageMaterialsPanel({
       setNotice(
         image
           ? '底图已更换，请到一体化布点编辑器复核全部点位圆心与坐标绑定。'
-          : '底图已上传，赛事已切换为图片制图。',
+          : '底图已上传，赛事已切换为图片底图模式。',
       );
       await onChanged();
     } catch (err) {
@@ -322,7 +322,7 @@ export function ImageMaterialsPanel({
             选择 A 纯净底图 或 B 成品图，并从本地或线上底图库导入。
           </p>
         </div>
-        <Badge tone="success">图片制图</Badge>
+        <Badge tone="success">图片底图模式</Badge>
       </div>
 
       {error ? (
@@ -472,7 +472,7 @@ export function ImageMaterialsPanel({
                   ? '正在上传…'
                   : image
                     ? '确认更换底图'
-                    : '上传并启用图片制图'}
+                    : '上传并启用图片底图模式'}
               </Button>
             </div>
           </div>

@@ -94,7 +94,7 @@ describe('EventNewPage map mode entry', () => {
     const html = render(<EventNewPage />, '/events/new');
 
     expect(html).toContain('在线高德');
-    expect(html).toContain('图片制图');
+    expect(html).toContain('图片底图模式');
     expect(html).toContain('创建后直达高德地图选点页，选点即得坐标并自动连线；无需手机采集点。');
     expect(html).toContain(
       '创建后进入详情页，选择 A 纯净底图或 B 成品图并从本地或线上底图库导入。',
@@ -195,11 +195,11 @@ describe('ImageMaterialsPanel A/B materials', () => {
     const libraryIndex = html.indexOf('从线上底图库导入');
 
     expect(html).toContain('A 纯净底图 / B 成品图');
-    expect(html).toContain('图片制图');
+    expect(html).toContain('图片底图模式');
     expect(renderModeIndex).toBeGreaterThan(-1);
     expect(uploadIndex).toBeGreaterThan(renderModeIndex);
     expect(libraryIndex).toBeGreaterThan(renderModeIndex);
-    expect(html).toContain('上传并启用图片制图');
+    expect(html).toContain('上传并启用图片底图模式');
     expect(html).toContain('A · 纯净底图（系统绘制点圈与连线）');
     expect(html).toContain('B · 成品图（保留原图，点线透明）');
     expect(html).not.toContain('Web 制图工作台');

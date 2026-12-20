@@ -280,7 +280,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
           data-testid="image-markers-incomplete"
           className="rounded-lg border-2 border-tactical-amber bg-tactical-surface-2 p-3 text-sm leading-6 text-tactical-amber"
         >
-          图片制图还有 {imageMarkersIncomplete}{' '}
+          图片底图模式还有 {imageMarkersIncomplete}{' '}
           个点位未标圆心，生成产物已被拦截。请到图片编辑器逐个标注圆心后再出图。
         </p>
       ) : null}
@@ -291,7 +291,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
           data-testid="image-unbound-warning"
           className="rounded-lg border-2 border-tactical-amber bg-tactical-surface-2 p-3 text-sm leading-6 text-tactical-amber"
         >
-          图片制图还有 {imageUnboundCount} 个路线点位未绑定真实 GPS 坐标；出图与发布会被服务端拦截，请先到图片制图编辑器完成坐标绑定。
+          图片底图模式还有 {imageUnboundCount} 个路线点位未绑定真实 GPS 坐标；出图与发布会被服务端拦截，请先到图片底图模式编辑器完成坐标绑定。
         </p>
       ) : null}
 
@@ -425,7 +425,9 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
         </div>
         {artifacts.length === 0 ? (
           <p className="rounded-lg border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
-            尚未生成产物。草稿赛事保存路线后，点击“生成整套产物”。
+            {event.artifact_revision != null && event.artifact_revision >= 1
+              ? '暂无可下载产物文件'
+              : '尚未生成产物。草稿赛事保存路线后，点击“生成整套产物”。'}
           </p>
         ) : (
           <ul className="grid gap-2">

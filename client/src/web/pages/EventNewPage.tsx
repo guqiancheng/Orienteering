@@ -24,7 +24,7 @@ const MAP_MODE_OPTIONS: Array<{ value: MapModeChoice; label: string; hint: strin
   },
   {
     value: 'IMAGE',
-    label: '图片制图',
+    label: '图片底图模式',
     hint: '创建后进入详情页，选择 A 纯净底图或 B 成品图并从本地或线上底图库导入。',
   },
 ];
@@ -89,13 +89,14 @@ export function EventNewPage() {
   return (
     <AdminLayout
       title="新建赛事"
-      description="选择地图模式并创建草稿赛事；在线高德创建后直达高德选点页，图片制图进入详情页导入 A 纯净底图或 B 成品图。"
+      description="选择地图模式并创建草稿赛事；在线高德创建后直达高德选点页，图片底图模式进入详情页导入 A 纯净底图或 B 成品图。"
     >
       <MotionGrid><MotionGridItem><SpotlightCard interactive={false} className="max-w-3xl p-6 sm:p-8">
         <form className="grid items-start gap-4 md:grid-cols-2" onSubmit={onSubmit}>
           <Field
             id="event-name"
-            label="赛事名称"
+            label="赛事名称 *"
+            required
             containerClassName="content-start self-start"
             value={name}
             onChange={(event) => setName(event.target.value)}
@@ -104,7 +105,8 @@ export function EventNewPage() {
           />
           <Field
             id="event-gps-radius"
-            label="GPS 容许误差半径（米）"
+            label="GPS 容许误差半径（米） *"
+            required
             containerClassName="content-start self-start"
             type="number"
             inputMode="numeric"
@@ -113,11 +115,12 @@ export function EventNewPage() {
             value={gpsRadius}
             onChange={(event) => setGpsRadius(event.target.value)}
             error={errors.gpsRadius}
-            hint="百米定向常用 15–20 m，中距离常用 30–50 m。"
+            hint={'百米定向常用 15–20\u00A0m，中距离常用 30–50\u00A0m。'}
           />
           <Field
             id="event-admin-pin"
-            label="App 管理员 PIN"
+            label="App 管理员 PIN *"
+            required
             containerClassName="content-start self-start"
             type="password"
             autoComplete="new-password"
@@ -128,7 +131,8 @@ export function EventNewPage() {
           />
           <Field
             id="event-max-runners"
-            label="参赛容量"
+            label="参赛容量 *"
+            required
             containerClassName="content-start self-start"
             type="number"
             inputMode="numeric"

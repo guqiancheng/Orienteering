@@ -134,7 +134,7 @@ describe('athlete form helpers', () => {
 });
 
 describe('athletes page rendering', () => {
-  it('keeps creation and CSV import forms inside the tactical shell with stable field ids', () => {
+  it('renders tactical shell with header triggers and searchable athlete list', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/athletes']}>
         <AthletesPage />
@@ -145,12 +145,10 @@ describe('athletes page rendering', () => {
     expect(html).toContain('队员管理');
     expect(html).toContain('href="/athletes"');
     expect(html).toMatch(/<a[^>]*aria-current="page"[^>]*href="\/athletes"/);
-    expect(html).toContain('id="athlete-member-code"');
-    expect(html).toContain('id="athlete-name"');
-    expect(html).toContain('id="athlete-group"');
-    expect(html).toContain('id="athlete-pin"');
-    expect(html).toContain('id="athlete-csv-file"');
-    expect(html).toContain('member_code,name,group_name,pin');
+    expect(html).toContain('新建队员');
+    expect(html).toContain('CSV 批量导入');
+    expect(html).toContain('id="athlete-search"');
+    expect(html).toContain('全部组别');
     expect(html).toContain('正在加载队员列表…');
   });
 

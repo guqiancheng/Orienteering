@@ -114,7 +114,7 @@ const TOOL_BUTTONS: Array<{
 const SNAP_BUTTONS: Array<{ key: SnapKey; label: string; title: string }> = [
   { key: 'endpoint', label: '端点', title: '端点吸附：吸附到已有对象端点与锚点' },
   { key: 'edge', label: '边缘', title: '边缘吸附：吸附到已有线 / 面边界' },
-  { key: 'grid', label: '网格', title: '网格吸附：吸附到 10m 网格' },
+  { key: 'grid', label: '吸附网格', title: '网格吸附：吸附到 10\u00A0m 网格' },
 ];
 
 function toolDisabledFor(tool: StudioTool, sym: SymbolDef): boolean {
@@ -820,37 +820,58 @@ function StudioWorkbench() {
               <option value="2">2×</option>
               <option value="3">3×</option>
             </select>
-            <button
-              className="btn primary"
-              title="按白色纸张背景导出高清 PNG"
-              onClick={() => void handleExportPng()}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+            <details className="relative">
+              <summary
+                className="btn primary list-none cursor-pointer"
+                title="导出 PNG / SVG / .omap"
               >
-                <path d="M12 4v11M8 11.5l4 4 4-4" />
-                <path d="M5 19.5h14" />
-              </svg>
-              PNG
-            </button>
-            <button className="btn" title="导出矢量 SVG（Paper.js exportSVG）" onClick={handleExportSvg}>
-              SVG
-            </button>
-            <button
-              className="btn"
-              title="导出 OpenOrienteering Mapper XML (.omap)"
-              onClick={handleExportOmap}
-            >
-              .omap
-            </button>
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M12 4v11M8 11.5l4 4 4-4" />
+                  <path d="M5 19.5h14" />
+                </svg>
+                导出 ▾
+              </summary>
+              <div
+                className="absolute right-0 top-full z-50 mt-1 grid min-w-[140px] gap-1 rounded-lg border border-white/15 bg-[#12161c] p-1.5 shadow-xl"
+                role="menu"
+                aria-label="导出格式"
+              >
+                <button
+                  className="btn justify-start"
+                  role="menuitem"
+                  title="按白色纸张背景导出高清 PNG"
+                  onClick={() => void handleExportPng()}
+                >
+                  导出 PNG ({pngScale}×)
+                </button>
+                <button
+                  className="btn justify-start"
+                  role="menuitem"
+                  title="导出矢量 SVG（Paper.js exportSVG）"
+                  onClick={handleExportSvg}
+                >
+                  导出 SVG
+                </button>
+                <button
+                  className="btn justify-start"
+                  role="menuitem"
+                  title="导出 OpenOrienteering Mapper XML (.omap)"
+                  onClick={handleExportOmap}
+                >
+                  导出 .omap
+                </button>
+              </div>
+            </details>
             <button
               className="btn purple"
-              title="导出高清白底 PNG 并保存到线上底图库，供图片制图赛事一键导入"
+              title="导出高清白底 PNG 并保存到线上底图库，供图片底图模式赛事一键导入"
               onClick={openLibrarySaveModal}
             >
               保存到线上底图库
@@ -903,7 +924,7 @@ function StudioWorkbench() {
           <span className="tools-row-label">矢量</span>
           <button
             className="tool-btn vector-op"
-            title="填写或使边界：面对象 → 当前线符号轮廓；闭合线对象 → 当前面符号填充"
+            title="填充 / 仅描边：面对象 → 当前线符号轮廓；闭合线对象 → 当前面符号填充"
             onClick={() => engine?.handleFillBorder()}
           >
             <svg
@@ -916,7 +937,7 @@ function StudioWorkbench() {
               <path d="M5 5h14v14H5z" strokeDasharray="3 2.4" />
               <path d="M8.5 8.5h7v7h-7z" fill="currentColor" stroke="none" opacity=".72" />
             </svg>
-            <span>填写 / 使边界</span>
+            <span>填充 / 仅描边</span>
           </button>
           <button
             className="tool-btn vector-op"
@@ -972,7 +993,7 @@ function StudioWorkbench() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
               <path d="M4 4h16v16H4zM4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16" />
             </svg>
-            网格
+            显示网格
           </button>
           <button
             className={`tool-btn toggle${ui.showRuler ? ' on' : ''}`}
