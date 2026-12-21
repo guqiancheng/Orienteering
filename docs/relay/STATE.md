@@ -24,5 +24,4 @@
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | UI-WEB-CANVAS-ENGINE | codex/ui-web-canvas-engine | C:/Users/Administrator/.codex/worktrees/ui-web-canvas-engine/Orienteering | d5fe8d5 | R1 | 已派发开发窗口 | — | — | 等待开发交付（模板 2） | 2026-12-21 |
-| UI-MOBILE-POLISH-AND-MOTION | codex/ui-mobile-polish-and-motion | C:/Users/Administrator/.codex/worktrees/ui-mobile-polish-and-motion/Orienteering | d5fe8d5 | R1 | 已派发开发窗口 | — | — | 等待开发交付（模板 2） | 2026-12-21 |
-| — | — | — | — | — | 最近收口 | — | — | UI-WEB-MAPSTUDIO-POLISH（7da6b1a）已快速合入待清理 | 2026-12-21 |
+| — | — | — | — | — | 最近收口 | — | — | UI-MOBILE-POLISH-AND-MOTION（690c59a）已快速合入待清理 | 2026-12-21 |
