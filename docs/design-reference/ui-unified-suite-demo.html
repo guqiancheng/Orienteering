@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Orienteering 全局统一视觉体系 × 四页交互联调 Demo</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      overflow-x: hidden;
+    }
+    .mono {
+      font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Roboto Mono", Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ================= 全局统一色系（深曜石 · 翡翠信号 · IOF套印紫 · 国际橙北针） ================= */
+    .unified-obsidian {
+      --bg: #05090c;
+      --bg-end: #0a1318;
+      --surface: rgba(11, 20, 25, 0.76);
+      --surface-2: rgba(16, 29, 36, 0.88);
+      --border: rgba(148, 226, 213, 0.14);
+      --border-strong: rgba(16, 185, 129, 0.48);
+      --ink: #f3f7f8;
+      --muted: #8ea7ad;
+      --accent: #10b981;       /* 翡翠主交互 */
+      --accent-bright: #34d399;
+      --north: #ff5a1f;        /* 国际橙：磁针正北 / 反光点标 / 顶峰 */
+      --iof: #c026d3;          /* IOF 套印紫：路线与检查点 */
+      --on-accent: #04130d;
+      --xray-bg: #f4f1ea;      /* X-Ray 透视镜内的反差纸白地图层！ */
+      --xray-ink: #0f172a;
+      background:
+        radial-gradient(circle at 18% 10%, rgba(16, 185, 129, 0.09), transparent 42%),
+        radial-gradient(circle at 86% 88%, rgba(192, 38, 211, 0.06), transparent 44%),
+        linear-gradient(160deg, var(--bg) 0%, var(--bg-end) 100%);
+      color: var(--ink);
+    }
+
+    #app-shell {
+      position: relative;
+      min-height: 100vh;
+    }
+
+    #bg-engine {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 20px 50px -24px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+      transition: border-color 180ms ease, transform 180ms ease-out;
+    }
+    .card:hover {
+      border-color: var(--border-strong);
+    }
+
+    .nav-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 13px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: transform 140ms ease-out, color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+    }
+    .nav-btn:hover {
+      color: var(--ink);
+    }
+    .nav-btn:active {
+      transform: scale(0.96);
+    }
+    .nav-btn[data-active="true"] {
+      background: rgba(16, 185, 129, 0.14);
+      border-color: rgba(16, 185, 129, 0.45);
+      color: var(--accent-bright);
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 44px;
+      padding: 0 18px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 13px;
+      font-weight: 700;
+      border: 0;
+      cursor: pointer;
+      transition: transform 150ms ease-out, background-color 150ms ease;
+    }
+    .btn-primary:hover { background: var(--accent-bright); }
+    .btn-primary:active { transform: scale(0.96); }
+
+    .swatch {
+      width: 11px;
+      height: 11px;
+      border-radius: 999px;
+      display: inline-block;
+    }
+  </style>
+</head>
+<body class="unified-obsidian select-none">
+  <div id="app-shell">
+    <canvas id="bg-engine" aria-hidden="true"></canvas>
+
+    <div class="relative z-10 max-w-6xl mx-auto px-4 py-4 space-y-5">
+      <!-- 全局统一顶栏：模拟真实产品路由切换 -->
+      <header class="card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <span class="w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm border"
+            style="background: rgba(16,185,129,0.14); border-color: rgba(16,185,129,0.5); color: var(--accent-bright);">◎</span>
+          <div>
+            <div class="text-xs font-extrabold tracking-[0.14em]">ORIENTEERING</div>
+            <div class="flex items-center gap-1.5 text-[11px]" style="color: var(--muted);">
+              <span>全局统一四色：</span>
+              <span class="swatch" style="background:#05090c; border:1px solid #475569;" title="深曜石底"></span>
+              <span class="swatch" style="background:#10b981;" title="翡翠主色"></span>
+              <span class="swatch" style="background:#ff5a1f;" title="国际橙北针/点标"></span>
+              <span class="swatch" style="background:#c026d3;" title="IOF套印紫"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4 个真实业务页面路由切换 -->
+        <nav aria-label="页面预览切换" class="flex flex-wrap items-center gap-1 p-1 rounded-full border" style="border-color: var(--border); background: rgba(5,9,12,0.75);">
+          <button type="button" class="nav-btn" data-page="login" data-active="true">🔦 登录入口</button>
+          <button type="button" class="nav-btn" data-page="events" data-active="false">🏔️ 赛事总览</button>
+          <button type="button" class="nav-btn" data-page="detail" data-active="false">🧲 实时指挥台</button>
+          <button type="button" class="nav-btn" data-page="analysis" data-active="false">🗺️ 教练复盘</button>
+        </nav>
+
+        <div class="flex items-center gap-2">
+          <button type="button" id="btn-pause" aria-pressed="false"
+            class="px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer"
+            style="border-color: var(--border); background: var(--surface-2); color: var(--ink);">
+            背景流动：开
+          </button>
+        </div>
+      </header>
+
+      <!-- 当前页动效说明条 -->
+      <div class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs" style="color: var(--muted);">
+        <span id="page-banner">🔦 当前页面：<strong style="color: var(--ink);">登录页 (LoginPage)</strong> · 专属动效：夜跑头灯探照（移动照亮地形点标，按住拖拽激光测距）</span>
+        <span id="page-readout" class="mono" style="color: var(--accent-bright);">在空白处按住鼠标拖拽体验</span>
+      </div>
+
+      <!-- ================= 页面 1：登录页（夜跑头灯探照） ================= -->
+      <section data-view="login" class="min-h-[62vh] flex items-center justify-center py-6">
+        <div class="card w-full max-w-md p-6 sm:p-7 space-y-5">
+          <div class="space-y-1.5">
+            <div class="inline-flex items-center gap-1.5 text-xs font-semibold" style="color: var(--north);">
+              <span>●</span><span>NIGHT-O 入口仪式感</span>
+            </div>
+            <h1 class="text-2xl font-extrabold tracking-tight">校园定向越野指挥系统</h1>
+            <p class="text-xs leading-relaxed" style="color: var(--muted);">
+              登录页留白大、无高密度表单，最适合展示「夜跑头灯扫出隐藏地形与国际橙反光点标」的开场记忆点。
+            </p>
+          </div>
+          <div class="space-y-3">
+            <div class="space-y-1">
+              <label class="text-xs font-semibold" style="color: var(--muted);">管理员账号</label>
+              <input type="text" value="admin" class="w-full min-h-[44px] px-3 rounded-lg border text-sm outline-none"
+                style="border-color: var(--border); background: rgba(5,9,12,0.75); color: var(--ink);" />
+            </div>
+            <div class="space-y-1">
+              <label class="text-xs font-semibold" style="color: var(--muted);">访问密码</label>
+              <input type="password" value="••••••••" class="w-full min-h-[44px] px-3 rounded-lg border text-sm outline-none"
+                style="border-color: var(--border); background: rgba(5,9,12,0.75); color: var(--ink);" />
+            </div>
+            <button type="button" class="btn-primary w-full" onclick="switchPage('events')">进入赛事总览 →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 页面 2：赛事总览（3D 地形沙盘波浪） ================= -->
+      <section data-view="events" class="hidden space-y-4">
+        <div class="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h1 class="text-2xl font-extrabold tracking-tight">赛事列表与历史归档</h1>
+            <p class="text-xs mt-1" style="color: var(--muted);">背景为统一翡翠/国际橙配色的 3D 立体地形网格，按住空白处拖拽可轻转沙盘视角，点击激发海拔冲击波。</p>
+          </div>
+          <button type="button" class="btn-primary" onclick="switchPage('detail')">进入进行中赛事 →</button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <article class="card p-5 space-y-3 cursor-pointer" onclick="switchPage('detail')">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold" style="color: var(--accent-bright);">● 进行中</span>
+              <span class="mono" style="color: var(--north);">#A7K9M2</span>
+            </div>
+            <h2 class="text-base font-bold">2026 春季校园百米定向积分赛</h2>
+            <div class="flex items-center justify-between text-xs pt-2 border-t" style="border-color: var(--border); color: var(--muted);">
+              <span class="mono">10 个点位 · 3.42 km</span>
+              <span class="mono font-bold" style="color: var(--ink);">42/56 在途</span>
+            </div>
+          </article>
+
+          <article class="card p-5 space-y-3">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold" style="color: var(--iof);">● 复盘就绪</span>
+              <span class="mono" style="color: var(--muted);">#B3M8Q1</span>
+            </div>
+            <h2 class="text-base font-bold">西山林区中距离耐力测试赛</h2>
+            <div class="flex items-center justify-between text-xs pt-2 border-t" style="border-color: var(--border); color: var(--muted);">
+              <span class="mono">14 个点位 · 5.80 km</span>
+              <span class="mono font-bold" style="color: var(--ink);">38 人完赛</span>
+            </div>
+          </article>
+
+          <article class="card p-5 space-y-3">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold" style="color: var(--muted);">● 草稿待发布</span>
+              <span class="mono" style="color: var(--muted);">#C9R2V4</span>
+            </div>
+            <h2 class="text-base font-bold">新生夜跑定向体验赛（Night-O）</h2>
+            <div class="flex items-center justify-between text-xs pt-2 border-t" style="border-color: var(--border); color: var(--muted);">
+              <span class="mono">8 个点位 · 2.15 km</span>
+              <span class="mono font-bold" style="color: var(--ink);">路线已配准</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ================= 页面 3：实时指挥台（百枚罗盘磁针阵列） ================= -->
+      <section data-view="detail" class="hidden space-y-4">
+        <div class="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <div class="text-xs font-semibold" style="color: var(--north);">LIVE TELEMETRY · 国际橙正北磁针阵列</div>
+            <h1 class="text-2xl font-extrabold tracking-tight mt-0.5">实时赛事态势指挥台</h1>
+          </div>
+          <div class="mono text-3xl font-extrabold" style="color: var(--accent-bright);" id="detail-clock">18:42.6</div>
+        </div>
+
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="card p-4">
+            <div class="text-xs" style="color: var(--muted);">在途 / 总人数</div>
+            <div class="mono text-2xl font-extrabold mt-1">42 <span class="text-xs font-normal" style="color: var(--muted);">/ 56</span></div>
+          </div>
+          <div class="card p-4">
+            <div class="text-xs" style="color: var(--muted);">当前最快配速</div>
+            <div class="mono text-2xl font-extrabold mt-1" style="color: var(--accent-bright);">04:52</div>
+          </div>
+          <div class="card p-4">
+            <div class="text-xs" style="color: var(--muted);">近 10 分钟冲线</div>
+            <div class="mono text-2xl font-extrabold mt-1">14 <span class="text-xs font-normal" style="color: var(--muted);">人</span></div>
+          </div>
+          <div class="card p-4" style="border-color: rgba(255,90,31,0.45);">
+            <div class="text-xs" style="color: var(--north);">待处理申诉 / 核时</div>
+            <div class="mono text-2xl font-extrabold mt-1" style="color: var(--north);">2 <span class="text-xs font-normal" style="color: var(--muted);">条</span></div>
+          </div>
+        </div>
+
+        <div class="card p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span style="color: var(--muted);">高频盯盘页面使用极细磁针阵列，平时零干扰；鼠标划过如麦浪轻摆，按住空白处拖拽可触发强磁涡旋。</span>
+          <button type="button" class="btn-primary" onclick="switchPage('analysis')">查看教练复盘 →</button>
+        </div>
+      </section>
+
+      <!-- ================= 页面 4：教练复盘（液态 X-Ray 透视镜） ================= -->
+      <section data-view="analysis" class="hidden space-y-4">
+        <div class="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <div class="text-xs font-semibold" style="color: var(--iof);">X-RAY TOPO LOUPE · 暗色指挥台下的高反差纸白地图层</div>
+            <h1 class="text-2xl font-extrabold tracking-tight mt-0.5">教练复盘与路线诊断</h1>
+          </div>
+          <span class="mono text-xs px-3 py-1 rounded-full border" style="border-color: rgba(192,38,211,0.5); color: var(--iof);">
+            按住空白处拖拽放大 X-Ray 透视镜
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div class="lg:col-span-5 card p-5 space-y-3">
+            <h2 class="text-sm font-bold">为什么暗色全局配「纸白 X-Ray 透视层」最惊艳？</h2>
+            <p class="text-xs leading-relaxed" style="color: var(--muted);">
+              全站四页统一深曜石暗色基底，完全不跳戏；但在复盘页按住鼠标拉开液态透视镜时，镜片内部像把一张真实的 <strong style="color: var(--ink);">IOF 纸质定向地图（纸白底 + 套印紫路线 + 棕色等高线）</strong> 直接压在暗夜屏幕下方透视出来——既有强烈视觉反差，又完美统一在全局色系里！
+            </p>
+            <div class="grid grid-cols-2 gap-2.5 pt-2 text-xs">
+              <div class="rounded-lg border p-2.5" style="border-color: var(--border);">
+                <div style="color: var(--muted);">平均绕路率</div>
+                <div class="mono text-lg font-bold mt-0.5" style="color: var(--accent-bright);">+11.4%</div>
+              </div>
+              <div class="rounded-lg border p-2.5" style="border-color: var(--border);">
+                <div style="color: var(--muted);">高频停顿热点</div>
+                <div class="mono text-lg font-bold mt-0.5" style="color: var(--north);">33 → 34 鞍部</div>
+              </div>
+            </div>
+          </div>
+          <div class="lg:col-span-7 min-h-[250px] rounded-2xl border border-dashed flex items-center justify-center p-6 text-center"
+            style="border-color: rgba(192,38,211,0.35);">
+            <p class="text-xs max-w-xs" style="color: var(--muted);">
+              在此区域移动鼠标或 <strong style="color: var(--ink);">按住左键拖拽</strong>，观察液态 X-Ray 镜片如何把底层纸白 IOF 定向地形图透视出来。
+            </p>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('bg-engine');
+    const ctx = canvas.getContext('2d');
+    const bannerEl = document.getElementById('page-banner');
+    const readoutEl = document.getElementById('page-readout');
+    const pauseBtn = document.getElementById('btn-pause');
+
+    let W = window.innerWidth;
+    let H = window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    let page = 'login'; // login(nighto) | events(terrain3d) | detail(compass) | analysis(xray)
+    let paused = false;
+
+    const pointer = {
+      x: W * 0.52,
+      y: H * 0.5,
+      px: W * 0.52,
+      py: H * 0.5,
+      vx: 0,
+      vy: 0,
+      down: false,
+      ox: W * 0.52,
+      oy: H * 0.5,
+      loupeR: 115,
+      targetLoupeR: 115,
+    };
+
+    let controls = [];
+    const pings = [];
+    const waves = [];
+    let yaw = 0.55;
+    let pitch = 0.62;
+
+    function seedControls() {
+      controls = [];
+      for (let i = 0; i < 10; i++) {
+        controls.push({
+          code: String(31 + i),
+          x: (0.1 + ((i * 39) % 82) / 100) * W,
+          y: (0.2 + ((i * 57) % 68) / 100) * H,
+        });
+      }
+    }
+
+    function resize() {
+      W = window.innerWidth;
+      H = window.innerHeight;
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.floor(W * dpr);
+      canvas.height = Math.floor(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      seedControls();
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // 统一防冲突指针监听：自动跳过输入框与按钮
+    window.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button, input, textarea, a, label')) return;
+      pointer.down = true;
+      pointer.ox = pointer.x = pointer.px = e.clientX;
+      pointer.oy = pointer.y = pointer.py = e.clientY;
+      if (page === 'events') waves.push({ x: e.clientX, y: e.clientY, r: 10, amp: 28, life: 1 });
+      if (page === 'analysis') pointer.targetLoupeR = 230;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      pointer.px = pointer.x;
+      pointer.py = pointer.y;
+      pointer.x = e.clientX;
+      pointer.y = e.clientY;
+      pointer.vx = pointer.x - pointer.px;
+      pointer.vy = pointer.y - pointer.py;
+
+      if (pointer.down) {
+        const dx = pointer.x - pointer.ox;
+        const dy = pointer.y - pointer.oy;
+        const dist = Math.round(Math.hypot(dx, dy));
+        const deg = Math.round(((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360);
+        if (page === 'login') readoutEl.textContent = `激光测距 · ${String(deg).padStart(3,'0')}° · ${Math.round(dist * 1.4)}m`;
+        if (page === 'events') {
+          yaw += pointer.vx * 0.004;
+          pitch = Math.max(0.35, Math.min(1.0, pitch + pointer.vy * 0.003));
+          readoutEl.textContent = `3D 沙盘 · 偏航 ${Math.round(yaw * 57)}° · 俯角 ${Math.round(pitch * 57)}°`;
+        }
+        if (page === 'detail') readoutEl.textContent = `磁针涡旋激活 · 磁偏 ${String(deg).padStart(3,'0')}°`;
+        if (page === 'analysis') readoutEl.textContent = `X-Ray 纸白地形透视 · 半径 ${Math.round(pointer.loupeR)}px`;
+      }
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (!pointer.down) return;
+      pointer.down = false;
+      if (page === 'login') {
+        pings.push({ x: e.clientX, y: e.clientY, r: 8, alpha: 1 });
+        readoutEl.textContent = '✓ 已打下翡翠航点脉冲';
+      } else if (page === 'analysis') {
+        pointer.targetLoupeR = 110;
+        readoutEl.textContent = 'X-Ray 透视镜已收拢';
+      } else {
+        readoutEl.textContent = '在空白处按住鼠标拖拽体验';
+      }
+    });
+
+    // 1. Night-O（统一色系：翡翠光锥 + 国际橙点标）
+    function drawNightO(t) {
+      const beamR = pointer.down ? 320 : 220;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(pointer.x, pointer.y, beamR, 0, Math.PI * 2);
+      ctx.clip();
+
+      const g = ctx.createRadialGradient(pointer.x, pointer.y, 10, pointer.x, pointer.y, beamR);
+      g.addColorStop(0, pointer.down ? 'rgba(16,185,129,0.24)' : 'rgba(16,185,129,0.15)');
+      g.addColorStop(0.6, 'rgba(16,185,129,0.05)');
+      g.addColorStop(1, 'rgba(5,9,12,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(pointer.x - beamR, pointer.y - beamR, beamR * 2, beamR * 2);
+
+      for (let r = 0; r < 18; r++) {
+        const y0 = (H / 17) * r;
+        ctx.beginPath();
+        for (let x = 0; x <= W; x += 28) {
+          const y = y0 + Math.sin(x * 0.006 + r * 0.7) * 24 + Math.cos(x * 0.013 - r * 0.5 + t * 0.2) * 9;
+          if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = r % 3 === 0 ? 'rgba(52,211,153,0.42)' : 'rgba(148,226,213,0.18)';
+        ctx.lineWidth = r % 3 === 0 ? 1.4 : 1;
+        ctx.stroke();
+      }
+
+      controls.forEach((cp) => {
+        const d = Math.hypot(cp.x - pointer.x, cp.y - pointer.y);
+        if (d > beamR) return;
+        const glow = 1 - d / beamR;
+        ctx.beginPath();
+        ctx.arc(cp.x, cp.y, 10, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 90, 31, ${0.4 + glow * 0.6})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = `rgba(255, 90, 31, ${0.5 + glow * 0.5})`;
+        ctx.beginPath(); ctx.arc(cp.x, cp.y, 3, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = `rgba(243,247,248,${0.5 + glow * 0.5})`;
+        ctx.font = 'bold 11px ui-monospace, monospace';
+        ctx.fillText(`#${cp.code}`, cp.x + 13, cp.y + 4);
+      });
+      ctx.restore();
+
+      if (pointer.down) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(pointer.ox, pointer.oy);
+        ctx.lineTo(pointer.x, pointer.y);
+        ctx.strokeStyle = '#ff5a1f';
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+        ctx.restore();
+      }
+      for (let i = pings.length - 1; i >= 0; i--) {
+        const p = pings[i];
+        p.r += 2.2; p.alpha *= 0.955;
+        if (p.alpha < 0.02) { pings.splice(i, 1); continue; }
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(52,211,153,${p.alpha})`; ctx.lineWidth = 2; ctx.stroke();
+      }
+    }
+
+    // 2. 3D 地形沙盘（统一色系：翡翠山脊 + 国际橙顶峰）
+    function drawTerrain(t) {
+      const cols = 26, rows = 18;
+      const scale = Math.min(W, H) * 0.044;
+      const cx = W * 0.5, cy = H * 0.6;
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+
+      for (let i = waves.length - 1; i >= 0; i--) {
+        waves[i].r += 6; waves[i].life *= 0.96;
+        if (waves[i].life < 0.02) waves.splice(i, 1);
+      }
+
+      const pts = [];
+      for (let r = 0; r < rows; r++) {
+        const row = [];
+        for (let c = 0; c < cols; c++) {
+          const gx = c - (cols - 1) / 2, gz = r - (rows - 1) / 2;
+          let elev = Math.sin(gx * 0.35 + t * 0.55) * Math.cos(gz * 0.35 - t * 0.35) * 32 + Math.sin((gx + gz) * 0.22) * 18;
+          const rx = gx * cosY - gz * sinY, rz = gx * sinY + gz * cosY;
+          const sx = cx + rx * scale * 1.15, baseSy = cy + rz * scale * pitch;
+          const pd = Math.hypot(sx - pointer.x, baseSy - pointer.y);
+          if (pd < 185) elev += Math.pow(1 - pd / 185, 2) * (pointer.down ? 72 : 34);
+          waves.forEach((w) => {
+            const wd = Math.hypot(sx - w.x, baseSy - w.y);
+            elev += Math.exp(-Math.pow((wd - w.r) / 36, 2)) * w.amp * w.life;
+          });
+          row.push({ x: sx, y: baseSy - elev, elev });
+        }
+        pts.push(row);
+      }
+      ctx.lineWidth = 1.1;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols - 1; c++) {
+          const a = pts[r][c], b = pts[r][c + 1];
+          const h = Math.max(0, Math.min(1, (a.elev + 38) / 105));
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+          ctx.strokeStyle = h > 0.66
+            ? `rgba(255, 90, 31, ${0.22 + h * 0.52})`
+            : `rgba(16, 185, 129, ${0.12 + h * 0.36})`;
+          ctx.stroke();
+        }
+      }
+      for (let c = 0; c < cols; c++) {
+        for (let r = 0; r < rows - 1; r++) {
+          const a = pts[r][c], b = pts[r + 1][c];
+          const h = Math.max(0, Math.min(1, (a.elev + 38) / 105));
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+          ctx.strokeStyle = `rgba(148, 226, 213, ${0.08 + h * 0.2})`;
+          ctx.stroke();
+        }
+      }
+    }
+
+    // 3. 罗盘磁针阵列（统一色系：银灰南针 + 国际橙北针 + 翡翠磁晕）
+    function drawCompass(t) {
+      const gap = 44, len = 12;
+      const influence = pointer.down ? 310 : 200;
+      for (let y = gap * 0.5; y < H; y += gap) {
+        for (let x = gap * 0.5; x < W; x += gap) {
+          const dx = pointer.x - x, dy = pointer.y - y;
+          const dist = Math.hypot(dx, dy);
+          let angle = -Math.PI / 2 + Math.sin(x * 0.01 + y * 0.01 + t * 0.8) * 0.1;
+          let energy = 0;
+          if (dist < influence) {
+            energy = Math.pow(1 - dist / influence, 1.5);
+            const target = Math.atan2(dy, dx) + (pointer.down ? Math.PI * 0.45 : 0);
+            let diff = target - angle;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            angle += diff * energy;
+          }
+          const nx = Math.cos(angle) * len, ny = Math.sin(angle) * len;
+          ctx.beginPath(); ctx.moveTo(x - nx * 0.65, y - ny * 0.65); ctx.lineTo(x, y);
+          ctx.strokeStyle = `rgba(148, 226, 213, ${0.12 + energy * 0.25})`; ctx.lineWidth = 1.1; ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + nx, y + ny);
+          ctx.strokeStyle = energy > 0.22 ? `rgba(255, 90, 31, ${0.4 + energy * 0.6})` : 'rgba(255, 90, 31, 0.26)';
+          ctx.lineWidth = 1.2 + energy * 1.4; ctx.stroke();
+        }
+      }
+    }
+
+    // 4. 液态 X-Ray 透视镜（暗色全局下的反差纸白 IOF 定向地图层！）
+    function drawXRay(t) {
+      pointer.loupeR += (pointer.targetLoupeR - pointer.loupeR) * 0.14;
+      const R = pointer.loupeR;
+
+      // 镜外极淡暗色经纬网
+      ctx.strokeStyle = 'rgba(148, 226, 213, 0.05)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < W; x += 56) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+      for (let y = 0; y < H; y += 56) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i <= 48; i++) {
+        const a = (i / 48) * Math.PI * 2;
+        const wob = Math.sin(a * 4 + t * 2.4) * (pointer.down ? 8 : 3) + Math.cos(a * 3 - t * 1.7) * 3;
+        const px = pointer.x + Math.cos(a) * (R + wob);
+        const py = pointer.y + Math.sin(a) * (R + wob);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.save();
+      ctx.clip();
+
+      // 透视镜内部：纸白 IOF 定向地图！
+      ctx.fillStyle = '#f4f1ea';
+      ctx.fillRect(pointer.x - R - 20, pointer.y - R - 20, (R + 20) * 2, (R + 20) * 2);
+
+      // 纸白地图上的棕褐等高线
+      for (let r = 0; r < 22; r++) {
+        const y0 = (H / 21) * r;
+        ctx.beginPath();
+        for (let x = 0; x <= W; x += 22) {
+          const y = y0 + Math.sin(x * 0.008 + r * 0.65) * 24 + Math.cos(x * 0.015 - r * 0.8) * 11;
+          if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = r % 4 === 0 ? 'rgba(146, 64, 14, 0.42)' : 'rgba(146, 64, 14, 0.2)';
+        ctx.lineWidth = r % 4 === 0 ? 1.4 : 0.9;
+        ctx.stroke();
+      }
+
+      // 纸白地图上的 IOF 套印紫路线与控制点圆环
+      ctx.beginPath();
+      controls.forEach((cp, idx) => idx === 0 ? ctx.moveTo(cp.x, cp.y) : ctx.lineTo(cp.x, cp.y));
+      ctx.strokeStyle = '#a626a4';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      controls.forEach((cp) => {
+        ctx.beginPath(); ctx.arc(cp.x, cp.y, 10, 0, Math.PI * 2);
+        ctx.fillStyle = '#f4f1ea'; ctx.fill();
+        ctx.strokeStyle = '#a626a4'; ctx.lineWidth = 2.2; ctx.stroke();
+        ctx.fillStyle = '#a626a4'; ctx.font = 'bold 10px ui-monospace, monospace';
+        ctx.fillText(cp.code, cp.x - 6, cp.y + 3.5);
+      });
+
+      ctx.restore();
+      ctx.strokeStyle = '#c026d3';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    let t = 0;
+    function tick() {
+      if (!paused) t += 0.016;
+      ctx.clearRect(0, 0, W, H);
+      if (page === 'login') drawNightO(t);
+      else if (page === 'events') drawTerrain(t);
+      else if (page === 'detail') drawCompass(t);
+      else if (page === 'analysis') drawXRay(t);
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+
+    const banners = {
+      login: '🔦 当前页面：<strong style="color: var(--ink);">登录页 (LoginPage)</strong> · 专属动效：夜跑头灯探照（移动照亮地形点标，按住拖拽激光测距）',
+      events: '🏔️ 当前页面：<strong style="color: var(--ink);">赛事总览 (EventListPage)</strong> · 专属动效：3D 地形沙盘波浪（按住拖拽旋转沙盘，点击激发海拔波）',
+      detail: '🧲 当前页面：<strong style="color: var(--ink);">实时指挥台 (EventDetailPage)</strong> · 专属动效：百枚国际橙磁针阵列（高频盯盘低干扰，拖拽触发强磁涡旋）',
+      analysis: '🗺️ 当前页面：<strong style="color: var(--ink);">教练复盘 (CoachAnalysisPage)</strong> · 专属动效：液态 X-Ray 透视镜（按住拖拽掀开底层纸白 IOF 定向地图）',
+    };
+
+    window.switchPage = function switchPage(next) {
+      page = next;
+      bannerEl.innerHTML = banners[next];
+      readoutEl.textContent = '在空白处按住鼠标拖拽体验';
+      document.querySelectorAll('.nav-btn').forEach((b) => {
+        b.setAttribute('data-active', String(b.getAttribute('data-page') === next));
+      });
+      document.querySelectorAll('[data-view]').forEach((v) => {
+        v.classList.toggle('hidden', v.getAttribute('data-view') !== next);
+      });
+    };
+
+    document.querySelectorAll('.nav-btn').forEach((b) => {
+      b.addEventListener('click', () => switchPage(b.getAttribute('data-page')));
+    });
+
+    pauseBtn.addEventListener('click', () => {
+      paused = !paused;
+      pauseBtn.setAttribute('aria-pressed', String(paused));
+      pauseBtn.textContent = `背景流动：${paused ? '关' : '开'}`;
+    });
+
+    const detailClock = document.getElementById('detail-clock');
+    let ds = 18 * 600 + 426;
+    setInterval(() => {
+      ds += 1;
+      detailClock.textContent = `${String(Math.floor(ds / 600)).padStart(2,'0')}:${String(Math.floor((ds % 600) / 10)).padStart(2,'0')}.${ds % 10}`;
+    }, 100);
+  </script>
+</body>
+</html>

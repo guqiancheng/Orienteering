@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Orienteering UI 质感与动效精修 Demo（Before vs After）</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    /* 仅在 Demo 预览沙盒内声明项目真实主题 Token，不覆盖宿主 :root */
+    .demo-shell {
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .font-mono-num {
+      font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Roboto Mono", Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 慢动作与减弱动效控制（仅作用于预览区） */
+    .slow-mo * {
+      transition-duration: 900ms !important;
+      animation-duration: 6s !important;
+    }
+    .sim-reduced-motion *,
+    .sim-reduced-motion *::before,
+    .sim-reduced-motion *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+    .suppress-transitions *,
+    .suppress-transitions *::before,
+    .suppress-transitions *::after {
+      transition: none !important;
+    }
+
+    /* === 项目真实 Web 战术 Token === */
+    .web-tactical {
+      --tactical-bg: #061013;
+      --tactical-bg-end: #0a181d;
+      --tactical-surface: #0e2026;
+      --tactical-surface-2: #142b30;
+      --tactical-glass: rgba(11, 25, 30, 0.62);
+      --tactical-glass-strong: rgba(10, 22, 27, 0.84);
+      --tactical-border: rgba(148, 226, 213, 0.14);
+      --tactical-border-strong: rgba(16, 185, 129, 0.48);
+      --tactical-divider: rgba(148, 226, 213, 0.12);
+      --tactical-highlight: rgba(181, 242, 228, 0.14);
+      --tactical-control-border: #547a76;
+      --tactical-ink: #f4f4f5;
+      --tactical-ink-muted: #a9bcc0;
+      --tactical-accent: #10b981;
+      --tactical-accent-hover: #34d399;
+      --tactical-accent-soft: rgba(16, 185, 129, 0.14);
+      --tactical-amber: #f59e0b;
+      --tactical-danger: #f87171;
+      --tactical-focus: #79f2cc;
+      --tactical-on-accent: #061013;
+      background:
+        radial-gradient(circle at 18% 12%, rgba(16, 185, 129, 0.12), transparent 44%),
+        radial-gradient(circle at 86% 80%, rgba(148, 226, 213, 0.08), transparent 46%),
+        linear-gradient(155deg, var(--tactical-bg), var(--tactical-bg-end));
+      color: var(--tactical-ink);
+    }
+
+    /* === 项目真实 Mobile 双光学 Token === */
+    .mobile-outdoor {
+      --mobile-bg: #f8faf7;
+      --mobile-surface: #ffffff;
+      --mobile-surface-2: #eef3ee;
+      --mobile-ink: #0b1f1a;
+      --mobile-ink-muted: #3f554f;
+      --mobile-primary: #065f46;
+      --mobile-primary-hover: #044c38;
+      --mobile-on-primary: #ffffff;
+      --mobile-accent: #b45309;
+      --mobile-border: #6b7f78;
+      --mobile-divider: #d4ddd7;
+      --mobile-danger: #a22d25;
+      --mobile-danger-bg: #fbe5e0;
+      --mobile-focus: #ad5b00;
+      --mobile-telemetry-bg: #0b0f14;
+      --mobile-telemetry-ink: #ffffff;
+      --mobile-telemetry-muted: #cbd5e1;
+      --mobile-telemetry-accent: #34d399;
+      background-color: var(--mobile-bg);
+      color: var(--mobile-ink);
+    }
+    .mobile-night {
+      --mobile-bg: #000000;
+      --mobile-surface: #0b0d10;
+      --mobile-surface-2: #14181e;
+      --mobile-ink: #f8fafc;
+      --mobile-ink-muted: #cbd5e1;
+      --mobile-primary: #10b981;
+      --mobile-primary-hover: #34d399;
+      --mobile-on-primary: #04130d;
+      --mobile-accent: #fbbf24;
+      --mobile-border: #64748b;
+      --mobile-divider: #1e293b;
+      --mobile-danger: #f87171;
+      --mobile-danger-bg: rgba(248, 113, 113, 0.16);
+      --mobile-focus: #fde68a;
+      --mobile-telemetry-bg: #000000;
+      --mobile-telemetry-ink: #f8fafc;
+      --mobile-telemetry-muted: #cbd5e1;
+      --mobile-telemetry-accent: #34d399;
+      background-color: var(--mobile-bg);
+      color: var(--mobile-ink);
+    }
+
+    /* === Before 现状样式还原 === */
+    .before-input {
+      width: 100%;
+      min-height: 44px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid #71717a; /* 现行 ui.css:81 硬编码灰 */
+      background: #0f1217;       /* 现行 ui.css:90 硬编码灰 */
+      color: #f4f4f5;
+      outline: none;
+    }
+    .before-input[aria-invalid="true"] {
+      border: 2px solid #f87171; /* 现行 ui.css:39 边框变厚导致下方内容抖动 2px */
+    }
+    .before-btn-primary {
+      min-height: 44px;
+      padding: 0 16px;
+      border-radius: 8px;
+      font-weight: 700;
+      background: #10b981;
+      color: #061013;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .before-btn-primary:hover {
+      background: #e879f9; /* 现行 ui.css:77 遗留旧品红兜底值演示 */
+    }
+    .before-btn-primary:active {
+      filter: brightness(0.88);
+    }
+    .before-tool-btn {
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #a9bcc0;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.12s; /* 现行 studio.css:291 */
+    }
+    .before-tool-btn:hover {
+      background: #142b30;
+      color: #f4f4f5;
+    }
+    .before-tool-btn:focus {
+      outline: none;
+      border-color: #d946ef;
+      box-shadow: 0 0 0 2px rgba(217, 70, 239, 0.25); /* 现行 studio.css:238 旧紫焦点 */
+    }
+
+    /* === After 精修样式（better-ui + better-motion + better-colors） === */
+    .after-card {
+      border-radius: 18px; /* 外圆角 = 内圆角(10px) + padding(8px) 同心嵌套 */
+      padding: 8px;
+      background: var(--tactical-glass);
+      border: 1px solid var(--tactical-border);
+      box-shadow:
+        inset 0 1px 0 var(--tactical-highlight),
+        0 18px 40px -24px rgba(0, 0, 0, 0.82);
+    }
+    .after-card-inner {
+      border-radius: 10px;
+      background: rgba(14, 32, 38, 0.72);
+      border: 1px solid rgba(148, 226, 213, 0.1);
+    }
+    .after-input {
+      width: 100%;
+      min-height: 48px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--tactical-control-border);
+      background: var(--tactical-surface);
+      color: var(--tactical-ink);
+      transition: border-color 150ms ease-out, box-shadow 150ms ease-out, background-color 150ms ease-out;
+    }
+    .after-input:focus-visible {
+      outline: 2px solid var(--tactical-focus);
+      outline-offset: 2px;
+      border-color: var(--tactical-accent);
+    }
+    .after-input[aria-invalid="true"] {
+      border-color: var(--tactical-danger);
+      box-shadow: inset 0 0 0 1px var(--tactical-danger); /* 零布局抖动 */
+    }
+    .after-btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 48px;
+      padding: 0 18px 0 16px; /* 光学对齐：图标侧缩 2px */
+      border-radius: 10px;
+      font-weight: 700;
+      background: var(--tactical-accent);
+      color: var(--tactical-on-accent);
+      border: 1px solid transparent;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      transition: transform 150ms ease-out, background-color 150ms ease-out;
+    }
+    @media (hover: hover) {
+      .after-btn-primary:hover:not(:disabled) {
+        background: var(--tactical-accent-hover);
+      }
+    }
+    .after-btn-primary:active:not(:disabled) {
+      transform: scale(0.96); /* better-motion: 精确按压缩放 0.96 */
+    }
+    .after-btn-primary:focus-visible {
+      outline: 2px solid var(--tactical-focus);
+      outline-offset: 2px;
+    }
+    .after-tool-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 0 10px 0 8px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--tactical-ink-muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 150ms ease-out, background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out;
+    }
+    @media (hover: hover) {
+      .after-tool-btn:hover:not(:disabled) {
+        background: var(--tactical-surface-2);
+        border-color: var(--tactical-border);
+        color: var(--tactical-ink);
+      }
+    }
+    .after-tool-btn:active:not(:disabled) {
+      transform: scale(0.96);
+    }
+    .after-tool-btn:focus-visible {
+      outline: 2px solid var(--tactical-focus);
+      outline-offset: 2px;
+    }
+
+    /* Tab 指示器：等效弹簧无回弹曲线 cubic-bezier(0.2, 0, 0, 1) */
+    .after-tab-pill {
+      position: absolute;
+      top: 4px;
+      bottom: 4px;
+      left: 4px;
+      border-radius: 999px;
+      background: var(--tactical-accent-soft);
+      border: 1px solid var(--tactical-border-strong);
+      box-shadow: inset 0 1px 0 var(--tactical-highlight);
+      transition: transform 360ms cubic-bezier(0.2, 0, 0, 1);
+      pointer-events: none;
+    }
+
+    /* 图标交叉淡入（better-motion: scale 0.25->1, blur 4px->0, 300ms） */
+    .icon-swap-wrap {
+      position: relative;
+      display: inline-flex;
+      width: 16px;
+      height: 16px;
+      align-items: center;
+      justify-content: center;
+    }
+    .icon-swap-item {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 300ms cubic-bezier(0.2, 0, 0, 1), opacity 220ms ease-out, filter 300ms ease-out;
+    }
+    .icon-swap-item[data-visible="false"] {
+      opacity: 0;
+      transform: scale(0.25);
+      filter: blur(4px);
+      pointer-events: none;
+    }
+    .icon-swap-item[data-visible="true"] {
+      opacity: 1;
+      transform: scale(1);
+      filter: blur(0px);
+    }
+
+    /* Mobile 扫码线：Before 用 top 重排 vs After 用 transform 合成 */
+    @keyframes scan-top-before {
+      0%, 100% { top: 14%; opacity: 0.45; }
+      50% { top: 82%; opacity: 1; }
+    }
+    @keyframes scan-transform-after {
+      0%, 100% { transform: translateY(0%); opacity: 0.5; }
+      50% { transform: translateY(88px); opacity: 1; }
+    }
+    .scan-line-before {
+      position: absolute;
+      left: 14%;
+      right: 14%;
+      top: 14%;
+      height: 2px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, transparent, #34d399, transparent);
+      animation: scan-top-before 2.2s ease-in-out infinite;
+    }
+    .scan-line-after {
+      position: absolute;
+      left: 14%;
+      right: 14%;
+      top: 18px;
+      height: 2px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, transparent, #34d399, transparent);
+      box-shadow: 0 0 10px rgba(52, 211, 153, 0.75);
+      will-change: transform;
+      animation: scan-transform-after 2.2s ease-in-out infinite;
+    }
+
+    /* HoldButton 合成扫描条纹 */
+    @keyframes hold-stripe-gpu {
+      from { transform: translateX(-40px); }
+      to { transform: translateX(0px); }
+    }
+    .hold-stripe-layer {
+      position: absolute;
+      inset: 0 -40px 0 0;
+      background-image: repeating-linear-gradient(115deg, rgba(255,255,255,0.28) 0 4px, transparent 4px 12px);
+      animation: hold-stripe-gpu 0.65s linear infinite;
+      pointer-events: none;
+    }
+
+    /* 弹窗动画对比 */
+    .modal-after-panel {
+      transition: transform 250ms ease-out, opacity 200ms ease-out;
+      overscroll-behavior: contain;
+    }
+    .modal-after-panel[data-open="false"] {
+      opacity: 0;
+      transform: scale(0.98) translateY(8px);
+      transition-duration: 150ms; /* 退场比入场更短 */
+      pointer-events: none;
+    }
+    .modal-after-panel[data-open="true"] {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+    }
+  </style>
+</head>
+<body class="demo-shell bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-6xl mx-auto px-4 py-5 space-y-4">
+
+    <!-- 顶栏：控制面板 -->
+    <header class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="inline-flex items-center rounded-md bg-emerald-500/15 text-emerald-500 px-2 py-0.5 text-xs font-semibold">交互式预演 Demo</span>
+            <h1 class="text-base sm:text-lg font-bold tracking-tight">Orienteering 双端 UI 质感与动效精修对比</h1>
+          </div>
+          <p class="mt-1 text-xs text-[var(--muted-foreground)]">
+            完全保留现有 <code class="font-mono-num">.web-tactical</code> 与 <code class="font-mono-num">.mobile-outdoor / .mobile-night</code> 光学 Token，仅应用 Jakub's Skills（工艺/动效/无障碍）与 Hallmark 审计修复；未修改仓库任何业务代码。
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <button id="btn-slowmo" type="button" aria-pressed="false"
+            class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:border-emerald-500/60 font-medium cursor-pointer transition-colors">
+            ⏱ 0.2× 慢放检查：关
+          </button>
+          <button id="btn-reduced" type="button" aria-pressed="false"
+            class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:border-emerald-500/60 font-medium cursor-pointer transition-colors">
+            ♿ 减弱动效模拟：关
+          </button>
+        </div>
+      </div>
+
+      <!-- 场景切换 -->
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
+        <div role="tablist" aria-label="对比场景" class="flex flex-wrap gap-1.5">
+          <button type="button" role="tab" data-scene="web" aria-selected="true"
+            class="scene-tab px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer bg-emerald-600 text-white">
+            ① Web 战术指挥台
+          </button>
+          <button type="button" role="tab" data-scene="mobile" aria-selected="false"
+            class="scene-tab px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">
+            ② Mobile 户外 / 夜跑双光学
+          </button>
+          <button type="button" role="tab" data-scene="micro" aria-selected="false"
+            class="scene-tab px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">
+            ③ 共享控件微交互实验
+          </button>
+        </div>
+        <span class="text-xs text-[var(--muted-foreground)]">提示：可点击输入、切换 Tab、长按按钮并开启 0.2× 慢放细看差异</span>
+      </div>
+    </header>
+
+    <!-- 预览主体容器 -->
+    <main id="demo-stage" class="space-y-4">
+
+      <!-- ================= 场景 1：WEB 战术指挥台 ================= -->
+      <section data-panel="web" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+
+        <!-- WEB BEFORE -->
+        <div class="rounded-2xl border border-[var(--border)] overflow-hidden flex flex-col">
+          <div class="px-4 py-2.5 bg-[var(--card)] border-b border-[var(--border)] flex items-center justify-between text-xs">
+            <span class="font-bold text-amber-500">Before · 当前现状还原</span>
+            <span class="text-[var(--muted-foreground)]">旧兜底色 + 边框抖动 + transition: all</span>
+          </div>
+          <div class="web-tactical p-4 sm:p-5 space-y-4 flex-1">
+            <!-- 顶栏 Before -->
+            <div class="rounded-2xl border border-[rgba(148,226,213,0.14)] bg-[rgba(10,22,27,0.78)] p-2 flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="w-8 h-8 rounded-full border border-[rgba(16,185,129,0.45)] bg-[#142b30] flex items-center justify-center text-[#10b981] text-sm">◎</span>
+                <span class="text-xs font-bold tracking-[0.14em]">ORIENTEERING</span>
+              </div>
+              <div class="flex rounded-full border border-[rgba(148,226,213,0.14)] bg-[#061013] p-0.5 text-xs">
+                <button type="button" class="before-web-tab px-3 py-1.5 rounded-full font-bold text-[#10b981] bg-[rgba(16,185,129,0.14)] cursor-pointer">赛事列表</button>
+                <button type="button" class="before-web-tab px-3 py-1.5 rounded-full text-[#a9bcc0] cursor-pointer">教练复盘</button>
+                <button type="button" class="before-web-tab px-3 py-1.5 rounded-full text-[#a9bcc0] cursor-pointer">制图台</button>
+              </div>
+            </div>
+
+            <!-- 指标卡 Before：大写追踪标签 + 嵌套圆角不一致 -->
+            <div class="grid grid-cols-2 gap-3">
+              <div class="rounded-[14px] border border-[rgba(148,226,213,0.14)] bg-[#0e2026] p-3.5">
+                <div class="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#a9bcc0]">LIVE · IN COURSE</div>
+                <div class="mt-1 flex items-baseline gap-1.5">
+                  <span class="font-mono-num text-2xl font-bold">42</span>
+                  <span class="text-xs text-[#a9bcc0]">/ 56 人</span>
+                </div>
+              </div>
+              <div class="rounded-[14px] border border-[rgba(148,226,213,0.14)] bg-[#0e2026] p-3.5">
+                <div class="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#a9bcc0]">FASTEST PACE</div>
+                <div class="mt-1 flex items-baseline gap-1.5">
+                  <span class="font-mono-num text-2xl font-bold text-[#10b981]">05:18</span>
+                  <span class="text-xs text-[#a9bcc0]">min/km</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 表单与工具条 Before -->
+            <div class="rounded-[14px] border border-[rgba(148,226,213,0.14)] bg-[rgba(11,25,30,0.56)] p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-[#a9bcc0]">快速新建赛段 · 校验态测试</span>
+                <button type="button" id="toggle-err-before" class="text-xs underline text-amber-400 cursor-pointer">切换校验错误（观察下方跳动）</button>
+              </div>
+              <input id="input-before" type="text" value="春季校园积分赛 A 组" aria-invalid="false" class="before-input text-sm" />
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div class="flex items-center gap-1">
+                  <button type="button" class="before-tool-btn">点位标绘</button>
+                  <button type="button" class="before-tool-btn">距离样式</button>
+                </div>
+                <button type="button" class="before-btn-primary text-xs">悬停看旧品红兜底</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- WEB AFTER -->
+        <div class="rounded-2xl border border-emerald-500/40 overflow-hidden flex flex-col">
+          <div class="px-4 py-2.5 bg-[var(--card)] border-b border-[var(--border)] flex items-center justify-between text-xs">
+            <span class="font-bold text-emerald-500">After · 精修方案</span>
+            <span class="text-[var(--muted-foreground)]">同心圆角 + 零抖动校验 + 弹簧胶囊 + 0.96 按压</span>
+          </div>
+          <div class="web-tactical p-4 sm:p-5 space-y-4 flex-1">
+            <!-- 顶栏 After：48px 热区 + 无回弹弹簧胶囊 -->
+            <div class="rounded-full border border-[rgba(148,226,213,0.16)] bg-[rgba(10,22,27,0.84)] p-1.5 flex flex-wrap items-center justify-between gap-2 shadow-[inset_0_1px_0_rgba(181,242,228,0.14)]">
+              <div class="flex items-center gap-2 pl-1.5">
+                <span class="w-8 h-8 rounded-full border border-[rgba(16,185,129,0.48)] bg-[#142b30] flex items-center justify-center text-[#10b981] text-sm">◎</span>
+                <span class="text-xs font-bold tracking-[0.12em]">ORIENTEERING</span>
+              </div>
+              <div id="after-web-tabs" class="relative grid grid-cols-3 rounded-full border border-[rgba(148,226,213,0.14)] bg-[#061013] p-1 text-xs min-w-[230px]">
+                <div id="after-tab-pill" class="after-tab-pill" style="width: calc((100% - 8px) / 3); transform: translateX(0%);"></div>
+                <button type="button" data-idx="0" class="after-web-tab relative z-10 min-h-[38px] px-2.5 rounded-full font-bold text-[#10b981] cursor-pointer transition-colors duration-150">赛事列表</button>
+                <button type="button" data-idx="1" class="after-web-tab relative z-10 min-h-[38px] px-2.5 rounded-full font-semibold text-[#a9bcc0] hover:text-[#f4f4f5] cursor-pointer transition-colors duration-150">教练复盘</button>
+                <button type="button" data-idx="2" class="after-web-tab relative z-10 min-h-[38px] px-2.5 rounded-full font-semibold text-[#a9bcc0] hover:text-[#f4f4f5] cursor-pointer transition-colors duration-150">制图台</button>
+              </div>
+            </div>
+
+            <!-- 指标卡 After：同心圆角 + 去除大写追踪眉标 + 清晰中文标签 -->
+            <div class="grid grid-cols-2 gap-3">
+              <div class="after-card">
+                <div class="after-card-inner p-3">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs font-medium text-[#a9bcc0]">在途选手</span>
+                    <span class="text-[11px] font-medium text-[#34d399]">实时同步</span>
+                  </div>
+                  <div class="mt-1.5 flex items-baseline gap-1.5">
+                    <span class="font-mono-num text-2xl font-bold tracking-tight">42</span>
+                    <span class="text-xs text-[#a9bcc0]">/ 56 人</span>
+                  </div>
+                </div>
+              </div>
+              <div class="after-card">
+                <div class="after-card-inner p-3">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs font-medium text-[#a9bcc0]">当前最快配速</span>
+                    <span class="text-[11px] font-medium text-[#a9bcc0]">A 组</span>
+                  </div>
+                  <div class="mt-1.5 flex items-baseline gap-1.5">
+                    <span class="font-mono-num text-2xl font-bold tracking-tight text-[#34d399]">05:18</span>
+                    <span class="text-xs text-[#a9bcc0]">min/km</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 表单与工具条 After -->
+            <div class="after-card">
+              <div class="after-card-inner p-3.5 space-y-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-medium text-[#a9bcc0]">快速新建赛段 · 零抖动校验</span>
+                  <button type="button" id="toggle-err-after" class="text-xs underline text-emerald-400 cursor-pointer">切换校验错误（纹丝不动）</button>
+                </div>
+                <input id="input-after" type="text" value="春季校园积分赛 A 组" aria-invalid="false" class="after-input text-sm" />
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div class="flex items-center gap-1">
+                    <button type="button" class="after-tool-btn">点位标绘</button>
+                    <button type="button" class="after-tool-btn">距离样式</button>
+                  </div>
+                  <button type="button" id="btn-copy-after" class="after-btn-primary text-xs">
+                    <span class="icon-swap-wrap" aria-hidden="true">
+                      <span id="icon-copy-idle" class="icon-swap-item" data-visible="true">⧉</span>
+                      <span id="icon-copy-done" class="icon-swap-item" data-visible="false">✓</span>
+                    </span>
+                    <span id="copy-label-after">复制赛事码</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 场景 2：MOBILE 户外 / 夜跑双光学 ================= -->
+      <section data-panel="mobile" class="hidden space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--card)] border border-[var(--border)] px-4 py-2.5 text-xs">
+          <span class="font-semibold">切换光学模式（重点观察夜跑 OLED 模式下 Before 兜底屏对比度崩溃 vs After 语义适配）：</span>
+          <div class="flex items-center gap-1.5">
+            <button type="button" data-optical="outdoor" class="opt-btn px-3 py-1 rounded-lg font-semibold bg-emerald-600 text-white cursor-pointer">☀️ 户外强光 (.mobile-outdoor)</button>
+            <button type="button" data-optical="night" class="opt-btn px-3 py-1 rounded-lg font-semibold bg-[var(--background)] border border-[var(--border)] cursor-pointer">🌙 夜跑 OLED (.mobile-night)</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <!-- MOBILE BEFORE -->
+          <div class="rounded-2xl border border-[var(--border)] overflow-hidden flex flex-col">
+            <div class="px-4 py-2.5 bg-[var(--card)] border-b border-[var(--border)] flex items-center justify-between text-xs">
+              <span class="font-bold text-amber-500">Before · 当前现状还原</span>
+              <span class="text-[var(--muted-foreground)]">top 重排扫码线 + 未定义变量 + 硬编码兜底屏</span>
+            </div>
+            <div class="mobile-preview-surface mobile-outdoor p-4 space-y-4 flex-1">
+              <!-- 遥测条 -->
+              <div class="rounded-xl bg-[#0b0f14] text-white px-3.5 py-2.5 flex items-center justify-between text-xs">
+                <span class="text-slate-300">赛中计时</span>
+                <span class="font-mono-num text-base font-bold text-[#34d399]">18:42.6</span>
+                <span class="text-amber-300">点位 4 / 10</span>
+              </div>
+
+              <!-- 6 格赛事码 Before：空位 var(--mobile-muted) 未定义 -->
+              <div class="space-y-1.5">
+                <div class="text-xs font-semibold">6 格赛事码（后 3 格引用未定义的 <code class="font-mono-num">--mobile-muted</code>）</div>
+                <div class="grid grid-cols-6 gap-1.5">
+                  <div class="h-12 rounded-lg border border-[var(--mobile-border)] bg-[var(--mobile-surface-2)] flex items-center justify-center font-mono-num text-lg font-extrabold">A</div>
+                  <div class="h-12 rounded-lg border border-[var(--mobile-border)] bg-[var(--mobile-surface-2)] flex items-center justify-center font-mono-num text-lg font-extrabold">7</div>
+                  <div class="h-12 rounded-lg border border-[var(--mobile-border)] bg-[var(--mobile-surface-2)] flex items-center justify-center font-mono-num text-lg font-extrabold">K</div>
+                  <div class="h-12 rounded-lg border border-[var(--mobile-border)] bg-[var(--mobile-surface-2)] flex items-center justify-center font-mono-num text-lg font-extrabold opacity-55">•</div>
+                  <div class="h-12 rounded-lg border border-[var(--mobile-border)] bg-[var(--mobile-surface-2)] flex items-center justify-center font-mono-num text-lg font-extrabold opacity-55">•</div>
+                  <div class="h-12 rounded-lg border border-[var(--mobile-border)] bg-[var(--mobile-surface-2)] flex items-center justify-center font-mono-num text-lg font-extrabold opacity-55">•</div>
+                </div>
+              </div>
+
+              <!-- 扫码框 Before：animates top -->
+              <div class="relative h-[126px] rounded-xl bg-black overflow-hidden border border-slate-700 flex items-end justify-center pb-2">
+                <div class="scan-line-before"></div>
+                <span class="relative z-10 text-[11px] text-amber-300 bg-black/70 px-2 py-0.5 rounded">⚠ @keyframes 动画化 top（触发每帧布局重排）</span>
+              </div>
+
+              <!-- 兜底屏 Before：硬编码 slate-900 / slate-500，切到夜跑 OLED 直接低对比 -->
+              <div class="rounded-xl border border-[var(--mobile-divider)] p-3.5 space-y-1.5">
+                <div class="text-[11px] font-semibold uppercase tracking-widest text-slate-500">校园定向 · 兜底重试屏</div>
+                <div class="text-sm font-bold text-slate-900">本机参赛记录清理未完成（硬编码 text-slate-900）</div>
+                <div class="text-xs text-slate-600">切到 🌙 夜跑 OLED 后，上方标题在黑底上几乎不可见。</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- MOBILE AFTER -->
+          <div class="rounded-2xl border border-emerald-500/40 overflow-hidden flex flex-col">
+            <div class="px-4 py-2.5 bg-[var(--card)] border-b border-[var(--border)] flex items-center justify-between text-xs">
+              <span class="font-bold text-emerald-500">After · 精修方案</span>
+              <span class="text-[var(--muted-foreground)]">GPU transform 合成 + 语义兜底屏 + 3 秒长按</span>
+            </div>
+            <div class="mobile-preview-surface mobile-outdoor p-4 space-y-4 flex-1">
+              <!-- 遥测条 -->
+              <div class="rounded-xl bg-[var(--mobile-telemetry-bg)] text-[var(--mobile-telemetry-ink)] border border-white/10 px-3.5 py-2.5 flex items-center justify-between text-xs">
+                <span class="text-[var(--mobile-telemetry-muted)]">赛中计时</span>
+                <span class="font-mono-num text-base font-bold text-[var(--mobile-telemetry-accent)]">18:42.6</span>
+                <span class="text-amber-300 font-medium">点位 4 / 10</span>
+              </div>
+
+              <!-- 6 格赛事码 After：修复 --mobile-ink-muted + 焦点格 -->
+              <div class="space-y-1.5">
+                <div class="text-xs font-semibold">6 格赛事码（对齐 <code class="font-mono-num">--mobile-ink-muted</code> 与激活焦点环）</div>
+                <div class="grid grid-cols-6 gap-1.5">
+                  <div class="h-12 rounded-[10px] border border-[var(--mobile-border)] bg-[var(--mobile-surface-2)] flex items-center justify-center font-mono-num text-lg font-extrabold">A</div>
+                  <div class="h-12 rounded-[10px] border border-[var(--mobile-border)] bg-[var(--mobile-surface-2)] flex items-center justify-center font-mono-num text-lg font-extrabold">7</div>
+                  <div class="h-12 rounded-[10px] border border-[var(--mobile-border)] bg-[var(--mobile-surface-2)] flex items-center justify-center font-mono-num text-lg font-extrabold">K</div>
+                  <div class="h-12 rounded-[10px] border-2 border-[var(--mobile-focus)] bg-[var(--mobile-surface)] flex items-center justify-center font-mono-num text-lg font-extrabold text-[var(--mobile-ink-muted)] shadow-[0_0_0_2px_var(--mobile-focus)]">_</div>
+                  <div class="h-12 rounded-[10px] border border-[var(--mobile-border)] bg-[var(--mobile-surface-2)] flex items-center justify-center font-mono-num text-lg font-extrabold text-[var(--mobile-ink-muted)]">•</div>
+                  <div class="h-12 rounded-[10px] border border-[var(--mobile-border)] bg-[var(--mobile-surface-2)] flex items-center justify-center font-mono-num text-lg font-extrabold text-[var(--mobile-ink-muted)]">•</div>
+                </div>
+              </div>
+
+              <!-- 扫码框 After：GPU transform 合成 -->
+              <div class="relative h-[126px] rounded-xl bg-black overflow-hidden border border-emerald-500/40 flex items-end justify-center pb-2">
+                <div class="scan-line-after"></div>
+                <span class="relative z-10 text-[11px] text-emerald-300 bg-black/75 px-2 py-0.5 rounded">✓ transform: translateY（纯 GPU 合成，低端机不掉帧）</span>
+              </div>
+
+              <!-- 兜底屏 After：全语义 Token + 真实 3 秒长按按钮 -->
+              <div class="rounded-xl border border-[var(--mobile-border)] bg-[var(--mobile-surface)] p-3.5 space-y-2.5">
+                <div>
+                  <div class="text-xs font-bold text-[var(--mobile-danger)]">本机参赛记录清理未完成</div>
+                  <div class="mt-0.5 text-xs text-[var(--mobile-ink-muted)]">户外强光与夜跑 OLED 均保持 ≥ 7:1 高对比度可读。</div>
+                </div>
+                <button id="demo-hold-btn" type="button"
+                  class="relative w-full min-h-[48px] rounded-[10px] overflow-hidden bg-[var(--mobile-danger)] text-white font-bold text-xs cursor-pointer select-none"
+                  style="touch-action: none;">
+                  <span id="demo-hold-fill" class="absolute inset-0 bg-black/25 origin-left" style="transform: scaleX(0); pointer-events: none;">
+                    <span id="demo-hold-stripes" class="hold-stripe-layer hidden"></span>
+                  </span>
+                  <span id="demo-hold-label" class="relative z-10 pointer-events-none">按住体验：完成打卡并停表（长按 3 秒）</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 场景 3：共享控件微交互实验 ================= -->
+      <section data-panel="micro" class="hidden grid grid-cols-1 md:grid-cols-2 gap-4">
+        <!-- 卡片 1：按压反馈与图标交叉淡入 -->
+        <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold">1. 按钮按压反馈（0.96）与图标状态切换</h2>
+            <span class="text-xs text-emerald-500 font-medium">better-motion</span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)]">
+            按住左侧与右侧按钮感受手感差异，并点击右侧按钮观察图标 `scale(0.25→1) + blur(4px→0)` 平滑交叉淡入（开 0.2× 慢放最明显）。
+          </p>
+          <div class="web-tactical rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="text-[11px] text-amber-400 font-semibold">Before（仅变暗，无物理缩放）</div>
+              <button type="button" id="micro-before-btn" class="before-btn-primary text-xs">锁定目标点</button>
+            </div>
+            <div class="space-y-1.5">
+              <div class="text-[11px] text-emerald-400 font-semibold">After（scale 0.96 + 图标交叉淡入）</div>
+              <button type="button" id="micro-after-btn" class="after-btn-primary text-xs">
+                <span class="icon-swap-wrap" aria-hidden="true">
+                  <span id="lock-open" class="icon-swap-item" data-visible="true">🔓</span>
+                  <span id="lock-closed" class="icon-swap-item" data-visible="false">🔒</span>
+                </span>
+                <span id="lock-text">锁定目标点</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 卡片 2：弹窗入场/退场节奏对比 -->
+        <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold">2. 弹窗入场（250ms）与退场（150ms）</h2>
+            <span class="text-xs text-emerald-500 font-medium">better-motion + better-ui</span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)]">
+            入场从 `scale(0.98)` 轻柔展开，退场比入场更短（`150ms`），并带 `overscroll-behavior: contain` 防止穿透滚动。
+          </p>
+          <div class="web-tactical rounded-xl p-4 space-y-3">
+            <button type="button" id="btn-toggle-modal" class="after-btn-primary text-xs">打开 / 关闭确认弹窗预览</button>
+            <div id="demo-modal-panel" data-open="false" class="modal-after-panel rounded-xl border border-[rgba(148,226,213,0.22)] bg-[#0e2026] p-3.5 shadow-2xl space-y-2">
+              <div class="text-xs font-bold text-[#f4f4f5]">确认导出本场赛事成绩包？</div>
+              <div class="text-xs text-[#a9bcc0]">将打包有效成绩单与 GPS 复盘轨迹（不含未上传草稿）。</div>
+              <div class="flex justify-end gap-2 pt-1">
+                <button type="button" id="btn-close-modal" class="after-tool-btn border border-[rgba(148,226,213,0.2)]">取消</button>
+                <button type="button" id="btn-confirm-modal" class="px-3 py-1.5 rounded-lg bg-[#10b981] text-[#061013] text-xs font-bold cursor-pointer">确认导出</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    // 1. 慢动作 & 减弱动效开关
+    const stage = document.getElementById('demo-stage');
+    const btnSlow = document.getElementById('btn-slowmo');
+    const btnReduced = document.getElementById('btn-reduced');
+    let slowMo = false;
+    let reduced = false;
+
+    btnSlow.addEventListener('click', () => {
+      slowMo = !slowMo;
+      stage.classList.toggle('slow-mo', slowMo);
+      btnSlow.setAttribute('aria-pressed', String(slowMo));
+      btnSlow.textContent = `⏱ 0.2× 慢放检查：${slowMo ? '开' : '关'}`;
+      btnSlow.classList.toggle('border-emerald-500', slowMo);
+    });
+
+    btnReduced.addEventListener('click', () => {
+      reduced = !reduced;
+      stage.classList.toggle('sim-reduced-motion', reduced);
+      btnReduced.setAttribute('aria-pressed', String(reduced));
+      btnReduced.textContent = `♿ 减弱动效模拟：${reduced ? '开' : '关'}`;
+      btnReduced.classList.toggle('border-emerald-500', reduced);
+    });
+
+    // 2. 顶部场景 Tab 切换
+    const sceneTabs = document.querySelectorAll('.scene-tab');
+    const panels = document.querySelectorAll('[data-panel]');
+    sceneTabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const target = tab.getAttribute('data-scene');
+        sceneTabs.forEach((t) => {
+          const active = t === tab;
+          t.setAttribute('aria-selected', String(active));
+          t.className = active
+            ? 'scene-tab px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer bg-emerald-600 text-white'
+            : 'scene-tab px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]';
+        });
+        panels.forEach((p) => {
+          p.classList.toggle('hidden', p.getAttribute('data-panel') !== target);
+        });
+      });
+    });
+
+    // 3. Web Tab 弹簧胶囊切换
+    const afterPill = document.getElementById('after-tab-pill');
+    const afterTabs = document.querySelectorAll('.after-web-tab');
+    afterTabs.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-idx'));
+        afterPill.style.transform = `translateX(${idx * 100}%)`;
+        afterTabs.forEach((b, i) => {
+          b.style.color = i === idx ? '#10b981' : '#a9bcc0';
+          b.style.fontWeight = i === idx ? '700' : '600';
+        });
+      });
+    });
+
+    // 4. 输入校验错误抖动对比
+    const inputBefore = document.getElementById('input-before');
+    document.getElementById('toggle-err-before').addEventListener('click', () => {
+      const next = inputBefore.getAttribute('aria-invalid') !== 'true';
+      inputBefore.setAttribute('aria-invalid', String(next));
+    });
+    const inputAfter = document.getElementById('input-after');
+    document.getElementById('toggle-err-after').addEventListener('click', () => {
+      const next = inputAfter.getAttribute('aria-invalid') !== 'true';
+      inputAfter.setAttribute('aria-invalid', String(next));
+    });
+
+    // 5. Web 复制按钮图标交叉淡入
+    let copiedTimer = null;
+    document.getElementById('btn-copy-after').addEventListener('click', () => {
+      const idle = document.getElementById('icon-copy-idle');
+      const done = document.getElementById('icon-copy-done');
+      const label = document.getElementById('copy-label-after');
+      idle.setAttribute('data-visible', 'false');
+      done.setAttribute('data-visible', 'true');
+      label.textContent = '已复制 A7K9M2';
+      clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(() => {
+        idle.setAttribute('data-visible', 'true');
+        done.setAttribute('data-visible', 'false');
+        label.textContent = '复制赛事码';
+      }, 1600);
+    });
+
+    // 6. Mobile 双光学切换（带主题切换过渡抑制，零拖影）
+    const optBtns = document.querySelectorAll('.opt-btn');
+    const mobSurfaces = document.querySelectorAll('.mobile-preview-surface');
+    optBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-optical');
+        stage.classList.add('suppress-transitions');
+        mobSurfaces.forEach((s) => {
+          s.classList.toggle('mobile-outdoor', mode === 'outdoor');
+          s.classList.toggle('mobile-night', mode === 'night');
+        });
+        optBtns.forEach((b) => {
+          const active = b === btn;
+          b.className = active
+            ? 'opt-btn px-3 py-1 rounded-lg font-semibold bg-emerald-600 text-white cursor-pointer'
+            : 'opt-btn px-3 py-1 rounded-lg font-semibold bg-[var(--background)] border border-[var(--border)] cursor-pointer';
+        });
+        void stage.offsetHeight; // force flush
+        requestAnimationFrame(() => stage.classList.remove('suppress-transitions'));
+      });
+    });
+
+    // 7. Mobile 3 秒长按 HoldButton 真实交互
+    const holdBtn = document.getElementById('demo-hold-btn');
+    const holdFill = document.getElementById('demo-hold-fill');
+    const holdStripes = document.getElementById('demo-hold-stripes');
+    const holdLabel = document.getElementById('demo-hold-label');
+    let holdRaf = null;
+    let holdStart = 0;
+    const HOLD_MS = 3000;
+
+    function cancelHold(msg) {
+      if (holdRaf) cancelAnimationFrame(holdRaf);
+      holdRaf = null;
+      holdFill.style.transform = 'scaleX(0)';
+      holdStripes.classList.add('hidden');
+      holdLabel.textContent = msg || '按住体验：完成打卡并停表（长按 3 秒）';
+    }
+
+    holdBtn.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary || e.button !== 0) return;
+      holdBtn.setPointerCapture(e.pointerId);
+      holdStart = performance.now();
+      holdStripes.classList.remove('hidden');
+      const tick = (now) => {
+        const elapsed = now - holdStart;
+        const pct = Math.min(1, elapsed / HOLD_MS);
+        holdFill.style.transform = `scaleX(${pct})`;
+        const remain = Math.ceil((HOLD_MS - elapsed) / 1000);
+        if (pct < 1) {
+          holdLabel.textContent = `继续按住… 剩余 ${remain} 秒`;
+          holdRaf = requestAnimationFrame(tick);
+        } else {
+          holdRaf = null;
+          holdStripes.classList.add('hidden');
+          holdLabel.textContent = '✓ 已停表（再次点击可重置）';
+        }
+      };
+      holdRaf = requestAnimationFrame(tick);
+    });
+    holdBtn.addEventListener('pointerup', () => {
+      if (holdRaf) cancelHold();
+    });
+    holdBtn.addEventListener('pointercancel', () => cancelHold());
+    holdBtn.addEventListener('pointerleave', () => {
+      if (holdRaf) cancelHold('已移出按钮，长按已取消');
+    });
+
+    // 8. 场景 3 微交互：锁定图标切换 + 弹窗
+    let locked = false;
+    document.getElementById('micro-after-btn').addEventListener('click', () => {
+      locked = !locked;
+      document.getElementById('lock-open').setAttribute('data-visible', String(!locked));
+      document.getElementById('lock-closed').setAttribute('data-visible', String(locked));
+      document.getElementById('lock-text').textContent = locked ? '已锁定目标点' : '锁定目标点';
+    });
+
+    const modalPanel = document.getElementById('demo-modal-panel');
+    document.getElementById('btn-toggle-modal').addEventListener('click', () => {
+      const open = modalPanel.getAttribute('data-open') !== 'true';
+      modalPanel.setAttribute('data-open', String(open));
+    });
+    document.getElementById('btn-close-modal').addEventListener('click', () => {
+      modalPanel.setAttribute('data-open', 'false');
+    });
+    document.getElementById('btn-confirm-modal').addEventListener('click', () => {
+      modalPanel.setAttribute('data-open', 'false');
+    });
+  </script>
+</body>
+</html>
