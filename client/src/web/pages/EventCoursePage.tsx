@@ -119,6 +119,7 @@ export function EventCoursePage() {
       className={`web-tactical flex w-screen flex-col bg-tactical-bg text-tactical-ink ${
         editingDraft ? 'fixed inset-0 z-40 h-screen overflow-hidden' : 'min-h-screen'
       }`}
+      data-bg-variant="xray"
     >
       <header className="relative z-20 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-tactical-border bg-[var(--tactical-glass-strong,rgba(17,19,24,0.88))] px-4 py-3 backdrop-blur-xl sm:px-6">
         <div className="min-w-0 flex-1">
