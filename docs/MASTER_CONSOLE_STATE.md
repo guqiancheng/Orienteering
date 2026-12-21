@@ -32,6 +32,7 @@
   19. `UI-WEB-MAPSTUDIO-POLISH` R1 — worktree `C:/Users/Administrator/.codex/worktrees/ui-web-mapstudio-polish/Orienteering`（HEAD `a55d1a8`，clean）、分支 `codex/ui-web-mapstudio-polish`、收件箱 `docs/reviews/inbox/UI-WEB-MAPSTUDIO-POLISH-R1-Gemini-193333.md`（快速合入 `7da6b1a`，待清理）。
   20. `UI-MOBILE-POLISH-AND-MOTION` R1 — worktree `C:/Users/Administrator/.codex/worktrees/ui-mobile-polish-and-motion/Orienteering`（HEAD `98ed532`，clean）、分支 `codex/ui-mobile-polish-and-motion`、收件箱 `docs/reviews/inbox/UI-MOBILE-POLISH-AND-MOTION-R1-Gemini-193301.md`（快速合入 `690c59a`，待清理）。
   21. `UI-WEB-CANVAS-ENGINE` R2 — worktree `C:/Users/Administrator/.codex/worktrees/ui-web-canvas-engine/Orienteering`（HEAD `4b9a418`，clean）、分支 `codex/ui-web-canvas-engine`、收件箱 `docs/reviews/inbox/`（R1/R2 报告，采纳 `UI-WEB-CANVAS-ENGINE-R2-Gemini-194046.md`，快速合入 `840bfb2`，待清理）。
+  22. `UI-WEB-GLASS-TRANSPARENCY` R2 — worktree `C:/Users/Administrator/.codex/worktrees/ui-web-glass-transparency/Orienteering`（HEAD `fef00a2`，clean）、分支 `codex/ui-web-glass-transparency`、收件箱 `docs/reviews/inbox/`（R1/R2 报告，采纳 `UI-WEB-GLASS-TRANSPARENCY-R2-Gemini-202327.md`，快速合入 `da04ca1`，待清理）。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
