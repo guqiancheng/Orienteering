@@ -27,6 +27,7 @@
   14. `UI-WEB-GLASS-AND-FLOAT-UNIFY` R1 — worktree `C:/Users/Administrator/.codex/worktrees/ui-web-glass-and-float-unify/Orienteering`（HEAD `dcf1d72`，clean）、分支 `codex/ui-web-glass-and-float-unify`、收件箱 `docs/reviews/inbox/UI-WEB-GLASS-AND-FLOAT-UNIFY-R1-Gemini-210043.md`（快速合入 `be51e4f`，待清理）。
   15. `UI-WEB-BLUEPRINT-LIGHT-THEME` R1 — worktree `C:/Users/Administrator/.codex/worktrees/ui-web-blueprint-light-theme/Orienteering`（HEAD `1d50d40`，clean）、分支 `codex/ui-web-blueprint-light-theme`、收件箱 `docs/reviews/inbox/UI-WEB-BLUEPRINT-LIGHT-THEME-R1-Gemini-210049.md`（快速合入 `6e74a38`，待清理）。
   16. `UI-WEB-5IN1-CHROME-AND-SELECT` R2 — worktree `C:/Users/Administrator/.codex/worktrees/ui-web-5in1-chrome-and-select/Orienteering`（HEAD `b1d6642`，clean）、分支 `codex/ui-web-5in1-chrome-and-select`、收件箱 `docs/reviews/inbox/`（R1/R2 报告，采纳 `UI-WEB-5IN1-CHROME-AND-SELECT-R2-DeepSeek-000221.md`，快速合入 `804fd92`，待清理）。
+  17. `UI-WEB-EVENT-NEW-ONE-STEP` R1 — worktree `C:/Users/Administrator/.codex/worktrees/ui-web-event-new-one-step/Orienteering`（HEAD `ca9c9ea`，clean）、分支 `codex/ui-web-event-new-one-step`、收件箱 `docs/reviews/inbox/UI-WEB-EVENT-NEW-ONE-STEP-R1-Gemini-001420.md`（快速合入 `8ba12c0`，待清理）。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
