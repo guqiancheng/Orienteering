@@ -372,24 +372,24 @@ export function PendingCleanupRetryScreen({
   return (
     <main
       data-route="pending-cleanup-retry"
-      className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 px-5 py-10"
+      className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 bg-mobile-bg px-5 py-10 text-mobile-ink"
     >
-      <p className="text-xs font-semibold uppercase tracking-widest text-slate-500">校园定向</p>
-      <h1 role="alert" className="text-lg font-bold text-[#A22D25]">
+      <p className="text-xs font-semibold uppercase tracking-widest text-mobile-muted">校园定向</p>
+      <h1 role="alert" className="text-lg font-bold text-mobile-danger">
         本机参赛记录清理未完成
       </h1>
-      <p className="text-sm text-slate-600">
+      <p className="text-sm text-mobile-muted">
         为避免旧场次记录重新出现，请重试清理。清理完成前不会进入任何比赛页面或展示旧成绩。
       </p>
       {error ? (
-        <p className="text-xs text-slate-500" data-cleanup-error="true">
+        <p className="text-xs text-mobile-muted" data-cleanup-error="true">
           清理仍未完成，请检查本机存储空间后重试。
         </p>
       ) : null}
       <button
         type="button"
         onClick={onRetry}
-        className="rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white"
+        className="rounded-xl bg-mobile-primary px-4 py-3 text-sm font-semibold text-mobile-on-primary"
       >
         重试清理
       </button>
@@ -399,13 +399,13 @@ export function PendingCleanupRetryScreen({
 
 function MobileBootScreen({ message, tone }: { message: string; tone: 'info' | 'error' }) {
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 px-5 py-10">
-      <p className="text-xs font-semibold uppercase tracking-widest text-slate-500">
+    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 bg-mobile-bg px-5 py-10 text-mobile-ink">
+      <p className="text-xs font-semibold uppercase tracking-widest text-mobile-muted">
         校园定向
       </p>
       <p
         role={tone === 'error' ? 'alert' : 'status'}
-        className={tone === 'error' ? 'text-base font-bold text-[#A22D25]' : 'text-base text-slate-600'}
+        className={tone === 'error' ? 'text-base font-bold text-mobile-danger' : 'text-base text-mobile-muted'}
       >
         {message}
       </p>

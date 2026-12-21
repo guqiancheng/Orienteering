@@ -108,6 +108,11 @@
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28);
 }
 
+.mobile-poster-tilt {
+  transition: transform 220ms cubic-bezier(0.2, 0, 0, 1);
+  transform-style: preserve-3d;
+}
+
 .mobile-poster-rule {
   border-top: 1px solid var(--m-console-line);
 }
@@ -142,7 +147,7 @@
 }
 
 .mobile-code-cell[data-filled='false'] {
-  color: var(--mobile-muted);
+  color: var(--mobile-ink-muted);
   opacity: 0.55;
 }
 
@@ -243,41 +248,47 @@
     transparent
   );
   box-shadow: 0 0 12px var(--mobile-telemetry-accent, #34d399);
+  will-change: transform;
   animation: mobile-scan-sweep 2.2s ease-in-out infinite;
 }
 
 @keyframes mobile-scan-sweep {
-  0% {
-    top: 14%;
+  0%,
+  100% {
+    transform: translateY(0);
     opacity: 0.45;
   }
   50% {
-    top: 84%;
+    transform: translateY(156px);
     opacity: 1;
-  }
-  100% {
-    top: 14%;
-    opacity: 0.45;
   }
 }
 
-/* 机械扫描感长按按钮：在共享 HoldButton 进度层上叠加扫描条纹，不改变 3 秒长按规则。 */
-.mobile-hold-scan.ui-hold .ui-hold-progress[data-holding='true'] {
+/* 机械扫描感长按按钮：在共享 HoldButton 进度层上叠加 GPU 合成扫描条纹，不改变 3 秒长按规则。 */
+.mobile-hold-scan.ui-hold .ui-hold-progress {
+  overflow: hidden;
+}
+
+.mobile-hold-scan.ui-hold .ui-hold-progress[data-holding='true']::after {
+  content: '';
+  position: absolute;
+  inset: 0 -36px 0 0;
+  pointer-events: none;
   background-image: repeating-linear-gradient(
     115deg,
     var(--m-scan-stripe) 0 4px,
-    transparent 4px 11px
+    transparent 4px 12px
   );
-  background-size: 200% 100%;
-  animation: mobile-hold-scan 0.85s linear infinite;
+  will-change: transform;
+  animation: mobile-hold-scan 0.65s linear infinite;
 }
 
 @keyframes mobile-hold-scan {
   from {
-    background-position: 100% 0;
+    transform: translateX(-36px);
   }
   to {
-    background-position: 0 0;
+    transform: translateX(0);
   }
 }
 
@@ -321,9 +332,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mobile-scan-line,
-  .mobile-hold-scan.ui-hold .ui-hold-progress[data-holding='true'] {
+  .mobile-hold-scan.ui-hold .ui-hold-progress[data-holding='true']::after {
     animation: none !important;
   }
+  .mobile-poster-tilt,
   .mobile-switch,
   .mobile-switch-thumb {
     transition: none !important;

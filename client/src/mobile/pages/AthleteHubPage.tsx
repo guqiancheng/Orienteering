@@ -165,6 +165,176 @@ export default function AthleteHubPage({
   const syncAbortRef = useRef<AbortController | null>(null);
   const syncSequenceRef = useRef(0);
   const sessionIdentityRef = useRef<AthleteSession | null>(initialSession ?? null);
+  const precheckCapsuleRef = useRef<HTMLElement | null>(null);
+  const precheckCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    if (!session) return undefined;
+    const container = precheckCapsuleRef.current;
+    const canvas = precheckCanvasRef.current;
+    if (!container || !canvas) return undefined;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+
+    const state = { w: 360, h: 120, px: 180, py: 60, down: false, bw: 0, bh: 0 };
+    const mediaQuery =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    let reduced = mediaQuery?.matches ?? false;
+    let rafId: number | null = null;
+    let last = 0;
+    let t = 0;
+
+    const fit = () => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const bw = Math.floor(rect.width * dpr);
+      const bh = Math.floor(rect.height * dpr);
+      state.w = rect.width;
+      state.h = rect.height;
+      if (bw !== state.bw || bh !== state.bh) {
+        state.bw = bw;
+        state.bh = bh;
+        canvas.width = bw;
+        canvas.height = bh;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+    };
+
+    const renderFrame = () => {
+      fit();
+      ctx.clearRect(0, 0, state.w, state.h);
+      const gap = 30;
+      for (let y = 16; y < state.h; y += gap) {
+        for (let x = 16; x < state.w; x += gap) {
+          const dx = state.px - x;
+          const dy = state.py - y;
+          const d = Math.hypot(dx, dy);
+          let angle = -Math.PI / 2 + Math.sin(x * 0.03 + t) * 0.14;
+          let energy = 0;
+          if (d < 130) {
+            energy = 1 - d / 130;
+            angle = Math.atan2(dy, dx) + (state.down ? 1.1 : 0);
+          }
+          const nx = Math.cos(angle) * 8;
+          const ny = Math.sin(angle) * 8;
+          ctx.beginPath();
+          ctx.moveTo(x - nx * 0.6, y - ny * 0.6);
+          ctx.lineTo(x, y);
+          ctx.strokeStyle = 'rgba(148,226,213,0.22)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + nx, y + ny);
+          ctx.strokeStyle =
+            energy > 0.2
+              ? `rgba(255,90,31,${(0.45 + energy * 0.55).toFixed(2)})`
+              : 'rgba(255,90,31,0.3)';
+          ctx.lineWidth = 1.2 + energy;
+          ctx.stroke();
+        }
+      }
+    };
+
+    const stopLoop = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+
+    const tick = (now: number) => {
+      if (reduced || document.visibilityState !== 'visible') {
+        rafId = null;
+        return;
+      }
+      rafId = window.requestAnimationFrame(tick);
+      if (now - last < 33) return;
+      last = now;
+      t += 0.03;
+      renderFrame();
+    };
+
+    const startLoop = () => {
+      if (reduced || document.visibilityState !== 'visible' || rafId !== null) return;
+      last = 0;
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const updatePointer = (event: PointerEvent) => {
+      const rect = container.getBoundingClientRect();
+      state.px = event.clientX - rect.left;
+      state.py = event.clientY - rect.top;
+    };
+
+    const handlePointerDown = (event: PointerEvent) => {
+      state.down = true;
+      updatePointer(event);
+      if (reduced) renderFrame();
+    };
+    const handlePointerMove = (event: PointerEvent) => {
+      updatePointer(event);
+    };
+    const handlePointerUp = () => {
+      state.down = false;
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        startLoop();
+      } else {
+        stopLoop();
+      }
+    };
+    const handleMotionChange = (event: MediaQueryListEvent) => {
+      reduced = event.matches;
+      if (reduced) {
+        stopLoop();
+        renderFrame();
+      } else {
+        startLoop();
+      }
+    };
+
+    container.addEventListener('pointerdown', handlePointerDown);
+    container.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    document.addEventListener('visibilitychange', handleVisibility);
+    mediaQuery?.addEventListener?.('change', handleMotionChange);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(() => {
+        fit();
+        if (reduced) renderFrame();
+      });
+      resizeObserver.observe(container);
+    } else {
+      window.addEventListener('resize', fit);
+    }
+
+    renderFrame();
+    startLoop();
+
+    return () => {
+      stopLoop();
+      container.removeEventListener('pointerdown', handlePointerDown);
+      container.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      mediaQuery?.removeEventListener?.('change', handleMotionChange);
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+      } else {
+        window.removeEventListener('resize', fit);
+      }
+    };
+  }, [session]);
 
   const revokePoster = useCallback(() => {
     if (posterUrlRef.current) {
@@ -473,6 +643,36 @@ export default function AthleteHubPage({
           </Button>
         </div>
       </header>
+
+      <section
+        ref={precheckCapsuleRef}
+        aria-label="赛前预检罗盘胶囊"
+        className="mobile-precheck-capsule flex min-h-[120px] flex-col justify-between p-4"
+      >
+        <canvas
+          ref={precheckCanvasRef}
+          aria-hidden="true"
+          data-testid="hub-compass-canvas"
+          className="pointer-events-none absolute inset-0 h-full w-full"
+        />
+        <div className="relative z-10 flex items-center justify-between gap-2 text-xs">
+          <span className="font-bold" style={{ color: 'var(--mobile-north)' }}>
+            ● 赛前罗盘预检
+          </span>
+          <span className="font-mono font-semibold text-mobile-telemetry-accent">
+            {activeCredentials ? '有在途比赛' : activeTraining ? '有在途训练' : '待命就绪'}
+          </span>
+        </div>
+        <div className="relative z-10 mt-3">
+          <p className="font-mono text-lg font-extrabold tracking-tight text-mobile-telemetry-ink">
+            {athlete.member_code}
+            {athlete.group_name ? ` · ${athlete.group_name}` : ''}
+          </p>
+          <p className="mt-0.5 text-xs text-mobile-telemetry-muted">
+            已同步 {items.length} 条记录 · 滑动可轻摆磁针阵列
+          </p>
+        </div>
+      </section>
 
       <BatteryOptimizationCard />
 
