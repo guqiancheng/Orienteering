@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Input } from '../../shared/ui';
+import { TacticalSelect } from '../ui';
 import type { DistanceStyle } from './imageModel';
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -205,20 +206,21 @@ export function DistanceStyleForm({
               onChange={(event) => patchText({ stroke_color: event.target.value })}
             />
           </label>
-          <label className="grid gap-1 text-sm font-bold text-tactical-ink">
-            衬底
-            <select
+          <div className="grid gap-1 text-sm font-bold text-tactical-ink">
+            <span>衬底</span>
+            <TacticalSelect
+              aria-label="衬底"
+              fullWidth
+              size="lg"
               value={textDraft.backdrop}
               disabled={disabled}
-              className="min-h-12 w-full min-w-0 rounded-lg border border-tactical-border tac-control-surface px-3 text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
-              onChange={(event) =>
-                patchText({ backdrop: event.target.value === 'DARK' ? 'DARK' : 'LIGHT' })
-              }
-            >
-              <option value="LIGHT">浅色衬底</option>
-              <option value="DARK">深色衬底</option>
-            </select>
-          </label>
+              options={[
+                { value: 'LIGHT', label: '浅色衬底' },
+                { value: 'DARK', label: '深色衬底' },
+              ]}
+              onChange={(next) => patchText({ backdrop: next === 'DARK' ? 'DARK' : 'LIGHT' })}
+            />
+          </div>
         </div>
       </fieldset>
 

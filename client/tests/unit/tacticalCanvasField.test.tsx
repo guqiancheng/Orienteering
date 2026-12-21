@@ -116,7 +116,14 @@ describe('TacticalCanvasField', () => {
     }
   });
 
-  it.each<TacticalCanvasVariant>(['nighto', 'terrain3d', 'compass', 'xray'])(
+  it.each<TacticalCanvasVariant>([
+    'nighto',
+    'terrain3d',
+    'compass',
+    'xray',
+    'trails',
+    'blueprint',
+  ])(
     'renders variant %s with DPR capped at 1.5 and aria-hidden',
     (variant) => {
       act(() => {
@@ -272,6 +279,54 @@ describe('TacticalCanvasField', () => {
     expect(mockCtx.strokeStyles.length).toBeGreaterThan(0);
     expect(mockCtx.strokeStyles.every((style) => style === 'rgba(24, 24, 27, 0.20)')).toBe(true);
     expect(mockCtx.lineWidths.every((width) => width === 1.15)).toBe(true);
+  });
+
+  it('expands terrain3d grid density to 34x22 for full-viewport coverage', () => {
+    act(() => {
+      root.render(<TacticalCanvasField variant="terrain3d" paused />);
+    });
+    expect(mockCtx.stroke.mock.calls.length).toBeGreaterThanOrEqual(22 * 33 + 34 * 21);
+  });
+
+  it('renders trails with flowing ribbons and dual-theme palette', () => {
+    act(() => {
+      root.render(<TacticalCanvasField variant="trails" paused />);
+    });
+    expect(mockCtx.strokeStyles).toContain('rgba(16, 185, 129, 0.34)');
+    expect(mockCtx.strokeStyles).toContain('rgba(192, 38, 211, 0.24)');
+    expect(mockCtx.strokeStyles).toContain('rgba(52, 211, 153, 0.36)');
+    expect(mockCtx.lineWidths).toContain(1.8);
+  });
+
+  it('renders light trails with signal orange and IOF purple ribbons', () => {
+    act(() => {
+      root.render(<TacticalCanvasField variant="trails" theme="light" paused />);
+    });
+    expect(mockCtx.strokeStyles).toContain('rgba(230, 72, 0, 0.30)');
+    expect(mockCtx.strokeStyles).toContain('rgba(166, 38, 164, 0.20)');
+    expect(mockCtx.strokeStyles).toContain('rgba(230, 72, 0, 0.32)');
+  });
+
+  it('renders blueprint with survey grid, dashed draft route and pointer crosshair', () => {
+    act(() => {
+      root.render(<TacticalCanvasField variant="blueprint" paused />);
+    });
+    expect(mockCtx.strokeStyles).toContain('rgba(148, 226, 213, 0.14)');
+    expect(mockCtx.strokeStyles).toContain('rgba(192, 38, 211, 0.42)');
+    expect(mockCtx.strokeStyles).toContain('rgba(16, 185, 129, 0.65)');
+    expect(mockCtx.strokeStyles).toContain('rgba(16, 185, 129, 0.55)');
+    expect(mockCtx.setLineDash).toHaveBeenCalledWith([6, 5]);
+    expect(mockCtx.setLineDash).toHaveBeenCalledWith([4, 4]);
+  });
+
+  it('renders light blueprint with charcoal grid and signal orange crosshair', () => {
+    act(() => {
+      root.render(<TacticalCanvasField variant="blueprint" theme="light" paused />);
+    });
+    expect(mockCtx.strokeStyles).toContain('rgba(24, 24, 27, 0.12)');
+    expect(mockCtx.strokeStyles).toContain('rgba(166, 38, 164, 0.35)');
+    expect(mockCtx.strokeStyles).toContain('rgba(230, 72, 0, 0.55)');
+    expect(mockCtx.strokeStyles).toContain('rgba(230, 72, 0, 0.45)');
   });
 
   it('renders light nighto with charcoal grid, signal beam and signal orange crosshair', () => {

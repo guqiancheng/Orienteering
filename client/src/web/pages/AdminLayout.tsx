@@ -28,9 +28,9 @@ function buildNavItems() {
   return [
     { to: WEB_ROUTES.EVENTS, label: '赛事列表', icon: ListChecks },
     { to: WEB_ROUTES.HISTORY, label: '历史赛事', icon: HistoryIcon },
+    { to: WEB_ROUTES.EVENT_NEW, label: '新建赛事', icon: Plus },
     { to: WEB_ROUTES.ATHLETES, label: '队员管理', icon: Users },
     { to: WEB_ROUTES.MAP_STUDIO, label: '制图台', icon: MapIcon },
-    { to: WEB_ROUTES.EVENT_NEW, label: '新建赛事', icon: Plus },
   ] as const;
 }
 

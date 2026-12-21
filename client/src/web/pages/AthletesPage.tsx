@@ -14,7 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import { Badge, Button, Card, Dialog, Field, Input } from '../../shared/ui';
-import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard } from '../ui';
+import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, TacticalSelect } from '../ui';
 import { athleteHistoryPath } from '../paths';
 import { AdminLayout } from './AdminLayout';
 import {
@@ -673,20 +673,17 @@ export function AthletesPage() {
                 onChange={(inputEvent) => setSearchQuery(inputEvent.target.value)}
                 className="max-w-xs"
               />
-              <select
+              <TacticalSelect
                 aria-label="按组别筛选"
+                className="min-w-[148px]"
                 value={groupFilter}
-                onChange={(inputEvent) => setGroupFilter(inputEvent.target.value)}
-                className="min-h-10 rounded-lg border border-tactical-border tac-control-surface px-3 text-sm text-tactical-ink"
-              >
-                <option value="ALL">全部组别</option>
-                {availableGroups.map((group) => (
-                  <option key={group} value={group}>
-                    {group}
-                  </option>
-                ))}
-                <option value="__NONE__">未分组</option>
-              </select>
+                options={[
+                  { value: 'ALL', label: '全部组别' },
+                  ...availableGroups.map((group) => ({ value: group, label: group })),
+                  { value: '__NONE__', label: '未分组' },
+                ]}
+                onChange={setGroupFilter}
+              />
             </div>
 
             {loading ? (

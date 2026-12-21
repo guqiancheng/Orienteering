@@ -4,7 +4,13 @@ import { cn } from './cn';
 import { useTacticalReducedMotion } from './useTacticalReducedMotion';
 import './web-ui.css';
 
-export type TacticalCanvasVariant = 'nighto' | 'terrain3d' | 'compass' | 'xray';
+export type TacticalCanvasVariant =
+  | 'nighto'
+  | 'terrain3d'
+  | 'compass'
+  | 'xray'
+  | 'trails'
+  | 'blueprint';
 
 export interface TacticalCanvasFieldProps {
   variant?: TacticalCanvasVariant;
@@ -14,7 +20,7 @@ export interface TacticalCanvasFieldProps {
 }
 
 const SKIP_INTERACTIVE_SELECTOR =
-  'button, input, textarea, select, a, label, [role="dialog"], [data-no-canvas-drag]';
+  'button, input, textarea, select, a, label, [role="dialog"], [role="listbox"], [role="option"], [data-no-canvas-drag]';
 
 interface ControlPoint {
   code: string;
@@ -35,6 +41,22 @@ interface Wave {
   r: number;
   amp: number;
   life: number;
+}
+
+interface DraftPoint {
+  code: string;
+  x: number;
+  y: number;
+}
+
+function seedDraftRoute(width: number, height: number): DraftPoint[] {
+  return [
+    { code: 'S', x: width * 0.16, y: height * 0.68 },
+    { code: '31', x: width * 0.34, y: height * 0.44 },
+    { code: '32', x: width * 0.56, y: height * 0.72 },
+    { code: '33', x: width * 0.72, y: height * 0.36 },
+    { code: 'F', x: width * 0.86, y: height * 0.58 },
+  ];
 }
 
 function seedControls(width: number, height: number): ControlPoint[] {
@@ -68,6 +90,7 @@ export function TacticalCanvasField({
     let width = canvas.clientWidth || window.innerWidth;
     let height = canvas.clientHeight || window.innerHeight;
     let controls = seedControls(width, height);
+    let draftPts = seedDraftRoute(width, height);
     const pings: Ping[] = [];
     const waves: Wave[] = [];
     let yaw = 0.55;
@@ -207,11 +230,11 @@ export function TacticalCanvasField({
 
     function drawTerrain(t: number) {
       if (!ctx) return;
-      const cols = 26;
-      const rows = 18;
-      const scale = Math.min(width, height) * 0.044;
+      const cols = 34;
+      const rows = 22;
+      const scale = Math.max(width, height) * 0.048;
       const cx = width * 0.5;
-      const cy = height * 0.6;
+      const cy = height * 0.54;
       const cosY = Math.cos(yaw);
       const sinY = Math.sin(yaw);
 
@@ -323,6 +346,136 @@ export function TacticalCanvasField({
           ctx.lineWidth = 1.2 + energy * 1.4;
           ctx.stroke();
         }
+      }
+    }
+
+    function drawTrails(t: number) {
+      if (!ctx) return;
+      const ribbons = 6;
+      for (let i = 0; i < ribbons; i += 1) {
+        const yBase = (height / (ribbons + 1)) * (i + 1);
+        const waveAt = (x: number) =>
+          Math.sin(x * 0.007 + t * (0.45 + i * 0.08) + i * 1.3) * (22 + i * 3) +
+          Math.cos(x * 0.014 - t * 0.3 + i) * 10;
+        ctx.beginPath();
+        for (let x = -20; x <= width + 20; x += 14) {
+          const wave = waveAt(x);
+          const dy = yBase + wave - pointer.y;
+          const dx = x - pointer.x;
+          const d = Math.hypot(dx, dy);
+          const pull = d < 140 ? (1 - d / 140) * 14 * Math.sign(dy || 1) : 0;
+          const y = yBase + wave + pull;
+          if (x === -20) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        const isHero = i % 2 === 0;
+        ctx.strokeStyle = isLight
+          ? isHero
+            ? 'rgba(230, 72, 0, 0.30)'
+            : 'rgba(166, 38, 164, 0.20)'
+          : isHero
+            ? 'rgba(16, 185, 129, 0.34)'
+            : 'rgba(192, 38, 211, 0.24)';
+        ctx.lineWidth = isHero ? 1.8 : 1.1;
+        ctx.stroke();
+
+        const px = ((t * (55 + i * 11) + i * 130) % (width + 40)) - 20;
+        const py = yBase + waveAt(px);
+        ctx.beginPath();
+        ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = isLight ? '#e64800' : '#34d399';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(px, py, 8 + Math.sin(t * 3 + i) * 2.5, 0, Math.PI * 2);
+        ctx.strokeStyle = isLight ? 'rgba(230, 72, 0, 0.32)' : 'rgba(52, 211, 153, 0.36)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+    }
+
+    function drawBlueprint(t: number) {
+      if (!ctx) return;
+      const step = 36;
+      ctx.lineWidth = 1;
+      for (let x = 0; x < width; x += step) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+        ctx.strokeStyle = isLight
+          ? x % (step * 4) === 0
+            ? 'rgba(24, 24, 27, 0.12)'
+            : 'rgba(24, 24, 27, 0.05)'
+          : x % (step * 4) === 0
+            ? 'rgba(148, 226, 213, 0.14)'
+            : 'rgba(148, 226, 213, 0.05)';
+        ctx.stroke();
+      }
+      for (let y = 0; y < height; y += step) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.strokeStyle = isLight
+          ? y % (step * 4) === 0
+            ? 'rgba(24, 24, 27, 0.12)'
+            : 'rgba(24, 24, 27, 0.05)'
+          : y % (step * 4) === 0
+            ? 'rgba(148, 226, 213, 0.14)'
+            : 'rgba(148, 226, 213, 0.05)';
+        ctx.stroke();
+      }
+
+      ctx.beginPath();
+      draftPts.forEach((p, idx) => {
+        if (idx === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
+      ctx.strokeStyle = isLight ? 'rgba(166, 38, 164, 0.35)' : 'rgba(192, 38, 211, 0.42)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      let nearest = draftPts[0];
+      let minD = Infinity;
+      for (const p of draftPts) {
+        const d = Math.hypot(p.x - pointer.x, p.y - pointer.y);
+        if (d < minD) {
+          minD = d;
+          nearest = p;
+        }
+      }
+      if (nearest) {
+        ctx.beginPath();
+        ctx.moveTo(nearest.x, nearest.y);
+        ctx.lineTo(pointer.x, pointer.y);
+        ctx.strokeStyle = isLight ? 'rgba(230, 72, 0, 0.55)' : 'rgba(16, 185, 129, 0.65)';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      ctx.strokeStyle = isLight ? 'rgba(230, 72, 0, 0.45)' : 'rgba(16, 185, 129, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(pointer.x - 14, pointer.y);
+      ctx.lineTo(pointer.x + 14, pointer.y);
+      ctx.moveTo(pointer.x, pointer.y - 14);
+      ctx.lineTo(pointer.x, pointer.y + 14);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(pointer.x, pointer.y, 9 + Math.sin(t * 3) * 2, 0, Math.PI * 2);
+      ctx.stroke();
+
+      for (const p of draftPts) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 11, 0, Math.PI * 2);
+        ctx.strokeStyle = isLight ? 'rgba(166, 38, 164, 0.55)' : 'rgba(192, 38, 211, 0.62)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = isLight ? 'rgba(166, 38, 164, 0.72)' : 'rgba(243, 247, 248, 0.75)';
+        ctx.font = 'bold 10px ui-monospace, monospace';
+        ctx.fillText(p.code, p.x - (p.code.length > 1 ? 6 : 3), p.y + 3.5);
       }
     }
 
@@ -476,6 +629,8 @@ export function TacticalCanvasField({
       if (variant === 'nighto') drawNightO(t);
       else if (variant === 'terrain3d') drawTerrain(t);
       else if (variant === 'compass') drawCompass(t);
+      else if (variant === 'trails') drawTrails(t);
+      else if (variant === 'blueprint') drawBlueprint(t);
       else drawXRay(t);
     }
 
@@ -488,6 +643,7 @@ export function TacticalCanvasField({
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       controls = seedControls(width, height);
+      draftPts = seedDraftRoute(width, height);
       draw(time);
     }
 

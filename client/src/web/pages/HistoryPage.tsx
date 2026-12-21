@@ -540,7 +540,7 @@ export function HistoryPage() {
     <AdminLayout
       title="历史赛事"
       description="展示已结束赛事与最终排行榜摘要；进入详情可查看全员明细、统计并导出 CSV 与战报长图。"
-      backgroundVariant="terrain3d"
+      backgroundVariant="trails"
       actions={
         <Button
           variant="secondary"
@@ -816,7 +816,7 @@ export function HistoryDetailPage() {
     <AdminLayout
       title={history ? history.name : '历史赛事榜单'}
       description="只读历史详情：全员参赛明细、点位通过率与分段统计，支持导出 CSV、生成战报长图与赛后维护。"
-      backgroundVariant="terrain3d"
+      backgroundVariant="trails"
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <Button

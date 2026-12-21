@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { Badge, Button, Card } from '../../shared/ui';
-import { StatusPulse } from '../ui';
+import { StatusPulse, TacticalSelect } from '../ui';
 import {
   fetchEventBaseImage,
   getSurveyCollection,
@@ -1327,44 +1327,40 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                           </button>
                         </div>
 
-                        <label className="grid gap-1 text-xs text-tactical-muted">
+                        <div className="grid gap-1 text-xs text-tactical-muted">
                           <span>真实 GPS 坐标绑定</span>
-                          <select
+                          <TacticalSelect
                             aria-label={`${view.label}真实坐标绑定`}
+                            fullWidth
+                            size="sm"
                             value={view.surveyPointId === null ? '' : String(view.surveyPointId)}
                             disabled={!canEdit || busy !== ''}
-                            className="min-h-9 w-full rounded-lg border border-tactical-border tac-control-surface px-2 text-sm text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus disabled:opacity-50"
-                            onChange={(changeEvent) =>
-                              handleBindingChange(view.key, changeEvent.target.value)
-                            }
-                          >
-                            <option value="">未绑定（待绑定真实坐标）</option>
-                            {view.surveyPointId !== null && !survey ? (
-                              <option value={String(view.surveyPointId)}>
-                                采集点 #{view.surveyPointId}（不在当前采集集合）
-                              </option>
-                            ) : null}
-                            {surveyPool.map((candidate) => {
-                              const usedElsewhere = surveyBoundElsewhere(
-                                points,
-                                candidate.id,
-                                view.key,
-                              );
-                              return (
-                                <option
-                                  key={candidate.id}
-                                  value={String(candidate.id)}
-                                  disabled={usedElsewhere}
-                                >
-                                  {surveyLabel(candidate)}
-                                  {candidate.note ? ` · ${candidate.note}` : ''}（
-                                  {surveyCoord(candidate)}）
-                                  {usedElsewhere ? ' · 已绑定其他点位' : ''}
-                                </option>
-                              );
-                            })}
-                          </select>
-                        </label>
+                            options={[
+                              { value: '', label: '未绑定（待绑定真实坐标）' },
+                              ...(view.surveyPointId !== null && !survey
+                                ? [
+                                    {
+                                      value: String(view.surveyPointId),
+                                      label: `采集点 #${view.surveyPointId}（不在当前采集集合）`,
+                                    },
+                                  ]
+                                : []),
+                              ...surveyPool.map((candidate) => {
+                                const usedElsewhere = surveyBoundElsewhere(
+                                  points,
+                                  candidate.id,
+                                  view.key,
+                                );
+                                return {
+                                  value: String(candidate.id),
+                                  label: `${surveyLabel(candidate)}${candidate.note ? ` · ${candidate.note}` : ''}（${surveyCoord(candidate)}）${usedElsewhere ? ' · 已绑定其他点位' : ''}`,
+                                  disabled: usedElsewhere,
+                                };
+                              }),
+                            ]}
+                            onChange={(next) => handleBindingChange(view.key, next)}
+                          />
+                        </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs leading-5">
                           {bound ? (
@@ -1421,26 +1417,21 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
               </p>
 
               {surveyCollections && surveyCollections.length > 0 ? (
-                <label className="grid gap-1 text-xs text-tactical-muted">
+                <div className="grid gap-1 text-xs text-tactical-muted">
                   <span>采集集合</span>
-                  <select
+                  <TacticalSelect
                     aria-label="选择手机采集集合"
+                    fullWidth
+                    size="sm"
                     value={surveyCollectionId === null ? '' : String(surveyCollectionId)}
                     disabled={busy !== ''}
-                    className="min-h-9 w-full rounded-lg border border-tactical-border tac-control-surface px-2 text-sm text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus disabled:opacity-50"
-                    onChange={(changeEvent) =>
-                      setSurveyCollectionId(
-                        changeEvent.target.value === '' ? null : Number(changeEvent.target.value),
-                      )
-                    }
-                  >
-                    {surveyCollections.map((collection) => (
-                      <option key={collection.id} value={String(collection.id)}>
-                        {collectionLabel(collection)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    options={surveyCollections.map((collection) => ({
+                      value: String(collection.id),
+                      label: collectionLabel(collection),
+                    }))}
+                    onChange={(next) => setSurveyCollectionId(next === '' ? null : Number(next))}
+                  />
+                </div>
               ) : null}
 
               {surveyError ? (
