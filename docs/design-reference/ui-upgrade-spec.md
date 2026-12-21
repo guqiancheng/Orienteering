@@ -4,6 +4,7 @@
 > **原稿参考**：
 > - 四页统一视觉与拖拽引擎：[ui-unified-suite-demo.html](ui-unified-suite-demo.html)
 > - 控件微交互与双光学对比：[ui-polish-demo.html](ui-polish-demo.html)
+> - 移动端双光学与轻量微互动：[ui-mobile-demo.html](ui-mobile-demo.html)
 > - 审计基线与缺陷明细：[ui-audit-checklist.md](../testing/ui-audit-checklist.md)
 >
 > **冲突优先级**：`AGENTS.md` 安全/业务红线 > 本文冻结参数与 `docs/DESIGN.md` > 执行者个人偏好。严禁脱离原稿自创配色、重写业务布局或引入 WebGL 重依赖。

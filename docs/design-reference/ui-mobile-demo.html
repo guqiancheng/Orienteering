@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Orienteering Mobile 端双光学与轻量微互动 Demo</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--background, #090e12);
+      color: var(--foreground, #f1f5f9);
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .mono {
+      font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Roboto Mono", Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .host-card {
+      background: var(--card, #111920);
+      border: 1px solid var(--border, rgba(148, 163, 184, 0.22));
+      border-radius: 16px;
+    }
+    .host-muted {
+      color: var(--muted-foreground, #94a3b8);
+    }
+    .host-btn {
+      background: var(--background, #0b1116);
+      border: 1px solid var(--border, rgba(148, 163, 184, 0.24));
+      color: var(--foreground, #e2e8f0);
+      cursor: pointer;
+    }
+
+    /* 双光学模式 Token（与 client/src/index.css 一致，并融入国际橙 #FF5A1F 统一北针色） */
+    .mobile-outdoor {
+      --m-bg: #f8faf7;
+      --m-surface: #ffffff;
+      --m-surface-2: #eef3ee;
+      --m-ink: #0b1f1a;
+      --m-ink-muted: #3f554f;
+      --m-primary: #065f46;
+      --m-primary-hover: #044c38;
+      --m-on-primary: #ffffff;
+      --m-north: #ff5a1f;
+      --m-iof: #a626a4;
+      --m-border: #6b7f78;
+      --m-divider: #d4ddd7;
+      --m-danger: #a22d25;
+      --m-focus: #ad5b00;
+      --m-telemetry-bg: #0b0f14;
+      --m-telemetry-ink: #ffffff;
+      --m-telemetry-muted: #cbd5e1;
+      --m-telemetry-accent: #34d399;
+      --m-banner-bg: #05090c;
+    }
+    .mobile-night {
+      --m-bg: #000000;
+      --m-surface: #0b0d10;
+      --m-surface-2: #14181e;
+      --m-ink: #f8fafc;
+      --m-ink-muted: #cbd5e1;
+      --m-primary: #10b981;
+      --m-primary-hover: #34d399;
+      --m-on-primary: #04130d;
+      --m-north: #ff5a1f;
+      --m-iof: #c026d3;
+      --m-border: #64748b;
+      --m-divider: #1e293b;
+      --m-danger: #f87171;
+      --m-focus: #fde68a;
+      --m-telemetry-bg: #000000;
+      --m-telemetry-ink: #f8fafc;
+      --m-telemetry-muted: #cbd5e1;
+      --m-telemetry-accent: #34d399;
+      --m-banner-bg: #05090c;
+    }
+
+    .suppress-transitions *,
+    .suppress-transitions *::before,
+    .suppress-transitions *::after {
+      transition: none !important;
+    }
+    .sim-reduced *,
+    .sim-reduced *::before,
+    .sim-reduced *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+
+    /* 手机外框 */
+    .phone-frame {
+      width: 100%;
+      max-width: 390px;
+      border-radius: 38px;
+      padding: 10px;
+      background: #14191e;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 30px 70px -24px rgba(0, 0, 0, 0.72);
+    }
+    .phone-screen {
+      border-radius: 28px;
+      overflow: hidden;
+      background: var(--m-bg);
+      color: var(--m-ink);
+      min-height: 688px;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      transition: background-color 180ms ease, color 180ms ease;
+    }
+
+    /* GPU 合成扫码线 */
+    @keyframes gpu-scan {
+      0%, 100% { transform: translateY(0px); opacity: 0.45; }
+      50% { transform: translateY(84px); opacity: 1; }
+    }
+    .gpu-scan-line {
+      position: absolute;
+      left: 16%;
+      right: 16%;
+      top: 14px;
+      height: 2px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, transparent, #34d399, transparent);
+      box-shadow: 0 0 10px rgba(52, 211, 153, 0.85);
+      will-change: transform;
+      animation: gpu-scan 2.2s ease-in-out infinite;
+    }
+
+    /* GPU 合成 HoldButton 扫描条纹 */
+    @keyframes hold-stripe {
+      from { transform: translateX(-36px); }
+      to { transform: translateX(0px); }
+    }
+    .hold-stripe {
+      position: absolute;
+      inset: 0 -36px 0 0;
+      background-image: repeating-linear-gradient(115deg, rgba(255,255,255,0.28) 0 4px, transparent 4px 12px);
+      animation: hold-stripe 0.65s linear infinite;
+      pointer-events: none;
+    }
+
+    /* 按压 0.96 物理反馈 */
+    .m-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 48px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      transition: transform 150ms ease-out, background-color 150ms ease-out;
+    }
+    .m-btn:active:not(:disabled) {
+      transform: scale(0.96);
+    }
+    .m-btn-primary {
+      background: var(--m-primary);
+      color: var(--m-on-primary);
+      border: 0;
+    }
+    .m-btn-secondary {
+      background: var(--m-surface);
+      color: var(--m-ink);
+      border: 1px solid var(--m-border);
+    }
+
+    .poster-tilt {
+      transition: transform 220ms cubic-bezier(0.2, 0, 0, 1);
+      transform-style: preserve-3d;
+    }
+  </style>
+</head>
+<body class="antialiased p-4 sm:p-6">
+  <div class="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+    <!-- 左侧说明与控制台 -->
+    <aside class="lg:col-span-5 space-y-4">
+      <div class="host-card p-4 space-y-3.5">
+        <div class="flex items-center gap-2">
+          <span class="mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400">MOBILE DEMO</span>
+          <h1 class="text-base font-extrabold tracking-tight">移动端双光学 × 轻量微互动</h1>
+        </div>
+        <p class="text-xs leading-relaxed host-muted">
+          专为 Android 户外端设计的「分层克制」方案：只在<strong>非赛中仪式感区域</strong>（横幅、预检胶囊、战绩海报卡）加入 <strong>≤30fps、前台可见运行</strong> 的触控等高线/磁针微互动；赛中页保持零耗电纯净与 3 秒长按规范不变。
+        </p>
+
+        <!-- 光学模式切换 -->
+        <div class="space-y-1.5 pt-2.5 border-t border-slate-700/40">
+          <div class="text-xs font-semibold host-muted">1. 切换光学模式（无过渡拖影）</div>
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <button type="button" data-opt="outdoor" class="opt-toggle px-3 py-2 rounded-lg font-bold bg-emerald-600 text-white cursor-pointer">☀️ 户外强光</button>
+            <button type="button" data-opt="night" class="opt-toggle host-btn px-3 py-2 rounded-lg font-semibold">🌙 夜跑 OLED</button>
+          </div>
+        </div>
+
+        <!-- 页面切换 -->
+        <div class="space-y-1.5 pt-2.5 border-t border-slate-700/40">
+          <div class="text-xs font-semibold host-muted">2. 切换手机页面</div>
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <button type="button" data-tab="join" class="tab-btn px-3 py-2 rounded-lg font-bold bg-emerald-600 text-white cursor-pointer">① Join 扫码加入</button>
+            <button type="button" data-tab="hub" class="tab-btn host-btn px-3 py-2 rounded-lg font-semibold">② Hub 队员主页</button>
+            <button type="button" data-tab="result" class="tab-btn host-btn px-3 py-2 rounded-lg font-semibold">③ Result 战绩海报</button>
+            <button type="button" data-tab="race" class="tab-btn host-btn px-3 py-2 rounded-lg font-semibold">④ Race 赛中纯净态</button>
+          </div>
+        </div>
+
+        <!-- 无障碍与省电模拟 -->
+        <div class="pt-2.5 border-t border-slate-700/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <button type="button" id="btn-reduced" aria-pressed="false" class="host-btn px-3 py-1.5 rounded-lg font-medium">
+            ♿ 减弱动效：关
+          </button>
+          <span class="mono text-[11px] px-2 py-1 rounded bg-emerald-500/15 text-emerald-400" id="fps-badge">
+            限频策略：≤30fps
+          </span>
+        </div>
+      </div>
+
+      <!-- 本页亮点提示 -->
+      <div class="host-card p-4 text-xs space-y-1.5">
+        <div class="font-bold" id="note-title">① JoinPage：暗黑等高线横幅微动 + GPU 扫码框</div>
+        <p class="host-muted leading-relaxed" id="note-body">
+          直接在手机顶部「校园定向」深黑横幅上<strong>按住拖拽</strong>可轻推等高线波纹；下方 6 格赛事码修复了 <code>--mobile-ink-muted</code> 变量，扫码线改为 GPU <code>transform</code> 合成不掉帧。
+        </p>
+      </div>
+    </aside>
+
+    <!-- 右侧 390px 真实手机预览壳 -->
+    <main class="lg:col-span-7 flex justify-center">
+      <div class="phone-frame">
+        <div id="phone-screen" class="phone-screen mobile-outdoor select-none">
+
+          <!-- 模拟状态栏 / 刘海安全区 -->
+          <div class="h-8 px-6 flex items-center justify-between text-[11px] font-semibold mono"
+            style="background: var(--m-telemetry-bg); color: var(--m-telemetry-ink);">
+            <span>19:08</span>
+            <span class="w-16 h-4 rounded-full bg-black/80"></span>
+            <span>5G · 92%</span>
+          </div>
+
+          <!-- ========== 页面 1：JoinPage ========== -->
+          <div data-screen="join" class="flex-1 flex flex-col">
+            <!-- 轻量等高线触控微动横幅 -->
+            <div class="relative h-[138px] overflow-hidden flex flex-col justify-end p-4 cursor-grab active:cursor-grabbing"
+              style="background: var(--m-banner-bg); color: #f8fafc;">
+              <canvas id="join-canvas" class="absolute inset-0 w-full h-full" aria-hidden="true"></canvas>
+              <div class="relative z-10 pointer-events-none">
+                <div class="text-[11px] font-bold mono" style="color: #ff5a1f;">● ORIENTEERING · 手指拖拽横幅</div>
+                <div class="text-xl font-extrabold tracking-tight mt-0.5">扫码加入定向赛事</div>
+              </div>
+            </div>
+
+            <div class="p-4 space-y-4 flex-1">
+              <!-- GPU 合成扫码框 -->
+              <div class="relative h-[116px] rounded-xl bg-black overflow-hidden border border-emerald-500/40 flex items-end justify-center pb-2">
+                <div class="absolute inset-3 pointer-events-none">
+                  <span class="absolute top-0 left-0 w-5 h-5 border-t-[3px] border-l-[3px] border-emerald-400 rounded-tl-md"></span>
+                  <span class="absolute top-0 right-0 w-5 h-5 border-t-[3px] border-r-[3px] border-emerald-400 rounded-tr-md"></span>
+                  <span class="absolute bottom-0 left-0 w-5 h-5 border-b-[3px] border-l-[3px] border-emerald-400 rounded-bl-md"></span>
+                  <span class="absolute bottom-0 right-0 w-5 h-5 border-b-[3px] border-r-[3px] border-emerald-400 rounded-br-md"></span>
+                </div>
+                <div class="gpu-scan-line"></div>
+                <span class="relative z-10 text-[11px] text-emerald-300 bg-black/75 px-2 py-0.5 rounded">对准赛事二维码（GPU 合成扫描线）</span>
+              </div>
+
+              <!-- 6 格等宽赛事码 -->
+              <div class="space-y-1.5">
+                <div class="text-xs font-bold">或手动输入 6 位赛事码</div>
+                <div class="grid grid-cols-6 gap-1.5">
+                  <div class="h-12 rounded-[10px] border flex items-center justify-center mono text-lg font-extrabold"
+                    style="border-color: var(--m-border); background: var(--m-surface-2);">A</div>
+                  <div class="h-12 rounded-[10px] border flex items-center justify-center mono text-lg font-extrabold"
+                    style="border-color: var(--m-border); background: var(--m-surface-2);">7</div>
+                  <div class="h-12 rounded-[10px] border flex items-center justify-center mono text-lg font-extrabold"
+                    style="border-color: var(--m-border); background: var(--m-surface-2);">K</div>
+                  <div class="h-12 rounded-[10px] border-2 flex items-center justify-center mono text-lg font-extrabold"
+                    style="border-color: var(--m-focus); background: var(--m-surface); color: var(--m-ink-muted); box-shadow: 0 0 0 2px var(--m-focus);">_</div>
+                  <div class="h-12 rounded-[10px] border flex items-center justify-center mono text-lg font-extrabold"
+                    style="border-color: var(--m-border); background: var(--m-surface-2); color: var(--m-ink-muted);">•</div>
+                  <div class="h-12 rounded-[10px] border flex items-center justify-center mono text-lg font-extrabold"
+                    style="border-color: var(--m-border); background: var(--m-surface-2); color: var(--m-ink-muted);">•</div>
+                </div>
+              </div>
+
+              <button type="button" class="m-btn m-btn-primary w-full" onclick="switchTab('hub')">加入赛事（按压 0.96 反馈）</button>
+              <button type="button" class="m-btn m-btn-secondary w-full">队员账号登录</button>
+            </div>
+          </div>
+
+          <!-- ========== 页面 2：AthleteHubPage ========== -->
+          <div data-screen="hub" class="hidden flex-1 flex flex-col p-4 space-y-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="text-xs" style="color: var(--m-ink-muted);">欢迎回来</div>
+                <div class="text-lg font-extrabold">林知远 · #018</div>
+              </div>
+              <span class="mono text-xs px-2.5 py-1 rounded-full font-bold"
+                style="background: var(--m-surface-2); color: var(--m-primary); border: 1px solid var(--m-border);">
+                队员模式
+              </span>
+            </div>
+
+            <!-- 轻量磁针阵列预检胶囊 -->
+            <div class="relative h-[144px] rounded-2xl overflow-hidden border border-white/10 p-4 flex flex-col justify-between cursor-grab active:cursor-grabbing"
+              style="background: #05090c; color: #f8fafc;">
+              <canvas id="hub-canvas" class="absolute inset-0 w-full h-full" aria-hidden="true"></canvas>
+              <div class="relative z-10 pointer-events-none flex items-center justify-between text-xs">
+                <span class="font-bold" style="color: #ff5a1f;">● 国际橙罗盘阵列（触摸/拖动试试）</span>
+                <span class="mono text-emerald-300">GPS 就绪</span>
+              </div>
+              <div class="relative z-10 pointer-events-none">
+                <div class="mono text-2xl font-extrabold">047° NE</div>
+                <div class="text-[11px] text-slate-300">定位精度 ±3.2m · 电池优化已放行</div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <div class="rounded-xl border p-3" style="border-color: var(--m-border); background: var(--m-surface);">
+                <div class="text-xs" style="color: var(--m-ink-muted);">历史完赛</div>
+                <div class="mono text-2xl font-extrabold mt-1">12 <span class="text-xs font-normal">场</span></div>
+              </div>
+              <div class="rounded-xl border p-3" style="border-color: var(--m-border); background: var(--m-surface);">
+                <div class="text-xs" style="color: var(--m-ink-muted);">最佳配速</div>
+                <div class="mono text-2xl font-extrabold mt-1" style="color: var(--m-primary);">04:52</div>
+              </div>
+            </div>
+
+            <button type="button" class="m-btn m-btn-primary w-full" onclick="switchTab('result')">查看最近战绩海报 →</button>
+            <button type="button" class="m-btn m-btn-secondary w-full" onclick="switchTab('race')">进入赛中纯净态对照</button>
+          </div>
+
+          <!-- ========== 页面 3：ResultPage 战绩海报卡 ========== -->
+          <div data-screen="result" class="hidden flex-1 flex flex-col p-4 space-y-4">
+            <div class="text-xs font-semibold" style="color: var(--m-ink-muted);">
+              在下方黑底战绩海报卡上 <strong>按住手指/鼠标滑动</strong>，体验轻量 3D 光影 + 等高线波纹微动
+            </div>
+
+            <!-- 战绩海报卡 -->
+            <div id="poster-card" class="poster-tilt relative rounded-[20px] overflow-hidden p-5 space-y-4 border border-emerald-500/40 shadow-2xl cursor-grab active:cursor-grabbing"
+              style="background: #05090c; color: #f8fafc;">
+              <canvas id="poster-canvas" class="absolute inset-0 w-full h-full" aria-hidden="true"></canvas>
+              <div id="poster-glare" class="absolute inset-0 pointer-events-none"></div>
+
+              <div class="relative z-10 pointer-events-none space-y-3">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-bold tracking-wider" style="color: #34d399;">● 成绩有效 · 完赛证书</span>
+                  <span class="mono" style="color: #ff5a1f;">#A7K9M2</span>
+                </div>
+                <div>
+                  <div class="text-base font-extrabold">2026 春季校园定向积分赛</div>
+                  <div class="mono text-4xl font-extrabold mt-1 tracking-tight" style="color: #34d399;">18:42.6</div>
+                </div>
+                <!-- IOF 紫色路线示意 -->
+                <svg viewBox="0 0 260 66" class="w-full h-16" aria-hidden="true">
+                  <path d="M 16 50 L 68 18 L 128 46 L 188 16 L 244 38" fill="none" stroke="#c026d3" stroke-width="2.2" stroke-dasharray="5 3" />
+                  <polygon points="16,42 9,56 23,56" fill="#10b981" />
+                  <circle cx="68" cy="18" r="5" fill="#05090c" stroke="#c026d3" stroke-width="2" />
+                  <circle cx="128" cy="46" r="5" fill="#05090c" stroke="#c026d3" stroke-width="2" />
+                  <circle cx="188" cy="16" r="5" fill="#05090c" stroke="#ff5a1f" stroke-width="2" />
+                  <circle cx="244" cy="38" r="6" fill="none" stroke="#c026d3" stroke-width="2" />
+                  <circle cx="244" cy="38" r="3" fill="none" stroke="#c026d3" stroke-width="1.5" />
+                </svg>
+                <div class="grid grid-cols-3 gap-2 pt-2 border-t border-white/10 text-xs">
+                  <div><div class="text-slate-400">总里程</div><div class="mono font-bold">3.42 km</div></div>
+                  <div><div class="text-slate-400">平均配速</div><div class="mono font-bold">05:28</div></div>
+                  <div><div class="text-slate-400">分组排名</div><div class="mono font-bold" style="color: #ff5a1f;">第 1 名</div></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3 秒长按确认成绩（严守规范） -->
+            <button id="mobile-hold" type="button"
+              class="relative m-btn w-full overflow-hidden border-0 text-white"
+              style="background: var(--m-primary); touch-action: none;">
+              <span id="mobile-hold-fill" class="absolute inset-0 bg-black/25 origin-left" style="transform: scaleX(0); pointer-events: none;">
+                <span id="mobile-hold-stripe" class="hold-stripe hidden"></span>
+              </span>
+              <span id="mobile-hold-text" class="relative z-10 pointer-events-none">确认成绩（长按 3 秒）</span>
+            </button>
+          </div>
+
+          <!-- ========== 页面 4：RacePage 赛中纯净态对照 ========== -->
+          <div data-screen="race" class="hidden flex-1 flex flex-col">
+            <!-- 深黑遥测条（零背景动画，强光极清晰） -->
+            <div class="px-4 py-3 flex items-center justify-between border-b border-white/10"
+              style="background: var(--m-telemetry-bg); color: var(--m-telemetry-ink);">
+              <div>
+                <div class="text-[11px]" style="color: var(--m-telemetry-muted);">赛中计时</div>
+                <div class="mono text-2xl font-extrabold" style="color: var(--m-telemetry-accent);">12:08.4</div>
+              </div>
+              <div class="text-right">
+                <div class="text-[11px]" style="color: var(--m-telemetry-muted);">已打卡</div>
+                <div class="mono text-xl font-extrabold">4 / 10</div>
+              </div>
+            </div>
+
+            <div class="p-4 space-y-4 flex-1">
+              <div class="rounded-xl border p-4 space-y-2" style="border-color: var(--m-border); background: var(--m-surface);">
+                <div class="flex items-center justify-between text-xs font-bold">
+                  <span>赛中零耗电策略</span>
+                  <span class="mono px-2 py-0.5 rounded" style="background: var(--m-surface-2); color: var(--m-primary);">0 FPS 背景动画</span>
+                </div>
+                <p class="text-xs leading-relaxed" style="color: var(--m-ink-muted);">
+                  正式比赛与训练运行页<strong>故意不加任何背景粒子/Canvas</strong>，确保强光下字迹锐利、后台 GPS 连续采集不掉帧、最大化节省手机电量。
+                </p>
+              </div>
+
+              <!-- 精简指北针卡 -->
+              <div class="rounded-xl border p-4 flex items-center justify-between" style="border-color: var(--m-border); background: var(--m-surface);">
+                <div>
+                  <div class="text-xs" style="color: var(--m-ink-muted);">当前朝向 · 磁北</div>
+                  <div class="mono text-3xl font-extrabold mt-0.5">012°</div>
+                  <div class="text-xs font-bold mt-1" style="color: var(--m-primary);">● 方向对准（±10°）</div>
+                </div>
+                <div class="w-20 h-20 rounded-full border-2 flex items-center justify-center relative"
+                  style="border-color: var(--m-border); background: var(--m-surface-2);">
+                  <span class="absolute top-1 text-[11px] font-extrabold" style="color: #dc2626;">N</span>
+                  <span class="w-1 h-8 rounded-full" style="background: #dc2626; transform: rotate(-12deg) translateY(-4px);"></span>
+                </div>
+              </div>
+
+              <button type="button" class="m-btn m-btn-primary w-full">拍照打卡 · 检查点 35</button>
+              <button type="button" class="m-btn w-full border-0 text-white" style="background: var(--m-danger);">完成打卡并停表（长按 3 秒）</button>
+            </div>
+          </div>
+
+          <!-- 底部手势条安全区 -->
+          <div class="h-6 flex items-center justify-center" style="background: var(--m-bg);">
+            <span class="w-28 h-1 rounded-full opacity-25" style="background: var(--m-ink);"></span>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const phone = document.getElementById('phone-screen');
+    const noteTitle = document.getElementById('note-title');
+    const noteBody = document.getElementById('note-body');
+    const fpsBadge = document.getElementById('fps-badge');
+
+    let currentTab = 'join';
+    let reduced = false;
+
+    const notes = {
+      join: ['① JoinPage：暗黑等高线横幅微动 + GPU 扫码框', '直接在手机顶部「校园定向」深黑横幅上<strong>按住拖拽</strong>可轻推等高线波纹；下方 6 格赛事码修复了 <code>--mobile-ink-muted</code>，扫码线改为 GPU <code>transform</code> 合成。'],
+      hub: ['② AthleteHubPage：迷你国际橙罗盘阵列', '预检胶囊嵌入统一国际橙 <code>#FF5A1F</code> 磁针阵列（≤30fps），手指/鼠标滑动轻摆，与 Web 实时指挥台形成同一品牌语言。'],
+      result: ['③ ResultPage：可交互完赛战绩海报卡 + 3 秒长按', '战绩海报卡叠加轻量 3D 光影与等高线波纹，底部保留严守规范的 3 秒 <code>HoldButton</code>（GPU 条纹合成，移出立即取消）。'],
+      race: ['④ RacePage：赛中零耗电纯净对照态', '正式赛与训练运行页<strong>不挂载任何背景动画</strong>，保障强光可读、GPS 续航与 0 干扰操作体验。'],
+    };
+
+    // 零闪烁 Canvas 尺寸同步（仅在尺寸变化时重设 bitmap）
+    function setupMiniCanvas(id) {
+      const c = document.getElementById(id);
+      const ctx = c.getContext('2d');
+      const state = { w: 360, h: 140, px: 180, py: 70, down: false, bw: 0, bh: 0 };
+      function fit() {
+        const r = c.parentElement.getBoundingClientRect();
+        if (r.width < 10 || r.height < 10) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const bw = Math.floor(r.width * dpr);
+        const bh = Math.floor(r.height * dpr);
+        state.w = r.width;
+        state.h = r.height;
+        if (bw !== state.bw || bh !== state.bh) {
+          state.bw = bw;
+          state.bh = bh;
+          c.width = bw;
+          c.height = bh;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+      }
+      c.parentElement.addEventListener('pointerdown', (e) => {
+        state.down = true;
+        const r = c.parentElement.getBoundingClientRect();
+        state.px = e.clientX - r.left;
+        state.py = e.clientY - r.top;
+      });
+      c.parentElement.addEventListener('pointermove', (e) => {
+        const r = c.parentElement.getBoundingClientRect();
+        state.px = e.clientX - r.left;
+        state.py = e.clientY - r.top;
+      });
+      window.addEventListener('pointerup', () => { state.down = false; });
+      return { c, ctx, state, fit };
+    }
+
+    const joinFx = setupMiniCanvas('join-canvas');
+    const hubFx = setupMiniCanvas('hub-canvas');
+    const posterFx = setupMiniCanvas('poster-canvas');
+    window.addEventListener('resize', () => { joinFx.fit(); hubFx.fit(); posterFx.fit(); });
+
+    window.switchTab = function switchTab(tab) {
+      currentTab = tab;
+      document.querySelectorAll('[data-screen]').forEach((s) => {
+        s.classList.toggle('hidden', s.getAttribute('data-screen') !== tab);
+      });
+      document.querySelectorAll('.tab-btn').forEach((b) => {
+        const active = b.getAttribute('data-tab') === tab;
+        b.className = active
+          ? 'tab-btn px-3 py-2 rounded-lg font-bold bg-emerald-600 text-white cursor-pointer'
+          : 'tab-btn host-btn px-3 py-2 rounded-lg font-semibold';
+      });
+      noteTitle.innerHTML = notes[tab][0];
+      noteBody.innerHTML = notes[tab][1];
+      fpsBadge.textContent = tab === 'race' ? '赛中策略：0 FPS 静止' : (reduced ? '减弱动效：静态首帧' : '限频策略：≤30fps');
+      requestAnimationFrame(() => { joinFx.fit(); hubFx.fit(); posterFx.fit(); });
+    };
+
+    document.querySelectorAll('.tab-btn').forEach((b) => {
+      b.addEventListener('click', () => switchTab(b.getAttribute('data-tab')));
+    });
+
+    // 双光学切换（抑制过渡防止拖影）
+    document.querySelectorAll('.opt-toggle').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-opt');
+        phone.classList.add('suppress-transitions');
+        phone.classList.toggle('mobile-outdoor', mode === 'outdoor');
+        phone.classList.toggle('mobile-night', mode === 'night');
+        document.querySelectorAll('.opt-toggle').forEach((b) => {
+          const active = b === btn;
+          b.className = active
+            ? 'opt-toggle px-3 py-2 rounded-lg font-bold bg-emerald-600 text-white cursor-pointer'
+            : 'opt-toggle host-btn px-3 py-2 rounded-lg font-semibold';
+        });
+        void phone.offsetHeight;
+        requestAnimationFrame(() => phone.classList.remove('suppress-transitions'));
+      });
+    });
+
+    // 减弱动效开关
+    const btnReduced = document.getElementById('btn-reduced');
+    btnReduced.addEventListener('click', () => {
+      reduced = !reduced;
+      phone.classList.toggle('sim-reduced', reduced);
+      btnReduced.setAttribute('aria-pressed', String(reduced));
+      btnReduced.textContent = `♿ 减弱动效：${reduced ? '开' : '关'}`;
+      fpsBadge.textContent = currentTab === 'race' ? '赛中策略：0 FPS 静止' : (reduced ? '减弱动效：静态首帧' : '限频策略：≤30fps');
+    });
+
+    // 海报卡轻量 3D 光影倾角
+    const posterCard = document.getElementById('poster-card');
+    const posterGlare = document.getElementById('poster-glare');
+    posterCard.addEventListener('pointermove', (e) => {
+      if (reduced) return;
+      const r = posterCard.getBoundingClientRect();
+      const px = (e.clientX - r.left) / r.width;
+      const py = (e.clientY - r.top) / r.height;
+      posterCard.style.transform = `perspective(700px) rotateX(${((0.5 - py) * 7).toFixed(2)}deg) rotateY(${((px - 0.5) * 7).toFixed(2)}deg)`;
+      posterGlare.style.background = `radial-gradient(200px circle at ${(px * 100).toFixed(1)}% ${(py * 100).toFixed(1)}%, rgba(52,211,153,0.18), transparent 70%)`;
+    });
+    posterCard.addEventListener('pointerleave', () => {
+      posterCard.style.transform = '';
+      posterGlare.style.background = '';
+    });
+
+    // 统一 ≤30fps 调度（33ms 间隔，省电优先）
+    let last = 0;
+    let t = 0;
+    function drawAll(now) {
+      requestAnimationFrame(drawAll);
+      if (now - last < 33) return;
+      last = now;
+      if (!reduced) t += 0.03;
+
+      if (currentTab === 'join') {
+        joinFx.fit();
+        const { ctx, state } = joinFx;
+        ctx.clearRect(0, 0, state.w, state.h);
+        for (let r = 0; r < 9; r++) {
+          const y0 = (state.h / 8) * r;
+          ctx.beginPath();
+          for (let x = 0; x <= state.w; x += 14) {
+            let y = y0 + Math.sin(x * 0.025 + t + r * 0.8) * 10;
+            const d = Math.hypot(x - state.px, y - state.py);
+            if (d < 90) y += Math.pow(1 - d / 90, 2) * (state.down ? 24 : 10) * (y >= state.py ? 1 : -1);
+            if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = r % 3 === 0 ? 'rgba(52,211,153,0.48)' : 'rgba(148,226,213,0.18)';
+          ctx.lineWidth = r % 3 === 0 ? 1.4 : 1;
+          ctx.stroke();
+        }
+      } else if (currentTab === 'hub') {
+        hubFx.fit();
+        const { ctx, state } = hubFx;
+        ctx.clearRect(0, 0, state.w, state.h);
+        const gap = 30;
+        for (let y = 16; y < state.h; y += gap) {
+          for (let x = 16; x < state.w; x += gap) {
+            const dx = state.px - x, dy = state.py - y;
+            const d = Math.hypot(dx, dy);
+            let a = -Math.PI / 2 + Math.sin(x * 0.03 + t) * 0.14;
+            let e = 0;
+            if (d < 130) { e = 1 - d / 130; a = Math.atan2(dy, dx) + (state.down ? 1.1 : 0); }
+            const nx = Math.cos(a) * 8, ny = Math.sin(a) * 8;
+            ctx.beginPath(); ctx.moveTo(x - nx * 0.6, y - ny * 0.6); ctx.lineTo(x, y);
+            ctx.strokeStyle = 'rgba(148,226,213,0.22)'; ctx.lineWidth = 1; ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + nx, y + ny);
+            ctx.strokeStyle = e > 0.2 ? `rgba(255,90,31,${0.45 + e * 0.55})` : 'rgba(255,90,31,0.3)';
+            ctx.lineWidth = 1.2 + e; ctx.stroke();
+          }
+        }
+      } else if (currentTab === 'result') {
+        posterFx.fit();
+        const { ctx, state } = posterFx;
+        ctx.clearRect(0, 0, state.w, state.h);
+        for (let r = 0; r < 11; r++) {
+          const y0 = (state.h / 10) * r;
+          ctx.beginPath();
+          for (let x = 0; x <= state.w; x += 16) {
+            let y = y0 + Math.cos(x * 0.02 + t * 0.8 + r * 0.7) * 9;
+            const d = Math.hypot(x - state.px, y - state.py);
+            if (d < 95) y += (1 - d / 95) * 14;
+            if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = r % 3 === 0 ? 'rgba(192,38,211,0.28)' : 'rgba(148,226,213,0.12)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      }
+    }
+    joinFx.fit();
+    requestAnimationFrame(drawAll);
+
+    // 真实 3 秒长按 HoldButton
+    const hBtn = document.getElementById('mobile-hold');
+    const hFill = document.getElementById('mobile-hold-fill');
+    const hStripe = document.getElementById('mobile-hold-stripe');
+    const hText = document.getElementById('mobile-hold-text');
+    let hRaf = null, hStart = 0;
+    function stopHold(msg) {
+      if (hRaf) cancelAnimationFrame(hRaf);
+      hRaf = null;
+      hFill.style.transform = 'scaleX(0)';
+      hStripe.classList.add('hidden');
+      hText.textContent = msg || '确认成绩（长按 3 秒）';
+    }
+    hBtn.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary || e.button !== 0) return;
+      hBtn.setPointerCapture(e.pointerId);
+      hStart = performance.now();
+      hStripe.classList.remove('hidden');
+      const step = (now) => {
+        const el = now - hStart;
+        const pct = Math.min(1, el / 3000);
+        hFill.style.transform = `scaleX(${pct})`;
+        if (pct < 1) {
+          hText.textContent = `继续按住… 剩余 ${Math.ceil((3000 - el) / 1000)} 秒`;
+          hRaf = requestAnimationFrame(step);
+        } else {
+          hRaf = null;
+          hStripe.classList.add('hidden');
+          hText.textContent = '✓ 成绩已确认';
+        }
+      };
+      hRaf = requestAnimationFrame(step);
+    });
+    hBtn.addEventListener('pointerup', () => { if (hRaf) stopHold(); });
+    hBtn.addEventListener('pointercancel', () => stopHold());
+    hBtn.addEventListener('pointerleave', () => { if (hRaf) stopHold('已移出，长按已取消'); });
+  </script>
+</body>
+</html>
