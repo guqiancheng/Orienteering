@@ -289,6 +289,28 @@ export function TacticalCanvasField({
       }
     }
 
+    function traceLoupePath(
+      target: CanvasRenderingContext2D,
+      cx: number,
+      cy: number,
+      radius: number,
+      t: number,
+      pressed: boolean,
+    ) {
+      target.beginPath();
+      for (let i = 0; i <= 48; i += 1) {
+        const a = (i / 48) * Math.PI * 2;
+        const wob =
+          Math.sin(a * 4 + t * 2.4) * (pressed ? 8 : 3) +
+          Math.cos(a * 3 - t * 1.7) * 3;
+        const px = cx + Math.cos(a) * (radius + wob);
+        const py = cy + Math.sin(a) * (radius + wob);
+        if (i === 0) target.moveTo(px, py);
+        else target.lineTo(px, py);
+      }
+      target.closePath();
+    }
+
     function drawXRay(t: number) {
       if (!ctx) return;
       pointer.loupeR += (pointer.targetLoupeR - pointer.loupeR) * 0.14;
@@ -310,19 +332,7 @@ export function TacticalCanvasField({
       }
 
       ctx.save();
-      ctx.beginPath();
-      for (let i = 0; i <= 48; i += 1) {
-        const a = (i / 48) * Math.PI * 2;
-        const wob =
-          Math.sin(a * 4 + t * 2.4) * (pointer.down ? 8 : 3) +
-          Math.cos(a * 3 - t * 1.7) * 3;
-        const px = pointer.x + Math.cos(a) * (radius + wob);
-        const py = pointer.y + Math.sin(a) * (radius + wob);
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.save();
+      traceLoupePath(ctx, pointer.x, pointer.y, radius, t, pointer.down);
       ctx.clip();
 
       ctx.fillStyle = '#f4f1ea';
@@ -375,10 +385,10 @@ export function TacticalCanvasField({
       }
 
       ctx.restore();
+      traceLoupePath(ctx, pointer.x, pointer.y, radius, t, pointer.down);
       ctx.strokeStyle = '#c026d3';
       ctx.lineWidth = 2;
       ctx.stroke();
-      ctx.restore();
     }
 
     function draw(t: number) {

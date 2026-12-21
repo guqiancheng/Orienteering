@@ -183,4 +183,18 @@ describe('TacticalCanvasField', () => {
     expect(canvas?.getAttribute('data-canvas-variant')).toBe('terrain3d');
     expect(canvas?.getAttribute('data-canvas-active')).toBe('false');
   });
+
+  it('rebuilds the 48-segment loupe path before stroking the xray outer ring', () => {
+    act(() => {
+      root.render(<TacticalCanvasField variant="xray" paused />);
+    });
+    // traceLoupePath is called twice: once before clip(), once after restore() before #c026d3 stroke()
+    expect(mockCtx.closePath).toHaveBeenCalledTimes(2);
+    expect(mockCtx.strokeStyle).toBe('#c026d3');
+    const lastArcOrder = mockCtx.arc.mock.invocationCallOrder.at(-1) ?? 0;
+    const lastCloseOrder = mockCtx.closePath.mock.invocationCallOrder.at(-1) ?? 0;
+    const lastStrokeOrder = mockCtx.stroke.mock.invocationCallOrder.at(-1) ?? 0;
+    expect(lastCloseOrder).toBeGreaterThan(lastArcOrder);
+    expect(lastStrokeOrder).toBeGreaterThan(lastCloseOrder);
+  });
 });
