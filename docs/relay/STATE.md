@@ -23,5 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| DOCS-PLAYER-GUIDE-REFRESH | codex/docs-player-guide-refresh | C:/Users/Administrator/.codex/worktrees/docs-player-guide-refresh/Orienteering | ef84ccb | R1 | 已派发开发窗口 | — | — | 等待开发交付（模板 2） | 2026-12-21 |
-| — | — | — | — | — | 最近收口 | — | — | DOCS-ADMIN-GUIDE-REFRESH（b6994fd）已快速合入待清理；DOCS-FACTS-SYNC（bbde385）待清理 | 2026-12-21 |
+| — | — | — | — | — | 无在途任务 | — | — | T1（bbde385）/T2（b6994fd）/T3（e7da8b8）已快速合入待清理；T4 待派发 | 2026-12-21 |

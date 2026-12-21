@@ -26,6 +26,7 @@
   13. `V2-APP-BATTERY-PROMPT` R1 — 已注销 Git 工作树、分支 `codex/v2-app-battery-prompt` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-app-battery-prompt/Orienteering` 因 Windows 长路径残留，归属及清理由主控台复核。
   14. `DOCS-FACTS-SYNC` R1 — worktree `C:/Users/Administrator/.codex/worktrees/docs-facts-sync/Orienteering`（HEAD `5942d3c`，clean）、分支 `codex/docs-facts-sync`、收件箱 `docs/reviews/inbox/DOCS-FACTS-SYNC-R1-Gemini-161605.md`（快速合入 `bbde385`，待清理）。
   15. `DOCS-ADMIN-GUIDE-REFRESH` R1 — worktree `C:/Users/Administrator/.codex/worktrees/docs-admin-guide-refresh/Orienteering`（HEAD `8b745ce`，clean）、分支 `codex/docs-admin-guide-refresh`、收件箱 `docs/reviews/inbox/DOCS-ADMIN-GUIDE-REFRESH-R1-Gemini-163637.md`（快速合入 `b6994fd`，待清理）。
+  16. `DOCS-PLAYER-GUIDE-REFRESH` R1 — worktree `C:/Users/Administrator/.codex/worktrees/docs-player-guide-refresh/Orienteering`（HEAD `bcdf417`，clean）、分支 `codex/docs-player-guide-refresh`、收件箱 `docs/reviews/inbox/DOCS-PLAYER-GUIDE-REFRESH-R1-Gemini-164830.md`（快速合入 `e7da8b8`，待清理）。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
