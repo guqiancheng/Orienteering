@@ -2,8 +2,46 @@
 
 /* 亮块档：xray 纸质等高线透视镜为亮底，卡片采用更实的玻璃层与更强模糊保障文字对比度。 */
 .web-tactical[data-bg-variant="xray"] {
-  --tactical-glass: rgba(11, 20, 25, 0.60);
+  --tactical-glass: rgba(11, 20, 25, 0.62);
+  --tactical-glass-nested: rgba(16, 29, 36, 0.52);
   --tactical-glass-blur: 5px;
+}
+
+/* 瑞士图纸白 + X-Ray（赤霞红图）：亮底维持通透玻璃，不回落暗色玻璃值。 */
+.web-tactical[data-web-theme="light"][data-bg-variant="xray"] {
+  --tactical-glass: rgba(255, 255, 255, 0.34);
+  --tactical-glass-nested: rgba(255, 255, 255, 0.26);
+  --tactical-glass-blur: 3px;
+}
+
+/* 统一玻璃层工具类：一级外层面板 / 卡片内嵌套子卡 / 高对比控件底；变量来自 index.css，兜底值对齐暗色档。 */
+.tac-glass {
+  background: var(--tactical-glass, rgba(11, 20, 25, 0.32));
+  backdrop-filter: blur(var(--tactical-glass-blur, 3px));
+  -webkit-backdrop-filter: blur(var(--tactical-glass-blur, 3px));
+}
+
+.tac-glass-nested {
+  background: var(--tactical-glass-nested, rgba(16, 29, 36, 0.26));
+  backdrop-filter: blur(var(--tactical-glass-blur, 3px));
+  -webkit-backdrop-filter: blur(var(--tactical-glass-blur, 3px));
+}
+
+.tac-control-surface {
+  background: var(--tactical-control-bg, rgba(9, 18, 23, 0.90));
+}
+
+/* 悬停柔光投影跟随双主题：暗色深投影 + 主题强调描边，瑞士图纸白使用轻投影。 */
+.web-tactical {
+  --tac-hover-shadow:
+    0 22px 44px -20px rgba(0, 0, 0, 0.9),
+    0 0 0 1px var(--tactical-border-strong, rgba(16, 185, 129, 0.56));
+}
+
+.web-tactical[data-web-theme="light"] {
+  --tac-hover-shadow:
+    0 20px 38px -18px rgba(20, 20, 22, 0.24),
+    0 0 0 1px var(--tactical-border-strong, rgba(255, 77, 0, 0.62));
 }
 
 .tac-spotlight {
@@ -40,11 +78,31 @@
 
 @media (hover: hover) {
   .tac-spotlight--interactive:hover {
+    transform: translateY(-2px);
     border-color: var(--tactical-border-strong, rgba(16, 185, 129, 0.48));
     box-shadow:
       inset 0 1px 0 var(--tactical-highlight, rgba(181, 242, 228, 0.14)),
       0 0 0 1px rgba(16, 185, 129, 0.08),
       0 22px 48px -24px rgba(0, 0, 0, 0.9);
+  }
+}
+
+/* 小卡片悬停上浮：赛事列表小卡、点位绑定子卡等复用；大容器面板仅提亮边框，不套用本类。 */
+.tac-float-card {
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    background 200ms ease;
+}
+
+@media (hover: hover) {
+  .tac-float-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--tactical-border-strong, rgba(16, 185, 129, 0.56));
+    box-shadow:
+      inset 0 1px 0 var(--tactical-highlight, rgba(181, 242, 228, 0.16)),
+      var(--tac-hover-shadow, 0 22px 44px -20px rgba(0, 0, 0, 0.9));
   }
 }
 
@@ -247,10 +305,14 @@
   border-radius: var(--tactical-radius-card, 14px);
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent 55%),
-    var(--tactical-glass, rgba(11, 20, 25, 0.30));
+    var(--tactical-glass, rgba(11, 20, 25, 0.32));
   backdrop-filter: blur(var(--tactical-glass-blur, 3px));
   color: var(--tactical-ink, #f3f7f8);
   font-variant-numeric: tabular-nums;
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease,
+    box-shadow 180ms ease;
 }
 
 .tac-metric::before {
@@ -263,6 +325,22 @@
   border-radius: 0 0 2px 2px;
   background: var(--tac-metric-accent);
   box-shadow: 0 0 12px var(--tac-metric-accent);
+  transition: width 200ms ease, box-shadow 200ms ease;
+}
+
+@media (hover: hover) {
+  .tac-metric:hover {
+    transform: translateY(-2px);
+    border-color: var(--tactical-border-strong, rgba(16, 185, 129, 0.56));
+    box-shadow:
+      inset 0 1px 0 var(--tactical-highlight, rgba(181, 242, 228, 0.16)),
+      var(--tac-hover-shadow, 0 22px 44px -20px rgba(0, 0, 0, 0.9));
+  }
+
+  .tac-metric:hover::before {
+    width: 44px;
+    box-shadow: 0 0 16px var(--tac-metric-accent);
+  }
 }
 
 .tac-metric--default {
@@ -380,8 +458,17 @@
   .tac-spotlight,
   .tac-spotlight__glow,
   .tac-header-control,
-  .tac-tabs__link {
+  .tac-tabs__link,
+  .tac-metric,
+  .tac-metric::before,
+  .tac-float-card {
     transition: none;
+  }
+
+  .tac-spotlight--interactive:hover,
+  .tac-metric:hover,
+  .tac-float-card:hover {
+    transform: none;
   }
 
   .tac-status--pulsing .tac-status__dot::after {

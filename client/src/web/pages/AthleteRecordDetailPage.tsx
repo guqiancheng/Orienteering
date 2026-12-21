@@ -580,7 +580,7 @@ export function PersonalTrackCanvas({
 
   return (
     <div className="grid gap-3" data-testid="personal-track-canvas" data-no-canvas-drag>
-      <div className={online ? "relative overflow-hidden" : "relative overflow-hidden rounded-xl border border-tactical-border bg-tactical-surface-2"}>
+      <div className={online ? "relative overflow-hidden" : "relative overflow-hidden rounded-xl border border-tactical-border tac-glass-nested"}>
         <svg
           viewBox={`0 0 ${schematic.width} ${schematic.height}`}
           role="img"
@@ -716,7 +716,7 @@ export function PersonalTrackCanvas({
           检查点
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full border border-tactical-danger bg-tactical-surface-2" />
+          <span className="h-2.5 w-2.5 rounded-full border border-tactical-danger tac-control-surface" />
           停顿点
         </span>
         <span className="inline-flex items-center gap-1.5">
@@ -796,7 +796,7 @@ export function MiniPaceChart({
         preserveAspectRatio="none"
         role="img"
         aria-label="迷你配速变化条，点击可跳转回放时刻"
-        className="block h-10 w-full cursor-pointer rounded-md border border-tactical-divider bg-tactical-surface-2"
+        className="block h-10 w-full cursor-pointer rounded-md border border-tactical-divider tac-glass-nested"
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
           if (rect.width <= 0) return;
@@ -905,7 +905,7 @@ export function RecordReplayControls({
           data-testid="record-replay-speed"
           value={speed}
           onChange={(event) => onSpeedChange(Number(event.target.value) as ReplaySpeed)}
-          className="min-h-10 rounded-lg border border-tactical-border bg-tactical-surface-2 px-2 text-xs text-tactical-ink"
+          className="min-h-10 rounded-lg border border-tactical-border tac-control-surface px-2 text-xs text-tactical-ink"
         >
           {REPLAY_SPEED_OPTIONS.map((option) => (
             <option key={option} value={option}>
@@ -963,7 +963,7 @@ export interface RecordComparisonCardProps {
 
 function ComparisonStat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-tactical-divider bg-tactical-surface-2 p-3">
+    <div className="rounded-xl border border-tactical-divider tac-glass-nested p-3">
       <dt className="text-xs text-tactical-muted">{label}</dt>
       <dd className="mt-1 text-lg font-bold tabular-nums text-tactical-ink">{value}</dd>
     </div>
@@ -1205,7 +1205,7 @@ export function RecordReviewSection({
       </div>
 
       {hasNotes ? (
-        <dl className="grid gap-2 rounded-xl border border-tactical-divider bg-tactical-surface-2 p-3 text-sm">
+        <dl className="grid gap-2 rounded-xl border border-tactical-divider tac-glass-nested p-3 text-sm">
           {review.clock_review_note?.trim() ? (
             <div className="grid gap-1">
               <dt className="text-xs font-bold text-tactical-muted">核时备注</dt>
@@ -1229,7 +1229,7 @@ export function RecordReviewSection({
         <p className="text-sm leading-6 text-tactical-muted">该记录无核时异常或申诉备注。</p>
       )}
 
-      <div className="grid gap-3 rounded-xl border border-tactical-divider bg-tactical-surface-2 p-4">
+      <div className="grid gap-3 rounded-xl border border-tactical-divider tac-glass-nested p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-bold text-tactical-ink">单人战报 PNG</h3>
@@ -1272,7 +1272,7 @@ export function RecordReviewSection({
                 data-testid="record-poster-image"
                 src={posterUrl}
                 alt="单人战报 PNG 预览"
-                className="mx-auto max-h-[560px] w-auto max-w-full rounded-lg border border-tactical-border bg-tactical-surface-2"
+                className="mx-auto max-h-[560px] w-auto max-w-full rounded-lg border border-tactical-border tac-glass-nested"
               />
             ) : (
               <p className="text-xs leading-5 text-tactical-muted">
@@ -1816,7 +1816,7 @@ export function AthleteRecordDetailPage() {
             <p
               role="alert"
               data-testid="record-detail-error"
-              className="flex items-start gap-2 rounded-xl border border-tactical-danger bg-tactical-surface-2 p-3 text-sm font-bold text-tactical-danger"
+              className="flex items-start gap-2 rounded-xl border border-tactical-danger tac-control-surface p-3 text-sm font-bold text-tactical-danger"
             >
               <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
               {error}

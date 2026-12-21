@@ -838,7 +838,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
     <section
       ref={editorRef}
       aria-labelledby="image-editor-title"
-      className="flex h-full min-h-0 flex-1 flex-col bg-tactical-surface text-tactical-ink [&:fullscreen]:h-screen [&:fullscreen]:w-screen"
+      className="tac-glass flex h-full min-h-0 flex-1 flex-col text-tactical-ink [&:fullscreen]:h-screen [&:fullscreen]:w-screen"
     >
       <header className="flex shrink-0 flex-col gap-2 border-b border-tactical-border bg-tactical-glass px-4 py-3 backdrop-blur-xl sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -887,7 +887,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                 className={`rounded-lg border px-2.5 py-1.5 font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus disabled:opacity-50 ${
                   placeKind === option.kind
                     ? 'border-tactical-accent bg-[var(--tactical-accent-soft,rgba(217,70,239,0.14))] text-tactical-accent'
-                    : 'border-tactical-border bg-tactical-surface-2 text-tactical-muted hover:text-tactical-ink'
+                    : 'border-tactical-border tac-control-surface text-tactical-muted hover:text-tactical-ink'
                 }`}
                 onClick={() => setPlaceKind(option.kind)}
               >
@@ -897,7 +897,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
           </div>
 
           {finishedMode ? (
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-tactical-border bg-tactical-surface-2 px-2.5 py-1.5 font-bold text-tactical-ink">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-tactical-border tac-control-surface px-2.5 py-1.5 font-bold text-tactical-ink">
               <input
                 id="image-preview-toggle"
                 type="checkbox"
@@ -914,7 +914,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
             <button
               type="button"
               aria-label="缩小画布"
-              className="grid h-8 w-8 place-items-center rounded-lg border border-tactical-border bg-tactical-surface-2 text-tactical-ink hover:border-tactical-border-strong disabled:opacity-50"
+              className="grid h-8 w-8 place-items-center rounded-lg border border-tactical-border tac-control-surface text-tactical-ink hover:border-tactical-border-strong disabled:opacity-50"
               disabled={previewActive || view.zoom <= 1}
               onClick={() => zoomBy(1 / 1.25)}
             >
@@ -923,7 +923,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
             <button
               type="button"
               aria-label="放大画布"
-              className="grid h-8 w-8 place-items-center rounded-lg border border-tactical-border bg-tactical-surface-2 text-tactical-ink hover:border-tactical-border-strong disabled:opacity-50"
+              className="grid h-8 w-8 place-items-center rounded-lg border border-tactical-border tac-control-surface text-tactical-ink hover:border-tactical-border-strong disabled:opacity-50"
               disabled={previewActive || view.zoom >= 8}
               onClick={() => zoomBy(1.25)}
             >
@@ -934,7 +934,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
               aria-label="适应窗口"
               title="适应窗口：重新计算并显示完整底图"
               data-testid="image-editor-fit-window"
-              className="grid h-8 w-8 place-items-center rounded-lg border border-tactical-border bg-tactical-surface-2 text-tactical-ink hover:border-tactical-border-strong disabled:opacity-50"
+              className="grid h-8 w-8 place-items-center rounded-lg border border-tactical-border tac-control-surface text-tactical-ink hover:border-tactical-border-strong disabled:opacity-50"
               disabled={previewActive}
               onClick={fitToWindow}
             >
@@ -946,7 +946,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
               aria-pressed={fullscreen}
               title={fullscreen ? '退出全屏' : '进入全屏查看底图'}
               data-testid="image-editor-fullscreen"
-              className="grid h-8 w-8 place-items-center rounded-lg border border-tactical-border bg-tactical-surface-2 text-tactical-ink hover:border-tactical-border-strong disabled:opacity-50"
+              className="grid h-8 w-8 place-items-center rounded-lg border border-tactical-border tac-control-surface text-tactical-ink hover:border-tactical-border-strong disabled:opacity-50"
               onClick={() => void toggleFullscreen()}
             >
               {fullscreen ? (
@@ -962,7 +962,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
               className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-bold disabled:opacity-50 ${
                 panMode
                   ? 'border-tactical-accent bg-[var(--tactical-accent-soft,rgba(217,70,239,0.14))] text-tactical-accent'
-                  : 'border-tactical-border bg-tactical-surface-2 text-tactical-muted hover:text-tactical-ink'
+                  : 'border-tactical-border tac-control-surface text-tactical-muted hover:text-tactical-ink'
               }`}
               onClick={() => setPanMode((current) => !current)}
             >
@@ -978,9 +978,9 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
         </div>
       </header>
 
-      <div className="grid shrink-0 gap-1.5 border-b border-tactical-border bg-tactical-surface px-4 py-2 text-xs leading-5 sm:px-6">
+      <div className="tac-glass grid shrink-0 gap-1.5 border-b border-tactical-border px-4 py-2 text-xs leading-5 sm:px-6">
         {!canEdit ? (
-          <p className="rounded-lg bg-tactical-surface-2 px-3 py-2 text-sm leading-6 text-tactical-ink">
+          <p className="tac-glass-nested rounded-lg px-3 py-2 text-sm leading-6 text-tactical-ink">
             赛事已发布或已结束，图片路线点位与坐标绑定已锁定。
           </p>
         ) : null}
@@ -1003,7 +1003,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
           <div
             role="status"
             data-testid="pending-survey-banner"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-tactical-amber bg-tactical-surface-2 px-3 py-2 text-sm text-tactical-amber"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-tactical-amber tac-control-surface px-3 py-2 text-sm text-tactical-amber"
           >
             <span className="flex items-center gap-2">
               <MapPin size={16} aria-hidden="true" />
@@ -1029,7 +1029,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
           <p
             role="status"
             data-testid="finished-preview-banner"
-            className="rounded-lg border border-tactical-accent/60 bg-tactical-surface-2 px-3 py-2 text-sm font-bold text-tactical-accent"
+            className="rounded-lg border border-tactical-accent/60 tac-control-surface px-3 py-2 text-sm font-bold text-tactical-accent"
           >
             出图实效预览：点圈与连线已透明，仅保留原图与分段距离；关闭「出图实效预览」后可继续布点与绑定。
           </p>
@@ -1038,7 +1038,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
           <p
             role="status"
             data-testid="editor-unbound-warning"
-            className="rounded-lg border border-tactical-amber bg-tactical-surface-2 px-3 py-2 text-sm text-tactical-amber"
+            className="rounded-lg border border-tactical-amber tac-control-surface px-3 py-2 text-sm text-tactical-amber"
           >
             当前有 {unboundLabels.length} 个路线点位待绑定真实坐标（{unboundLabels.join('、')}）。可保存草稿稍后补绑，但出图与发布前必须全部绑定。
           </p>
@@ -1274,10 +1274,10 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                       <li
                         key={view.key}
                         data-testid={`route-point-row-${view.shortLabel}`}
-                        className={`grid gap-2 rounded-xl border p-2.5 ${
+                        className={`tac-float-card grid gap-2 rounded-xl border p-2.5 ${
                           active
                             ? 'border-tactical-border-strong bg-[var(--tactical-accent-soft,rgba(217,70,239,0.14))]'
-                            : 'border-tactical-border bg-tactical-surface'
+                            : 'border-tactical-border tac-glass-nested'
                         }`}
                       >
                         <div className="flex items-start gap-2">
@@ -1333,7 +1333,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                             aria-label={`${view.label}真实坐标绑定`}
                             value={view.surveyPointId === null ? '' : String(view.surveyPointId)}
                             disabled={!canEdit || busy !== ''}
-                            className="min-h-9 w-full rounded-lg border border-tactical-border bg-tactical-surface-2 px-2 text-sm text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus disabled:opacity-50"
+                            className="min-h-9 w-full rounded-lg border border-tactical-border tac-control-surface px-2 text-sm text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus disabled:opacity-50"
                             onChange={(changeEvent) =>
                               handleBindingChange(view.key, changeEvent.target.value)
                             }
@@ -1409,7 +1409,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                   type="button"
                   aria-label="刷新采集点池"
                   disabled={surveyLoading || busy !== ''}
-                  className="inline-flex items-center gap-1 rounded-lg border border-tactical-border bg-tactical-surface-2 px-2 py-1 text-xs font-bold text-tactical-muted hover:text-tactical-ink disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg border border-tactical-border tac-control-surface px-2 py-1 text-xs font-bold text-tactical-muted hover:text-tactical-ink disabled:opacity-50"
                   onClick={() => setSurveyReloadToken((current) => current + 1)}
                 >
                   <RefreshCw size={13} aria-hidden="true" />
@@ -1427,7 +1427,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                     aria-label="选择手机采集集合"
                     value={surveyCollectionId === null ? '' : String(surveyCollectionId)}
                     disabled={busy !== ''}
-                    className="min-h-9 w-full rounded-lg border border-tactical-border bg-tactical-surface-2 px-2 text-sm text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus disabled:opacity-50"
+                    className="min-h-9 w-full rounded-lg border border-tactical-border tac-control-surface px-2 text-sm text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus disabled:opacity-50"
                     onChange={(changeEvent) =>
                       setSurveyCollectionId(
                         changeEvent.target.value === '' ? null : Number(changeEvent.target.value),
@@ -1471,10 +1471,10 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
                       <li
                         key={survey.id}
                         data-testid={`survey-point-${survey.id}`}
-                        className={`flex items-start justify-between gap-2 rounded-xl border p-2.5 ${
+                        className={`tac-float-card flex items-start justify-between gap-2 rounded-xl border p-2.5 ${
                           pending
-                            ? 'border-tactical-amber bg-tactical-surface-2'
-                            : 'border-tactical-border bg-tactical-surface'
+                            ? 'border-tactical-amber tac-control-surface'
+                            : 'border-tactical-border tac-glass-nested'
                         }`}
                       >
                         <div className="min-w-0">
@@ -1520,7 +1520,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
               )}
             </section>
 
-            <details className="rounded-xl border border-tactical-border bg-tactical-surface p-3">
+            <details className="rounded-xl border border-tactical-border tac-glass-nested p-3">
               <summary className="cursor-pointer text-sm font-bold text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus">
                 分段距离样式（展开编辑）
               </summary>
@@ -1546,7 +1546,7 @@ export function ImageCourseEditor({ event, onChanged }: ImageCourseEditorProps) 
 
       <footer
         aria-label="图片底图模式遥测"
-        className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-t border-tactical-border bg-tactical-surface px-4 py-2 text-xs backdrop-blur-xl"
+        className="tac-glass flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-t border-tactical-border px-4 py-2 text-xs"
       >
         <span className="text-tactical-muted">
           已绑真实坐标{' '}

@@ -192,7 +192,7 @@ export function EventCoursePage() {
           {error ? (
             <p
               role="alert"
-              className="relative z-10 shrink-0 border-b border-tactical-border bg-tactical-surface-2 px-4 py-2 text-sm font-bold text-tactical-danger sm:px-6"
+              className="relative z-10 shrink-0 border-b border-tactical-border tac-control-surface px-4 py-2 text-sm font-bold text-tactical-danger sm:px-6"
             >
               {error}
             </p>

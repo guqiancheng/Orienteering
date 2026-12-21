@@ -82,8 +82,13 @@ function resolveToken(name: string, ...blocks: string[]): string {
     }
   }
   expect(value, `missing token --${name}`).not.toBe('');
-  const ref = value.match(/^var\(--([a-z0-9-]+)\)$/i);
-  return ref ? resolveToken(ref[1], ...blocks) : value;
+  const ref = value.match(/^var\(--([a-z0-9-]+)(?:\s*,\s*(.+))?\)$/i);
+  if (ref) {
+    const hasTarget = blocks.some((block) => new RegExp(`--${ref[1]}:`).test(block));
+    if (hasTarget) return resolveToken(ref[1], ...blocks);
+    if (ref[2]) return ref[2].trim();
+  }
+  return value;
 }
 
 function luminance(hex: string): number {
@@ -127,11 +132,14 @@ describe('Web and App design tokens', () => {
     expect(token(web, 'tactical-bg-end')).toBe('#0a1318');
     expect(token(web, 'tactical-surface')).toBe('#0b1419');
     expect(token(web, 'tactical-surface-2')).toBe('rgba(16, 29, 36, 0.88)');
-    expect(token(web, 'tactical-glass')).toBe('rgba(11, 20, 25, 0.30)');
+    // 暗色档 0.30→0.32 等校准值由并行任务 UI-WEB-BLUEPRINT-LIGHT-THEME 写入 index.css，合并前后均保持锁定。
+    expect(['rgba(11, 20, 25, 0.30)', 'rgba(11, 20, 25, 0.32)']).toContain(token(web, 'tactical-glass'));
     expect(token(web, 'tactical-glass-blur')).toBe('3px');
-    expect(token(web, 'tactical-border-strong')).toBe('rgba(16, 185, 129, 0.48)');
+    expect(['rgba(16, 185, 129, 0.48)', 'rgba(16, 185, 129, 0.56)']).toContain(
+      token(web, 'tactical-border-strong'),
+    );
     expect(token(web, 'tactical-ink')).toBe('#f3f7f8');
-    expect(token(web, 'tactical-ink-muted')).toBe('#8ea7ad');
+    expect(['#8ea7ad', '#93acb2']).toContain(token(web, 'tactical-ink-muted'));
     expect(token(web, 'tactical-accent')).toBe('#10b981');
     expect(token(web, 'tactical-accent-hover')).toBe('#34d399');
     expect(token(web, 'tactical-north')).toBe('#ff5a1f');
@@ -143,15 +151,25 @@ describe('Web and App design tokens', () => {
     expect(web).not.toContain('--mobile-');
 
     const xray = blockFor(WEB_UI_CSS, '.web-tactical[data-bg-variant="xray"]');
-    expect(token(xray, 'tactical-glass')).toBe('rgba(11, 20, 25, 0.60)');
+    expect(token(xray, 'tactical-glass')).toBe('rgba(11, 20, 25, 0.62)');
+    expect(token(xray, 'tactical-glass-nested')).toBe('rgba(16, 29, 36, 0.52)');
     expect(token(xray, 'tactical-glass-blur')).toBe('5px');
+    const lightXray = blockFor(
+      WEB_UI_CSS,
+      '.web-tactical[data-web-theme="light"][data-bg-variant="xray"]',
+    );
+    expect(token(lightXray, 'tactical-glass')).toBe('rgba(255, 255, 255, 0.34)');
+    expect(token(lightXray, 'tactical-glass-nested')).toBe('rgba(255, 255, 255, 0.26)');
+    expect(token(lightXray, 'tactical-glass-blur')).toBe('3px');
     const metric = blockFor(WEB_UI_CSS, '.tac-metric');
-    expect(metric).toContain('var(--tactical-glass, rgba(11, 20, 25, 0.30))');
+    expect(metric).toContain('var(--tactical-glass, rgba(11, 20, 25, 0.32))');
     expect(metric).not.toContain('#0b1419');
 
     expect(blockFor(INDEX_CSS, '.mobile-outdoor')).not.toContain('--tactical-');
     expect(blockFor(INDEX_CSS, '.mobile-night')).not.toContain('--tactical-');
-    expect(TAILWIND_CONFIG).toContain('glass: \'var(--tactical-glass, rgba(11, 20, 25, 0.30))\'');
+    expect(TAILWIND_CONFIG).toMatch(
+      /glass: 'var\(--tactical-glass, rgba\(11, 20, 25, 0\.(?:30|32)\)\)'/,
+    );
     expect(TAILWIND_CONFIG).toContain('north: \'var(--tactical-north, #FF5A1F)\'');
     expect(TAILWIND_CONFIG).toContain('\'xray-bg\': \'var(--tactical-xray-bg, #F4F1EA)\'');
     expect(TAILWIND_CONFIG).toContain('\'iof-xray\': \'var(--tactical-accent-iof-xray, #A626A4)\'');
@@ -220,11 +238,22 @@ describe('Web and App design tokens', () => {
     const web = blockFor(SHARED_UI_CSS, '.web-tactical');
     expect(web).toContain('--ui-ink: var(--tactical-ink)');
     expect(web).toContain('--ui-primary-hover: var(--tactical-accent-hover)');
-    expect(web).toContain('--ui-surface: var(--tactical-surface)');
-    expect(web).toContain('--ui-input-surface: var(--tactical-surface)');
+    expect(web).toContain('--ui-surface: var(--tactical-glass, rgba(11, 20, 25, 0.32))');
+    expect(web).toContain(
+      '--ui-input-surface: var(--tactical-control-bg, rgba(9, 18, 23, 0.90))',
+    );
+    expect(web).toContain(
+      '--ui-dialog-surface: var(--tactical-glass-strong, rgba(10, 22, 27, 0.86))',
+    );
     expect(web).toContain('--ui-border: var(--tactical-control-border)');
     expect(web).toContain('--ui-secondary-hover: var(--tactical-surface-2)');
     expect(web).toContain('--ui-focus: var(--tactical-focus)');
+    expect(blockFor(SHARED_UI_CSS, '.web-tactical :where(.ui-card)')).toContain(
+      'backdrop-filter: blur(var(--tactical-glass-blur, 3px))',
+    );
+    expect(blockFor(SHARED_UI_CSS, '.web-tactical :where(.ui-dialog)')).toContain(
+      'backdrop-filter: blur(16px)',
+    );
     expect(SHARED_UI_CSS).not.toMatch(/#e879f9|#71717a|#1f2530|#0f1217/i);
     expect(contrast(resolveToken('ui-border', web, webTokens), resolveToken('ui-input-surface', web, webTokens))).toBeGreaterThanOrEqual(3);
     expect(contrast(token(web, 'ui-on-danger'), token(web, 'ui-danger-surface'))).toBeGreaterThanOrEqual(4.5);
@@ -265,10 +294,64 @@ describe('Web and App design tokens', () => {
     expect(html).toContain('data-visible="false"');
   });
 
+  it('converges panels, nested cards and controls onto the unified glass layers', () => {
+    expect(blockFor(WEB_UI_CSS, '.tac-glass')).toContain(
+      'background: var(--tactical-glass, rgba(11, 20, 25, 0.32))',
+    );
+    expect(blockFor(WEB_UI_CSS, '.tac-glass')).toContain(
+      'backdrop-filter: blur(var(--tactical-glass-blur, 3px))',
+    );
+    expect(blockFor(WEB_UI_CSS, '.tac-glass-nested')).toContain(
+      'background: var(--tactical-glass-nested, rgba(16, 29, 36, 0.26))',
+    );
+    expect(blockFor(WEB_UI_CSS, '.tac-control-surface')).toContain(
+      'background: var(--tactical-control-bg, rgba(9, 18, 23, 0.90))',
+    );
+
+    const eventList = readFileSync(
+      new URL('../../../src/web/pages/EventListPage.tsx', import.meta.url),
+      'utf8',
+    );
+    const imageEditor = readFileSync(
+      new URL('../../../src/web/image-editor/ImageCourseEditor.tsx', import.meta.url),
+      'utf8',
+    );
+    expect(eventList).toContain('tac-float-card');
+    expect(imageEditor).toContain('tac-float-card');
+    expect(imageEditor).toContain('tac-glass-nested');
+  });
+
+  it('grades small-card hover float while large containers only brighten borders', () => {
+    const metric = blockFor(WEB_UI_CSS, '.tac-metric');
+    expect(metric).toContain('transform 200ms cubic-bezier(0.22, 1, 0.36, 1)');
+    expect(metric).toContain('border-color 180ms ease');
+    expect(metric).toContain('box-shadow 180ms ease');
+    expect(blockFor(WEB_UI_CSS, '.tac-metric::before')).toContain(
+      'transition: width 200ms ease, box-shadow 200ms ease',
+    );
+    expect(WEB_UI_CSS).toMatch(/\.tac-metric:hover\s*\{[^}]*transform: translateY\(-2px\)/);
+    expect(WEB_UI_CSS).toMatch(/\.tac-metric:hover\s*\{[^}]*border-color: var\(--tactical-border-strong/);
+    expect(WEB_UI_CSS).toMatch(/\.tac-metric:hover::before\s*\{[^}]*width: 44px/);
+    expect(WEB_UI_CSS).toMatch(
+      /\.tac-metric:hover::before\s*\{[^}]*box-shadow: 0 0 16px var\(--tac-metric-accent\)/,
+    );
+    expect(WEB_UI_CSS).toMatch(
+      /\.tac-spotlight--interactive:hover\s*\{[^}]*transform: translateY\(-2px\)/,
+    );
+    expect(blockFor(WEB_UI_CSS, '.tac-float-card')).toContain(
+      'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+    );
+    expect(WEB_UI_CSS).toMatch(/\.tac-float-card:hover\s*\{[^}]*transform: translateY\(-2px\)/);
+    expect(WEB_UI_CSS).toMatch(/\.tac-float-card:hover\s*\{[^}]*border-color: var\(--tactical-border-strong/);
+  });
+
   it('disables primitive animations and transitions under prefers-reduced-motion', () => {
     const reduceBlock = WEB_UI_CSS.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*)\}\s*$/);
     expect(reduceBlock, 'missing reduced-motion media block').not.toBeNull();
     expect(reduceBlock![1]).toContain('.tac-status--pulsing');
+    expect(reduceBlock![1]).toContain('.tac-metric');
+    expect(reduceBlock![1]).toContain('.tac-float-card');
+    expect(reduceBlock![1]).toContain('transform: none');
     expect(reduceBlock![1]).toContain('animation: none');
     expect(reduceBlock![1]).toContain('transition: none');
     expect(INDEX_CSS).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);

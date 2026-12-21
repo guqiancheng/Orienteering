@@ -122,7 +122,7 @@ function LibraryThumb({ assetId, alt }: { assetId: number; alt: string }) {
     );
   }
   return (
-    <div className="grid h-28 w-full place-items-center rounded-lg border border-dashed border-tactical-border bg-tactical-surface-2 text-xs text-tactical-muted">
+    <div className="grid h-28 w-full place-items-center rounded-lg border border-dashed border-tactical-border tac-glass-nested text-xs text-tactical-muted">
       {failed ? '预览不可用' : '正在加载预览…'}
     </div>
   );
@@ -338,7 +338,7 @@ export function ImageMaterialsPanel({
 
       {image ? (
         <div className="grid gap-4 md:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
-          <div className="rounded-lg border border-tactical-border bg-tactical-surface-2 p-2">
+          <div className="rounded-lg border border-tactical-border tac-glass-nested p-2">
             {previewUrl ? (
               <img
                 src={previewUrl}
@@ -402,8 +402,8 @@ export function ImageMaterialsPanel({
                 key={mode}
                 className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${
                   renderMode === mode
-                    ? 'border-tactical-accent bg-tactical-surface-2'
-                    : 'border-[color:var(--ui-border)] bg-tactical-surface'
+                    ? 'border-tactical-accent tac-control-surface'
+                    : 'border-[color:var(--ui-border)] tac-glass-nested'
                 }`}
               >
                 <input
@@ -440,7 +440,7 @@ export function ImageMaterialsPanel({
 
       {isDraft ? (
         <div className="grid gap-3 md:grid-cols-2">
-          <div className="flex flex-col justify-between gap-3 rounded-lg border border-tactical-border bg-tactical-surface-2 p-3">
+          <div className="flex flex-col justify-between gap-3 rounded-lg border border-tactical-border tac-glass-nested p-3">
             <div>
               <p className="text-sm font-bold text-tactical-ink">方式 1：本地上传</p>
               <p className="mt-0.5 text-xs leading-5 text-tactical-muted">
@@ -449,7 +449,7 @@ export function ImageMaterialsPanel({
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <label
-                className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border-2 border-[color:var(--ui-border)] bg-tactical-surface px-3 text-sm font-bold text-tactical-ink hover:bg-tactical-surface-2 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-tactical-focus ${
+                className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border-2 border-[color:var(--ui-border)] tac-control-surface px-3 text-sm font-bold text-tactical-ink hover:bg-tactical-surface-2 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-tactical-focus ${
                   busy !== '' ? 'pointer-events-none opacity-50' : ''
                 }`}
               >
@@ -476,7 +476,7 @@ export function ImageMaterialsPanel({
               </Button>
             </div>
           </div>
-          <div className="flex flex-col justify-between gap-3 rounded-lg border border-tactical-accent/50 bg-tactical-surface-2 p-3">
+          <div className="flex flex-col justify-between gap-3 rounded-lg border border-tactical-accent/50 tac-glass-nested p-3">
             <div>
               <p className="text-sm font-bold text-tactical-ink">方式 2：从线上底图库导入</p>
               <p className="mt-0.5 text-xs leading-5 text-tactical-muted">
@@ -496,7 +496,7 @@ export function ImageMaterialsPanel({
       {image && isDraft ? (
         <section
           aria-labelledby="draft-survey-title"
-          className="grid gap-3 rounded-xl border border-tactical-border bg-tactical-surface-2 p-4 md:grid-cols-[auto_minmax(0,1fr)]"
+          className="grid gap-3 rounded-xl border border-tactical-border tac-glass-nested p-4 md:grid-cols-[auto_minmax(0,1fr)]"
         >
           <SurveyQr value={surveyPayload} label={`赛事 ${event.id} 的草稿采点二维码`} />
           <div className="grid content-start gap-2 text-sm leading-6">
@@ -514,7 +514,7 @@ export function ImageMaterialsPanel({
             {surveyAddressOmitted ? (
               <p
                 role="status"
-                className="rounded-lg border-2 border-tactical-amber bg-tactical-surface px-3 py-2 text-xs leading-5 text-tactical-amber"
+                className="rounded-lg border-2 border-tactical-amber tac-control-surface px-3 py-2 text-xs leading-5 text-tactical-amber"
               >
                 当前网页通过本机回环地址打开，手机无法直接访问。二维码仅含赛事 ID，App
                 沿用已配置的服务器地址：请确认 App 服务器地址指向本机局域网地址，或改用局域网 IP
@@ -554,8 +554,8 @@ export function ImageMaterialsPanel({
                 aria-pressed={libraryFilter === filter.value}
                 className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus ${
                   libraryFilter === filter.value
-                    ? 'border-tactical-accent bg-tactical-surface-2 text-tactical-accent'
-                    : 'border-tactical-border bg-tactical-surface text-tactical-muted hover:text-tactical-ink'
+                    ? 'border-tactical-accent tac-control-surface text-tactical-accent'
+                    : 'border-tactical-border tac-glass-nested text-tactical-muted hover:text-tactical-ink'
                 }`}
                 onClick={() => setLibraryFilter(filter.value)}
               >
@@ -591,7 +591,7 @@ export function ImageMaterialsPanel({
                 return (
                   <article
                     key={asset.id}
-                    className="flex flex-col justify-between gap-3 rounded-xl border border-tactical-border bg-tactical-surface-2 p-3"
+                    className="tac-float-card flex flex-col justify-between gap-3 rounded-xl border border-tactical-border tac-glass-nested p-3"
                   >
                     <div className="grid gap-2">
                       <LibraryThumb assetId={asset.id} alt={`底图库素材 ${asset.name}`} />

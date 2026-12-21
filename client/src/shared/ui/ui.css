@@ -122,7 +122,7 @@ button:where(.ui-button--secondary) :where(.ui-hold-progress) { background: var(
   --ui-primary: var(--tactical-accent);
   --ui-primary-hover: var(--tactical-accent-hover);
   --ui-on-primary: var(--tactical-on-accent);
-  --ui-surface: var(--tactical-surface);
+  --ui-surface: var(--tactical-glass, rgba(11, 20, 25, 0.32));
   --ui-ground: var(--tactical-bg);
   --ui-border: var(--tactical-control-border);
   --ui-danger: var(--tactical-danger);
@@ -133,7 +133,7 @@ button:where(.ui-button--secondary) :where(.ui-hold-progress) { background: var(
   --ui-focus: var(--tactical-focus);
   --ui-secondary-surface: var(--tactical-surface);
   --ui-secondary-hover: var(--tactical-surface-2);
-  --ui-input-surface: var(--tactical-surface);
+  --ui-input-surface: var(--tactical-control-bg, rgba(9, 18, 23, 0.90));
   --ui-border-card: var(--tactical-border);
   --ui-badge-bg: var(--tactical-surface-2);
   --ui-badge-success-bg: rgba(16, 185, 129, 0.16);
@@ -142,10 +142,18 @@ button:where(.ui-button--secondary) :where(.ui-hold-progress) { background: var(
   --ui-badge-danger-bg: rgba(248, 113, 113, 0.16);
   --ui-badge-danger-ink: #fca5a5;
   --ui-overlay: rgba(0, 0, 0, 0.72);
-  --ui-dialog-surface: var(--tactical-surface);
+  --ui-dialog-surface: var(--tactical-glass-strong, rgba(10, 22, 27, 0.86));
   --ui-dialog-ring: var(--tactical-border);
   --ui-progress: rgba(0, 0, 0, 0.22);
   --ui-progress-secondary: rgba(243, 247, 248, 0.14);
+}
+.web-tactical :where(.ui-card) {
+  backdrop-filter: blur(var(--tactical-glass-blur, 3px));
+  -webkit-backdrop-filter: blur(var(--tactical-glass-blur, 3px));
+}
+.web-tactical :where(.ui-dialog) {
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 .mobile-outdoor {
   --ui-ink: var(--mobile-ink);

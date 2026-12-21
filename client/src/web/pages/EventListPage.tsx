@@ -57,7 +57,7 @@ function MiniRouteTopology({
       viewBox="0 0 280 96"
       role="img"
       aria-label={`路线拓扑示意（非真实地图，${controlCount} 个打卡点）`}
-      className="h-40 w-full rounded-lg border border-tactical-border bg-tactical-surface-2"
+      className="h-40 w-full rounded-lg border border-tactical-border tac-glass-nested"
     >
       <defs>
         <pattern id={`route-grid-${eventId}`} width="16" height="16" patternUnits="userSpaceOnUse">
@@ -208,7 +208,7 @@ export function EventListPage() {
               状态筛选
               <select
                 id="event-status-filter"
-                className="min-h-[48px] rounded-lg border border-[color:var(--ui-border)] bg-tactical-surface-2 px-3 text-base text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                className="min-h-[48px] rounded-lg border border-[color:var(--ui-border)] tac-control-surface px-3 text-base text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
                 value={status}
                 onChange={(event) => setStatus(event.target.value as '' | EventStatus)}
               >
@@ -229,25 +229,25 @@ export function EventListPage() {
         {error ? (
           <p
             role="alert"
-            className="rounded-xl border border-tactical-danger bg-tactical-surface-2 px-4 py-3 text-sm font-bold text-tactical-danger"
+            className="rounded-xl border border-tactical-danger tac-control-surface px-4 py-3 text-sm font-bold text-tactical-danger"
           >
             {error}
           </p>
         ) : null}
 
         {loading ? (
-          <div className="rounded-xl border border-tactical-border bg-tactical-surface p-5">
+          <div className="rounded-xl border border-tactical-border tac-glass p-5">
             <StatusPulse label="正在加载赛事…" tone="idle" />
           </div>
         ) : events.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-tactical-border bg-tactical-surface p-6 text-sm leading-6 text-tactical-muted">
+          <p className="rounded-xl border border-dashed border-tactical-border tac-glass p-6 text-sm leading-6 text-tactical-muted">
             当前筛选条件下没有赛事。可新建赛事，或切换状态筛选。
           </p>
         ) : (
           <MotionGrid as="ul" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {events.map((event) => (
               <MotionGridItem as="li" key={event.id}>
-                <SpotlightCard className="flex h-full flex-col gap-4 p-5">
+                <SpotlightCard className="tac-float-card flex h-full flex-col gap-4 p-5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <StatusPulse
@@ -263,7 +263,7 @@ export function EventListPage() {
                         </Link>
                       </h2>
                     </div>
-                    <span className="shrink-0 rounded-md border border-tactical-border bg-tactical-surface-2 px-2 py-1 font-mono text-xs tabular-nums text-tactical-muted">
+                    <span className="shrink-0 rounded-md border border-tactical-border tac-control-surface px-2 py-1 font-mono text-xs tabular-nums text-tactical-muted">
                       #{event.id}
                     </span>
                   </div>

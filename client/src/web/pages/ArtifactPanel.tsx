@@ -229,13 +229,13 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
         <p
           role="status"
           data-testid="artifact-mock-warning"
-          className="rounded-lg border border-tactical-amber bg-tactical-surface-2 px-4 py-3 text-sm font-bold leading-6 text-tactical-amber"
+          className="rounded-lg border border-tactical-amber tac-control-surface px-4 py-3 text-sm font-bold leading-6 text-tactical-amber"
         >
           已显式启用本地流程模拟：出图、发布、撤回和下载均不写入后台，文件仅为占位内容，刷新后不能代表真实持久状态。
           正式联调与验收请关闭 VITE_ENABLE_ARTIFACT_MOCK。
         </p>
       ) : (
-        <p className="rounded-lg border border-tactical-border bg-tactical-surface-2 px-4 py-3 text-sm leading-6 text-tactical-muted">
+        <p className="rounded-lg border border-tactical-border tac-glass-nested px-4 py-3 text-sm leading-6 text-tactical-muted">
           出图、发布、撤回与文件下载均连接真实后台。页面显示的版本、状态、赛事码和二维码以最近一次持久化查询结果为准。
         </p>
       )}
@@ -278,7 +278,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
         <p
           role="status"
           data-testid="image-markers-incomplete"
-          className="rounded-lg border-2 border-tactical-amber bg-tactical-surface-2 p-3 text-sm leading-6 text-tactical-amber"
+          className="rounded-lg border-2 border-tactical-amber tac-control-surface p-3 text-sm leading-6 text-tactical-amber"
         >
           图片底图模式还有 {imageMarkersIncomplete}{' '}
           个点位未标圆心，生成产物已被拦截。请到图片编辑器逐个标注圆心后再出图。
@@ -289,7 +289,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
         <p
           role="status"
           data-testid="image-unbound-warning"
-          className="rounded-lg border-2 border-tactical-amber bg-tactical-surface-2 p-3 text-sm leading-6 text-tactical-amber"
+          className="rounded-lg border-2 border-tactical-amber tac-control-surface p-3 text-sm leading-6 text-tactical-amber"
         >
           图片底图模式还有 {imageUnboundCount} 个路线点位未绑定真实 GPS 坐标；出图与发布会被服务端拦截，请先到图片底图模式编辑器完成坐标绑定。
         </p>
@@ -330,7 +330,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
       {event.join_code && isPublished ? (
         <div
           data-testid="published-entry"
-          className="grid gap-3 rounded-lg border border-tactical-border bg-tactical-surface-2 p-4 text-sm leading-6"
+          className="grid gap-3 rounded-lg border border-tactical-border tac-glass-nested p-4 text-sm leading-6"
         >
           <p>
             赛事码{' '}
@@ -364,7 +364,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
       {event.join_code && isDraft ? (
         <p
           data-testid="unpublished-code"
-          className="rounded-lg border border-tactical-amber bg-tactical-surface-2 p-4 text-sm leading-6 text-tactical-amber"
+          className="rounded-lg border border-tactical-amber tac-control-surface p-4 text-sm leading-6 text-tactical-amber"
         >
           赛事已回到草稿状态，原赛事码 {event.join_code} 当前不可用于报名；重新发布后由后台恢复发布状态与二维码。
         </p>
@@ -372,7 +372,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
 
       <div
         data-testid="poster-panel"
-        className="grid gap-3 rounded-lg border border-tactical-border bg-tactical-surface-2 p-4"
+        className="grid gap-3 rounded-lg border border-tactical-border tac-glass-nested p-4"
       >
         <div>
           <h3 className="text-base font-bold">战报长图</h3>
@@ -434,7 +434,7 @@ export function ArtifactPanel({ event, onChanged }: ArtifactPanelProps) {
             {artifacts.map((descriptor) => (
               <li
                 key={descriptor.name}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-tactical-border bg-tactical-surface-2 p-3"
+                className="tac-float-card flex flex-wrap items-center justify-between gap-3 rounded-lg border border-tactical-border tac-glass-nested p-3"
               >
                 <div>
                   <p className="text-base font-bold">{ARTIFACT_LABELS[descriptor.name]}</p>

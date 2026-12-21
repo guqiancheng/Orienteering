@@ -144,7 +144,7 @@ export function EventDetailPage() {
       {error ? (
         <p
           role="alert"
-          className="rounded-xl border border-tactical-danger bg-tactical-surface-2 px-4 py-3 text-sm font-bold text-tactical-danger"
+          className="rounded-xl border border-tactical-danger tac-control-surface px-4 py-3 text-sm font-bold text-tactical-danger"
         >
           {error}
         </p>
@@ -257,7 +257,7 @@ export function EventDetailPage() {
             {isDraft ? (
               <EventSettingsForm event={event} onSaved={reload} />
             ) : (
-              <p className="rounded-xl border border-tactical-border bg-tactical-surface-2 px-4 py-3 text-sm leading-6 text-tactical-muted">
+              <p className="rounded-xl border border-tactical-border tac-glass-nested px-4 py-3 text-sm leading-6 text-tactical-muted">
                 赛事已发布或已结束，设置与路线已锁定。
               </p>
             )}
@@ -405,7 +405,7 @@ export function EventDetailPage() {
                   />
                 </div>
                 {!isDraft && (
-                  <p className="rounded-lg border border-tactical-border bg-tactical-surface-2 px-3 py-2 text-xs leading-5 text-tactical-muted">
+                  <p className="rounded-lg border border-tactical-border tac-glass-nested px-3 py-2 text-xs leading-5 text-tactical-muted">
                     当前赛事已锁定，可查看信息与产物下载；需要修改路线请先撤回发布。
                   </p>
                 )}
@@ -435,7 +435,7 @@ export function EventDetailPage() {
                   返回赛事列表
                 </Button>
               </SpotlightCard>
-              <p className="rounded-xl border border-tactical-border bg-tactical-surface px-4 py-3 text-xs leading-5 text-tactical-muted">
+              <p className="rounded-xl border border-tactical-border tac-glass-nested px-4 py-3 text-xs leading-5 text-tactical-muted">
                 路线版本 <strong className="tabular-nums text-tactical-ink">{event.course_revision}</strong>
                 {' · '}
                 产物版本{' '}
