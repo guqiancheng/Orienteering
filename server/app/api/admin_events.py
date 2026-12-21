@@ -867,10 +867,12 @@ def load_survey_collection(
 def get_event_route_preview_map(
     id: int,
     request: Request,
+    basemap_only: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> Response:
     """Fetch an AMap static tile fitted to the course bbox, draw the route overlay, and cache it."""
     import io
+    import json
     from pathlib import Path
     from PIL import Image, ImageDraw, ImageFont
 
@@ -893,9 +895,28 @@ def get_event_route_preview_map(
 
     settings: Settings = request.app.state.settings
     cache_dir = Path(settings.data_dir) / ".tmp" / "preview_cache"
-    cache_path = cache_dir / f"event_{event.id}_rev_{event.course_revision}.png"
-    if cache_path.is_file():
-        return Response(content=cache_path.read_bytes(), media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+    if basemap_only:
+        cache_path = cache_dir / f"event_{event.id}_rev_{event.course_revision}_base.png"
+        meta_path = cache_dir / f"event_{event.id}_rev_{event.course_revision}_base.json"
+        if cache_path.is_file() and meta_path.is_file():
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            return Response(
+                content=cache_path.read_bytes(),
+                media_type="image/png",
+                headers={
+                    "Cache-Control": "private, max-age=300",
+                    "Access-Control-Expose-Headers": "X-Map-Center-Lng, X-Map-Center-Lat, X-Map-Wm-Zoom, X-Map-Width, X-Map-Height",
+                    "X-Map-Center-Lng": str(meta["center_lng"]),
+                    "X-Map-Center-Lat": str(meta["center_lat"]),
+                    "X-Map-Wm-Zoom": str(meta["wm_zoom"]),
+                    "X-Map-Width": str(meta["width"]),
+                    "X-Map-Height": str(meta["height"]),
+                },
+            )
+    else:
+        cache_path = cache_dir / f"event_{event.id}_rev_{event.course_revision}.png"
+        if cache_path.is_file():
+            return Response(content=cache_path.read_bytes(), media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
 
     if not settings.amap_web_service_key:
         raise ApiError(503, "AMAP_KEY_MISSING", "AMAP_WEB_SERVICE_KEY is not configured")
@@ -924,6 +945,37 @@ def get_event_route_preview_map(
             static_map = client.fetch(center_lng, center_lat, zoom=chosen_zoom, scale=scale, size=logical_size)
     except AmapError as exc:
         raise ApiError(502, exc.code, exc.message) from exc
+
+    if basemap_only:
+        buf = io.BytesIO()
+        static_map.image.save(buf, format="PNG", optimize=True)
+        png_bytes = buf.getvalue()
+        meta = {
+            "center_lng": center_lng,
+            "center_lat": center_lat,
+            "wm_zoom": static_map.wm_zoom,
+            "width": static_map.width_px,
+            "height": static_map.height_px,
+        }
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            cache_path.write_bytes(png_bytes)
+            meta_path.write_text(json.dumps(meta), encoding="utf-8")
+        except OSError:
+            pass
+        return Response(
+            content=png_bytes,
+            media_type="image/png",
+            headers={
+                "Cache-Control": "private, max-age=300",
+                "Access-Control-Expose-Headers": "X-Map-Center-Lng, X-Map-Center-Lat, X-Map-Wm-Zoom, X-Map-Width, X-Map-Height",
+                "X-Map-Center-Lng": str(meta["center_lng"]),
+                "X-Map-Center-Lat": str(meta["center_lat"]),
+                "X-Map-Wm-Zoom": str(meta["wm_zoom"]),
+                "X-Map-Width": str(meta["width"]),
+                "X-Map-Height": str(meta["height"]),
+            },
+        )
 
     img = static_map.image.convert("RGBA")
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))

@@ -527,6 +527,42 @@ export async function fetchEventRoutePreviewMap(
   return response.blob();
 }
 
+export interface AnalysisBasemapImage {
+  blob: Blob;
+  centerLng: number;
+  centerLat: number;
+  wmZoom: number;
+  width: number;
+  height: number;
+}
+
+export async function fetchEventBasemapForAnalysis(
+  eventId: number,
+  courseRevision?: number,
+): Promise<AnalysisBasemapImage | null> {
+  const token = readAdminToken();
+  if (!token) return null;
+  const baseUrl = apiClient.buildUrl('/api/v1/admin/events/{id}', { id: eventId });
+  const revQuery = courseRevision != null ? `&rev=${courseRevision}` : '';
+  const url = `${baseUrl}/route-preview-map?basemap_only=1${revQuery}`;
+  const response = await globalThis.fetch(url, {
+    headers: {
+      Accept: 'image/png',
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  if (!response.ok) return null;
+  const centerLng = Number(response.headers.get('X-Map-Center-Lng'));
+  const centerLat = Number(response.headers.get('X-Map-Center-Lat'));
+  const wmZoom = Number(response.headers.get('X-Map-Wm-Zoom'));
+  const width = Number(response.headers.get('X-Map-Width'));
+  const height = Number(response.headers.get('X-Map-Height'));
+  if (![centerLng, centerLat, wmZoom, width, height].every(Number.isFinite) || width <= 0 || height <= 0) {
+    return null;
+  }
+  return { blob: await response.blob(), centerLng, centerLat, wmZoom, width, height };
+}
+
 export async function renderEventPoster(
   eventId: number,
   body: components['schemas']['EventPosterRequest'] = {},
@@ -634,9 +670,11 @@ export async function importAdminAthletes(file: File): Promise<AthleteImportResu
 
 export function deleteAdminAthleteTracks(
   athleteId: number,
+  adminPassword: string,
 ): Promise<DeleteAthleteTracksResult> {
   return apiClient.request('delete', '/api/v1/admin/athletes/{id}/tracks', {
     pathParams: { id: athleteId },
+    headers: { 'X-Admin-Password': adminPassword },
   });
 }
 

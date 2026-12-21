@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { fetchEventBasemapForAnalysis } from '../pages/adminApi';
 import {
   buildHeatmapCells,
   buildPolylinePoints,
@@ -16,9 +17,20 @@ import {
 } from './model';
 
 export interface CoachAnalysisMapEvent {
+  id?: number;
+  course_revision?: number;
   map_mode: 'ONLINE' | 'IMAGE';
   checkpoints?: Checkpoint[];
   image_meta?: ImageMeta | null;
+}
+
+function lngLatToWebMercatorPixel(lng: number, lat: number, wmZoom: number): { x: number; y: number } {
+  const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, lat));
+  const worldPx = 256 * Math.pow(2, wmZoom);
+  const sinLat = Math.sin((clampedLat * Math.PI) / 180);
+  const x = ((lng + 180) / 360) * worldPx;
+  const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * worldPx;
+  return { x, y };
 }
 
 export interface CoachAnalysisMapProps {
@@ -112,6 +124,42 @@ export function CoachAnalysisMap({
   const mapMode = event?.map_mode ?? (analysis.registration ? 'IMAGE' : 'ONLINE');
   const registration = analysis.registration ?? null;
   const registrationSummary = describeRegistration(mapMode, registration);
+
+  const [onlineBasemap, setOnlineBasemap] = useState<{
+    url: string;
+    centerLng: number;
+    centerLat: number;
+    wmZoom: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  useEffect(() => {
+    setOnlineBasemap(null);
+    if (mapMode !== 'ONLINE' || !event?.id) return undefined;
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    void fetchEventBasemapForAnalysis(event.id, event.course_revision)
+      .then((res) => {
+        if (cancelled || !res) return;
+        objectUrl = URL.createObjectURL(res.blob);
+        setOnlineBasemap({
+          url: objectUrl,
+          centerLng: res.centerLng,
+          centerLat: res.centerLat,
+          wmZoom: res.wmZoom,
+          width: res.width,
+          height: res.height,
+        });
+      })
+      .catch(() => {
+        // 静态底图不可用时自动回退至等距投影示意
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [mapMode, event?.id, event?.course_revision]);
 
   if (mapMode === 'IMAGE') {
     const imageMeta = event?.image_meta ?? null;
@@ -273,28 +321,54 @@ export function CoachAnalysisMap({
   }
 
   const frame = createAnalysisSchematicFrame(analysis);
+  const projectGcj = onlineBasemap
+    ? (lng: number, lat: number) => {
+        const c = lngLatToWebMercatorPixel(onlineBasemap.centerLng, onlineBasemap.centerLat, onlineBasemap.wmZoom);
+        const p = lngLatToWebMercatorPixel(lng, lat, onlineBasemap.wmZoom);
+        return {
+          x: p.x - c.x + onlineBasemap.width / 2,
+          y: p.y - c.y + onlineBasemap.height / 2,
+        };
+      }
+    : (lng: number, lat: number) => frame.project(lng, lat);
   const projectWgs = (lngWgs84: number, latWgs84: number) => {
     const [lng, lat] = wgs84ToGcj02(lngWgs84, latWgs84);
-    return frame.project(lng, lat);
+    return projectGcj(lng, lat);
   };
-  const hotspotRadius = Math.min(8, Math.max(2.5, Math.min(frame.width, frame.height) / 25));
+  const viewWidth = onlineBasemap ? onlineBasemap.width : frame.width;
+  const viewHeight = onlineBasemap ? onlineBasemap.height : frame.height;
+  const hotspotRadius = onlineBasemap
+    ? Math.max(18, Math.min(34, viewWidth / 42))
+    : Math.min(8, Math.max(2.5, Math.min(frame.width, frame.height) / 25));
+  const checkpointRadius = onlineBasemap ? 14 : 2.2;
   return (
     <div className="grid gap-3" data-testid="coach-analysis-map" data-map-mode="ONLINE">
       <div className="relative overflow-hidden rounded-xl border border-tactical-border tac-glass-nested">
         <svg
-          viewBox={`0 0 ${frame.width} ${frame.height}`}
+          viewBox={`0 0 ${viewWidth} ${viewHeight}`}
           role="img"
-          aria-label="在线模式热力网格与轨迹示意叠图"
+          aria-label={onlineBasemap ? '在线模式高德底图与热力网格轨迹叠图' : '在线模式热力网格与轨迹示意叠图'}
           className="block h-auto w-full"
           style={{ maxHeight: 560 }}
         >
-          <rect x={0} y={0} width={frame.width} height={frame.height} fill="transparent" />
+          {onlineBasemap ? (
+            <image
+              href={onlineBasemap.url}
+              x={0}
+              y={0}
+              width={onlineBasemap.width}
+              height={onlineBasemap.height}
+              preserveAspectRatio="none"
+            />
+          ) : (
+            <rect x={0} y={0} width={viewWidth} height={viewHeight} fill="transparent" />
+          )}
           {heatmap && analysis.heatmap
             ? cells.map((cell) => {
                 const quad = heatmapCellQuad(
                   analysis.heatmap as NonNullable<typeof analysis.heatmap>,
                   cell,
-                  (lng, lat) => frame.project(lng, lat),
+                  projectGcj,
                 );
                 if (!quad) return null;
                 return (
@@ -320,8 +394,8 @@ export function CoachAnalysisMap({
                 data-preview-key={key}
                 points={points}
                 fill="none"
-                stroke={selected ? '#a626aa' : 'rgba(16, 185, 129, 0.65)'}
-                strokeWidth={selected ? 2 : 1}
+                stroke={selected ? '#a626aa' : 'rgba(16, 185, 129, 0.72)'}
+                strokeWidth={selected ? 2.5 : 1.5}
                 strokeLinejoin="round"
                 strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
@@ -329,7 +403,7 @@ export function CoachAnalysisMap({
             );
           })}
           {hotspots.map((hotspot, index) => {
-            const point = frame.project(hotspot.lng_gcj02, hotspot.lat_gcj02);
+            const point = projectGcj(hotspot.lng_gcj02, hotspot.lat_gcj02);
             return (
               <g
                 key={`${hotspot.lng_gcj02}-${hotspot.lat_gcj02}-${index}`}
@@ -341,7 +415,7 @@ export function CoachAnalysisMap({
                   r={hotspotRadius}
                   fill="rgba(239, 68, 68, 0.28)"
                   stroke="#ef4444"
-                  strokeWidth={1}
+                  strokeWidth={1.5}
                   vectorEffect="non-scaling-stroke"
                 />
                 <title>
@@ -352,16 +426,16 @@ export function CoachAnalysisMap({
           })}
           {(event?.checkpoints ?? []).map((checkpoint) => {
             if (checkpoint.lng_gcj02 == null || checkpoint.lat_gcj02 == null) return null;
-            const point = frame.project(checkpoint.lng_gcj02, checkpoint.lat_gcj02);
+            const point = projectGcj(checkpoint.lng_gcj02, checkpoint.lat_gcj02);
             return (
               <circle
                 key={`cp-${checkpoint.id}`}
                 cx={point.x}
                 cy={point.y}
-                r={2.2}
+                r={checkpointRadius}
                 fill="none"
                 stroke="#a626aa"
-                strokeWidth={1}
+                strokeWidth={onlineBasemap ? 2 : 1}
                 vectorEffect="non-scaling-stroke"
               />
             );
@@ -370,7 +444,9 @@ export function CoachAnalysisMap({
       </div>
       <MapLegend showRegistration={false} />
       <p className="text-xs leading-5 text-tactical-muted">
-        在线底图模式按 GCJ-02 经纬度等距投影作趋势示意；图片底图模式将按服务端像素配准矩阵叠加到图片底图。
+        {onlineBasemap
+          ? '已叠加高德静态底图（按 Web 墨卡托精确对齐热力网格、轨迹与点位）。'
+          : '在线底图模式按 GCJ-02 经纬度等距投影作趋势示意；图片底图模式将按服务端像素配准矩阵叠加到图片底图。'}
       </p>
     </div>
   );

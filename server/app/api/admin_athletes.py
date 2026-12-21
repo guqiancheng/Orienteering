@@ -355,7 +355,13 @@ def update_admin_athlete(
 def delete_admin_athlete_tracks(
     id: int, request: Request, db: Db
 ) -> DeleteAthleteTracksResponse:
+    import hmac
+
     require_admin(request)
+    settings = request.app.state.settings
+    provided_password = request.headers.get("X-Admin-Password") or ""
+    if not provided_password or not hmac.compare_digest(provided_password, settings.admin_password):
+        raise ApiError(403, "ADMIN_PASSWORD_INVALID", "管理员密码错误或未填写，已取消删除轨迹")
     with _write_transaction(db):
         _get_athlete(db, id)
         race_runs = list(db.scalars(select(Run).where(Run.athlete_id == id)))

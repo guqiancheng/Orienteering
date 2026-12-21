@@ -290,6 +290,8 @@ export function CoachAnalysisPage() {
                       event={
                         event
                           ? {
+                              id: event.id,
+                              course_revision: event.course_revision,
                               map_mode: event.map_mode,
                               checkpoints: event.checkpoints,
                               image_meta: event.image_meta,

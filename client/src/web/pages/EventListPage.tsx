@@ -149,7 +149,6 @@ export function EventListPage() {
     void load(status);
   }, [load, status]);
 
-  const filterLabel = FILTERS.find((filter) => filter.value === status)?.label ?? '全部状态';
   const publishedCount = events.filter((event) => event.status === 'PUBLISHED').length;
   const draftCount = events.filter((event) => event.status === 'DRAFT').length;
   const totalRegistered = events.reduce((sum, event) => sum + event.registered_count, 0);
@@ -172,27 +171,60 @@ export function EventListPage() {
     >
       <div className="grid gap-6">
         <MotionGrid aria-label="赛事态势" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <MotionGridItem><MetricTile
-            label="赛事总数"
-            value={events.length}
-            unit="场"
-            hint={`当前筛选范围：${filterLabel}`}
-            tone="magenta"
-          /></MotionGridItem>
-          <MotionGridItem><MetricTile
-            label="已发布"
-            value={publishedCount}
-            unit="场"
-            hint="可扫码报名与下载赛事二维码"
-            tone="green"
-          /></MotionGridItem>
-          <MotionGridItem><MetricTile
-            label="草稿"
-            value={draftCount}
-            unit="场"
-            hint="可继续选点、出图与调整设置"
-            tone="amber"
-          /></MotionGridItem>
+          <MotionGridItem>
+            <button
+              type="button"
+              aria-pressed={status === ''}
+              onClick={() => setStatus('')}
+              className="block w-full rounded-[var(--tactical-radius-card,14px)] text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+            >
+              <MetricTile
+                label="赛事总数"
+                value={events.length}
+                unit="场"
+                hint={status === '' ? '当前：全部状态' : '点击切换为全部状态'}
+                tone="magenta"
+                interactive
+                active={status === ''}
+              />
+            </button>
+          </MotionGridItem>
+          <MotionGridItem>
+            <button
+              type="button"
+              aria-pressed={status === 'PUBLISHED'}
+              onClick={() => setStatus('PUBLISHED')}
+              className="block w-full rounded-[var(--tactical-radius-card,14px)] text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+            >
+              <MetricTile
+                label="已发布"
+                value={publishedCount}
+                unit="场"
+                hint={status === 'PUBLISHED' ? '当前筛选：已发布' : '点击仅查看已发布赛事'}
+                tone="green"
+                interactive
+                active={status === 'PUBLISHED'}
+              />
+            </button>
+          </MotionGridItem>
+          <MotionGridItem>
+            <button
+              type="button"
+              aria-pressed={status === 'DRAFT'}
+              onClick={() => setStatus('DRAFT')}
+              className="block w-full rounded-[var(--tactical-radius-card,14px)] text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+            >
+              <MetricTile
+                label="草稿"
+                value={draftCount}
+                unit="场"
+                hint={status === 'DRAFT' ? '当前筛选：草稿' : '点击仅查看草稿赛事'}
+                tone="amber"
+                interactive
+                active={status === 'DRAFT'}
+              />
+            </button>
+          </MotionGridItem>
           <MotionGridItem><MetricTile
             label="累计报名"
             value={totalRegistered}

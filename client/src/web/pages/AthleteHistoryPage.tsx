@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Activity, ArrowLeft, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
-import { Badge, Button, Card, Dialog } from '../../shared/ui';
+import { Badge, Button, Card, Dialog, Input } from '../../shared/ui';
 import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard } from '../ui';
 import { WEB_ROUTES, athleteRecordDetailPath } from '../paths';
 import { AdminLayout } from './AdminLayout';
@@ -243,6 +243,8 @@ export function AthleteHistoryPage() {
   const [notice, setNotice] = useState('');
   const [kindFilter, setKindFilter] = useState<AthleteKindFilter>('ALL');
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deletePasswordError, setDeletePasswordError] = useState('');
   const [deleting, setDeleting] = useState(false);
 
   const athleteId =
@@ -306,20 +308,28 @@ export function AthleteHistoryPage() {
 
   const handleDeleteTracks = useCallback(async () => {
     if (!history || deleting) return;
+    const pwd = deletePassword.trim();
+    if (!pwd) {
+      setDeletePasswordError('请输入管理员密码以确认删除。');
+      return;
+    }
     setDeleting(true);
     setError('');
+    setDeletePasswordError('');
     setNotice('');
     try {
-      const result = await deleteAdminAthleteTracks(history.athlete_id);
+      const result = await deleteAdminAthleteTracks(history.athlete_id, pwd);
       setNotice(`已删除该队员的个人轨迹分段 ${result.deleted_segments} 段，成绩与打卡原片保持不变。`);
+      setDeletePassword('');
       setDeleteDialogOpen(false);
       await load();
     } catch (err) {
-      setError(reportFailure(err));
+      const message = reportFailure(err);
+      setDeletePasswordError(message);
     } finally {
       setDeleting(false);
     }
-  }, [deleting, history, load, reportFailure]);
+  }, [deletePassword, deleting, history, load, reportFailure]);
 
   return (
     <AdminLayout
@@ -552,7 +562,11 @@ export function AthleteHistoryPage() {
                   <Button
                     variant="danger"
                     disabled={loading || deleting || !history}
-                    onClick={() => setDeleteDialogOpen(true)}
+                    onClick={() => {
+                      setDeletePassword('');
+                      setDeletePasswordError('');
+                      setDeleteDialogOpen(true);
+                    }}
                   >
                     <Trash2 size={16} aria-hidden="true" />
                     删除个人轨迹
@@ -567,21 +581,58 @@ export function AthleteHistoryPage() {
       <Dialog
         open={deleteDialogOpen}
         onOpenChange={(open) => {
-          if (!deleting) setDeleteDialogOpen(open);
+          if (!deleting) {
+            setDeleteDialogOpen(open);
+            if (!open) {
+              setDeletePassword('');
+              setDeletePasswordError('');
+            }
+          }
         }}
         title={history ? `确认删除「${history.name}」的全部个人轨迹？` : '确认删除个人轨迹？'}
         description="将永久删除该队员名下全部正式赛与赛后训练的连续轨迹分段，操作不可恢复；成绩、名次、打卡原片与赛事记录不受影响。"
         initialFocusCancel
         actions={
-          <Button variant="danger" disabled={deleting} onClick={() => void handleDeleteTracks()}>
+          <Button
+            variant="danger"
+            disabled={deleting || !deletePassword.trim()}
+            onClick={() => void handleDeleteTracks()}
+          >
             <Trash2 size={16} aria-hidden="true" />
             {deleting ? '正在删除…' : '确认删除个人轨迹'}
           </Button>
         }
       >
-        <p className="text-sm leading-6 text-tactical-muted">
-          删除后受影响场次的轨迹状态重置为「无轨迹」，重复点击不会产生额外影响。
-        </p>
+        <div className="grid gap-3">
+          <p className="text-sm leading-6 text-tactical-muted">
+            删除后受影响场次的轨迹状态重置为「无轨迹」，重复点击不会产生额外影响。请输入管理员密码确认此危险操作：
+          </p>
+          <label className="grid gap-1.5 text-sm font-bold text-tactical-ink">
+            管理员密码
+            <Input
+              type="password"
+              autoComplete="current-password"
+              placeholder="请输入管理端登录密码"
+              value={deletePassword}
+              disabled={deleting}
+              aria-invalid={deletePasswordError ? true : undefined}
+              onChange={(event) => {
+                setDeletePassword(event.target.value);
+                if (deletePasswordError) setDeletePasswordError('');
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && deletePassword.trim() && !deleting) {
+                  void handleDeleteTracks();
+                }
+              }}
+            />
+          </label>
+          {deletePasswordError ? (
+            <p role="alert" className="text-sm font-bold text-tactical-danger">
+              {deletePasswordError}
+            </p>
+          ) : null}
+        </div>
       </Dialog>
     </AdminLayout>
   );

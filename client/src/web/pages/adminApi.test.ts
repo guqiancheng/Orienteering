@@ -184,7 +184,7 @@ describe('athlete admin endpoints', () => {
     await expect(updateAdminAthlete(5, { pin: '5678' })).resolves.toMatchObject({
       token_version: 2,
     });
-    await expect(deleteAdminAthleteTracks(5)).resolves.toMatchObject({ deleted_segments: 3 });
+    await expect(deleteAdminAthleteTracks(5, 'test-admin-password')).resolves.toMatchObject({ deleted_segments: 3 });
     await expect(getAdminAthleteHistory(5)).resolves.toMatchObject({
       athlete_id: 5,
       member_code: 'A001',
