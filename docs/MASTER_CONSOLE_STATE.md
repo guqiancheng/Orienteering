@@ -29,6 +29,7 @@
   16. `DOCS-PLAYER-GUIDE-REFRESH` R1 — worktree `C:/Users/Administrator/.codex/worktrees/docs-player-guide-refresh/Orienteering`（HEAD `bcdf417`，clean）、分支 `codex/docs-player-guide-refresh`、收件箱 `docs/reviews/inbox/DOCS-PLAYER-GUIDE-REFRESH-R1-Gemini-164830.md`（快速合入 `e7da8b8`，待清理）。
   17. `DOCS-SHOTS-2X-UNIFY` R1 — worktree `C:/Users/Administrator/.codex/worktrees/docs-shots-2x-unify/Orienteering`（HEAD `747d6ba`，clean）、分支 `codex/docs-shots-2x-unify`、收件箱 `docs/reviews/inbox/DOCS-SHOTS-2X-UNIFY-R1-Gemini-183258.md`（快速合入 `df42a78`，待清理）。
   18. `UI-FOUNDATION-POLISH` R1 — worktree `C:/Users/Administrator/.codex/worktrees/ui-foundation-polish/Orienteering`（HEAD `10deb91`，clean）、分支 `codex/ui-foundation-polish`、收件箱 `docs/reviews/inbox/`（2 份 R1 报告，采纳 `UI-FOUNDATION-POLISH-R1-Neon-192200.md`，快速合入 `682ca2a`，待清理）。
+  19. `UI-WEB-MAPSTUDIO-POLISH` R1 — worktree `C:/Users/Administrator/.codex/worktrees/ui-web-mapstudio-polish/Orienteering`（HEAD `a55d1a8`，clean）、分支 `codex/ui-web-mapstudio-polish`、收件箱 `docs/reviews/inbox/UI-WEB-MAPSTUDIO-POLISH-R1-Gemini-193333.md`（快速合入 `7da6b1a`，待清理）。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
