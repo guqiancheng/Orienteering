@@ -147,4 +147,19 @@ describe('TacticalSelect', () => {
     });
     expect(trigger().getAttribute('aria-expanded')).toBe('false');
   });
+
+  it('portals listbox into nearest .web-tactical ancestor when body lacks it', () => {
+    expect(document.body.classList.contains('web-tactical')).toBe(false);
+    act(() => {
+      root.render(
+        <div className="web-tactical" data-testid="tactical-scope">
+          <Harness onChangeSpy={vi.fn()} />
+        </div>,
+      );
+    });
+    const scope = container.querySelector('[data-testid="tactical-scope"]') as HTMLElement;
+    const menu = listbox();
+    expect(scope.contains(menu)).toBe(true);
+    expect(menu.parentElement).toBe(scope);
+  });
 });

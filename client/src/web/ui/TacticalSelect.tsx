@@ -59,7 +59,7 @@ export function TacticalSelect({
 }: TacticalSelectProps) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const [mounted, setMounted] = useState(false);
+  const [portalTarget, setPortalTarget] = useState<Element | null>(null);
   const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -86,7 +86,7 @@ export function TacticalSelect({
   }, []);
 
   useEffect(() => {
-    setMounted(true);
+    setPortalTarget(rootRef.current?.closest('.web-tactical') ?? document.body);
   }, []);
 
   const updateMenuPosition = useCallback(() => {
@@ -198,7 +198,7 @@ export function TacticalSelect({
       role="listbox"
       hidden={!open}
       aria-label={ariaLabel ?? title}
-      style={mounted ? menuStyle : undefined}
+      style={portalTarget ? menuStyle : undefined}
       className={cn(
         'z-50 w-max overflow-y-auto rounded-xl border border-[color:var(--tactical-border)] bg-[var(--tactical-glass-strong)] p-[5px] shadow-[0_14px_32px_-10px_rgba(0,0,0,0.55)] backdrop-blur-[14px]',
         menuClassName,
@@ -276,7 +276,7 @@ export function TacticalSelect({
           )}
         />
       </button>
-      {mounted ? createPortal(menu, document.body) : menu}
+      {portalTarget ? createPortal(menu, portalTarget) : menu}
     </div>
   );
 }
