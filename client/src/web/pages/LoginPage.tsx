@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Compass } from 'lucide-react';
 import { Button, Field } from '../../shared/ui';
-import { MotionGrid, MotionGridItem, SpotlightCard, StatusPulse, TopoBeamsBackground } from '../ui';
+import { MotionGrid, MotionGridItem, SpotlightCard, StatusPulse, TacticalCanvasField } from '../ui';
 import { WEB_ROUTES } from '../paths';
 import { describeApiError, loginAdmin } from './adminApi';
 
@@ -34,7 +34,7 @@ export function LoginPage() {
 
   return (
     <main className="web-tactical relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-tactical-bg px-4 py-12 font-tactical text-tactical-ink">
-      <TopoBeamsBackground className="opacity-90" />
+      <TacticalCanvasField variant="nighto" className="opacity-90" />
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-0"

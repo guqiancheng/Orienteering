@@ -434,6 +434,7 @@ export function AthletesPage() {
     <AdminLayout
       title="队员管理"
       description="维护队员模式账号：建档、编辑组别、停用/启用、重置口令与 CSV 批量导入，并可进入单人历次战绩趋势页。"
+      backgroundVariant="compass"
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <Button

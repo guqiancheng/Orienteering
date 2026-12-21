@@ -1,0 +1,488 @@
+import { useEffect, useRef } from 'react';
+import { cn } from './cn';
+import { useTacticalReducedMotion } from './useTacticalReducedMotion';
+import './web-ui.css';
+
+export type TacticalCanvasVariant = 'nighto' | 'terrain3d' | 'compass' | 'xray';
+
+export interface TacticalCanvasFieldProps {
+  variant?: TacticalCanvasVariant;
+  className?: string;
+  paused?: boolean;
+}
+
+const SKIP_INTERACTIVE_SELECTOR =
+  'button, input, textarea, select, a, label, [role="dialog"], [data-no-canvas-drag]';
+
+interface ControlPoint {
+  code: string;
+  x: number;
+  y: number;
+}
+
+interface Ping {
+  x: number;
+  y: number;
+  r: number;
+  alpha: number;
+}
+
+interface Wave {
+  x: number;
+  y: number;
+  r: number;
+  amp: number;
+  life: number;
+}
+
+function seedControls(width: number, height: number): ControlPoint[] {
+  const controls: ControlPoint[] = [];
+  for (let i = 0; i < 10; i += 1) {
+    controls.push({
+      code: String(31 + i),
+      x: (0.1 + ((i * 39) % 82) / 100) * width,
+      y: (0.2 + ((i * 57) % 68) / 100) * height,
+    });
+  }
+  return controls;
+}
+
+export function TacticalCanvasField({
+  variant = 'terrain3d',
+  className,
+  paused = false,
+}: TacticalCanvasFieldProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const reducedMotion = useTacticalReducedMotion();
+  const inactive = paused || reducedMotion;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+
+    let width = canvas.clientWidth || window.innerWidth;
+    let height = canvas.clientHeight || window.innerHeight;
+    let controls = seedControls(width, height);
+    const pings: Ping[] = [];
+    const waves: Wave[] = [];
+    let yaw = 0.55;
+    let pitch = 0.62;
+    let frame = 0;
+    let time = 0;
+
+    const pointer = {
+      x: width * 0.52,
+      y: height * 0.5,
+      px: width * 0.52,
+      py: height * 0.5,
+      vx: 0,
+      vy: 0,
+      down: false,
+      ox: width * 0.52,
+      oy: height * 0.5,
+      loupeR: 110,
+      targetLoupeR: 110,
+    };
+
+    function getLocalPoint(clientX: number, clientY: number) {
+      if (!canvas) return { x: clientX, y: clientY };
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) {
+        return { x: clientX, y: clientY };
+      }
+      return {
+        x: clientX - rect.left,
+        y: clientY - rect.top,
+      };
+    }
+
+    function drawNightO(t: number) {
+      if (!ctx) return;
+      const beamR = pointer.down ? 320 : 220;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(pointer.x, pointer.y, beamR, 0, Math.PI * 2);
+      ctx.clip();
+
+      const gradient = ctx.createRadialGradient(pointer.x, pointer.y, 10, pointer.x, pointer.y, beamR);
+      gradient.addColorStop(0, pointer.down ? 'rgba(16,185,129,0.24)' : 'rgba(16,185,129,0.15)');
+      gradient.addColorStop(0.6, 'rgba(16,185,129,0.05)');
+      gradient.addColorStop(1, 'rgba(5,9,12,0)');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(pointer.x - beamR, pointer.y - beamR, beamR * 2, beamR * 2);
+
+      for (let r = 0; r < 18; r += 1) {
+        const y0 = (height / 17) * r;
+        ctx.beginPath();
+        for (let x = 0; x <= width; x += 28) {
+          const y =
+            y0 +
+            Math.sin(x * 0.006 + r * 0.7) * 24 +
+            Math.cos(x * 0.013 - r * 0.5 + t * 0.2) * 9;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = r % 3 === 0 ? 'rgba(52,211,153,0.42)' : 'rgba(148,226,213,0.18)';
+        ctx.lineWidth = r % 3 === 0 ? 1.4 : 1;
+        ctx.stroke();
+      }
+
+      for (const cp of controls) {
+        const d = Math.hypot(cp.x - pointer.x, cp.y - pointer.y);
+        if (d > beamR) continue;
+        const glow = 1 - d / beamR;
+        ctx.beginPath();
+        ctx.arc(cp.x, cp.y, 10, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 90, 31, ${0.4 + glow * 0.6})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = `rgba(255, 90, 31, ${0.5 + glow * 0.5})`;
+        ctx.beginPath();
+        ctx.arc(cp.x, cp.y, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(243,247,248,${0.5 + glow * 0.5})`;
+        ctx.font = 'bold 11px ui-monospace, monospace';
+        ctx.fillText(`#${cp.code}`, cp.x + 13, cp.y + 4);
+      }
+      ctx.restore();
+
+      if (pointer.down) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(pointer.ox, pointer.oy);
+        ctx.lineTo(pointer.x, pointer.y);
+        ctx.strokeStyle = '#ff5a1f';
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      for (let i = pings.length - 1; i >= 0; i -= 1) {
+        const p = pings[i];
+        p.r += 2.2;
+        p.alpha *= 0.955;
+        if (p.alpha < 0.02) {
+          pings.splice(i, 1);
+          continue;
+        }
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(52,211,153,${p.alpha})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+
+    function drawTerrain(t: number) {
+      if (!ctx) return;
+      const cols = 26;
+      const rows = 18;
+      const scale = Math.min(width, height) * 0.044;
+      const cx = width * 0.5;
+      const cy = height * 0.6;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+
+      for (let i = waves.length - 1; i >= 0; i -= 1) {
+        waves[i].r += 6;
+        waves[i].life *= 0.96;
+        if (waves[i].life < 0.02) waves.splice(i, 1);
+      }
+
+      const pts: Array<Array<{ x: number; y: number; elev: number }>> = [];
+      for (let r = 0; r < rows; r += 1) {
+        const row: Array<{ x: number; y: number; elev: number }> = [];
+        for (let c = 0; c < cols; c += 1) {
+          const gx = c - (cols - 1) / 2;
+          const gz = r - (rows - 1) / 2;
+          let elev =
+            Math.sin(gx * 0.35 + t * 0.55) * Math.cos(gz * 0.35 - t * 0.35) * 32 +
+            Math.sin((gx + gz) * 0.22) * 18;
+          const rx = gx * cosY - gz * sinY;
+          const rz = gx * sinY + gz * cosY;
+          const sx = cx + rx * scale * 1.15;
+          const baseSy = cy + rz * scale * pitch;
+          const pd = Math.hypot(sx - pointer.x, baseSy - pointer.y);
+          if (pd < 185) {
+            elev += Math.pow(1 - pd / 185, 2) * (pointer.down ? 72 : 34);
+          }
+          for (const w of waves) {
+            const wd = Math.hypot(sx - w.x, baseSy - w.y);
+            elev += Math.exp(-Math.pow((wd - w.r) / 36, 2)) * w.amp * w.life;
+          }
+          row.push({ x: sx, y: baseSy - elev, elev });
+        }
+        pts.push(row);
+      }
+
+      ctx.lineWidth = 1.1;
+      for (let r = 0; r < rows; r += 1) {
+        for (let c = 0; c < cols - 1; c += 1) {
+          const a = pts[r][c];
+          const b = pts[r][c + 1];
+          const h = Math.max(0, Math.min(1, (a.elev + 38) / 105));
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.strokeStyle =
+            h > 0.66
+              ? `rgba(255, 90, 31, ${0.22 + h * 0.52})`
+              : `rgba(16, 185, 129, ${0.12 + h * 0.36})`;
+          ctx.stroke();
+        }
+      }
+      for (let c = 0; c < cols; c += 1) {
+        for (let r = 0; r < rows - 1; r += 1) {
+          const a = pts[r][c];
+          const b = pts[r + 1][c];
+          const h = Math.max(0, Math.min(1, (a.elev + 38) / 105));
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.strokeStyle = `rgba(148, 226, 213, ${0.08 + h * 0.2})`;
+          ctx.stroke();
+        }
+      }
+    }
+
+    function drawCompass(t: number) {
+      if (!ctx) return;
+      const gap = 44;
+      const len = 12;
+      const influence = pointer.down ? 310 : 200;
+      for (let y = gap * 0.5; y < height; y += gap) {
+        for (let x = gap * 0.5; x < width; x += gap) {
+          const dx = pointer.x - x;
+          const dy = pointer.y - y;
+          const dist = Math.hypot(dx, dy);
+          let angle = -Math.PI / 2 + Math.sin(x * 0.01 + y * 0.01 + t * 0.8) * 0.1;
+          let energy = 0;
+          if (dist < influence) {
+            energy = Math.pow(1 - dist / influence, 1.5);
+            const target = Math.atan2(dy, dx) + (pointer.down ? Math.PI * 0.45 : 0);
+            let diff = target - angle;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            angle += diff * energy;
+          }
+          const nx = Math.cos(angle) * len;
+          const ny = Math.sin(angle) * len;
+          ctx.beginPath();
+          ctx.moveTo(x - nx * 0.65, y - ny * 0.65);
+          ctx.lineTo(x, y);
+          ctx.strokeStyle = `rgba(148, 226, 213, ${0.12 + energy * 0.25})`;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + nx, y + ny);
+          ctx.strokeStyle =
+            energy > 0.22
+              ? `rgba(255, 90, 31, ${0.4 + energy * 0.6})`
+              : 'rgba(255, 90, 31, 0.26)';
+          ctx.lineWidth = 1.2 + energy * 1.4;
+          ctx.stroke();
+        }
+      }
+    }
+
+    function drawXRay(t: number) {
+      if (!ctx) return;
+      pointer.loupeR += (pointer.targetLoupeR - pointer.loupeR) * 0.14;
+      const radius = pointer.loupeR;
+
+      ctx.strokeStyle = 'rgba(148, 226, 213, 0.05)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < width; x += 56) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+        ctx.stroke();
+      }
+      for (let y = 0; y < height; y += 56) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i <= 48; i += 1) {
+        const a = (i / 48) * Math.PI * 2;
+        const wob =
+          Math.sin(a * 4 + t * 2.4) * (pointer.down ? 8 : 3) +
+          Math.cos(a * 3 - t * 1.7) * 3;
+        const px = pointer.x + Math.cos(a) * (radius + wob);
+        const py = pointer.y + Math.sin(a) * (radius + wob);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.save();
+      ctx.clip();
+
+      ctx.fillStyle = '#f4f1ea';
+      ctx.fillRect(
+        pointer.x - radius - 20,
+        pointer.y - radius - 20,
+        (radius + 20) * 2,
+        (radius + 20) * 2,
+      );
+
+      for (let r = 0; r < 22; r += 1) {
+        const y0 = (height / 21) * r;
+        ctx.beginPath();
+        for (let x = 0; x <= width; x += 22) {
+          const y =
+            y0 +
+            Math.sin(x * 0.008 + r * 0.65) * 24 +
+            Math.cos(x * 0.015 - r * 0.8) * 11;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle =
+          r % 4 === 0 ? 'rgba(146, 64, 14, 0.42)' : 'rgba(146, 64, 14, 0.2)';
+        ctx.lineWidth = r % 4 === 0 ? 1.4 : 0.9;
+        ctx.stroke();
+      }
+
+      ctx.beginPath();
+      controls.forEach((cp, idx) => {
+        if (idx === 0) ctx.moveTo(cp.x, cp.y);
+        else ctx.lineTo(cp.x, cp.y);
+      });
+      ctx.strokeStyle = '#a626a4';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      for (const cp of controls) {
+        ctx.beginPath();
+        ctx.arc(cp.x, cp.y, 10, 0, Math.PI * 2);
+        ctx.fillStyle = '#f4f1ea';
+        ctx.fill();
+        ctx.strokeStyle = '#a626a4';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        ctx.fillStyle = '#a626a4';
+        ctx.font = 'bold 10px ui-monospace, monospace';
+        ctx.fillText(cp.code, cp.x - 6, cp.y + 3.5);
+      }
+
+      ctx.restore();
+      ctx.strokeStyle = '#c026d3';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function draw(t: number) {
+      if (!ctx || width <= 0 || height <= 0) return;
+      ctx.clearRect(0, 0, width, height);
+      if (variant === 'nighto') drawNightO(t);
+      else if (variant === 'terrain3d') drawTerrain(t);
+      else if (variant === 'compass') drawCompass(t);
+      else drawXRay(t);
+    }
+
+    function resize() {
+      if (!canvas || !ctx) return;
+      width = canvas.clientWidth || window.innerWidth;
+      height = canvas.clientHeight || window.innerHeight;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      controls = seedControls(width, height);
+      draw(time);
+    }
+
+    function onPointerDown(e: PointerEvent) {
+      if (e.target instanceof Element && e.target.closest(SKIP_INTERACTIVE_SELECTOR)) {
+        return;
+      }
+      const pt = getLocalPoint(e.clientX, e.clientY);
+      pointer.down = true;
+      pointer.ox = pointer.x = pointer.px = pt.x;
+      pointer.oy = pointer.y = pointer.py = pt.y;
+      if (variant === 'terrain3d') {
+        waves.push({ x: pt.x, y: pt.y, r: 10, amp: 28, life: 1 });
+      }
+      if (variant === 'xray') {
+        pointer.targetLoupeR = 230;
+      }
+    }
+
+    function onPointerMove(e: PointerEvent) {
+      const pt = getLocalPoint(e.clientX, e.clientY);
+      pointer.px = pointer.x;
+      pointer.py = pointer.y;
+      pointer.x = pt.x;
+      pointer.y = pt.y;
+      pointer.vx = pointer.x - pointer.px;
+      pointer.vy = pointer.y - pointer.py;
+
+      if (pointer.down && variant === 'terrain3d') {
+        yaw += pointer.vx * 0.004;
+        pitch = Math.max(0.35, Math.min(1.0, pitch + pointer.vy * 0.003));
+      }
+    }
+
+    function onPointerUp(e: PointerEvent) {
+      if (!pointer.down) return;
+      pointer.down = false;
+      const pt = getLocalPoint(e.clientX, e.clientY);
+      if (variant === 'nighto') {
+        pings.push({ x: pt.x, y: pt.y, r: 8, alpha: 1 });
+      } else if (variant === 'xray') {
+        pointer.targetLoupeR = 110;
+      }
+    }
+
+    function tick() {
+      time += 0.016;
+      draw(time);
+      frame = requestAnimationFrame(tick);
+    }
+
+    resize();
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
+    observer?.observe(canvas);
+    window.addEventListener('resize', resize);
+
+    if (!inactive) {
+      window.addEventListener('pointerdown', onPointerDown);
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerUp);
+      frame = requestAnimationFrame(tick);
+    }
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', resize);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      cancelAnimationFrame(frame);
+    };
+  }, [variant, inactive]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      data-canvas-variant={variant}
+      data-canvas-active={inactive ? 'false' : 'true'}
+      className={cn('tac-topo', className)}
+      aria-hidden="true"
+      tabIndex={-1}
+    />
+  );
+}

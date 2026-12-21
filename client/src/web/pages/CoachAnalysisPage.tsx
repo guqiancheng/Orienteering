@@ -175,6 +175,7 @@ export function CoachAnalysisPage() {
     <AdminLayout
       title="教练分析台"
       description="聚合正式赛/训练轨迹热力网格、IMAGE 像素配准精度、分段绕行系数与停顿热点，并按需懒加载完整分段回放。"
+      backgroundVariant="xray"
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -283,20 +284,22 @@ export function CoachAnalysisPage() {
                     正在加载赛事底图与点位…
                   </p>
                 ) : (
-                  <CoachAnalysisMap
-                    analysis={analysis}
-                    event={
-                      event
-                        ? {
-                            map_mode: event.map_mode,
-                            checkpoints: event.checkpoints,
-                            image_meta: event.image_meta,
-                          }
-                        : null
-                    }
-                    imageUrl={imageUrl}
-                    selectedKey={selectedKey}
-                  />
+                  <div data-no-canvas-drag>
+                    <CoachAnalysisMap
+                      analysis={analysis}
+                      event={
+                        event
+                          ? {
+                              map_mode: event.map_mode,
+                              checkpoints: event.checkpoints,
+                              image_meta: event.image_meta,
+                            }
+                          : null
+                      }
+                      imageUrl={imageUrl}
+                      selectedKey={selectedKey}
+                    />
+                  </div>
                 )}
               </Card>
 

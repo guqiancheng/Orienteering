@@ -159,6 +159,7 @@ export function EventListPage() {
     <AdminLayout
       title="赛事列表"
       description="草稿可继续选点与出图；已发布赛事在选手报名前可撤回。"
+      backgroundVariant="terrain3d"
       actions={
         <Button
           className="min-h-11 px-3 py-1.5 text-sm"
