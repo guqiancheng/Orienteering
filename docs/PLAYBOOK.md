@@ -120,7 +120,7 @@ git rev-parse master
 
 ## 四、V2 及后续自动化功能验收
 
-按 [V2-SIM 冻结方案](testing/v2-acceptance-guide.md) 执行。统一入口落地后在候选 master 运行 `powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Mode Release`，回报 SHA、版本、各层结果、失败和跳过数、两机锁屏与覆盖率、恢复结果、APK 审计和报告路径。环境阻塞或证据缺失维持待验收，禁止转人工补测。主控核实三道 Gate 的独立结论与正式资格后登记并同步 Excel。功能通过不自动授权发布。
+按 [V2 无人值守验收指南](testing/v2-acceptance-guide.md) 执行。在候选 master 使用分项批次入口 `powershell -ExecutionPolicy Bypass -File scripts/run_v2_acceptance.ps1 -Action Probe` → `CreateBatch` → `BuildBatch` → `RunItem` → `PauseBatch`/`ResumeBatch` → `Finalize`/`Status`（各参数与阶段要求见验收指南），回报 SHA、版本、各层结果、失败和跳过数、两机锁屏与覆盖率、恢复结果、APK 审计和报告路径。环境阻塞或证据缺失维持待验收，禁止转人工补测。主控核实三道 Gate 的独立结论与正式资格后登记并同步 Excel。功能通过不自动授权发布。
 
 ## 五、Gate 0–5 人工验收（历史记录，不再执行）
 

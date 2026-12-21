@@ -129,7 +129,7 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 
 - 开发：`vite dev`（Web，5173）+ `uvicorn --host 0.0.0.0 --port 8000`。
 - 演示：`vite build --mode web` 输出到 `client/dist-web`，由 FastAPI 在 `/` 托管，单端口 8000；LAN 调试包的服务器地址取自二维码，设置页可修改。
-- 演示数据：`scripts/seed_demo.py` 向显式隔离的 `DATA_DIR`/`DATABASE_URL` 写入可重复的【演示】赛事（拒绝仓库默认 `server/data`，只触碰演示前缀行，幂等，`--reset` 仅清演示数据）。用法与安全约定见 [README.md](../README.md)。
+- 演示数据：`scripts/seed_demo.py` 向显式隔离的 `DATA_DIR`/`DATABASE_URL` 写入可重复的【演示】赛事（拒绝仓库默认 `server/data`，只触碰演示前缀行，幂等，`--reset` 仅清演示数据）。用法与安全约定见[部署指南 · 演示数据](deployment.md#演示数据)。
 - 私人部署可复用局域网 PC，数据目录使用持久化存储。公网访问使用可信 HTTPS，release 包只访问固定可信 HTTPS 服务。
 
 ---

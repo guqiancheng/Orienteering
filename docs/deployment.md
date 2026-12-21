@@ -83,12 +83,17 @@ Vite 把 `/api` 和 `/health` 转到 `http://127.0.0.1:8000`。后端改端口�
 
 | 配置 | 用途 |
 | --- | --- |
+| `AMAP_WEB_SERVICE_KEY` | 高德「Web服务」类型 Key，仅 `ONLINE` 模式由后端拉取静态底图使用；`IMAGE` 模式不读取。网页选点使用 `VITE_AMAP_JS_KEY`，两者不可混用 |
 | `ADMIN_PASSWORD` | Web 管理员口令，空值无法登录，请替换示例占位值 |
 | `APP_SECRET_KEY` | 对外部署应持久保存的服务密钥，本地未指定时使用数据目录中的开发密钥文件 |
+| `REVIEW_WINDOW_SECONDS` | 查看与申诉窗口，正整数，默认 120 秒 |
 | `DATA_DIR` | 默认 `server/data`，相对路径以仓库根为基准，保存媒体与运行数据 |
 | `DATABASE_URL` | 默认使用数据目录下的 `app.db`。显式指定时迁移、启动和备份都要指向同一个库 |
 | `PUBLIC_BASE_URL` | 手机实际可访问的服务根地址，用于报名链接。正式部署固定为可信 HTTPS 地址 |
+| `CORS_ORIGINS` | 逗号分隔的允许跨域来源列表；留空默认 `*`，公网部署按需收紧为固定可信源 |
 | `TRACK_UPLOAD_GRACE_HOURS` | 正式赛关赛后的队员轨迹补传窗口，默认 72 小时 |
+
+上表为后端常用配置，完整变量清单与说明见 [TECH_PLAN.md](TECH_PLAN.md) §1.3。
 
 App 管理员登录用赛事 ID 或赛事码加该场 PIN。网页允许 4–32 个字符，App 要求 **4–8 位数字**。队员使用管理员发放的编号和口令，报名二维码或赛事码用于加入比赛。详见[角色与凭据](user-guides/admin.md#1-角色与凭据)。
 
@@ -101,9 +106,9 @@ App 管理员登录用赛事 ID 或赛事码加该场 PIN。网页允许 4–32 
 
 ## 演示数据
 
-**当前限制**：在基准 `5462598` 的隔离副本运行 [seed_demo.py](../scripts/seed_demo.py)，导入 `app.api.player._build_result_detail` 时出现 `ImportError`，尚未进入写入步骤。当前请用[空库体验路线](getting-started.md#a-先看看系统)和[图文展示](SHOWCASE.md)。没有预置比赛也可自行创建草稿。
+[seed_demo.py](../scripts/seed_demo.py) 已修复可用（`SEED-DEMO-FIX` R1 `7e75839`，合入 `b30560a`，2026-12-21），可在隔离目录生成 3 场带「【演示】」前缀的基础演示赛事。
 
-以下记录脚本设计与隔离要求，供修复后复验。当前不要依赖该命令准备活动。
+以下为脚本用法与隔离要求。没有预置比赛也可先用[空库体验路线](getting-started.md#a-先看看系统)或自行创建草稿。
 
 ```bash
 uv run --project server python scripts/seed_demo.py --data-dir /tmp/orienteering-demo/data --database-url sqlite:////tmp/orienteering-demo/data/app.db --public-base-url http://127.0.0.1:8100
@@ -114,8 +119,8 @@ uv run --project server python scripts/seed_demo.py --data-dir "$env:TEMP\orient
 ```
 
 - 示例仅适用于本机。实际选用全新、独占、仓库外的目录和端口。SQLite 文件必须位于 `--data-dir` 下。不得使用主仓库、其他 worktree 或其数据目录。手机报名时替换成手机可达的地址。
-- 脚本以固定随机种子设计三场带「【演示】」前缀的赛事。百米定向为进行中，含报名二维码与占位物料；短距离冲刺为已结束，含 6 个点标、8 条不同成绩状态的记录；中距离为草稿，含 9 个点标。图片均为合成占位素材，不请求真实高德底图。不要据此期待完整 V2 轨迹和教练分析数据。
-- `--admin-pin` 指定演示赛事 PIN，网页仍用 `ADMIN_PASSWORD`。启动时将 `DATA_DIR`、`DATABASE_URL` 和服务端口指向同一隔离环境。
+- 脚本以固定随机种子生成三场带「【演示】」前缀的赛事。百米定向为进行中，含报名二维码与占位物料；短距离冲刺为已结束，含 6 个点标、8 条不同成绩状态的记录；中距离为草稿，含 9 个点标。图片均为合成占位素材，不请求真实高德底图。脚本只含基础演示数据，不包含 V2 轨迹、队员与教练分析数据。
+- `--admin-pin` 指定演示赛事 PIN，未指定时默认 `246810`（`scripts/seed_demo.py` 的合成演示默认值，非真实赛事凭据）；网页仍用 `ADMIN_PASSWORD`。启动时将 `DATA_DIR`、`DATABASE_URL` 和服务端口指向同一隔离环境。
 - 脚本设计为已有演示赛事时跳过，写入异常时回滚并清理本次文件。`--reset` 会删除演示赛事及关联文件后重建，不是清空。不要在含真实数据的库上使用。
 - 演示库通过 `Base.metadata.create_all` 建表，没有 Alembic 版本记录。**不要对这种库执行 `alembic upgrade head`**。彻底清理前，先停止实例并确认整个隔离目录仅有可丢弃数据。
 
