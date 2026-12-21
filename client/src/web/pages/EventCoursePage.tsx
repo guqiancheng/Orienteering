@@ -1,10 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Info, Save } from 'lucide-react';
+import { ArrowLeft, Info, Moon, Save, Sun } from 'lucide-react';
 import { Button } from '../../shared/ui';
-import { SpotlightCard, TacticalCanvasField } from '../ui';
+import { cn, SpotlightCard, TacticalCanvasField } from '../ui';
 import type { CourseInput, CourseMetrics } from '../course-editor';
 import { WEB_ROUTES, eventDetailPath } from '../paths';
+import { useWebTheme } from '../theme';
+
+const focusRing =
+  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus';
 import {
   clearAdminToken,
   getAdminEvent,
@@ -39,6 +43,7 @@ export function EventCoursePage() {
   const location = useLocation();
   const navigate = useNavigate();
   const reportFailure = useAdminFailure();
+  const { theme, toggleTheme } = useWebTheme();
   const [event, setEvent] = useState<AdminEventDetail | null>(null);
   const [draft, setDraft] = useState<CourseInput>({ controls: [] });
   const [canSave, setCanSave] = useState(false);
@@ -120,24 +125,90 @@ export function EventCoursePage() {
         editingDraft ? 'fixed inset-0 z-40 h-screen overflow-hidden' : 'min-h-screen'
       }`}
       data-bg-variant="xray"
+      data-web-theme={theme}
     >
-      <header className="relative z-20 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-tactical-border bg-[var(--tactical-glass-strong,rgba(17,19,24,0.88))] px-4 py-3 backdrop-blur-xl sm:px-6">
-        <div className="min-w-0 flex-1">
-          <p className="text-xs font-bold uppercase tracking-widest text-tactical-muted">
-            Orienteering · 网页管理端
-          </p>
-          <h1 className="mt-0.5 truncate text-lg font-bold sm:text-xl">
-            {event ? `路线编辑 · ${event.name}` : '路线编辑'}
-          </h1>
-          <p className="mt-0.5 text-xs leading-5 text-tactical-muted sm:text-sm">{description}</p>
+      <header className="relative z-20 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-tactical-border bg-[var(--tactical-glass-strong,rgba(17,19,24,0.88))] px-4 py-2.5 backdrop-blur-xl sm:px-6">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          {event ? (
+            <button
+              type="button"
+              onClick={() => navigate(eventDetailPath(event.id))}
+              title="返回赛事详情"
+              aria-label="返回赛事详情"
+              className={cn(
+                'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-tactical-border tac-control-surface px-2.5 text-xs font-bold text-tactical-ink transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover',
+                focusRing,
+              )}
+            >
+              <ArrowLeft size={15} aria-hidden="true" />
+              <span className="hidden sm:inline">返回</span>
+            </button>
+          ) : null}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="truncate text-base font-bold sm:text-lg">
+                {event ? `路线编辑 · ${event.name}` : '路线编辑'}
+              </h1>
+              {event && editingDraft ? (
+                <span className="inline-flex shrink-0 items-center rounded-md border border-tactical-border bg-tactical-surface-2 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-tactical-muted">
+                  v{event.course_revision}
+                </span>
+              ) : null}
+              {event && editingDraft && !isImageMode && notice ? (
+                <span role="status" className="text-xs font-bold text-tactical-green">
+                  {notice}
+                </span>
+              ) : null}
+              {event && editingDraft && !isImageMode && !canSave && !notice ? (
+                <span className="hidden text-xs text-tactical-amber xl:inline">
+                  至少需要 1 个打卡点且符号唯一才能保存
+                </span>
+              ) : null}
+            </div>
+            <p className="mt-0.5 truncate text-xs leading-4 text-tactical-muted">
+              {isImageMode && event && editingDraft ? (
+                <>
+                  <Info size={12} aria-hidden="true" className="mr-1 inline align-[-2px] text-tactical-accent" />
+                  画布布点、圆心微调与坐标绑定在下方一体化编辑器完成；保存草稿允许未绑定点位，出图与发布前须全部绑定。
+                </>
+              ) : (
+                description
+              )}
+            </p>
+          </div>
         </div>
-        <nav aria-label="主导航" className="flex flex-wrap items-center gap-2">
-          {event ? <EventCourseHeaderActions event={event} /> : null}
-          <Button variant="secondary" onClick={() => navigate(WEB_ROUTES.EVENTS)}>
+        <nav aria-label="主导航" className="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            role="switch"
+            aria-label="暗色 / 图纸白"
+            aria-checked={theme === 'light'}
+            data-theme-mode={theme}
+            title={
+              theme === 'light' ? '当前：瑞士图纸白，点击切换暗色' : '当前：暗色，点击切换瑞士图纸白'
+            }
+            className={cn('tac-theme-switch', focusRing)}
+            onClick={toggleTheme}
+          >
+            <span className="tac-theme-switch__thumb" aria-hidden="true" />
+            <span className="tac-theme-switch__slot tac-theme-switch__slot--dark" aria-hidden="true">
+              <Moon size={15} strokeWidth={2.2} />
+            </span>
+            <span className="tac-theme-switch__slot tac-theme-switch__slot--light" aria-hidden="true">
+              <Sun size={15} strokeWidth={2.2} />
+            </span>
+          </button>
+          <span aria-hidden="true" className="hidden h-5 w-px bg-tactical-border sm:block" />
+          <Button
+            variant="secondary"
+            className="!min-h-9 !px-3 !text-xs"
+            onClick={() => navigate(WEB_ROUTES.EVENTS)}
+          >
             赛事列表
           </Button>
           <Button
             variant="secondary"
+            className="!min-h-9 !px-3 !text-xs"
             onClick={() => {
               clearAdminToken();
               navigate(WEB_ROUTES.LOGIN, { replace: true });
@@ -145,50 +216,22 @@ export function EventCoursePage() {
           >
             退出登录
           </Button>
+          {event && editingDraft && !isImageMode ? (
+            <Button
+              disabled={!canSave || saving}
+              title={!canSave ? '至少需要 1 个打卡点，且每个打卡点都要有唯一的两字符符号' : '保存当前路线并递增版本'}
+              className="!min-h-9 !px-4 !text-xs"
+              onClick={() => void save()}
+            >
+              <Save size={15} aria-hidden="true" />
+              {saving ? '保存中…' : '保存路线'}
+            </Button>
+          ) : null}
         </nav>
       </header>
 
       {event && editingDraft ? (
         <>
-          <div className="relative z-10 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-tactical-border bg-[var(--tactical-glass-strong,rgba(17,19,24,0.88))] px-4 py-2 text-xs leading-5 backdrop-blur-xl sm:px-6">
-            {isImageMode ? (
-              <>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Info size={16} aria-hidden="true" className="text-tactical-accent" />
-                  <p className="text-tactical-ink">
-                    当前路线版本{' '}
-                    <strong className="font-mono tabular-nums">{event.course_revision}</strong>
-                    。画布布点、圆心微调与坐标绑定在下方一体化编辑器中完成，点「保存草稿」后递增版本。
-                  </p>
-                </div>
-                <p className="text-tactical-amber">
-                  保存草稿允许保留未绑定真实坐标的点位；出图与发布前须全部绑定。
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="text-tactical-ink">
-                  当前路线版本{' '}
-                  <strong className="font-mono tabular-nums">{event.course_revision}</strong>
-                  ，保存后需重新出图才能发布。
-                </p>
-                <Button disabled={!canSave || saving} onClick={() => void save()}>
-                  <Save size={18} aria-hidden="true" />
-                  {saving ? '正在保存…' : '保存路线'}
-                </Button>
-                {!canSave ? (
-                  <p className="text-tactical-amber">
-                    至少需要 1 个打卡点，且每个打卡点都要有唯一的两字符符号，才能保存。
-                  </p>
-                ) : null}
-                {notice ? (
-                  <p role="status" className="text-sm font-bold text-tactical-green">
-                    {notice}
-                  </p>
-                ) : null}
-              </>
-            )}
-          </div>
           {error ? (
             <p
               role="alert"

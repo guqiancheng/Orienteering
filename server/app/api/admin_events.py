@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.orm import Session
@@ -856,6 +857,129 @@ def load_survey_collection(
         control_count=len(points) - 2,
         checkpoints=[checkpoint_response(cp) for cp in checkpoints],
     )
+
+
+@router.get(
+    "/admin/events/{id}/route-preview-map",
+    operation_id="getEventRoutePreviewMap",
+    summary="Render or serve cached AMap static route preview PNG for an ONLINE event",
+)
+def get_event_route_preview_map(
+    id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> Response:
+    """Fetch an AMap static tile fitted to the course bbox, draw the route overlay, and cache it."""
+    import io
+    from pathlib import Path
+    from PIL import Image, ImageDraw, ImageFont
+
+    from app.config import BUNDLED_FONT_BOLD_PATH
+    from app.domain.render_math import lnglat_to_pixel, wm_zoom
+    from app.services.amap_client import AmapError, AmapStaticMapClient
+
+    require_admin(request)
+    event = _get_event(db, id)
+    if event.map_mode != "ONLINE":
+        raise ApiError(404, "PREVIEW_UNAVAILABLE", "Route preview map is only available for ONLINE events")
+
+    checkpoints = [
+        cp
+        for cp in _ordered_checkpoints(db, id)
+        if cp.lng_gcj02 is not None and cp.lat_gcj02 is not None
+    ]
+    if not checkpoints:
+        raise ApiError(404, "PREVIEW_EMPTY", "Event has no geocoded checkpoints to preview")
+
+    settings: Settings = request.app.state.settings
+    cache_dir = Path(settings.data_dir) / ".tmp" / "preview_cache"
+    cache_path = cache_dir / f"event_{event.id}_rev_{event.course_revision}.png"
+    if cache_path.is_file():
+        return Response(content=cache_path.read_bytes(), media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+
+    if not settings.amap_web_service_key:
+        raise ApiError(503, "AMAP_KEY_MISSING", "AMAP_WEB_SERVICE_KEY is not configured")
+
+    lngs = [float(cp.lng_gcj02) for cp in checkpoints]
+    lats = [float(cp.lat_gcj02) for cp in checkpoints]
+    center_lng = (min(lngs) + max(lngs)) / 2.0
+    center_lat = (min(lats) + max(lats)) / 2.0
+
+    logical_size = 640
+    scale = 2
+    target_px = logical_size * scale  # 1280x1280
+    # Pick the highest zoom (up to 17) where all checkpoints fit within 72% of the tile.
+    chosen_zoom = 13
+    for z in range(17, 4, -1):
+        level = wm_zoom(z, scale)
+        cx, cy = lnglat_to_pixel(center_lng, center_lat, level)
+        max_dx = max(abs(lnglat_to_pixel(float(cp.lng_gcj02), float(cp.lat_gcj02), level)[0] - cx) for cp in checkpoints)
+        max_dy = max(abs(lnglat_to_pixel(float(cp.lng_gcj02), float(cp.lat_gcj02), level)[1] - cy) for cp in checkpoints)
+        if max_dx <= target_px * 0.36 and max_dy <= target_px * 0.36:
+            chosen_zoom = z
+            break
+
+    try:
+        with AmapStaticMapClient(settings.amap_web_service_key) as client:
+            static_map = client.fetch(center_lng, center_lat, zoom=chosen_zoom, scale=scale, size=logical_size)
+    except AmapError as exc:
+        raise ApiError(502, exc.code, exc.message) from exc
+
+    img = static_map.image.convert("RGBA")
+    overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    cx, cy = lnglat_to_pixel(center_lng, center_lat, static_map.wm_zoom)
+    half_w = img.width / 2.0
+    half_h = img.height / 2.0
+
+    pts: list[tuple[float, float, str, int]] = []
+    for cp in checkpoints:
+        px, py = lnglat_to_pixel(float(cp.lng_gcj02), float(cp.lat_gcj02), static_map.wm_zoom)
+        pts.append((px - cx + half_w, py - cy + half_h, cp.kind, int(cp.seq)))
+
+    purple = (166, 38, 164, 240)
+    halo = (255, 255, 255, 230)
+    # Draw connecting lines
+    for i in range(1, len(pts)):
+        x0, y0, _, _ = pts[i - 1]
+        x1, y1, _, _ = pts[i]
+        draw.line([(x0, y0), (x1, y1)], fill=purple, width=4)
+
+    try:
+        font = ImageFont.truetype(str(BUNDLED_FONT_BOLD_PATH), 22)
+    except OSError:
+        font = ImageFont.load_default()
+
+    # Draw symbols + sequence numbers
+    for x, y, kind, seq in pts:
+        if kind == "START":
+            r = 16
+            tri = [(x, y - r), (x - r * 0.9, y + r * 0.75), (x + r * 0.9, y + r * 0.75)]
+            draw.polygon(tri, outline=halo, width=7)
+            draw.polygon(tri, outline=purple, width=4)
+        elif kind == "FINISH":
+            draw.ellipse([x - 16, y - 16, x + 16, y + 16], outline=halo, width=7)
+            draw.ellipse([x - 16, y - 16, x + 16, y + 16], outline=purple, width=4)
+            draw.ellipse([x - 9, y - 9, x + 9, y + 9], outline=purple, width=3)
+        else:
+            draw.ellipse([x - 14, y - 14, x + 14, y + 14], outline=halo, width=6)
+            draw.ellipse([x - 14, y - 14, x + 14, y + 14], outline=purple, width=4)
+            label = str(seq)
+            draw.text((x + 17, y - 22), label, font=font, fill=purple, stroke_width=3, stroke_fill=halo)
+
+    merged = Image.alpha_composite(img, overlay).convert("RGB")
+    buf = io.BytesIO()
+    merged.save(buf, format="PNG", optimize=True)
+    png_bytes = buf.getvalue()
+
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_path.write_bytes(png_bytes)
+    except OSError:
+        pass
+
+    return Response(content=png_bytes, media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
 
 
 @router.patch(

@@ -1,4 +1,5 @@
-import type { AdminEventDetail } from './adminApi';
+import { useEffect, useState } from 'react';
+import { fetchEventRoutePreviewMap, type AdminEventDetail } from './adminApi';
 import { formatMeters } from './view';
 
 type Point = { x: number; y: number; kind: 'START' | 'CONTROL' | 'FINISH'; seq: number };
@@ -30,12 +31,65 @@ export function projectRoute(event: AdminEventDetail): Array<Point | null> {
 export function RoutePreview({ event }: { event: AdminEventDetail }) {
   const points = projectRoute(event);
   const known = points.filter((point): point is Point => point !== null);
-  return <section aria-labelledby="route-preview-title" className="grid gap-3">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h2 id="route-preview-title" className="text-xl font-bold">路线态势预览</h2><span className="text-sm text-tactical-muted tabular-nums">总长 {formatMeters(event.total_distance_m)} · {event.basemap_meta?.scale_denominator ? `原图比例 1:${event.basemap_meta.scale_denominator}` : '比例尺未提供'}</span></div>
-    {known.length ? <svg viewBox="0 0 320 200" role="img" aria-label={`路线点位示意，已定位 ${known.length} / ${points.length} 个点`} className="w-full rounded-xl border border-tactical-border tac-glass-nested" style={{maxHeight: 360}}>
-      {points.map((point, index) => { const prev = points[index - 1]; return point && prev ? <line key={`leg-${index}`} x1={prev.x} y1={prev.y} x2={point.x} y2={point.y} stroke="var(--tactical-accent-iof)" strokeWidth="1.6" /> : null; })}
-      {known.map((point, index) => <g key={`${point.seq}-${index}`} fill="none" stroke="var(--tactical-accent-iof)" strokeWidth="2">{point.kind === 'START' ? <polygon points={`${point.x},${point.y - 6} ${point.x - 6},${point.y + 5} ${point.x + 6},${point.y + 5}`} /> : <><circle cx={point.x} cy={point.y} r="5" />{point.kind === 'FINISH' && <circle cx={point.x} cy={point.y} r="2.5" />}</>}<text x={point.x + 7} y={point.y - 5} fill="var(--tactical-ink)" stroke="none" fontSize="8">{point.seq}</text></g>)}
-    </svg> : <p className="rounded-xl border border-dashed border-tactical-border p-6 text-sm text-tactical-muted">暂无可预览的路线点位。</p>}
-    <p className="text-xs leading-5 text-tactical-muted">点位相对位置示意，非打印地图；缺失坐标的路段不会连接。</p>
-  </section>;
+  const [mapUrl, setMapUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMapUrl(null);
+    if (event.map_mode !== 'ONLINE' || known.length === 0) return undefined;
+
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    void fetchEventRoutePreviewMap(event.id, event.course_revision)
+      .then((blob) => {
+        if (cancelled || !blob) return;
+        objectUrl = URL.createObjectURL(blob);
+        setMapUrl(objectUrl);
+      })
+      .catch(() => {
+        // 离线或静态底图不可用时自动回退至 SVG 示意
+      });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [event.id, event.map_mode, event.course_revision, known.length]);
+
+  return (
+    <section aria-labelledby="route-preview-title" className="grid gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="route-preview-title" className="text-xl font-bold">路线态势预览</h2>
+        <span className="text-sm text-tactical-muted tabular-nums">
+          总长 {formatMeters(event.total_distance_m)} ·{' '}
+          {event.basemap_meta?.scale_denominator
+            ? `原图比例 1:${event.basemap_meta.scale_denominator}`
+            : mapUrl
+              ? '高德底图预览'
+              : '比例尺未提供'}
+        </span>
+      </div>
+      {mapUrl ? (
+        <div className="overflow-hidden rounded-xl border border-tactical-border tac-glass-nested">
+          <img
+            src={mapUrl}
+            alt={`路线高德底图预览，共 ${known.length} 个点`}
+            className="mx-auto block w-full object-contain"
+            style={{ maxHeight: 460 }}
+          />
+        </div>
+      ) : known.length ? (
+        <svg viewBox="0 0 320 200" role="img" aria-label={`路线点位示意，已定位 ${known.length} / ${points.length} 个点`} className="w-full rounded-xl border border-tactical-border tac-glass-nested" style={{ maxHeight: 360 }}>
+          {points.map((point, index) => { const prev = points[index - 1]; return point && prev ? <line key={`leg-${index}`} x1={prev.x} y1={prev.y} x2={point.x} y2={point.y} stroke="var(--tactical-accent-iof)" strokeWidth="1.6" /> : null; })}
+          {known.map((point, index) => <g key={`${point.seq}-${index}`} fill="none" stroke="var(--tactical-accent-iof)" strokeWidth="2">{point.kind === 'START' ? <polygon points={`${point.x},${point.y - 6} ${point.x - 6},${point.y + 5} ${point.x + 6},${point.y + 5}`} /> : <><circle cx={point.x} cy={point.y} r="5" />{point.kind === 'FINISH' && <circle cx={point.x} cy={point.y} r="2.5" />}</>}<text x={point.x + 7} y={point.y - 5} fill="var(--tactical-ink)" stroke="none" fontSize="8">{point.seq}</text></g>)}
+        </svg>
+      ) : (
+        <p className="rounded-xl border border-dashed border-tactical-border p-6 text-sm text-tactical-muted">暂无可预览的路线点位。</p>
+      )}
+      <p className="text-xs leading-5 text-tactical-muted">
+        {mapUrl
+          ? '高德静态底图预览（含路线连线与点位编号），正式打印请使用制图台出图产物。'
+          : '点位相对位置示意，非打印地图；缺失坐标的路段不会连接。'}
+      </p>
+    </section>
+  );
 }

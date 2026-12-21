@@ -87,6 +87,7 @@ EXPECTED_V1_OPERATIONS: set[tuple[str, str]] = TELEMETRY_OPERATIONS | {
     ("POST", "/api/v1/admin/events/{id}/publish"),
     ("POST", "/api/v1/admin/events/{id}/unpublish"),
     ("GET", "/api/v1/admin/events/{id}/artifacts/{name}"),
+    ("GET", "/api/v1/admin/events/{id}/route-preview-map"),
     ("GET", "/api/v1/admin/events/{id}/history"),
     # V2-HISTORY-BACKEND Web Admin: history export, poster, media purge and training switch.
     ("GET", "/api/v1/admin/events/{id}/history/export.csv"),
@@ -187,6 +188,7 @@ M2_1_IMPLEMENTED_OPERATIONS: set[tuple[str, str]] = {
     ("POST", "/api/v1/admin/events/{id}/publish"),
     ("POST", "/api/v1/admin/events/{id}/unpublish"),
     ("GET", "/api/v1/admin/events/{id}/artifacts/{name}"),
+    ("GET", "/api/v1/admin/events/{id}/route-preview-map"),
 }
 
 

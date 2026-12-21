@@ -509,6 +509,24 @@ export async function exportEventHistoryCsv(
   return { blob, filename: `event-${eventId}-history.csv` };
 }
 
+export async function fetchEventRoutePreviewMap(
+  eventId: number,
+  courseRevision: number,
+): Promise<Blob | null> {
+  const token = readAdminToken();
+  if (!token) return null;
+  const baseUrl = apiClient.buildUrl('/api/v1/admin/events/{id}', { id: eventId });
+  const url = `${baseUrl}/route-preview-map?rev=${courseRevision}`;
+  const response = await globalThis.fetch(url, {
+    headers: {
+      Accept: 'image/png',
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  if (!response.ok) return null;
+  return response.blob();
+}
+
 export async function renderEventPoster(
   eventId: number,
   body: components['schemas']['EventPosterRequest'] = {},

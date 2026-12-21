@@ -222,48 +222,67 @@ export function CourseEditor({
       aria-labelledby="course-editor-title"
       className={`relative flex h-full min-h-0 flex-col bg-tactical-bg text-tactical-ink ${className}`}
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-tactical-border bg-[var(--tactical-glass-strong,rgba(17,19,24,0.88))] px-4 py-2.5 backdrop-blur-xl">
-        <div className="min-w-0 flex-1">
-          <h2 id="course-editor-title" className="text-base font-bold text-tactical-ink">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-tactical-border bg-[var(--tactical-glass-strong,rgba(17,19,24,0.88))] px-4 py-2 backdrop-blur-xl">
+        <div className="min-w-0 shrink-0 pr-1">
+          <h2 id="course-editor-title" className="text-sm font-bold text-tactical-ink">
             路线编辑器
           </h2>
-          <p className="hidden text-xs leading-5 text-tactical-muted sm:block">
-            按经过顺序放置起点、打卡点与终点；地图标记与右侧列表保持同步。
-          </p>
         </div>
 
-        <div role="group" aria-label="底图样式" className="flex gap-2">
-          <Button
-            variant={mapMode === 'standard' ? 'primary' : 'secondary'}
+        <span aria-hidden="true" className="hidden h-5 w-px bg-tactical-border sm:block" />
+
+        {/* 分组 1：底图样式分段控制器（中性选中态，避免与布点工具主色冲突） */}
+        <div
+          role="group"
+          aria-label="底图样式"
+          className="inline-flex shrink-0 items-center rounded-lg border border-tactical-border bg-tactical-surface-2/80 p-0.5"
+        >
+          <button
+            type="button"
             aria-pressed={mapMode === 'standard'}
             onClick={() => setMapMode('standard')}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus ${
+              mapMode === 'standard'
+                ? 'border border-tactical-border-strong bg-tactical-bg text-tactical-ink shadow-sm'
+                : 'border border-transparent text-tactical-muted hover:text-tactical-ink'
+            }`}
           >
-            <MapIcon size={18} aria-hidden="true" />
+            <MapIcon size={14} aria-hidden="true" />
             平面图
-          </Button>
-          <Button
-            variant={mapMode === 'satellite' ? 'primary' : 'secondary'}
+          </button>
+          <button
+            type="button"
             aria-pressed={mapMode === 'satellite'}
             onClick={() => setMapMode('satellite')}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus ${
+              mapMode === 'satellite'
+                ? 'border border-tactical-border-strong bg-tactical-bg text-tactical-ink shadow-sm'
+                : 'border border-transparent text-tactical-muted hover:text-tactical-ink'
+            }`}
           >
-            <Satellite size={18} aria-hidden="true" />
+            <Satellite size={14} aria-hidden="true" />
             卫星图
-          </Button>
+          </button>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <span aria-hidden="true" className="hidden h-5 w-px bg-tactical-border sm:block" />
+
+        {/* 分组 2：布点工具（全栏唯一主色高亮当前激活工具） */}
+        <div role="group" aria-label="布点工具" className="flex flex-wrap items-center gap-1.5">
           <Button
             variant={mode.type === 'append' ? 'primary' : 'secondary'}
             aria-pressed={mode.type === 'append'}
             disabled={!canAdd && mode.type === 'append'}
+            className="!min-h-9 !px-3 !text-xs"
             onClick={() => commitMode(APPEND_MODE)}
           >
-            <Plus size={18} aria-hidden="true" />
-            添加打卡点
+            <Plus size={14} aria-hidden="true" />
+            打卡点
           </Button>
           <Button
             variant={mode.type === 'start' ? 'primary' : 'secondary'}
             aria-pressed={mode.type === 'start'}
+            className="!min-h-9 !px-3 !text-xs"
             onClick={() => commitMode({ type: 'start' })}
           >
             {model.start ? '更新起点' : '设置起点'}
@@ -271,48 +290,57 @@ export function CourseEditor({
           <Button
             variant={mode.type === 'finish' ? 'primary' : 'secondary'}
             aria-pressed={mode.type === 'finish'}
+            className="!min-h-9 !px-3 !text-xs"
             onClick={() => commitMode({ type: 'finish' })}
           >
             {model.finish ? '更新终点' : '设置终点'}
           </Button>
-          <Button
-            variant="secondary"
-            disabled={route.length === 0}
-            title={
-              route.length === 0
-                ? '暂无路线点位，请先在地图上放置点位后再缩放'
-                : '将地图视图适配到全部路线点位'
-            }
-            onClick={() => setFitToken((token) => token + 1)}
-          >
-            <Crosshair size={18} aria-hidden="true" />
-            缩放到全部点
-          </Button>
-          {route.length === 0 ? (
-            <span className="self-center text-xs text-tactical-muted">暂无点位可缩放</span>
-          ) : null}
           {mode.type !== 'append' ? (
-            <Button variant="secondary" onClick={() => commitMode(APPEND_MODE)}>
-              取消放置
+            <Button
+              variant="secondary"
+              className="!min-h-9 !px-2.5 !text-xs"
+              onClick={() => commitMode(APPEND_MODE)}
+            >
+              取消
             </Button>
           ) : null}
         </div>
 
-        <button
-          type="button"
-          aria-expanded={drawerOpen}
-          aria-controls="course-points-drawer"
-          title={drawerOpen ? '收起点位与参数抽屉' : '展开点位与参数抽屉'}
-          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-tactical-border tac-control-surface px-3 text-xs font-bold text-tactical-ink transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
-          onClick={() => setDrawerOpen((open) => !open)}
-        >
-          {drawerOpen ? (
-            <ChevronRight size={16} aria-hidden="true" />
-          ) : (
-            <ChevronLeft size={16} aria-hidden="true" />
-          )}
-          {drawerOpen ? '收起点位抽屉' : '展开点位抽屉'}
-        </button>
+        {/* 分组 3：视图与抽屉控制（右侧对齐） */}
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <Button
+            variant="secondary"
+            disabled={route.length === 0}
+            className="!min-h-9 !px-2.5 !text-xs"
+            title={
+              route.length === 0
+                ? '暂无点位可缩放，请先在地图上放置点位'
+                : '将地图视图适配到全部路线点位'
+            }
+            onClick={() => setFitToken((token) => token + 1)}
+          >
+            <Crosshair size={14} aria-hidden="true" />
+            缩放到全部点
+          </Button>
+
+          <span aria-hidden="true" className="h-5 w-px bg-tactical-border" />
+
+          <button
+            type="button"
+            aria-expanded={drawerOpen}
+            aria-controls="course-points-drawer"
+            title={drawerOpen ? '收起点位与参数抽屉' : '展开点位与参数抽屉'}
+            className="inline-flex h-9 items-center gap-1 rounded-lg border border-tactical-border tac-control-surface px-2.5 text-xs font-bold text-tactical-ink transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+            onClick={() => setDrawerOpen((open) => !open)}
+          >
+            {drawerOpen ? (
+              <ChevronRight size={15} aria-hidden="true" />
+            ) : (
+              <ChevronLeft size={15} aria-hidden="true" />
+            )}
+            {drawerOpen ? '收起抽屉' : '展开抽屉'}
+          </button>
+        </div>
       </div>
 
       <p
