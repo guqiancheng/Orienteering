@@ -151,6 +151,164 @@ export default function JoinPage({
   const [scanOpen, setScanOpen] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [scanVideo, setScanVideo] = useState<HTMLVideoElement | null>(null);
+  const bannerRef = useRef<HTMLElement | null>(null);
+  const bannerCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const container = bannerRef.current;
+    const canvas = bannerCanvasRef.current;
+    if (!container || !canvas) return undefined;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+
+    const state = { w: 360, h: 96, px: 180, py: 48, down: false, bw: 0, bh: 0 };
+    const mediaQuery =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    let reduced = mediaQuery?.matches ?? false;
+    let rafId: number | null = null;
+    let last = 0;
+    let t = 0;
+
+    const fit = () => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const bw = Math.floor(rect.width * dpr);
+      const bh = Math.floor(rect.height * dpr);
+      state.w = rect.width;
+      state.h = rect.height;
+      if (bw !== state.bw || bh !== state.bh) {
+        state.bw = bw;
+        state.bh = bh;
+        canvas.width = bw;
+        canvas.height = bh;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+    };
+
+    const renderFrame = () => {
+      fit();
+      ctx.clearRect(0, 0, state.w, state.h);
+      for (let r = 0; r < 9; r += 1) {
+        const y0 = (state.h / 8) * r;
+        ctx.beginPath();
+        for (let x = 0; x <= state.w; x += 14) {
+          let y = y0 + Math.sin(x * 0.025 + t + r * 0.8) * 10;
+          const d = Math.hypot(x - state.px, y - state.py);
+          if (d < 90) {
+            y +=
+              Math.pow(1 - d / 90, 2) *
+              (state.down ? 24 : 10) *
+              (y >= state.py ? 1 : -1);
+          }
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle =
+          r % 3 === 0 ? 'rgba(52,211,153,0.48)' : 'rgba(148,226,213,0.18)';
+        ctx.lineWidth = r % 3 === 0 ? 1.4 : 1;
+        ctx.stroke();
+      }
+    };
+
+    const stopLoop = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+
+    const tick = (now: number) => {
+      if (reduced || document.visibilityState !== 'visible') {
+        rafId = null;
+        return;
+      }
+      rafId = window.requestAnimationFrame(tick);
+      if (now - last < 33) return;
+      last = now;
+      t += 0.03;
+      renderFrame();
+    };
+
+    const startLoop = () => {
+      if (reduced || document.visibilityState !== 'visible' || rafId !== null) return;
+      last = 0;
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const updatePointer = (event: PointerEvent) => {
+      const rect = container.getBoundingClientRect();
+      state.px = event.clientX - rect.left;
+      state.py = event.clientY - rect.top;
+    };
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if ((event.target as Element | null)?.closest('button, a, input')) return;
+      state.down = true;
+      updatePointer(event);
+      if (reduced) renderFrame();
+    };
+    const handlePointerMove = (event: PointerEvent) => {
+      updatePointer(event);
+    };
+    const handlePointerUp = () => {
+      state.down = false;
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        startLoop();
+      } else {
+        stopLoop();
+      }
+    };
+    const handleMotionChange = (event: MediaQueryListEvent) => {
+      reduced = event.matches;
+      if (reduced) {
+        stopLoop();
+        renderFrame();
+      } else {
+        startLoop();
+      }
+    };
+
+    container.addEventListener('pointerdown', handlePointerDown);
+    container.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    document.addEventListener('visibilitychange', handleVisibility);
+    mediaQuery?.addEventListener?.('change', handleMotionChange);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(() => {
+        fit();
+        if (reduced) renderFrame();
+      });
+      resizeObserver.observe(container);
+    } else {
+      window.addEventListener('resize', fit);
+    }
+
+    renderFrame();
+    startLoop();
+
+    return () => {
+      stopLoop();
+      container.removeEventListener('pointerdown', handlePointerDown);
+      container.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      mediaQuery?.removeEventListener?.('change', handleMotionChange);
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+      } else {
+        window.removeEventListener('resize', fit);
+      }
+    };
+  }, []);
 
   const lookupEvent = useCallback(async (rawCode: string) => {
     const normalized = normalizeJoinCode(rawCode);
@@ -329,8 +487,17 @@ export default function JoinPage({
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-mobile-bg px-4 pb-10 pt-6 text-mobile-ink">
-      <header className="mobile-topo-banner -mx-4 -mt-6 flex items-center justify-between gap-3 px-4 pb-5 pt-6">
-        <div className="flex items-center gap-3">
+      <header
+        ref={bannerRef}
+        className="mobile-topo-banner -mx-4 -mt-6 flex items-center justify-between gap-3 px-4 pb-5 pt-6"
+      >
+        <canvas
+          ref={bannerCanvasRef}
+          aria-hidden="true"
+          data-testid="join-topo-canvas"
+          className="pointer-events-none absolute inset-0 h-full w-full"
+        />
+        <div className="relative z-10 flex items-center gap-3">
           <span
             aria-hidden="true"
             className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-mobile-telemetry-accent text-mobile-telemetry-accent"
@@ -339,6 +506,9 @@ export default function JoinPage({
           </span>
           <div>
             <p className="text-xs font-semibold tracking-[0.18em] text-mobile-telemetry-muted">
+              <span aria-hidden="true" style={{ color: 'var(--mobile-north)' }}>
+                ●{' '}
+              </span>
               CAMPUS ORIENTEERING
             </p>
             <p className="text-lg font-bold leading-tight text-mobile-telemetry-ink">校园定向</p>
@@ -346,7 +516,7 @@ export default function JoinPage({
         </div>
         <Button
           variant="secondary"
-          className="h-12 w-12 px-0"
+          className="relative z-10 h-12 w-12 px-0"
           aria-label="打开设置"
           onClick={() => navigate(MOBILE_ROUTES.SETTINGS)}
         >

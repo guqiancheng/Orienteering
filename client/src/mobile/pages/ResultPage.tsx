@@ -272,7 +272,164 @@ export default function ResultPage({
   const [returningHome, setReturningHome] = useState(false);
   const [returnHomeError, setReturnHomeError] = useState<string | null>(null);
   const objectUrlRef = useRef<string | null>(null);
+  const posterRef = useRef<HTMLElement | null>(null);
+  const posterCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const posterGlareRef = useRef<HTMLDivElement | null>(null);
   const exitFlow = useExitFlow({ session, scene: 'result' });
+
+  useEffect(() => {
+    if (!result) return undefined;
+    const card = posterRef.current;
+    const canvas = posterCanvasRef.current;
+    const glare = posterGlareRef.current;
+    if (!card || !canvas) return undefined;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+
+    const state = { w: 360, h: 220, px: 180, py: 110, bw: 0, bh: 0 };
+    const mediaQuery =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    let reduced = mediaQuery?.matches ?? false;
+    let rafId: number | null = null;
+    let last = 0;
+    let t = 0;
+
+    const fit = () => {
+      const rect = card.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const bw = Math.floor(rect.width * dpr);
+      const bh = Math.floor(rect.height * dpr);
+      state.w = rect.width;
+      state.h = rect.height;
+      if (bw !== state.bw || bh !== state.bh) {
+        state.bw = bw;
+        state.bh = bh;
+        canvas.width = bw;
+        canvas.height = bh;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+    };
+
+    const renderFrame = () => {
+      fit();
+      ctx.clearRect(0, 0, state.w, state.h);
+      for (let r = 0; r < 11; r += 1) {
+        const y0 = (state.h / 10) * r;
+        ctx.beginPath();
+        for (let x = 0; x <= state.w; x += 16) {
+          let y = y0 + Math.cos(x * 0.02 + t * 0.8 + r * 0.7) * 9;
+          const d = Math.hypot(x - state.px, y - state.py);
+          if (d < 95) y += (1 - d / 95) * 14;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle =
+          r % 3 === 0 ? 'rgba(192,38,211,0.28)' : 'rgba(148,226,213,0.12)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    };
+
+    const stopLoop = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+
+    const tick = (now: number) => {
+      if (reduced || document.visibilityState !== 'visible') {
+        rafId = null;
+        return;
+      }
+      rafId = window.requestAnimationFrame(tick);
+      if (now - last < 33) return;
+      last = now;
+      t += 0.03;
+      renderFrame();
+    };
+
+    const startLoop = () => {
+      if (reduced || document.visibilityState !== 'visible' || rafId !== null) return;
+      last = 0;
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const resetTilt = () => {
+      card.style.transform = '';
+      if (glare) glare.style.background = '';
+    };
+
+    const handlePointerMove = (event: PointerEvent) => {
+      const rect = card.getBoundingClientRect();
+      state.px = event.clientX - rect.left;
+      state.py = event.clientY - rect.top;
+      if (reduced || rect.width <= 0 || rect.height <= 0) return;
+      const px = state.px / rect.width;
+      const py = state.py / rect.height;
+      card.style.transform = `perspective(700px) rotateX(${((0.5 - py) * 7).toFixed(2)}deg) rotateY(${((px - 0.5) * 7).toFixed(2)}deg)`;
+      if (glare) {
+        glare.style.background = `radial-gradient(200px circle at ${(px * 100).toFixed(1)}% ${(py * 100).toFixed(1)}%, rgba(52,211,153,0.18), transparent 70%)`;
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        startLoop();
+      } else {
+        stopLoop();
+      }
+    };
+
+    const handleMotionChange = (event: MediaQueryListEvent) => {
+      reduced = event.matches;
+      if (reduced) {
+        stopLoop();
+        resetTilt();
+        renderFrame();
+      } else {
+        startLoop();
+      }
+    };
+
+    card.addEventListener('pointermove', handlePointerMove);
+    card.addEventListener('pointerleave', resetTilt);
+    card.addEventListener('pointercancel', resetTilt);
+    document.addEventListener('visibilitychange', handleVisibility);
+    mediaQuery?.addEventListener?.('change', handleMotionChange);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(() => {
+        fit();
+        if (reduced) renderFrame();
+      });
+      resizeObserver.observe(card);
+    } else {
+      window.addEventListener('resize', fit);
+    }
+
+    renderFrame();
+    startLoop();
+
+    return () => {
+      stopLoop();
+      resetTilt();
+      card.removeEventListener('pointermove', handlePointerMove);
+      card.removeEventListener('pointerleave', resetTilt);
+      card.removeEventListener('pointercancel', resetTilt);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      mediaQuery?.removeEventListener?.('change', handleMotionChange);
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+      } else {
+        window.removeEventListener('resize', fit);
+      }
+    };
+  }, [result]);
 
   useEffect(() => {
     let cancelled = false;
@@ -594,54 +751,74 @@ export default function ResultPage({
         </Card>
       ) : result ? (
         <>
-          <section className="mobile-poster p-5" aria-label="暗黑战绩海报卡">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold tracking-[0.22em] text-mobile-telemetry-accent">
-                  CAMPUS ORIENTEERING · RACE REPORT
+          <section
+            ref={posterRef}
+            className="mobile-poster mobile-poster-tilt p-5"
+            aria-label="暗黑战绩海报卡"
+          >
+            <canvas
+              ref={posterCanvasRef}
+              aria-hidden="true"
+              data-testid="result-poster-canvas"
+              className="pointer-events-none absolute inset-0 h-full w-full"
+            />
+            <div
+              ref={posterGlareRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+            />
+            <div className="relative z-10">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold tracking-[0.22em] text-mobile-telemetry-accent">
+                    <span aria-hidden="true" style={{ color: 'var(--mobile-north)' }}>
+                      ●{' '}
+                    </span>
+                    CAMPUS ORIENTEERING · RACE REPORT
+                  </p>
+                  <h2 className="mt-2 text-lg font-bold leading-tight text-mobile-telemetry-ink">
+                    {session?.eventName ?? '校园定向'}
+                  </h2>
+                  <p className="mt-1 text-sm text-mobile-telemetry-muted">
+                    {result.player_name || '未命名选手'} · 参赛号{' '}
+                    <span className="font-mono font-bold tabular-nums text-mobile-telemetry-ink">
+                      {result.bib || '—'}
+                    </span>
+                  </p>
+                </div>
+                <span className="shrink-0 rounded-full border border-mobile-telemetry-accent px-2.5 py-1 text-xs font-bold text-mobile-telemetry-accent">
+                  {outcomeText(result.outcome)}
+                </span>
+              </div>
+              <div className="mt-5">
+                <p className="text-[11px] font-semibold tracking-[0.18em] text-mobile-telemetry-muted">
+                  {time?.label}
                 </p>
-                <h2 className="mt-2 text-lg font-bold leading-tight text-mobile-telemetry-ink">
-                  {session?.eventName ?? '校园定向'}
-                </h2>
-                <p className="mt-1 text-sm text-mobile-telemetry-muted">
-                  {result.player_name || '未命名选手'} · 参赛号{' '}
-                  <span className="font-mono font-bold tabular-nums text-mobile-telemetry-ink">
-                    {result.bib || '—'}
-                  </span>
+                <p className="mt-1 font-mono text-4xl font-extrabold leading-none tabular-nums text-mobile-telemetry-ink">
+                  {time?.value}
                 </p>
               </div>
-              <span className="shrink-0 rounded-full border border-mobile-telemetry-accent px-2.5 py-1 text-xs font-bold text-mobile-telemetry-accent">
-                {outcomeText(result.outcome)}
-              </span>
+              <dl className="mobile-poster-rule mt-5 grid grid-cols-3 gap-3 pt-4 text-xs">
+                <div>
+                  <dt className="text-mobile-telemetry-muted">通过点位</dt>
+                  <dd className="mt-1 text-base font-bold tabular-nums text-mobile-telemetry-ink">
+                    {controls.filter((control) => control.passed).length} / {controls.length}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-mobile-telemetry-muted">照片</dt>
+                  <dd className="mt-1 text-base font-bold tabular-nums text-mobile-telemetry-ink">
+                    {result.uploaded_count} / {result.expected_count}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-mobile-telemetry-muted">记录状态</dt>
+                  <dd className="mt-1 text-base font-bold text-mobile-telemetry-ink">
+                    {uploadStateText(result.upload_state)}
+                  </dd>
+                </div>
+              </dl>
             </div>
-            <div className="mt-5">
-              <p className="text-[11px] font-semibold tracking-[0.18em] text-mobile-telemetry-muted">
-                {time?.label}
-              </p>
-              <p className="mt-1 font-mono text-4xl font-extrabold leading-none tabular-nums text-mobile-telemetry-ink">
-                {time?.value}
-              </p>
-            </div>
-            <dl className="mobile-poster-rule mt-5 grid grid-cols-3 gap-3 pt-4 text-xs">
-              <div>
-                <dt className="text-mobile-telemetry-muted">通过点位</dt>
-                <dd className="mt-1 text-base font-bold tabular-nums text-mobile-telemetry-ink">
-                  {controls.filter((control) => control.passed).length} / {controls.length}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-mobile-telemetry-muted">照片</dt>
-                <dd className="mt-1 text-base font-bold tabular-nums text-mobile-telemetry-ink">
-                  {result.uploaded_count} / {result.expected_count}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-mobile-telemetry-muted">记录状态</dt>
-                <dd className="mt-1 text-base font-bold text-mobile-telemetry-ink">
-                  {uploadStateText(result.upload_state)}
-                </dd>
-              </div>
-            </dl>
           </section>
 
           <Card className="p-4">
