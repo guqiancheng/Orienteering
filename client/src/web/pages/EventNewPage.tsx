@@ -90,6 +90,7 @@ export function EventNewPage() {
     <AdminLayout
       title="新建赛事"
       description="选择地图模式并创建草稿赛事；在线高德创建后直达高德选点页，图片底图模式进入详情页导入 A 纯净底图或 B 成品图。"
+      backgroundVariant="compass"
     >
       <MotionGrid><MotionGridItem><SpotlightCard interactive={false} className="max-w-3xl p-6 sm:p-8">
         <form className="grid items-start gap-4 md:grid-cols-2" onSubmit={onSubmit}>

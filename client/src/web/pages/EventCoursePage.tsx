@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Info, Save } from 'lucide-react';
 import { Button } from '../../shared/ui';
-import { SpotlightCard, TopoBeamsBackground } from '../ui';
+import { SpotlightCard, TacticalCanvasField } from '../ui';
 import type { CourseInput, CourseMetrics } from '../course-editor';
 import { WEB_ROUTES, eventDetailPath } from '../paths';
 import {
@@ -196,7 +196,7 @@ export function EventCoursePage() {
               {error}
             </p>
           ) : null}
-          <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-no-canvas-drag>
             <Suspense
               fallback={
                 <p role="status" className="p-6 text-sm leading-6 text-tactical-muted">
@@ -221,7 +221,7 @@ export function EventCoursePage() {
         </>
       ) : (
         <main className="relative flex flex-1 items-center justify-center overflow-hidden px-4 py-10">
-          <TopoBeamsBackground />
+          <TacticalCanvasField variant="xray" />
           <SpotlightCard interactive={false} className="relative z-10 w-full max-w-xl p-6">
             <div className="grid gap-4">
             {loading ? (

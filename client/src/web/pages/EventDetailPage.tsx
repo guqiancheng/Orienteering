@@ -138,6 +138,7 @@ export function EventDetailPage() {
     <AdminLayout
       title={event ? event.name : '赛事详情'}
       description="查看赛事信息、编辑路线、生成产物并发布。"
+      backgroundVariant="compass"
     >
       {loading ? <p className="text-sm leading-6 text-tactical-muted">正在加载赛事…</p> : null}
       {error ? (

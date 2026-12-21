@@ -1,7 +1,7 @@
 import { lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
 import { Compass } from 'lucide-react';
-import { StatusPulse, TopoBeamsBackground } from './ui';
+import { StatusPulse, TacticalCanvasField } from './ui';
 import { AthleteHistoryPage } from './pages/AthleteHistoryPage';
 import { AthleteRecordDetailPage } from './pages/AthleteRecordDetailPage';
 import { AthletesPage } from './pages/AthletesPage';
@@ -36,7 +36,7 @@ const CoachAnalysisPage = lazy(() =>
 function MapStudioFallback() {
   return (
     <div className="web-tactical relative flex min-h-screen items-center justify-center overflow-hidden bg-tactical-bg px-6 font-tactical text-tactical-ink">
-      <TopoBeamsBackground className="opacity-70" />
+      <TacticalCanvasField variant="terrain3d" className="opacity-70" />
       <div className="relative z-10 rounded-xl border border-tactical-border bg-[color:var(--tactical-glass)] px-6 py-4 backdrop-blur-xl">
         <StatusPulse label="正在加载 Web-OCAD 制图工作台…" tone="live" />
       </div>
@@ -69,7 +69,7 @@ function JoinFallbackNotice() {
       data-route={WEB_ROUTES.JOIN_FALLBACK}
       className="web-tactical relative isolate flex min-h-screen flex-col items-center justify-center overflow-hidden bg-tactical-bg px-6 py-12 text-center font-tactical text-tactical-ink"
     >
-      <TopoBeamsBackground className="opacity-80" />
+      <TacticalCanvasField variant="nighto" className="opacity-80" />
       <div className="relative z-10 w-full max-w-md rounded-2xl border border-tactical-border bg-[color:var(--tactical-glass)] p-8 shadow-[0_24px_80px_-32px_rgba(0,0,0,0.9)] backdrop-blur-xl">
         <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-tactical-border-strong bg-tactical-surface-2 text-tactical-accent">
           <Compass size={24} aria-hidden="true" />

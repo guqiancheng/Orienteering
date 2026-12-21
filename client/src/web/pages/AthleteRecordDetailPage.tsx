@@ -579,7 +579,7 @@ export function PersonalTrackCanvas({
   const markerRadius = Math.min(4.5, Math.max(2, Math.min(schematic.width, schematic.height) / 32));
 
   return (
-    <div className="grid gap-3" data-testid="personal-track-canvas">
+    <div className="grid gap-3" data-testid="personal-track-canvas" data-no-canvas-drag>
       <div className={online ? "relative overflow-hidden" : "relative overflow-hidden rounded-xl border border-tactical-border bg-tactical-surface-2"}>
         <svg
           viewBox={`0 0 ${schematic.width} ${schematic.height}`}
@@ -1439,8 +1439,10 @@ export function RecordReplayMap({ event, scope, ...track }: PersonalTrackCanvasP
     </div>
     {notice && <p role="status">{notice}</p>}
     {real && mode === 'ONLINE'
-      ? <OnlineReplayMap bounds={bounds} opacity={opacity} onFailure={fail} renderOverlay={projection =>
-          <PersonalTrackCanvas {...track} projection={projection ?? undefined} online={!!projection} />} />
+      ? <div data-no-canvas-drag>
+          <OnlineReplayMap bounds={bounds} opacity={opacity} onFailure={fail} renderOverlay={projection =>
+            <PersonalTrackCanvas {...track} projection={projection ?? undefined} online={!!projection} />} />
+        </div>
       : <PersonalTrackCanvas {...track} projection={real && image ? image.projection : undefined}
           image={real && image ? { ...image, opacity } : undefined} onImageError={fail} />}
     {real && image?.degraded && <p role="status">当前仅展示底图与点位，不叠加轨迹</p>}
@@ -1806,6 +1808,7 @@ export function AthleteRecordDetailPage() {
     <AdminLayout
       title={detail ? `${detail.athlete.name} · 单场复盘` : '队员单场复盘'}
       description="查看该队员单场正式赛或训练的专属轨迹回放、横向对比、逐点打卡拆解、核时申诉备注与单人战报。"
+      backgroundVariant="xray"
     >
       <MotionGrid className="grid gap-4">
         {error ? (

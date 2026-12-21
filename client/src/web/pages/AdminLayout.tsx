@@ -1,7 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Compass, History as HistoryIcon, ListChecks, LogOut, Map as MapIcon, Plus, Users, Waves } from 'lucide-react';
-import { AnimatedTabs, cn, StatusPulse, TopoBeamsBackground } from '../ui';
+import {
+  AnimatedTabs,
+  cn,
+  StatusPulse,
+  TacticalCanvasField,
+  type TacticalCanvasVariant,
+} from '../ui';
 import { useTacticalReducedMotion } from '../ui/useTacticalReducedMotion';
 import { WEB_ROUTES } from '../paths';
 import { clearAdminToken, hasValidAdminToken } from './adminApi';
@@ -10,6 +16,7 @@ interface AdminLayoutProps {
   title: string;
   description?: string;
   actions?: ReactNode;
+  backgroundVariant?: TacticalCanvasVariant;
   children: ReactNode;
 }
 
@@ -38,7 +45,13 @@ function isNavActive(pathname: string, to: string): boolean {
   return pathname === WEB_ROUTES.MAP_STUDIO || pathname.endsWith('/map-studio');
 }
 
-export function AdminLayout({ title, description, actions, children }: AdminLayoutProps) {
+export function AdminLayout({
+  title,
+  description,
+  actions,
+  backgroundVariant = 'terrain3d',
+  children,
+}: AdminLayoutProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const reducedMotion = useTacticalReducedMotion();
@@ -63,7 +76,7 @@ export function AdminLayout({ title, description, actions, children }: AdminLayo
   return (
     <div className="web-tactical relative isolate min-h-screen bg-tactical-bg font-tactical text-tactical-ink">
       <div className="pointer-events-none fixed inset-0 -z-10">
-        <TopoBeamsBackground paused={backgroundPaused} />
+        <TacticalCanvasField variant={backgroundVariant} paused={backgroundPaused} />
       </div>
 
       <div className="mx-auto w-full max-w-[1600px] px-3 pt-4 sm:px-6">
