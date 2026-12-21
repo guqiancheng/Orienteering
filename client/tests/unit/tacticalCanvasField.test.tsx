@@ -7,9 +7,19 @@ import {
   TopoBeamsBackground,
   type TacticalCanvasVariant,
 } from '../../src/web/ui';
+import {
+  WEB_THEME_STORAGE_KEY,
+  applyWebTheme,
+  parseWebTheme,
+  useWebTheme,
+} from '../../src/web/theme';
 
 function createMockContext() {
-  return {
+  const radialStops: Array<[number, string]> = [];
+  const strokeStyles: string[] = [];
+  const lineWidths: number[] = [];
+  const rectFills: string[] = [];
+  const ctx = {
     setTransform: vi.fn(),
     clearRect: vi.fn(),
     save: vi.fn(),
@@ -19,12 +29,19 @@ function createMockContext() {
     arc: vi.fn(),
     clip: vi.fn(),
     createRadialGradient: vi.fn(() => ({
-      addColorStop: vi.fn(),
+      addColorStop: vi.fn((offset: number, color: string) => {
+        radialStops.push([offset, color]);
+      }),
     })),
-    fillRect: vi.fn(),
+    fillRect: vi.fn(() => {
+      rectFills.push(ctx.fillStyle);
+    }),
     moveTo: vi.fn(),
     lineTo: vi.fn(),
-    stroke: vi.fn(),
+    stroke: vi.fn(() => {
+      strokeStyles.push(ctx.strokeStyle);
+      lineWidths.push(ctx.lineWidth);
+    }),
     fill: vi.fn(),
     fillText: vi.fn(),
     setLineDash: vi.fn(),
@@ -32,7 +49,12 @@ function createMockContext() {
     fillStyle: '',
     lineWidth: 1,
     font: '',
+    radialStops,
+    strokeStyles,
+    lineWidths,
+    rectFills,
   };
+  return ctx;
 }
 
 function mockMatchMedia(matches: boolean) {
@@ -104,6 +126,7 @@ describe('TacticalCanvasField', () => {
       expect(canvas).not.toBeNull();
       expect(canvas?.getAttribute('aria-hidden')).toBe('true');
       expect(canvas?.getAttribute('data-canvas-variant')).toBe(variant);
+      expect(canvas?.getAttribute('data-canvas-theme')).toBe('dark');
       expect(canvas?.getAttribute('data-canvas-active')).toBe('true');
       expect(mockCtx.setTransform).toHaveBeenCalledWith(1.5, 0, 0, 1.5, 0, 0);
       expect(mockCtx.clearRect).toHaveBeenCalled();
@@ -196,5 +219,127 @@ describe('TacticalCanvasField', () => {
     const lastStrokeOrder = mockCtx.stroke.mock.invocationCallOrder.at(-1) ?? 0;
     expect(lastCloseOrder).toBeGreaterThan(lastArcOrder);
     expect(lastStrokeOrder).toBeGreaterThan(lastCloseOrder);
+  });
+
+  it('keeps dark xray paper-white loupe unchanged by default', () => {
+    act(() => {
+      root.render(<TacticalCanvasField variant="xray" paused />);
+    });
+    expect(mockCtx.rectFills).toContain('#f4f1ea');
+    expect(mockCtx.strokeStyles).toContain('#a626a4');
+    expect(mockCtx.strokeStyles).toContain('#c026d3');
+  });
+
+  it('renders light xray as rose-red native reveal without a dark inversion block', () => {
+    act(() => {
+      root.render(<TacticalCanvasField variant="xray" theme="light" paused />);
+    });
+    const canvas = container.querySelector('canvas');
+    expect(canvas?.getAttribute('data-canvas-theme')).toBe('light');
+    expect(mockCtx.createRadialGradient).toHaveBeenCalledWith(
+      expect.any(Number),
+      expect.any(Number),
+      24,
+      expect.any(Number),
+      expect.any(Number),
+      120,
+    );
+    expect(mockCtx.radialStops).toContainEqual([0, 'rgba(253, 226, 222, 0.78)']);
+    expect(mockCtx.radialStops).toContainEqual([1, 'rgba(253, 226, 222, 0.28)']);
+    expect(mockCtx.rectFills).not.toContain('#f4f1ea');
+    expect(mockCtx.strokeStyles).toContain('rgba(176, 46, 36, 0.34)');
+    expect(mockCtx.strokeStyles).toContain('#d92d20');
+    expect(mockCtx.strokeStyles).toContain('rgba(217, 45, 32, 0.52)');
+    expect(mockCtx.lineWidths).toContain(1.25);
+    expect(mockCtx.lineWidths).toContain(2.6);
+    expect(mockCtx.lineWidths).toContain(1.6);
+  });
+
+  it('renders light compass with signal orange needle, charcoal tail and 0.36 base opacity', () => {
+    act(() => {
+      root.render(<TacticalCanvasField variant="compass" theme="light" paused />);
+    });
+    expect(mockCtx.strokeStyles).toContain('rgba(255, 77, 0, 0.36)');
+    expect(
+      mockCtx.strokeStyles.some((style) => style.startsWith('rgba(24, 24, 27, 0.09')),
+    ).toBe(true);
+  });
+
+  it('renders light terrain3d with charcoal grid at 1.15 line width', () => {
+    act(() => {
+      root.render(<TacticalCanvasField variant="terrain3d" theme="light" paused />);
+    });
+    expect(mockCtx.strokeStyles.length).toBeGreaterThan(0);
+    expect(mockCtx.strokeStyles.every((style) => style === 'rgba(24, 24, 27, 0.20)')).toBe(true);
+    expect(mockCtx.lineWidths.every((width) => width === 1.15)).toBe(true);
+  });
+
+  it('renders light nighto with charcoal grid, signal beam and signal orange crosshair', () => {
+    act(() => {
+      root.render(<TacticalCanvasField variant="nighto" theme="light" paused />);
+    });
+    expect(mockCtx.strokeStyles).toContain('rgba(24, 24, 27, 0.09)');
+    expect(mockCtx.strokeStyles).toContain('#ff4d00');
+    expect(mockCtx.radialStops).toContainEqual([0, 'rgba(255, 77, 0, 0.20)']);
+  });
+});
+
+describe('web theme state', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    window.localStorage.clear();
+    applyWebTheme('dark');
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    window.localStorage.clear();
+  });
+
+  it('parses stored values and defaults to dark', () => {
+    expect(parseWebTheme(null)).toBe('dark');
+    expect(parseWebTheme('dark')).toBe('dark');
+    expect(parseWebTheme('light')).toBe('light');
+    expect(parseWebTheme('unknown')).toBe('dark');
+  });
+
+  it('syncs theme to localStorage and html data-web-theme', () => {
+    function Probe() {
+      const { theme, toggleTheme } = useWebTheme();
+      return (
+        <button type="button" onClick={toggleTheme}>
+          {theme}
+        </button>
+      );
+    }
+
+    act(() => {
+      root.render(<Probe />);
+    });
+    expect(document.documentElement.dataset.webTheme).toBe('dark');
+    const button = container.querySelector('button');
+    expect(button?.textContent).toBe('dark');
+
+    act(() => {
+      button?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(window.localStorage.getItem(WEB_THEME_STORAGE_KEY)).toBe('light');
+    expect(document.documentElement.dataset.webTheme).toBe('light');
+    expect(button?.textContent).toBe('light');
+
+    act(() => {
+      button?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(window.localStorage.getItem(WEB_THEME_STORAGE_KEY)).toBe('dark');
+    expect(document.documentElement.dataset.webTheme).toBe('dark');
   });
 });

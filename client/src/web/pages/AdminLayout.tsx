@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { Compass, History as HistoryIcon, ListChecks, LogOut, Map as MapIcon, Plus, Users, Waves } from 'lucide-react';
+import { Compass, History as HistoryIcon, ListChecks, LogOut, Map as MapIcon, Moon, Plus, Sun, Users, Waves } from 'lucide-react';
 import {
   AnimatedTabs,
   cn,
@@ -10,6 +10,7 @@ import {
 } from '../ui';
 import { useTacticalReducedMotion } from '../ui/useTacticalReducedMotion';
 import { WEB_ROUTES } from '../paths';
+import { useWebTheme } from '../theme';
 import { clearAdminToken, hasValidAdminToken } from './adminApi';
 
 interface AdminLayoutProps {
@@ -55,6 +56,7 @@ export function AdminLayout({
   const navigate = useNavigate();
   const location = useLocation();
   const reducedMotion = useTacticalReducedMotion();
+  const { theme, toggleTheme } = useWebTheme();
   const [backgroundPaused, setBackgroundPaused] = useState(
     () => typeof window !== 'undefined' && window.sessionStorage?.getItem(backgroundKey) === 'true',
   );
@@ -77,9 +79,10 @@ export function AdminLayout({
     <div
       className="web-tactical relative isolate min-h-screen bg-tactical-bg font-tactical text-tactical-ink"
       data-bg-variant={backgroundVariant}
+      data-web-theme={theme}
     >
       <div className="pointer-events-none fixed inset-0 -z-10">
-        <TacticalCanvasField variant={backgroundVariant} paused={backgroundPaused} />
+        <TacticalCanvasField variant={backgroundVariant} paused={backgroundPaused} theme={theme} />
       </div>
 
       <div className="mx-auto w-full max-w-[1600px] px-3 pt-4 sm:px-6">
@@ -121,6 +124,23 @@ export function AdminLayout({
               }}
             >
               <Waves size={18} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="暗色 / 图纸白"
+              aria-pressed={theme === 'light'}
+              title={
+                theme === 'light' ? '当前：瑞士图纸白，点击切换暗色' : '当前：暗色，点击切换瑞士图纸白'
+              }
+              className={cn('tac-header-control', focusRing)}
+              onClick={toggleTheme}
+            >
+              {theme === 'light' ? (
+                <Sun size={17} aria-hidden="true" />
+              ) : (
+                <Moon size={17} aria-hidden="true" />
+              )}
+              <span className="hidden xl:inline">{theme === 'light' ? '图纸白' : '暗色'}</span>
             </button>
             <button
               type="button"

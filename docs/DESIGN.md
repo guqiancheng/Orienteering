@@ -1,6 +1,6 @@
 # 视觉与共享组件规范
 
-现行双端视觉与共享组件规范：Web 管理端采用暗黑战术指挥台风格，App 采用户外强光高对比与夜跑 OLED 双光学模式；共享组件实现见 `client/src/shared/ui/`，Web 动效原语见 `client/src/web/ui/`。以下各节保留 v1.2–v1.4 历史规范与 v1.6 双端视觉基础，v2 增补见文末「v2 布局与复盘视觉规范」。
+现行双端视觉与共享组件规范：Web 管理端默认采用暗黑战术指挥台风格，并支持切换瑞士图纸白双主题；App 采用户外强光高对比与夜跑 OLED 双光学模式；共享组件实现见 `client/src/shared/ui/`，Web 动效原语见 `client/src/web/ui/`。以下各节保留 v1.2–v1.4 历史规范与 v1.6 双端视觉基础，v2 增补见文末「v2 布局与复盘视觉规范」。
 
 ## 方向与适用场景
 
@@ -85,8 +85,43 @@ Web 根容器升级为深曜石四色战术体系（`docs/design-reference/ui-up
 
 ### Web 管理端悬浮顶栏
 
-- 管理端在页面顶部留出外边距，依次放置 Compass 与 ORIENTEERING 标识、主导航、在线状态、背景流动开关和退出操作。窄屏时导航独占第二行。顶栏保留在文档流中，页面标题和本页操作位于其下。
-- 主导航使用链接和 `aria-current="page"`，键盘可到达所有操作并显示焦点环。背景流动按钮用 `aria-pressed` 表达状态，手动设置在当前浏览器标签页内保留。
+- 管理端在页面顶部留出外边距，依次放置 Compass 与 ORIENTEERING 标识、主导航、在线状态、主题切换（暗色 / 图纸白）、背景流动开关和退出操作。窄屏时导航独占第二行。顶栏保留在文档流中，页面标题和本页操作位于其下。
+- 主导航使用链接和 `aria-current="page"`，键盘可到达所有操作并显示焦点环。主题切换与背景流动按钮均用 `aria-pressed` 表达状态；主题选择持久化在 `localStorage` 的 `orienteering.web-theme`，背景流动设置在当前浏览器标签页内保留。
+
+### Web 双主题与瑞士图纸白（light）
+
+完整 Token 对照与交互原稿见 [web-dual-theme-spec.md](./design-reference/web-dual-theme-spec.md) 与 [web-dual-theme-demo.html](./design-reference/web-dual-theme-demo.html)。Web 主题由 `client/src/web/theme.ts` 管理，取值 `'dark' | 'light'`，默认 `'dark'`（暗色绿色，保持原 `.web-tactical` 视觉）；切换时同步写入 `document.documentElement.dataset.webTheme`，使未经过 `AdminLayout` 的登录页与兜底页也能通过 `html[data-web-theme="light"] .web-tactical` 继承当前主题。
+
+瑞士图纸白（`light`）以几乎纯白的硫酸纸底、炭黑墨色与瑞士信号橙构成：
+
+| Token | 暗色绿色（默认） | 瑞士图纸白（`light`） | 说明 |
+| --- | --- | --- | --- |
+| `--tactical-bg` / `--tactical-bg-end` | `#05090C` / `#0A1318` | `#F7F7F4` / `#ECECE6` | 画布底色渐变起止 |
+| `--tactical-glass` / `--tactical-glass-nested` | `rgba(11,20,25,0.32)` / `rgba(16,29,36,0.26)` | `rgba(255,255,255,0.30)` / `rgba(255,255,255,0.22)` | 一级面板与嵌套子卡玻璃底 |
+| `--tactical-glass-blur` | `3px` | `3px` | 统一低模糊保持通透 |
+| `--tactical-glass-strong` / `--tactical-control-bg` | `rgba(10,22,27,0.86)` / `rgba(9,18,23,0.90)` | `rgba(252,252,250,0.90)` / `rgba(255,255,255,0.96)` | 顶栏、弹窗与输入控件高对比保护 |
+| `--tactical-surface` / `--tactical-surface-2` | `#0B1419` / `rgba(16,29,36,0.88)` | `#FFFFFF` / `rgba(244,244,240,0.92)` | 无玻璃兜底与控件悬停弱底 |
+| `--tactical-border` / `--tactical-border-strong` | `rgba(148,226,213,0.16)` / `rgba(16,185,129,0.56)` | `rgba(24,24,27,0.15)` / `rgba(255,77,0,0.62)` | 常规与悬停/激活边框 |
+| `--tactical-highlight` | `rgba(181,242,228,0.16)` | `rgba(255,255,255,0.85)` | 顶部 1px 内高光 |
+| `--tactical-ink` / `--tactical-ink-muted` | `#F3F7F8` / `#93ACB2` | `#141416` / `#525258` | 主文字与辅助文字 |
+| `--tactical-accent` / `--tactical-accent-hover` / `--tactical-on-accent` | `#10B981` / `#34D399` / `#04130D` | `#E64800` / `#FF5A14` / `#FFFFFF` | 主强调色（翡翠 / 瑞士信号橙） |
+| `--tactical-accent-soft` | `rgba(16,185,129,0.14)` | `rgba(255,77,0,0.11)` | 激活胶囊与标签弱底 |
+| `--tactical-north` / `--tactical-accent-iof` | `#FF5A1F` / `#C026D3` | `#FF4D00` / `#A626A4` | 北针与 IOF 套印紫 |
+| `--tactical-amber` | `#F59E0B` | `#B45309` | 警告与草稿色 |
+| `--tactical-iof-ground` | `#03090B` | `rgba(238,238,233,0.50)` | 迷你路线拓扑 SVG 底 |
+
+- 暗色 X-Ray 亮块档保持 `--tactical-glass: rgba(11,20,25,0.62)`、`--tactical-glass-nested: rgba(16,29,36,0.52)`、`--tactical-glass-blur: 5px`；瑞士图纸白 + X-Ray 因改为亮底柔和光圈，维持通透 `rgba(255,255,255,0.34)` / `rgba(255,255,255,0.26)` / `3px`。
+- `client/tailwind.config.ts` 同步注册 `glass-nested`、`control-bg`、`accent-soft`、`iof-ground`、`bg-end` 等语义色，供页面使用 `bg-tactical-glass-nested`、`bg-tactical-control-bg` 等类。
+- 严禁修改移动端 `.mobile-outdoor` / `.mobile-night` 变量；Web 主题选择器仅作用于 `.web-tactical`。
+
+### `TacticalCanvasField` 亮色适配与赤霞红图 X-Ray
+
+`TacticalCanvasField`（及兼容包装 `TopoBeamsBackground`）支持 `theme?: 'dark' | 'light'`，默认 `'dark'`；`AdminLayout` 将当前主题同时传给根容器 `data-web-theme` 与背景画布。
+
+- **compass**：北针 `#FF4D00`，尾针 `rgba(24,24,27,0.26)`，基础透明度 `0.36`（随指针能量提升）。
+- **terrain3d**：网格线 `rgba(24,24,27,0.20)`，线宽 `1.15`。
+- **nighto**：等高网格 `rgba(24,24,27,0.09)`，探照光晕 `rgba(255,77,0,0.20)`，准星与点位标记 `#FF4D00`。
+- **xray（赤霞红图）**：亮色模式禁用黑色反色块，改为亮底原生显影——镜内径向渐变光圈中心 `rgba(253,226,222,0.78)` 渐隐至边缘 `rgba(253,226,222,0.28)`（默认半径 `120px`，按住 `220px`）；等高线 `rgba(176,46,36,0.34)`、线宽 `1.25`；路线与打卡点圈 `#D92D20`、线宽 `2.6`；取景环与中心十字细刻度 `rgba(217,45,32,0.52)`、环线宽 `1.6`。暗色 X-Ray 的纸白透视镜（`#F4F1EA` 底、`#A626A4` 路线、`#C026D3` 镜环）保持原样。
 
 ### App 双光学模式 `.mobile-outdoor` / `.mobile-night`
 

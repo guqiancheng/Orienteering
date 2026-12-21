@@ -12,8 +12,9 @@
 
 /*
  * 跨端 Design Token
- * Web `.web-tactical` 为深曜石四色战术指挥台；App `.mobile-outdoor` / `.mobile-night` 为两套独立光学模式。
- * 三套主题变量彼此隔离：Web 暗黑类不会改变 App 户外强光对比度。
+ * Web `.web-tactical` 默认深曜石四色战术指挥台（暗色绿色），可通过 data-web-theme="light" 切换瑞士图纸白；
+ * App `.mobile-outdoor` / `.mobile-night` 为两套独立光学模式。
+ * 三套主题变量彼此隔离：Web 主题类不会改变 App 户外强光对比度。
  */
 .web-tactical {
   color-scheme: dark;
@@ -22,18 +23,20 @@
   --tactical-bg-end: #0a1318;
   --tactical-surface: #0b1419;
   --tactical-surface-2: rgba(16, 29, 36, 0.88);
-  --tactical-glass: rgba(11, 20, 25, 0.30);
+  --tactical-glass: rgba(11, 20, 25, 0.32);
+  --tactical-glass-nested: rgba(16, 29, 36, 0.26);
   --tactical-glass-blur: 3px;
-  --tactical-glass-strong: rgba(10, 22, 27, 0.84);
+  --tactical-glass-strong: rgba(10, 22, 27, 0.86);
+  --tactical-control-bg: rgba(9, 18, 23, 0.90);
 
-  --tactical-border: rgba(148, 226, 213, 0.14);
-  --tactical-border-strong: rgba(16, 185, 129, 0.48);
+  --tactical-border: rgba(148, 226, 213, 0.16);
+  --tactical-border-strong: rgba(16, 185, 129, 0.56);
   --tactical-divider: rgba(148, 226, 213, 0.12);
-  --tactical-highlight: rgba(181, 242, 228, 0.14);
+  --tactical-highlight: rgba(181, 242, 228, 0.16);
   --tactical-control-border: #547a76;
 
   --tactical-ink: #f3f7f8;
-  --tactical-ink-muted: #8ea7ad;
+  --tactical-ink-muted: #93acb2;
   --tactical-accent: #10b981;
   --tactical-accent-hover: #34d399;
   --tactical-north: #ff5a1f;
@@ -67,6 +70,71 @@
     linear-gradient(160deg, var(--tactical-bg) 0%, var(--tactical-bg-end) 100%);
   color: var(--tactical-ink);
   font-family: var(--tactical-font-sans);
+}
+
+/* 暗色 X-Ray 亮块档：以更高选择器优先级覆盖 web-ui.css 的旧玻璃兜底（0.62 / 5px）。 */
+html .web-tactical[data-bg-variant="xray"] {
+  --tactical-glass: rgba(11, 20, 25, 0.62);
+  --tactical-glass-nested: rgba(16, 29, 36, 0.52);
+  --tactical-glass-blur: 5px;
+}
+
+/*
+ * 瑞士图纸白主题（light）：几乎纯白硫酸纸底 + 炭黑墨色 + 瑞士信号橙。
+ * 同时匹配根容器属性与 <html data-web-theme="light"> 下的 `.web-tactical`，让登录页与兜底页也能继承。
+ */
+.web-tactical[data-web-theme="light"],
+html[data-web-theme="light"] .web-tactical {
+  color-scheme: light;
+
+  --tactical-bg: #f7f7f4;
+  --tactical-bg-end: #ecece6;
+  --tactical-surface: #ffffff;
+  --tactical-surface-2: rgba(244, 244, 240, 0.92);
+  --tactical-glass: rgba(255, 255, 255, 0.30);
+  --tactical-glass-nested: rgba(255, 255, 255, 0.22);
+  --tactical-glass-blur: 3px;
+  --tactical-glass-strong: rgba(252, 252, 250, 0.90);
+  --tactical-control-bg: rgba(255, 255, 255, 0.96);
+
+  --tactical-border: rgba(24, 24, 27, 0.15);
+  --tactical-border-strong: rgba(255, 77, 0, 0.62);
+  --tactical-divider: rgba(24, 24, 27, 0.12);
+  --tactical-highlight: rgba(255, 255, 255, 0.85);
+  --tactical-control-border: #6e6e74;
+
+  --tactical-ink: #141416;
+  --tactical-ink-muted: #525258;
+  --tactical-accent: #e64800;
+  --tactical-accent-hover: #ff5a14;
+  --tactical-north: #ff4d00;
+  --tactical-accent-iof: #a626a4;
+  --tactical-accent-iof-xray: #a626a4;
+  --tactical-iof-ground: rgba(238, 238, 233, 0.50);
+  --tactical-accent-soft: rgba(255, 77, 0, 0.11);
+  --tactical-green: #047857;
+  --tactical-amber: #b45309;
+  --tactical-danger: #b91c1c;
+  --tactical-focus: #e64800;
+  --tactical-on-accent: #ffffff;
+
+  --tactical-grid-dot: rgba(24, 24, 27, 0.12);
+  --tactical-topo-line: rgba(24, 24, 27, 0.16);
+  --tactical-topo-line-soft: rgba(24, 24, 27, 0.08);
+  --tactical-glow: rgba(255, 77, 0, 0.10);
+
+  background-image:
+    radial-gradient(circle at 20% 10%, rgba(255, 77, 0, 0.06), transparent 42%),
+    radial-gradient(circle at 86% 88%, rgba(166, 38, 164, 0.05), transparent 45%),
+    linear-gradient(160deg, var(--tactical-bg) 0%, var(--tactical-bg-end) 100%);
+}
+
+/* 瑞士图纸白 + X-Ray（赤霞红图）：亮底柔和光圈，无需加重白卡遮挡，维持通透 0.34 / 0.26 / 3px。 */
+.web-tactical[data-web-theme="light"][data-bg-variant="xray"],
+html[data-web-theme="light"] .web-tactical[data-bg-variant="xray"] {
+  --tactical-glass: rgba(255, 255, 255, 0.34);
+  --tactical-glass-nested: rgba(255, 255, 255, 0.26);
+  --tactical-glass-blur: 3px;
 }
 
 /* App 端共用几何与字体 Token；光学颜色由两套模式分别覆盖。 */
