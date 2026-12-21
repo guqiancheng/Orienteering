@@ -38,6 +38,14 @@ export function Badge({ tone = "neutral", className = "", ...props }:
   React.HTMLAttributes<HTMLSpanElement> & { tone?: "neutral" | "success" | "warning" | "danger" }) {
   return <span className={`ui-badge ui-badge--${tone} ${className}`} {...props} />;
 }
+export function IconSwap({ active, idle, activeIcon, className = "" }: {
+  active: boolean; idle: React.ReactNode; activeIcon: React.ReactNode; className?: string;
+}) {
+  return <span className={`ui-icon-swap ${className}`} aria-hidden="true">
+    <span className="ui-icon-swap__item" data-visible={!active}>{idle}</span>
+    <span className="ui-icon-swap__item" data-visible={active}>{activeIcon}</span>
+  </span>;
+}
 export function Dialog({ open, onOpenChange, title, description, children, actions, cancelLabel = "取消", className = "",
   initialFocusCancel = false }:
   { open: boolean; onOpenChange: (open: boolean) => void; title: string; description: string;

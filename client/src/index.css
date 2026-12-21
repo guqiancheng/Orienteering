@@ -11,38 +11,41 @@
 }
 
 /*
- * v1.6 跨端 Design Token
- * Web `.web-tactical` 为暗黑战术指挥台；App `.mobile-outdoor` / `.mobile-night` 为两套独立光学模式。
+ * 跨端 Design Token
+ * Web `.web-tactical` 为深曜石四色战术指挥台；App `.mobile-outdoor` / `.mobile-night` 为两套独立光学模式。
  * 三套主题变量彼此隔离：Web 暗黑类不会改变 App 户外强光对比度。
  */
 .web-tactical {
   color-scheme: dark;
 
-  --tactical-bg: #061013;
-  --tactical-bg-end: #0a181d;
-  --tactical-surface: #0e2026;
-  --tactical-surface-2: #142b30;
-  --tactical-glass: rgba(11, 25, 30, 0.56);
-  --tactical-glass-strong: rgba(10, 22, 27, 0.78);
+  --tactical-bg: #05090c;
+  --tactical-bg-end: #0a1318;
+  --tactical-surface: #0b1419;
+  --tactical-surface-2: rgba(16, 29, 36, 0.88);
+  --tactical-glass: rgba(11, 20, 25, 0.76);
+  --tactical-glass-strong: rgba(10, 22, 27, 0.84);
 
   --tactical-border: rgba(148, 226, 213, 0.14);
-  --tactical-border-strong: rgba(16, 185, 129, 0.45);
+  --tactical-border-strong: rgba(16, 185, 129, 0.48);
   --tactical-divider: rgba(148, 226, 213, 0.12);
   --tactical-highlight: rgba(181, 242, 228, 0.14);
   --tactical-control-border: #547a76;
 
-  --tactical-ink: #f4f4f5;
-  --tactical-ink-muted: #a9bcc0;
+  --tactical-ink: #f3f7f8;
+  --tactical-ink-muted: #8ea7ad;
   --tactical-accent: #10b981;
   --tactical-accent-hover: #34d399;
-  --tactical-accent-iof: #a626a4;
+  --tactical-north: #ff5a1f;
+  --tactical-accent-iof: #c026d3;
+  --tactical-accent-iof-xray: #a626a4;
   --tactical-iof-ground: #03090b;
+  --tactical-xray-bg: #f4f1ea;
   --tactical-accent-soft: rgba(16, 185, 129, 0.14);
   --tactical-green: #10b981;
   --tactical-amber: #f59e0b;
   --tactical-danger: #f87171;
   --tactical-focus: #79f2cc;
-  --tactical-on-accent: #061013;
+  --tactical-on-accent: #04130d;
 
   --tactical-grid-dot: rgba(148, 226, 213, 0.12);
   --tactical-topo-line: rgba(16, 185, 129, 0.22);
@@ -57,7 +60,10 @@
     monospace;
 
   background-color: var(--tactical-bg);
-  background-image: linear-gradient(155deg, var(--tactical-bg), var(--tactical-bg-end));
+  background-image:
+    radial-gradient(circle at 18% 10%, rgba(16, 185, 129, 0.09), transparent 42%),
+    radial-gradient(circle at 86% 88%, rgba(192, 38, 211, 0.06), transparent 44%),
+    linear-gradient(160deg, var(--tactical-bg) 0%, var(--tactical-bg-end) 100%);
   color: var(--tactical-ink);
   font-family: var(--tactical-font-sans);
 }
@@ -87,6 +93,7 @@
   --mobile-primary-hover: #044c38;
   --mobile-on-primary: #ffffff;
   --mobile-accent: #b45309;
+  --mobile-north: #ff5a1f;
   --mobile-border: #6b7f78;
   --mobile-divider: #d4ddd7;
   --mobile-danger: #a22d25;
@@ -116,6 +123,7 @@
   --mobile-primary-hover: #34d399;
   --mobile-on-primary: #04130d;
   --mobile-accent: #fbbf24;
+  --mobile-north: #ff5a1f;
   --mobile-border: #64748b;
   --mobile-divider: #1e293b;
   --mobile-danger: #f87171;
