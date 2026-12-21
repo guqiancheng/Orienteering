@@ -197,11 +197,11 @@
     --on-accent: #ffffff;
   }
 
-  /* 亮色 + X-Ray 时：镜内反转为深曜石夜视地图，卡片适当加深半透确保文字锐利 */
+  /* 亮色 + X-Ray 时：已改为亮底纸图显影，不再需要加重白卡遮挡 */
   html:not([data-web-theme="dark"])[data-bg-variant="xray"] {
-    --glass: rgba(255, 255, 255, 0.52);
-    --glass-nested: rgba(255, 255, 255, 0.44);
-    --glass-blur: 5px;
+    --glass: rgba(255, 255, 255, 0.34);
+    --glass-nested: rgba(255, 255, 255, 0.26);
+    --glass-blur: 3px;
   }
 
   * { box-sizing: border-box; }
@@ -601,7 +601,16 @@
   </div>
 
   <footer class="glass-panel hint-footer">
-    <span>点击上方 6 个主题实时对比；所有白色主题均已调高背景线条显色度并降低卡片不透明度（0.30–0.36 / blur 3–3.5px），动效直透卡片。</span>
+    <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+      <span>亮色 X-Ray 透视方案对比：</span>
+      <div class="pill-group" role="group" aria-label="亮色 X-Ray 方案">
+        <button class="pill" data-xray-style="paper" aria-pressed="false">纸图显影</button>
+        <button class="pill" data-xray-style="blueprint" aria-pressed="true">蓝图显影（冰块）</button>
+        <button class="pill" data-xray-style="rose" aria-pressed="false">赤霞红图</button>
+        <button class="pill" data-xray-style="slate" aria-pressed="false">云灰图纸</button>
+        <button class="pill" data-xray-style="wireframe" aria-pressed="false">纯线浮现</button>
+      </div>
+    </div>
     <span style="font-family:var(--font-mono);">preview only · 未改动业务代码</span>
   </footer>
 </div>
@@ -655,9 +664,22 @@
   };
 
   let theme = 'light-blueprint';
-  let variant = 'compass';
+  let variant = 'xray';
+  let lightXrayStyle = 'blueprint'; // 'paper' | 'blueprint' | 'rose' | 'slate' | 'wireframe'
   let flowing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   flowBtn.setAttribute('aria-pressed', String(flowing));
+
+  document.querySelectorAll('[data-xray-style]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      lightXrayStyle = btn.dataset.xrayStyle;
+      document.querySelectorAll('[data-xray-style]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+      if (variant !== 'xray') {
+        variant = 'xray';
+        html.setAttribute('data-bg-variant', 'xray');
+        document.querySelectorAll('[data-variant]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.variant === 'xray')));
+      }
+    });
+  });
 
   const pointer = { x: window.innerWidth * 0.52, y: window.innerHeight * 0.42, tx: window.innerWidth * 0.52, ty: window.innerHeight * 0.42, down: false };
   let t = 0;
@@ -773,31 +795,83 @@
 
   function drawXray(w, h) {
     const m = THEME_META[theme];
-    const r = pointer.down ? 220 : 110;
+    const r = pointer.down ? 220 : 120;
     ctx.strokeStyle = m.grid; ctx.lineWidth = 1;
     for (let x = 0; x < w; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
     for (let y = 0; y < h; y += 48) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
 
+    // 暗色主题：保持原有纸白 IOF 透视镜
+    if (!isLight()) {
+      ctx.save();
+      ctx.beginPath(); ctx.arc(pointer.x, pointer.y, r, 0, Math.PI * 2); ctx.clip();
+      ctx.fillStyle = '#f4f1ea';
+      ctx.fillRect(pointer.x - r, pointer.y - r, r * 2, r * 2);
+      ctx.strokeStyle = 'rgba(166, 102, 50, 0.34)';
+      ctx.lineWidth = 1.15;
+      for (let i = 0; i < 8; i++) {
+        ctx.beginPath(); ctx.ellipse(w * 0.52, h * 0.45, 110 + i * 58, 70 + i * 38, 0.22, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.strokeStyle = '#a626a4';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.18, h * 0.62); ctx.lineTo(w * 0.36, h * 0.32); ctx.lineTo(w * 0.58, h * 0.28);
+      ctx.lineTo(w * 0.78, h * 0.54); ctx.lineTo(w * 0.62, h * 0.76);
+      ctx.stroke();
+      ctx.restore();
+      ctx.beginPath(); ctx.arc(pointer.x, pointer.y, r, 0, Math.PI * 2);
+      ctx.strokeStyle = '#c026d3'; ctx.lineWidth = 2; ctx.stroke();
+      return;
+    }
+
+    // 亮色主题：5 种亮底原生透视方案（彻底去掉黑块）
+    const styles = {
+      paper:     { bg: 'rgba(238, 229, 208, 0.78)', contour: 'rgba(148, 86, 36, 0.38)', route: '#a626a4', ring: 'rgba(166, 38, 164, 0.55)', dash: [] },
+      blueprint: { bg: 'rgba(218, 236, 252, 0.80)', contour: 'rgba(28, 92, 152, 0.36)', route: '#e64800', ring: 'rgba(2, 132, 199, 0.55)', dash: [] },
+      rose:      { bg: 'rgba(253, 226, 222, 0.78)', contour: 'rgba(176, 46, 36, 0.34)', route: '#d92d20', ring: 'rgba(217, 45, 32, 0.52)', dash: [] },
+      slate:     { bg: 'rgba(224, 229, 235, 0.80)', contour: 'rgba(55, 65, 81, 0.34)',  route: '#1f2937', ring: 'rgba(71, 85, 105, 0.52)', dash: [] },
+      wireframe: { bg: null,                        contour: 'rgba(148, 86, 36, 0.42)', route: '#a626a4', ring: 'rgba(255, 77, 0, 0.48)', dash: [6, 5] },
+    };
+    const style = styles[lightXrayStyle] || styles.blueprint;
+
     ctx.save();
     ctx.beginPath(); ctx.arc(pointer.x, pointer.y, r, 0, Math.PI * 2); ctx.clip();
-    ctx.fillStyle = isLight() ? '#0a1419' : '#f4f1ea';
-    ctx.fillRect(pointer.x - r, pointer.y - r, r * 2, r * 2);
-    ctx.strokeStyle = isLight() ? 'rgba(52, 211, 153, 0.28)' : 'rgba(166, 102, 50, 0.30)';
-    ctx.lineWidth = 1.1;
-    for (let i = 0; i < 8; i++) {
-      ctx.beginPath(); ctx.ellipse(w * 0.52, h * 0.45, 110 + i * 58, 70 + i * 38, 0.22, 0, Math.PI * 2); ctx.stroke();
+    if (style.bg) {
+      const g = ctx.createRadialGradient(pointer.x, pointer.y, r * 0.2, pointer.x, pointer.y, r);
+      g.addColorStop(0, style.bg);
+      g.addColorStop(1, style.bg.replace(/0\.\d+\)/, '0.28)'));
+      ctx.fillStyle = g;
+      ctx.fillRect(pointer.x - r, pointer.y - r, r * 2, r * 2);
     }
-    ctx.strokeStyle = isLight() ? '#e879f9' : '#a626a4';
-    ctx.lineWidth = 2.4;
+    // 等高线
+    ctx.strokeStyle = style.contour;
+    ctx.lineWidth = 1.25;
+    for (let i = 0; i < 9; i++) {
+      ctx.beginPath(); ctx.ellipse(w * 0.52, h * 0.45, 95 + i * 54, 60 + i * 36, 0.22, 0, Math.PI * 2); ctx.stroke();
+    }
+    // 路线与点标圈
+    ctx.strokeStyle = style.route;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
     ctx.moveTo(w * 0.18, h * 0.62); ctx.lineTo(w * 0.36, h * 0.32); ctx.lineTo(w * 0.58, h * 0.28);
     ctx.lineTo(w * 0.78, h * 0.54); ctx.lineTo(w * 0.62, h * 0.76);
     ctx.stroke();
+    [[0.36,0.32],[0.58,0.28],[0.78,0.54]].forEach(([px,py]) => {
+      ctx.beginPath(); ctx.arc(w*px, h*py, 8, 0, Math.PI*2); ctx.stroke();
+    });
     ctx.restore();
 
+    // 柔和取景环 + 十字细刻度
+    ctx.save();
+    ctx.setLineDash(style.dash);
     ctx.beginPath(); ctx.arc(pointer.x, pointer.y, r, 0, Math.PI * 2);
-    ctx.strokeStyle = isLight() ? '#a626a4' : '#c026d3';
-    ctx.lineWidth = 2; ctx.stroke();
+    ctx.strokeStyle = style.ring; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.restore();
+    ctx.strokeStyle = style.ring;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pointer.x - 10, pointer.y); ctx.lineTo(pointer.x + 10, pointer.y);
+    ctx.moveTo(pointer.x, pointer.y - 10); ctx.lineTo(pointer.x, pointer.y + 10);
+    ctx.stroke();
   }
 
   function frame() {

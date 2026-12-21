@@ -42,7 +42,7 @@
 
 ### X-Ray 亮块页保护覆盖
 - `.web-tactical[data-bg-variant="xray"]`（暗色默认）：`--tactical-glass: rgba(11, 20, 25, 0.62)`、`--tactical-glass-nested: rgba(16, 29, 36, 0.52)`、`--tactical-glass-blur: 5px`。
-- `.web-tactical[data-web-theme="light"][data-bg-variant="xray"]`（瑞士图纸白）：`--tactical-glass: rgba(255, 255, 255, 0.52)`、`--tactical-glass-nested: rgba(255, 255, 255, 0.44)`、`--tactical-glass-blur: 5px`。
+- `.web-tactical[data-web-theme="light"][data-bg-variant="xray"]`（瑞士图纸白 + **赤霞红图**）：已改为亮底柔和光圈（无黑块），卡片维持通透 `--tactical-glass: rgba(255, 255, 255, 0.34)`、`--tactical-glass-nested: rgba(255, 255, 255, 0.26)`、`--tactical-glass-blur: 3px`。
 
 ---
 
@@ -72,4 +72,8 @@
   - `compass`：北针 `#ff4d00`，尾针 `rgba(24, 24, 27, 0.26)`，基础透明度 `0.36` 保证通透感。
   - `terrain3d`：网格线 `rgba(24, 24, 27, 0.20)`，线宽 `1.15`。
   - `nighto`：网格 `rgba(24, 24, 27, 0.09)`，探照光晕 `rgba(255, 77, 0, 0.20)`，准星 `#ff4d00`。
-  - `xray`：镜内**反转为深曜石夜视地图**（`#0a1419` 底 + 翡翠等高线 `rgba(52, 211, 153, 0.28)` + 洋红路线 `#e879f9` 仅在 Canvas 绘图内，外环 `#a626a4`），避免“白底套白圈”穿帮。
+  - `xray`：亮色模式下**禁用黑色反色块**，采用负责人选定的 **赤霞红图** 亮底原生显影：
+    - 镜内径向渐变光圈：中心 `rgba(253, 226, 222, 0.78)` 渐隐至边缘 `rgba(253, 226, 222, 0.28)`（`r = 120px`，按住拖拽 `220px`）
+    - 等高线：`rgba(176, 46, 36, 0.34)`，线宽 `1.25`
+    - 路线与打卡点圈：`#d92d20`，线宽 `2.6`
+    - 取景环与中心十字细刻度：`rgba(217, 45, 32, 0.52)`，环线宽 `1.6`
