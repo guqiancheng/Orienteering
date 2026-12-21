@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button } from '../../shared/ui';
-import { SpotlightCard, StatusPulse, TopoBeamsBackground } from '../ui';
+import { SpotlightCard, StatusPulse } from '../ui';
 import {
   clearImageDraftIntent,
   getAdminEvent,
@@ -162,7 +162,6 @@ export function MapStudioBlockedCard({
 }) {
   return (
     <main className="web-tactical relative flex min-h-screen items-center justify-center overflow-hidden bg-tactical-bg px-6 py-10 text-tactical-ink">
-      <TopoBeamsBackground />
       <SpotlightCard
         interactive={false}
         data-testid="map-studio-guard"
@@ -250,7 +249,6 @@ function EventStudioGate() {
   }
   return (
     <main className="web-tactical relative flex min-h-screen items-center justify-center overflow-hidden bg-tactical-bg px-6 py-10 text-tactical-ink">
-      <TopoBeamsBackground />
       <SpotlightCard
         interactive={false}
         data-testid="map-studio-guard"
@@ -610,6 +608,7 @@ function StudioWorkbench() {
             onClick={handleBack}
           >
             <svg
+              aria-hidden="true"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -624,6 +623,7 @@ function StudioWorkbench() {
           <div className="brand">
             <div className="brand-mark" aria-hidden="true">
               <svg
+                aria-hidden="true"
                 width="19"
                 height="19"
                 viewBox="0 0 24 24"
@@ -648,6 +648,7 @@ function StudioWorkbench() {
           <div className="topgroup">
             <button className="btn" title="新建空白画布（使用右侧比例尺）" onClick={handleNewBlank}>
               <svg
+                aria-hidden="true"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -670,6 +671,7 @@ function StudioWorkbench() {
             </select>
             <button className="btn purple" title="一键加载示范校园片段" onClick={handleLoadDemo}>
               <svg
+                aria-hidden="true"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -690,6 +692,7 @@ function StudioWorkbench() {
               onClick={() => imageInputRef.current?.click()}
             >
               <svg
+                aria-hidden="true"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -709,6 +712,7 @@ function StudioWorkbench() {
               onClick={() => gpxInputRef.current?.click()}
             >
               <svg
+                aria-hidden="true"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -737,11 +741,13 @@ function StudioWorkbench() {
               <button
                 className={`btn ghost icon-only${ui.refLocked ? ' lock-on' : ''}`}
                 disabled={!ui.hasRefImage}
+                aria-label={ui.refLocked ? '解锁参考底图' : '锁定参考底图'}
                 title={ui.refLocked ? '参考底图已锁定（点击解锁）' : '锁定参考底图（锁定后不可拖动）'}
                 onClick={() => engine?.toggleRefLock()}
               >
                 {ui.refLocked ? (
                   <svg
+                    aria-hidden="true"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
@@ -754,6 +760,7 @@ function StudioWorkbench() {
                   </svg>
                 ) : (
                   <svg
+                    aria-hidden="true"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
@@ -774,11 +781,13 @@ function StudioWorkbench() {
           <div className="topgroup">
             <button
               className="btn icon-only"
+              aria-label="撤销"
               title="撤销 (Ctrl+Z)"
               disabled={!ui.canUndo}
               onClick={() => engine?.undo()}
             >
               <svg
+                aria-hidden="true"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -792,11 +801,13 @@ function StudioWorkbench() {
             </button>
             <button
               className="btn icon-only"
+              aria-label="重做"
               title="重做 (Ctrl+Y)"
               disabled={!ui.canRedo}
               onClick={() => engine?.redo()}
             >
               <svg
+                aria-hidden="true"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -827,6 +838,7 @@ function StudioWorkbench() {
                 title="导出 PNG / SVG / .omap"
               >
                 <svg
+                  aria-hidden="true"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -840,7 +852,7 @@ function StudioWorkbench() {
                 导出 ▾
               </summary>
               <div
-                className="absolute right-0 top-full z-50 mt-1 grid min-w-[140px] gap-1 rounded-lg border border-white/15 bg-[#12161c] p-1.5 shadow-xl"
+                className="ms-export-menu absolute right-0 top-full z-50 mt-1 grid min-w-[140px] gap-1 rounded-lg p-1.5 shadow-xl"
                 role="menu"
                 aria-label="导出格式"
               >
@@ -917,6 +929,7 @@ function StudioWorkbench() {
               onClick={() => engine?.setTool(tool.id)}
             >
               <svg
+                aria-hidden="true"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -938,6 +951,7 @@ function StudioWorkbench() {
             onClick={() => engine?.handleFillBorder()}
           >
             <svg
+              aria-hidden="true"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -954,7 +968,7 @@ function StudioWorkbench() {
             title="多边形合并（Unite）：将选中的多个面对象合并为一个面"
             onClick={() => engine?.handleUnite()}
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
               <rect x="3.5" y="6.5" width="10" height="10" rx="1" />
               <rect x="10.5" y="7.5" width="10" height="10" rx="1" />
             </svg>
@@ -965,7 +979,7 @@ function StudioWorkbench() {
             title="多边形挖洞 / 裁剪（Subtract）：从最大选中面中减去其余选中面"
             onClick={() => engine?.handleSubtract()}
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
               <rect x="4" y="5.5" width="14" height="13" rx="1" />
               <rect
                 x="10"
@@ -1000,7 +1014,7 @@ function StudioWorkbench() {
             title="显示 / 隐藏参考网格"
             onClick={() => engine?.toggleGrid()}
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
               <path d="M4 4h16v16H4zM4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16" />
             </svg>
             显示网格
@@ -1011,6 +1025,7 @@ function StudioWorkbench() {
             onClick={() => engine?.toggleRuler()}
           >
             <svg
+              aria-hidden="true"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -1026,9 +1041,9 @@ function StudioWorkbench() {
 
       <div className="workspace">
         <main className="stage" id="stage" ref={stageRef}>
-          <canvas id="gridCanvas" ref={gridRef} />
-          <canvas id="paperCanvas" ref={paperRef} />
-          <canvas id="hudCanvas" ref={hudRef} />
+          <canvas id="gridCanvas" ref={gridRef} aria-hidden="true" />
+          <canvas id="paperCanvas" ref={paperRef} aria-label="制图画布" />
+          <canvas id="hudCanvas" ref={hudRef} aria-hidden="true" />
           <div className="stage-badge">
             <span className="live-dot" />
             <span>
@@ -1036,11 +1051,11 @@ function StudioWorkbench() {
             </span>
           </div>
           <div className="zoom-cluster" title="缩放（滚轮以鼠标为中心缩放）">
-            <button title="缩小" onClick={() => engine?.zoomBy(0.8)}>
+            <button aria-label="缩小" title="缩小" onClick={() => engine?.zoomBy(0.8)}>
               −
             </button>
             <span className="zoom-value">{zoomText}</span>
-            <button title="放大" onClick={() => engine?.zoomBy(1.25)}>
+            <button aria-label="放大" title="放大" onClick={() => engine?.zoomBy(1.25)}>
               +
             </button>
             <button className="zoom-fit" title="适应全部对象" onClick={() => engine?.fitToContent()}>
@@ -1162,9 +1177,7 @@ function StudioWorkbench() {
                   <div
                     className="selection-detail"
                     style={{
-                      color: allSelectedAreas
-                        ? 'var(--tactical-green, #10b981)'
-                        : 'var(--tactical-amber, #f59e0b)',
+                      color: allSelectedAreas ? 'var(--green)' : 'var(--amber)',
                     }}
                   >
                     {allSelectedAreas
@@ -1248,6 +1261,7 @@ function StudioWorkbench() {
                       {group.note} · {group.symbols.length}
                     </span>
                     <svg
+                      aria-hidden="true"
                       className="group-chevron"
                       viewBox="0 0 24 24"
                       fill="none"
@@ -1320,16 +1334,13 @@ function StudioWorkbench() {
           </span>
           {ui.selection.length === 1 && ui.selection[0].symbolId !== ui.activeSymbolId ? (
             <>
-              <span style={{ color: 'var(--tactical-ink-muted, #a1a1aa)' }}>｜已选</span>
-              <span
-                className="code"
-                style={{ background: 'rgba(217,70,239,.22)' }}
-              >
+              <span style={{ color: 'var(--muted)' }}>｜已选</span>
+              <span className="code code-selected">
                 {SYMBOLS[ui.selection[0].symbolId]?.code}
               </span>
             </>
           ) : ui.selection.length > 1 ? (
-            <span style={{ color: 'var(--tactical-ink-muted, #a1a1aa)' }}>
+            <span style={{ color: 'var(--muted)' }}>
               ｜已选 {ui.selection.length}
             </span>
           ) : null}

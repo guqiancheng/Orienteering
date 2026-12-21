@@ -1,32 +1,38 @@
 .ms-root {
-  --bg: var(--tactical-bg, #09090b);
-  --panel: var(--tactical-surface, #111318);
-  --panel-2: var(--tactical-surface-2, #161a21);
-  --panel-deep: #0b0d11;
-  --ink: var(--tactical-ink, #f4f4f5);
-  --ink-soft: #d4d4d8;
-  --muted: var(--tactical-ink-muted, #a1a1aa);
-  --line: var(--tactical-border, rgba(255, 255, 255, 0.1));
-  --line-soft: var(--tactical-divider, rgba(255, 255, 255, 0.08));
-  --accent: var(--tactical-accent, #d946ef);
-  --accent-deep: var(--tactical-accent-hover, #e879f9);
-  --accent-soft: rgba(217, 70, 239, 0.14);
-  --purple: var(--tactical-accent, #d946ef);
-  --purple-soft: rgba(217, 70, 239, 0.14);
-  --green: var(--tactical-green, #10b981);
-  --amber: #f59e0b;
-  --amber-soft: rgba(245, 158, 11, 0.14);
-  --danger: var(--tactical-danger, #f87171);
-  --danger-soft: rgba(248, 113, 113, 0.12);
-  --focus: var(--tactical-focus, #f0abfc);
-  --status-bg: #09090b;
-  --status-ink: var(--tactical-ink, #f4f4f5);
-  --paper-swatch: #f7f5ef;
-  --mono: "Cascadia Mono", "Consolas", "SFMono-Regular", "Menlo", monospace;
-  --ui: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
-  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.55);
-  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.7);
+  --bg: var(--tactical-bg);
+  --panel: var(--tactical-surface);
+  --panel-2: var(--tactical-surface-2);
+  --panel-deep: var(--tactical-iof-ground);
+  --panel-hover: color-mix(in srgb, var(--tactical-surface-2) 82%, var(--tactical-ink));
+  --ink: var(--tactical-ink);
+  --ink-soft: color-mix(in srgb, var(--tactical-ink) 84%, var(--tactical-ink-muted));
+  --muted: var(--tactical-ink-muted);
+  --line: var(--tactical-border);
+  --line-soft: var(--tactical-divider);
+  --line-hover: var(--tactical-border-strong);
+  --accent: var(--tactical-accent);
+  --accent-deep: var(--tactical-accent-hover);
+  --accent-soft: var(--tactical-accent-soft);
+  --accent-border: color-mix(in srgb, var(--tactical-accent) 45%, transparent);
+  --purple: var(--tactical-accent-iof);
+  --purple-soft: color-mix(in srgb, var(--tactical-accent-iof) 14%, transparent);
+  --purple-border: color-mix(in srgb, var(--tactical-accent-iof) 42%, transparent);
+  --green: var(--tactical-green);
+  --amber: var(--tactical-amber);
+  --amber-soft: color-mix(in srgb, var(--tactical-amber) 14%, transparent);
+  --amber-border: color-mix(in srgb, var(--tactical-amber) 40%, transparent);
+  --danger: var(--tactical-danger);
+  --danger-soft: color-mix(in srgb, var(--tactical-danger) 12%, transparent);
+  --danger-border: color-mix(in srgb, var(--tactical-danger) 40%, transparent);
+  --focus: var(--tactical-focus);
+  --status-bg: var(--tactical-bg);
+  --status-ink: var(--tactical-ink);
+  --paper-swatch: var(--tactical-xray-bg);
+  --mono: var(--tactical-font-mono);
+  --ui: var(--tactical-font-sans);
+  --shadow-sm: 0 1px 2px color-mix(in srgb, var(--tactical-iof-ground) 45%, transparent);
+  --shadow-md: 0 10px 28px color-mix(in srgb, var(--tactical-iof-ground) 55%, transparent);
+  --shadow-lg: 0 24px 60px color-mix(in srgb, var(--tactical-iof-ground) 70%, transparent);
   position: fixed;
   inset: 0;
   z-index: 100;
@@ -71,10 +77,10 @@
 
 /* ───────── Top toolbar ───────── */
 .ms-root .topbar {
-  background: var(--tactical-glass-strong, rgba(17, 19, 24, .94));
+  background: var(--tactical-glass-strong);
   backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--line);
-  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-sm);
   z-index: 30;
   flex-shrink: 0;
 }
@@ -96,7 +102,7 @@
   padding-top: 4px;
   padding-bottom: 4px;
   border-top: 1px solid var(--line-soft);
-  background: rgba(11, 13, 17, .78);
+  background: var(--tactical-glass);
 }
 .ms-root .brand {
   display: flex;
@@ -110,14 +116,14 @@
   width: 31px;
   height: 31px;
   border-radius: 8px;
-  background: linear-gradient(145deg, #2a1740 0%, #111318 100%);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 22%, var(--panel)) 0%, var(--panel) 100%);
   display: grid;
   place-items: center;
-  color: #f4f4f5;
+  color: var(--ink);
   flex-shrink: 0;
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.1),
-    0 0 14px rgba(217, 70, 239, 0.22);
+    inset 0 0 0 1px var(--line),
+    0 0 14px var(--accent-soft);
 }
 .ms-root .brand-title {
   font-size: 14.5px;
@@ -163,16 +169,16 @@
   font-size: 12px;
   font-weight: 550;
   white-space: nowrap;
-  transition: background 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s;
+  transition: background-color 0.12s ease-out, border-color 0.12s ease-out, color 0.12s ease-out, box-shadow 0.12s ease-out, transform 0.15s ease-out;
   user-select: none;
 }
 .ms-root .btn:hover:not(:disabled) {
-  background: #1f2530;
-  border-color: rgba(255, 255, 255, 0.22);
+  background: var(--panel-hover);
+  border-color: var(--line-hover);
   color: var(--ink);
 }
 .ms-root .btn:active:not(:disabled) {
-  transform: translateY(0.5px);
+  transform: scale(0.96);
 }
 .ms-root .btn svg {
   width: 14px;
@@ -182,13 +188,13 @@
 .ms-root .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--tactical-on-accent, #09090b);
+  color: var(--tactical-on-accent);
   font-weight: 700;
 }
 .ms-root .btn.primary:hover:not(:disabled) {
   background: var(--accent-deep);
   border-color: var(--accent-deep);
-  color: var(--tactical-on-accent, #09090b);
+  color: var(--tactical-on-accent);
 }
 .ms-root .btn.ghost {
   border-color: transparent;
@@ -199,14 +205,14 @@
   border-color: var(--line);
 }
 .ms-root .btn.purple {
-  color: var(--accent-deep);
-  border-color: rgba(217, 70, 239, 0.4);
-  background: var(--accent-soft);
+  color: var(--ink);
+  border-color: var(--purple-border);
+  background: var(--purple-soft);
 }
 .ms-root .btn.purple:hover:not(:disabled) {
-  background: rgba(217, 70, 239, 0.22);
-  border-color: rgba(217, 70, 239, 0.6);
-  color: var(--accent-deep);
+  background: color-mix(in srgb, var(--purple) 22%, transparent);
+  border-color: color-mix(in srgb, var(--purple) 60%, transparent);
+  color: var(--ink);
 }
 .ms-root .btn.icon-only {
   width: 29px;
@@ -216,7 +222,7 @@
   font-family: var(--mono);
   font-size: 9.5px;
   line-height: 1;
-  background: #1f2530;
+  background: var(--panel-deep);
   color: var(--muted);
   border-radius: 3px;
   padding: 2px 4px;
@@ -231,11 +237,10 @@
   padding: 0 5px 0 7px;
   font-size: 12px;
   color: var(--ink);
-  outline: none;
 }
-.ms-root select.compact:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(217, 70, 239, 0.25);
+.ms-root .ms-export-menu {
+  background: var(--panel);
+  border: 1px solid var(--line);
 }
 .ms-root .ref-controls {
   display: flex;
@@ -272,7 +277,7 @@
 }
 .ms-root .btn.lock-on {
   background: var(--amber-soft);
-  border-color: rgba(245, 158, 11, 0.5);
+  border-color: var(--amber-border);
   color: var(--amber);
 }
 .ms-root .tool-btn {
@@ -288,7 +293,7 @@
   font-size: 12px;
   font-weight: 550;
   white-space: nowrap;
-  transition: all 0.12s;
+  transition: background-color 0.12s ease-out, border-color 0.12s ease-out, color 0.12s ease-out, box-shadow 0.12s ease-out;
 }
 .ms-root .tool-btn svg {
   width: 15px;
@@ -302,9 +307,9 @@
 }
 .ms-root .tool-btn.active {
   background: var(--accent-soft);
-  border-color: rgba(217, 70, 239, 0.45);
+  border-color: var(--accent-border);
   color: var(--accent-deep);
-  box-shadow: inset 0 0 0 1px rgba(217, 70, 239, 0.1);
+  box-shadow: inset 0 0 0 1px var(--accent-soft);
 }
 .ms-root .tool-btn.active svg {
   opacity: 1;
@@ -320,7 +325,7 @@
 }
 .ms-root .tool-btn.active .kbd {
   color: var(--accent-deep);
-  background: rgba(217, 70, 239, 0.2);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 .ms-root .tool-btn.vector-op {
   color: var(--ink-soft);
@@ -329,17 +334,17 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #52525b;
+  background: var(--muted);
   margin-right: 1px;
 }
 .ms-root .tool-btn.toggle.on {
   color: var(--accent-deep);
   background: var(--accent-soft);
-  border-color: rgba(217, 70, 239, 0.4);
+  border-color: var(--accent-border);
 }
 .ms-root .tool-btn.toggle.on .dot {
   background: var(--accent);
-  box-shadow: 0 0 0 2px rgba(217, 70, 239, 0.24);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
 }
 .ms-root .v-divider {
   width: 1px;
@@ -351,7 +356,6 @@
 .ms-root .tools-row-label {
   font-size: 10px;
   color: var(--muted);
-  letter-spacing: 0.4px;
   font-weight: 650;
   margin-right: 2px;
   white-space: nowrap;
@@ -368,7 +372,7 @@
   position: relative;
   overflow: hidden;
   /* 画布纸张区保持高对比浅色底，不随面板换肤。 */
-  background: #efede6;
+  background: var(--paper-swatch);
   min-width: 0;
 }
 .ms-root .stage canvas {
@@ -396,7 +400,7 @@
   top: 34px;
   left: 40px;
   z-index: 5;
-  background: rgba(17, 19, 24, 0.88);
+  background: var(--tactical-glass-strong);
   backdrop-filter: blur(8px);
   border: 1px solid var(--line);
   border-radius: 7px;
@@ -415,7 +419,7 @@
   height: 6px;
   border-radius: 50%;
   background: var(--green);
-  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 22%, transparent);
 }
 .ms-root .zoom-cluster {
   position: absolute;
@@ -425,7 +429,7 @@
   display: flex;
   align-items: center;
   gap: 1px;
-  background: rgba(17, 19, 24, 0.92);
+  background: var(--tactical-glass-strong);
   backdrop-filter: blur(8px);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -473,7 +477,7 @@
   flex-direction: column;
   min-height: 0;
   z-index: 10;
-  box-shadow: -4px 0 20px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-md);
 }
 .ms-root .sidebar-head {
   padding: 12px 14px 9px;
@@ -517,22 +521,22 @@
 .ms-root .legend-pill.i-earth {
   background: var(--amber-soft);
   color: var(--amber);
-  border-color: rgba(245, 158, 11, 0.35);
+  border-color: var(--amber-border);
 }
 .ms-root .legend-pill.i-line {
-  background: #1f2530;
+  background: var(--panel-2);
   color: var(--ink-soft);
   border-color: var(--line);
 }
 .ms-root .legend-pill.i-build {
-  background: rgba(255, 255, 255, 0.09);
+  background: var(--tactical-highlight);
   color: var(--ink);
   border-color: var(--line);
 }
 .ms-root .legend-pill.i-event {
   background: var(--purple-soft);
-  color: var(--accent-deep);
-  border-color: rgba(217, 70, 239, 0.35);
+  color: var(--ink);
+  border-color: var(--purple-border);
 }
 .ms-root .legend-arrow {
   font-size: 9px;
@@ -574,8 +578,6 @@
 .ms-root .insp-kicker {
   font-size: 9.5px;
   color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.55px;
   font-weight: 650;
 }
 .ms-root .insp-name {
@@ -598,7 +600,7 @@
   font-weight: 650;
   padding: 2px 5px;
   border-radius: 4px;
-  background: #1f2530;
+  background: var(--panel-2);
   color: var(--ink-soft);
   white-space: nowrap;
   flex-shrink: 0;
@@ -608,16 +610,16 @@
   color: var(--amber);
 }
 .ms-root .kind-tag.line {
-  background: #1f2530;
+  background: var(--panel-2);
   color: var(--ink-soft);
 }
 .ms-root .kind-tag.point {
-  background: rgba(16, 185, 129, 0.14);
+  background: var(--accent-soft);
   color: var(--green);
 }
 .ms-root .kind-tag.event {
   background: var(--purple-soft);
-  color: var(--accent-deep);
+  color: var(--ink);
 }
 .ms-root .selection-box {
   margin-top: 8px;
@@ -669,17 +671,17 @@
   gap: 4px;
 }
 .ms-root .mini-btn:hover {
-  background: #1f2530;
-  border-color: rgba(255, 255, 255, 0.22);
+  background: var(--panel-hover);
+  border-color: var(--line-hover);
   color: var(--ink);
 }
 .ms-root .mini-btn.danger {
   color: var(--danger);
-  border-color: rgba(248, 113, 113, 0.4);
+  border-color: var(--danger-border);
   background: var(--danger-soft);
 }
 .ms-root .mini-btn.danger:hover {
-  background: rgba(248, 113, 113, 0.18);
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
 }
 .ms-root .control-num-field {
   display: inline-flex;
@@ -698,13 +700,8 @@
   font-family: var(--mono);
   font-size: 11.5px;
   text-align: center;
-  outline: none;
   background: var(--panel-2);
   color: var(--ink);
-}
-.ms-root .control-num-field input:focus {
-  border-color: var(--purple);
-  box-shadow: 0 0 0 2px rgba(217, 70, 239, 0.22);
 }
 .ms-root .symbol-list {
   flex: 1 1 auto;
@@ -787,16 +784,16 @@
 }
 .ms-root .symbol-row.active {
   background: var(--accent-soft);
-  border-color: rgba(217, 70, 239, 0.45);
+  border-color: var(--accent-border);
   box-shadow: inset 3px 0 0 var(--accent);
 }
 .ms-root .symbol-row.active.event-sym {
   background: var(--purple-soft);
-  border-color: rgba(217, 70, 239, 0.4);
-  box-shadow: inset 3px 0 0 var(--accent);
+  border-color: var(--purple-border);
+  box-shadow: inset 3px 0 0 var(--purple);
 }
 .ms-root .symbol-row.event-sym:hover {
-  background: rgba(217, 70, 239, 0.1);
+  background: color-mix(in srgb, var(--purple) 10%, transparent);
 }
 .ms-root .sym-icon {
   width: 42px;
@@ -892,7 +889,7 @@
 .ms-root .status-sep {
   width: 1px;
   height: 14px;
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--line);
   flex-shrink: 0;
 }
 .ms-root .status-coords {
@@ -921,11 +918,14 @@
 .ms-root .status-symbol .code {
   font-family: var(--mono);
   font-size: 10px;
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--tactical-highlight);
   padding: 2px 5px;
   border-radius: 4px;
   font-weight: 700;
   color: var(--ink);
+}
+.ms-root .status-symbol .code-selected {
+  background: var(--purple-soft);
 }
 .ms-root .status-zoom {
   font-family: var(--mono);
@@ -961,17 +961,17 @@
   transform: translate(-50%, 0);
 }
 .ms-root .toast.warn {
-  background: #4c1d1d;
-  border-color: rgba(248, 113, 113, 0.4);
+  background: color-mix(in srgb, var(--danger) 24%, var(--panel));
+  border-color: var(--danger-border);
 }
 .ms-root .toast.ok {
-  background: #0c3b2e;
-  border-color: rgba(16, 185, 129, 0.4);
+  background: color-mix(in srgb, var(--green) 24%, var(--panel));
+  border-color: var(--accent-border);
 }
 .ms-root .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.68);
+  background: color-mix(in srgb, var(--tactical-iof-ground) 68%, transparent);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
