@@ -127,20 +127,29 @@ export function AdminLayout({
             </button>
             <button
               type="button"
+              role="switch"
               aria-label="暗色 / 图纸白"
-              aria-pressed={theme === 'light'}
+              aria-checked={theme === 'light'}
+              data-theme-mode={theme}
               title={
                 theme === 'light' ? '当前：瑞士图纸白，点击切换暗色' : '当前：暗色，点击切换瑞士图纸白'
               }
-              className={cn('tac-header-control', focusRing)}
+              className={cn('tac-theme-switch', focusRing)}
               onClick={toggleTheme}
             >
-              {theme === 'light' ? (
-                <Sun size={17} aria-hidden="true" />
-              ) : (
-                <Moon size={17} aria-hidden="true" />
-              )}
-              <span className="hidden xl:inline">{theme === 'light' ? '图纸白' : '暗色'}</span>
+              <span className="tac-theme-switch__thumb" aria-hidden="true" />
+              <span
+                className="tac-theme-switch__slot tac-theme-switch__slot--dark"
+                aria-hidden="true"
+              >
+                <Moon size={15} strokeWidth={2.2} />
+              </span>
+              <span
+                className="tac-theme-switch__slot tac-theme-switch__slot--light"
+                aria-hidden="true"
+              >
+                <Sun size={15} strokeWidth={2.2} />
+              </span>
             </button>
             <button
               type="button"
