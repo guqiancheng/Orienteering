@@ -142,7 +142,7 @@ export function TelemetryBento({
                   onClick={() => setViewMode('feed')}
                   className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
                     viewMode === 'feed'
-                      ? 'border-tactical-accent bg-tactical-surface-2 text-tactical-ink'
+                      ? 'border-tactical-accent tac-control-surface text-tactical-ink'
                       : 'border-tactical-border text-tactical-muted hover:text-tactical-ink'
                   }`}
                 >
@@ -155,7 +155,7 @@ export function TelemetryBento({
                   onClick={() => setViewMode('leaderboard')}
                   className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
                     viewMode === 'leaderboard'
-                      ? 'border-tactical-accent bg-tactical-surface-2 text-tactical-ink'
+                      ? 'border-tactical-accent tac-control-surface text-tactical-ink'
                       : 'border-tactical-border text-tactical-muted hover:text-tactical-ink'
                   }`}
                 >
@@ -227,7 +227,7 @@ export function TelemetryBento({
                           )}
                         </td>
                         <td className="py-2 pr-3">
-                          <span className="inline-flex items-center whitespace-nowrap rounded-md border border-tactical-border bg-tactical-surface-2 px-2 py-0.5 text-xs text-tactical-muted">
+                          <span className="inline-flex items-center whitespace-nowrap rounded-md border border-tactical-border tac-control-surface px-2 py-0.5 text-xs text-tactical-muted">
                             {formatEntryModeLabel(run.entry_mode)}
                           </span>
                         </td>

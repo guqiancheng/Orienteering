@@ -556,7 +556,7 @@ export function HistoryPage() {
       <MotionGrid>
         <MotionGridItem>
           <SpotlightCard interactive={false} className="grid gap-4 p-6">
-            <div className="flex items-start gap-2 rounded-xl border border-tactical-border bg-tactical-surface-2 p-4 text-sm leading-6 text-tactical-muted">
+            <div className="flex items-start gap-2 rounded-xl border border-tactical-border tac-glass-nested p-4 text-sm leading-6 text-tactical-muted">
               <History size={18} className="mt-0.5 shrink-0 text-tactical-accent" aria-hidden="true" />
               <p>
                 网页历史为只读聚合视图：展示全员参赛明细、点位通过率与分段统计，支持导出 CSV、生成战报长图并由管理员清理本场全部原片；现场仲裁仍在 App 管理员端完成。
@@ -566,7 +566,7 @@ export function HistoryPage() {
             {error ? (
               <p
                 role="alert"
-                className="rounded-xl border border-tactical-danger bg-tactical-surface-2 px-4 py-3 text-sm font-bold text-tactical-danger"
+                className="rounded-xl border border-tactical-danger tac-control-surface px-4 py-3 text-sm font-bold text-tactical-danger"
               >
                 {error}
               </p>
@@ -875,7 +875,7 @@ export function HistoryDetailPage() {
         {error ? (
           <p
             role="alert"
-            className="flex items-start gap-2 rounded-xl border border-tactical-danger bg-tactical-surface-2 p-3 text-sm font-bold text-tactical-danger"
+            className="flex items-start gap-2 rounded-xl border border-tactical-danger tac-control-surface p-3 text-sm font-bold text-tactical-danger"
           >
             <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
             {error}
@@ -884,7 +884,7 @@ export function HistoryDetailPage() {
         {notice ? (
           <p
             role="status"
-            className="rounded-xl border border-tactical-border-strong bg-tactical-surface-2 px-4 py-3 text-sm font-bold text-tactical-accent"
+            className="rounded-xl border border-tactical-border-strong tac-control-surface px-4 py-3 text-sm font-bold text-tactical-accent"
           >
             {notice}
           </p>
@@ -924,7 +924,7 @@ export function HistoryDetailPage() {
                   tone="amber"
                 />
               </div>
-              <dl className="grid gap-3 rounded-xl border border-tactical-divider bg-tactical-surface-2 p-4 text-sm sm:grid-cols-2 xl:grid-cols-4">
+              <dl className="grid gap-3 rounded-xl border border-tactical-divider tac-glass-nested p-4 text-sm sm:grid-cols-2 xl:grid-cols-4">
                 <div>
                   <dt className="text-tactical-muted">发布时间</dt>
                   <dd className="mt-0.5 font-bold">{formatTimestamp(history.published_at)}</dd>
@@ -958,7 +958,7 @@ export function HistoryDetailPage() {
                 )}
               </div>
               <div className="grid gap-4 lg:grid-cols-2">
-                <div className="rounded-xl border border-tactical-divider bg-tactical-surface-2 p-4">
+                <div className="tac-float-card rounded-xl border border-tactical-divider tac-glass-nested p-4">
                   <h3 className="text-base font-bold">赛后复用训练</h3>
                   <p className="mt-1 text-sm leading-6 text-tactical-muted">
                     开启后，队员模式可在本赛事结束后携带原纸质地图复用该路线训练；训练记录独立保存，不写入正式榜单、不占参赛名额。
@@ -983,7 +983,7 @@ export function HistoryDetailPage() {
                     ) : null}
                   </label>
                 </div>
-                <div className="rounded-xl border border-tactical-divider bg-tactical-surface-2 p-4">
+                <div className="tac-float-card rounded-xl border border-tactical-divider tac-glass-nested p-4">
                   <h3 className="text-base font-bold">本场原片与定位坐标清理</h3>
                   {isPurged ? (
                     <p className="mt-1 text-sm leading-6 text-tactical-muted">

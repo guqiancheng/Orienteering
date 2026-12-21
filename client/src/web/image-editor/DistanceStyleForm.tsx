@@ -190,7 +190,7 @@ export function DistanceStyleForm({
               value={textDraft.color}
               disabled={disabled}
               aria-label="分段距离文字颜色"
-              className="h-12 w-full rounded-lg border border-tactical-border bg-tactical-surface-2 p-1"
+              className="h-12 w-full rounded-lg border border-tactical-border tac-control-surface p-1"
               onChange={(event) => patchText({ color: event.target.value })}
             />
           </label>
@@ -201,7 +201,7 @@ export function DistanceStyleForm({
               value={textDraft.stroke_color}
               disabled={disabled}
               aria-label="分段距离描边颜色"
-              className="h-12 w-full rounded-lg border border-tactical-border bg-tactical-surface-2 p-1"
+              className="h-12 w-full rounded-lg border border-tactical-border tac-control-surface p-1"
               onChange={(event) => patchText({ stroke_color: event.target.value })}
             />
           </label>
@@ -210,7 +210,7 @@ export function DistanceStyleForm({
             <select
               value={textDraft.backdrop}
               disabled={disabled}
-              className="min-h-12 w-full min-w-0 rounded-lg border border-tactical-border bg-tactical-surface-2 px-3 text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+              className="min-h-12 w-full min-w-0 rounded-lg border border-tactical-border tac-control-surface px-3 text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
               onChange={(event) =>
                 patchText({ backdrop: event.target.value === 'DARK' ? 'DARK' : 'LIGHT' })
               }
@@ -246,7 +246,7 @@ export function DistanceStyleForm({
 
       <hr className="border-t border-tactical-border" aria-hidden="true" />
 
-      <div className="grid gap-2 rounded-xl border border-tactical-border bg-tactical-surface-2 p-3">
+      <div className="grid gap-2 rounded-xl border border-tactical-border tac-glass-nested p-3">
         <label
           className={`flex items-start gap-2 text-sm font-bold text-tactical-ink ${
             disabled || legTableBusy ? 'pointer-events-none opacity-50' : 'cursor-pointer'

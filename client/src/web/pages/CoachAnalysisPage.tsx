@@ -235,7 +235,7 @@ export function CoachAnalysisPage() {
           <p
             role="alert"
             data-testid="coach-analysis-error"
-            className="flex items-start gap-2 rounded-xl border border-tactical-danger bg-tactical-surface-2 p-3 text-sm font-bold text-tactical-danger"
+            className="flex items-start gap-2 rounded-xl border border-tactical-danger tac-control-surface p-3 text-sm font-bold text-tactical-danger"
           >
             <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
             {error}

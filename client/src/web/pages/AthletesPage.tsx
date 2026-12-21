@@ -484,7 +484,7 @@ export function AthletesPage() {
           <MotionGridItem>
             <p
               role="alert"
-              className="flex items-start gap-2 rounded-xl border border-tactical-danger bg-tactical-surface-2 p-3 text-sm font-bold text-tactical-danger"
+              className="flex items-start gap-2 rounded-xl border border-tactical-danger tac-control-surface p-3 text-sm font-bold text-tactical-danger"
             >
               <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
               {error}
@@ -495,7 +495,7 @@ export function AthletesPage() {
           <MotionGridItem>
             <p
               role="status"
-              className="rounded-xl border border-tactical-border-strong bg-tactical-surface-2 px-4 py-3 text-sm font-bold text-tactical-accent"
+              className="rounded-xl border border-tactical-border-strong tac-control-surface px-4 py-3 text-sm font-bold text-tactical-accent"
             >
               {notice}
             </p>
@@ -677,7 +677,7 @@ export function AthletesPage() {
                 aria-label="按组别筛选"
                 value={groupFilter}
                 onChange={(inputEvent) => setGroupFilter(inputEvent.target.value)}
-                className="min-h-10 rounded-lg border border-tactical-border bg-tactical-surface-2 px-3 text-sm text-tactical-ink"
+                className="min-h-10 rounded-lg border border-tactical-border tac-control-surface px-3 text-sm text-tactical-ink"
               >
                 <option value="ALL">全部组别</option>
                 {availableGroups.map((group) => (

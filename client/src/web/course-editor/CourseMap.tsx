@@ -457,7 +457,7 @@ export function CourseMap({
 
       {status === 'loading' ? (
         <div
-          className="absolute inset-0 grid place-items-center bg-tactical-surface backdrop-blur-sm"
+          className="absolute inset-0 grid place-items-center bg-[var(--tactical-glass-strong,rgba(10,22,27,0.86))] backdrop-blur-xl"
           aria-busy="true"
         >
           <p className="text-sm font-bold text-tactical-ink">正在加载高德地图…</p>
@@ -502,7 +502,7 @@ export function CourseMap({
                 placeholder="搜索地点并定位（不落点）"
                 aria-label="搜索地点关键词"
                 data-testid="course-search-input"
-                className="min-h-9 min-w-0 flex-1 rounded-lg border border-tactical-border bg-tactical-surface-2 px-2.5 text-sm text-tactical-ink placeholder:text-tactical-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                className="min-h-9 min-w-0 flex-1 rounded-lg border border-tactical-border tac-control-surface px-2.5 text-sm text-tactical-ink placeholder:text-tactical-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
               />
               <Button
                 type="submit"

@@ -103,7 +103,7 @@ export function ReplayStage({
         <p
           data-testid="analysis-replay-gap-notice"
           role="status"
-          className="rounded-lg border border-tactical-amber bg-tactical-surface-2 px-3 py-2 text-xs leading-5 font-bold text-tactical-amber"
+          className="rounded-lg border border-tactical-amber tac-control-surface px-3 py-2 text-xs leading-5 font-bold text-tactical-amber"
         >
           断档（{replayGapReasonLabel(frame.upcomingGap.reason)}）：
           {frame.upcomingGap.missingKeys.length > 0
@@ -114,7 +114,7 @@ export function ReplayStage({
           ；此处停留 1 秒示意，不计入有效时长。
         </p>
       ) : null}
-      <div className="relative overflow-hidden rounded-xl border border-tactical-border bg-tactical-surface-2">
+      <div className="relative overflow-hidden rounded-xl border border-tactical-border tac-glass-nested">
         <svg
           viewBox={`0 0 ${projectionFrame.width} ${projectionFrame.height}`}
           role="img"
@@ -207,7 +207,7 @@ export function ReplayStage({
           data-testid="analysis-replay-speed"
           value={speed}
           onChange={(event) => onSpeedChange(Number(event.target.value) as ReplaySpeed)}
-          className="min-h-10 rounded-lg border border-tactical-border bg-tactical-surface-2 px-2 text-xs text-tactical-ink"
+          className="min-h-10 rounded-lg border border-tactical-border tac-control-surface px-2 text-xs text-tactical-ink"
         >
           {REPLAY_SPEED_OPTIONS.map((option) => (
             <option key={option} value={option}>
@@ -405,7 +405,7 @@ export function SegmentReplayPanel({ preview }: SegmentReplayPanelProps) {
           {replay.leadingMissingKeys.length > 0 ? (
             <p
               data-testid="analysis-leading-missing-segments"
-              className="rounded-lg border border-tactical-amber bg-tactical-surface-2 px-3 py-2 text-xs leading-5 font-bold text-tactical-amber"
+              className="rounded-lg border border-tactical-amber tac-control-surface px-3 py-2 text-xs leading-5 font-bold text-tactical-amber"
             >
               起始缺失预期分段：{replay.leadingMissingKeys.join('、')}
             </p>
@@ -414,7 +414,7 @@ export function SegmentReplayPanel({ preview }: SegmentReplayPanelProps) {
           {replay.missingKeys.length > 0 ? (
             <p
               data-testid="analysis-missing-segments"
-              className="rounded-lg border border-tactical-amber bg-tactical-surface-2 px-3 py-2 text-xs leading-5 font-bold text-tactical-amber"
+              className="rounded-lg border border-tactical-amber tac-control-surface px-3 py-2 text-xs leading-5 font-bold text-tactical-amber"
             >
               缺失预期分段：{replay.missingKeys.join('、')}
             </p>
@@ -423,7 +423,7 @@ export function SegmentReplayPanel({ preview }: SegmentReplayPanelProps) {
           {replay.gapDetails.length > 0 ? (
             <p
               data-testid="analysis-gap-summary"
-              className="rounded-lg border border-tactical-border bg-tactical-surface-2 px-3 py-2 text-xs leading-5 text-tactical-muted"
+              className="rounded-lg border border-tactical-border tac-glass-nested px-3 py-2 text-xs leading-5 text-tactical-muted"
             >
               断档明细：
               {replay.gapDetails

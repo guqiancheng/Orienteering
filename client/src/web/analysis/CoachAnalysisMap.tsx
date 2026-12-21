@@ -55,7 +55,7 @@ function MapLegend({ showRegistration }: { showRegistration: boolean }) {
         其余轨迹
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <span className="h-2.5 w-2.5 rounded-full border border-tactical-danger bg-tactical-surface-2" />
+        <span className="h-2.5 w-2.5 rounded-full border border-tactical-danger tac-control-surface" />
         停顿热点
       </span>
       {showRegistration ? (
@@ -128,7 +128,7 @@ export function CoachAnalysisMap({
           data-testid="coach-analysis-map"
           data-map-mode="IMAGE"
         >
-          <div className="relative overflow-hidden rounded-xl border border-tactical-border bg-tactical-surface-2">
+          <div className="relative overflow-hidden rounded-xl border border-tactical-border tac-glass-nested">
             <svg
               viewBox={`0 0 ${projector.viewWidth} ${projector.viewHeight}`}
               role="img"
@@ -238,7 +238,7 @@ export function CoachAnalysisMap({
         data-testid="coach-analysis-map"
         data-map-mode="IMAGE-DEGRADED"
       >
-        <div className="relative overflow-hidden rounded-xl border border-tactical-border bg-tactical-surface-2">
+        <div className="relative overflow-hidden rounded-xl border border-tactical-border tac-glass-nested">
           <svg
             viewBox={`0 0 ${width} ${height}`}
             role="img"
@@ -262,7 +262,7 @@ export function CoachAnalysisMap({
           </svg>
           <p
             data-testid="analysis-degraded-notice"
-            className="absolute inset-x-3 bottom-3 rounded-lg border border-tactical-amber bg-tactical-surface-2 px-3 py-2 text-xs leading-5 font-bold text-tactical-amber"
+            className="absolute inset-x-3 bottom-3 rounded-lg border border-tactical-amber tac-control-surface px-3 py-2 text-xs leading-5 font-bold text-tactical-amber"
           >
             {registrationSummary.summary} 当前仅展示底图与点位，不叠加轨迹层。
           </p>
@@ -280,7 +280,7 @@ export function CoachAnalysisMap({
   const hotspotRadius = Math.min(8, Math.max(2.5, Math.min(frame.width, frame.height) / 25));
   return (
     <div className="grid gap-3" data-testid="coach-analysis-map" data-map-mode="ONLINE">
-      <div className="relative overflow-hidden rounded-xl border border-tactical-border bg-tactical-surface-2">
+      <div className="relative overflow-hidden rounded-xl border border-tactical-border tac-glass-nested">
         <svg
           viewBox={`0 0 ${frame.width} ${frame.height}`}
           role="img"

@@ -152,8 +152,8 @@ export function EventNewPage() {
                   key={option.value}
                   className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-tactical-focus ${
                     mapMode === option.value
-                      ? 'border-tactical-accent bg-tactical-surface-2'
-                      : 'border-[color:var(--ui-border)] bg-tactical-surface'
+                      ? 'border-tactical-accent tac-control-surface'
+                      : 'border-[color:var(--ui-border)] tac-glass-nested'
                   }`}
                 >
                   <input

@@ -71,7 +71,7 @@ function JoinFallbackNotice() {
     >
       <TacticalCanvasField variant="nighto" className="opacity-80" />
       <div className="relative z-10 w-full max-w-md rounded-2xl border border-tactical-border bg-[color:var(--tactical-glass)] p-8 shadow-[0_24px_80px_-32px_rgba(0,0,0,0.9)] backdrop-blur-xl">
-        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-tactical-border-strong bg-tactical-surface-2 text-tactical-accent">
+        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-tactical-border-strong tac-control-surface text-tactical-accent">
           <Compass size={24} aria-hidden="true" />
         </span>
         <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.2em] text-tactical-muted">
@@ -82,7 +82,7 @@ function JoinFallbackNotice() {
           此二维码仅用于选手通过 Android App 扫码参赛。如已安装 App，请打开扫码或手动输入赛事码。
         </p>
         {code ? (
-          <p className="mt-6 rounded-xl border border-tactical-border-strong bg-tactical-surface-2 py-3 text-2xl font-bold tracking-[0.2em] text-tactical-accent tabular-nums">
+          <p className="mt-6 rounded-xl border border-tactical-border-strong tac-glass-nested py-3 text-2xl font-bold tracking-[0.2em] text-tactical-accent tabular-nums">
             {code}
           </p>
         ) : null}

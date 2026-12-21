@@ -46,7 +46,7 @@ export function LoginPage() {
       <MotionGrid className="relative z-10 w-full max-w-md"><MotionGridItem><SpotlightCard interactive={false} className="tac-spotlight--strong p-6 sm:p-8">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-tactical-border-strong bg-tactical-surface-2 text-tactical-accent">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-tactical-border-strong tac-control-surface text-tactical-accent">
               <Compass size={20} aria-hidden="true" />
             </span>
             <div>

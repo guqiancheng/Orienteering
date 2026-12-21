@@ -87,7 +87,7 @@ export function TrendSparkline({
   const latest = series[series.length - 1].value;
 
   return (
-    <div className="rounded-xl border border-tactical-divider bg-tactical-surface-2 p-4">
+    <div className="rounded-xl border border-tactical-divider tac-glass-nested p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-base font-bold text-tactical-ink">{title}</h3>
         <span className="text-xs text-tactical-muted tabular-nums">
@@ -349,7 +349,7 @@ export function AthleteHistoryPage() {
             </Link>
             {history ? (
               <>
-                <span className="rounded-lg border border-tactical-border bg-tactical-surface-2 px-2.5 py-1 text-xs font-bold tracking-wide text-tactical-ink">
+                <span className="rounded-lg border border-tactical-border tac-control-surface px-2.5 py-1 text-xs font-bold tracking-wide text-tactical-ink">
                   {history.member_code}
                 </span>
                 <AthleteActiveBadge active={history.is_active} />
@@ -362,7 +362,7 @@ export function AthleteHistoryPage() {
           <MotionGridItem>
             <p
               role="alert"
-              className="flex items-start gap-2 rounded-xl border border-tactical-danger bg-tactical-surface-2 p-3 text-sm font-bold text-tactical-danger"
+              className="flex items-start gap-2 rounded-xl border border-tactical-danger tac-control-surface p-3 text-sm font-bold text-tactical-danger"
             >
               <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
               {error}
@@ -373,7 +373,7 @@ export function AthleteHistoryPage() {
           <MotionGridItem>
             <p
               role="status"
-              className="rounded-xl border border-tactical-border-strong bg-tactical-surface-2 px-4 py-3 text-sm font-bold text-tactical-accent"
+              className="rounded-xl border border-tactical-border-strong tac-control-surface px-4 py-3 text-sm font-bold text-tactical-accent"
             >
               {notice}
             </p>

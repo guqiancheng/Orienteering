@@ -303,7 +303,7 @@ export function CourseEditor({
           aria-expanded={drawerOpen}
           aria-controls="course-points-drawer"
           title={drawerOpen ? '收起点位与参数抽屉' : '展开点位与参数抽屉'}
-          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-tactical-border bg-tactical-surface-2 px-3 text-xs font-bold text-tactical-ink transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-tactical-border tac-control-surface px-3 text-xs font-bold text-tactical-ink transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
           onClick={() => setDrawerOpen((open) => !open)}
         >
           {drawerOpen ? (
