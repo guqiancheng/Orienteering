@@ -28,7 +28,7 @@
 
 ## 组件接入
 
-从 `client/src/shared/ui` 导入 `Button`、`Card`、`Input`、`Field`、`Badge`、`Dialog`、`HoldButton`；入口自动加载同目录 `ui.css`。按钮默认为 `type="button"`，提交时显式传 `type="submit"`；图标按钮提供 `aria-label`。`Field` 使用唯一 `id`、`label`、可选 `hint` / `error`，`containerClassName` 控制外层。`Dialog` 受控，`actions` 放确认操作，内置取消并可用 `cancelLabel` 自定义文案；`className` 可调整容器；`initialFocusCancel` 供危险确认让初始焦点落在取消按钮。`HoldButton` 默认 `duration=1200`，v1.4 高后果最终确认固定传 `duration={3000}`；支持指针与键盘按住、单调时钟判定、局部 `touch-action: none`、进度填充仅作视觉反馈、整秒倒计时无障碍播报、`resetKey` 变化解除完成后锁定。高后果确认不提供普通单击旁路，见下节规范。页面负责状态、文案、业务校验与安全区，组件不实现赛事逻辑。
+从 `client/src/shared/ui` 导入 `Button`、`Card`、`Input`、`Field`、`Badge`、`IconSwap`、`Dialog`、`HoldButton`；入口自动加载同目录 `ui.css`。按钮默认为 `type="button"`，提交时显式传 `type="submit"`；图标按钮提供 `aria-label`。`Field` 使用唯一 `id`、`label`、可选 `hint` / `error`，`containerClassName` 控制外层。`IconSwap` 供低频状态切换交叉淡入（`aria-hidden="true"`，双图标常驻 DOM，文字标签同步表达状态）。`Dialog` 受控，`actions` 放确认操作，内置取消并可用 `cancelLabel` 自定义文案；`className` 可调整容器；`initialFocusCancel` 供危险确认让初始焦点落在取消按钮。`HoldButton` 默认 `duration=1200`，v1.4 高后果最终确认固定传 `duration={3000}`；支持指针与键盘按住、单调时钟判定、局部 `touch-action: none`、进度填充仅作视觉反馈、整秒倒计时无障碍播报、`resetKey` 变化解除完成后锁定。高后果确认不提供普通单击旁路，见下节规范。页面负责状态、文案、业务校验与安全区，组件不实现赛事逻辑。
 
 ## 指南针表盘（v1.2）
 
@@ -59,27 +59,29 @@
 
 v1.6 建立 Web 与 App 各自独立的主题容器与 Token，定义在 `client/src/index.css`，并通过 `client/tailwind.config.ts` 的 `tactical` / `mobile` 色板暴露给 Tailwind。三套主题类彼此隔离，互不继承颜色：Web 暗黑主题不得污染 App 户外强光模式。
 
-### Web 暗黑战术主题 `.web-tactical`
+### Web 深曜石四色战术主题 `.web-tactical`
 
-v1.8 Web 根容器使用冷青深板岩、翡翠绿交互色与半透明玻璃表面。
+Web 根容器升级为深曜石四色战术体系（`docs/design-reference/ui-upgrade-spec.md` §1–§2）：深曜石底、翡翠主交互、国际橙北针/提示、IOF 套印紫（及透视镜纸白内专用紫）。
 
 | Token | 值 | 用途 |
 | --- | --- | --- |
-| `--tactical-bg` / `--tactical-bg-end` | `#061013` / `#0A181D` | 155° 冷青背景渐变 |
-| `--tactical-surface` / `--tactical-surface-2` | `#0E2026` / `#142B30` | 实色表面与次级表面 |
-| `--tactical-glass` / `--tactical-glass-strong` | `rgba(11,25,30,.56)` / `rgba(10,22,27,.78)` | 卡片与悬浮顶栏的半透明表面 |
-| `--tactical-border` / `--tactical-border-strong` | `rgba(148,226,213,.14)` / `rgba(16,185,129,.45)` | 玻璃装饰边框与悬停、激活态加强边框 |
-| `--tactical-highlight` / `--tactical-control-border` | `rgba(181,242,228,.14)` / `#547A76` | 顶部 1px 内高光与可操作控件边界 |
-| `--tactical-ink` / `--tactical-ink-muted` | `#F4F4F5` / `#A9BCC0` | 正文与次要文字 |
-| `--tactical-accent` / `--tactical-accent-hover` / `--tactical-on-accent` | `#10B981` / `#34D399` / `#061013` | 主交互、悬停与主色实底上的文字 |
-| `--tactical-accent-iof` / `--tactical-iof-ground` | `#A626A4` / `#03090B` | 赛道连线、检查点圆环与点位图形；路线拓扑预览使用低亮度底面以保持 3:1 对比 |
+| `--tactical-bg` / `--tactical-bg-end` | `#05090C` / `#0A1318` | 160° 深曜石渐变背景（叠加微弱翡翠/套印紫径向光晕） |
+| `--tactical-surface` / `--tactical-surface-2` | `#0B1419` / `rgba(16,29,36,0.88)` | 实色表面与次级玻璃表面（`backdrop-filter: blur(14px)`） |
+| `--tactical-glass` / `--tactical-glass-strong` | `rgba(11,20,25,0.76)` / `rgba(10,22,27,0.84)` | 卡片与悬浮顶栏的半透明玻璃表面 |
+| `--tactical-border` / `--tactical-border-strong` | `rgba(148,226,213,0.14)` / `rgba(16,185,129,0.48)` | 玻璃装饰边框与悬停、激活态加强边框；禁用灰阶硬编码替代 |
+| `--tactical-highlight` / `--tactical-control-border` | `rgba(181,242,228,0.14)` / `#547A76` | 顶部 1px 内高光与可操作控件边界（≥ 3:1） |
+| `--tactical-ink` / `--tactical-ink-muted` | `#F3F7F8` / `#8EA7AD` | 正文与次要文字（均 ≥ 4.5:1） |
+| `--tactical-accent` / `--tactical-accent-hover` / `--tactical-on-accent` | `#10B981` / `#34D399` / `#04130D` | 翡翠主交互、悬停与主色实底上的文字 |
+| `--tactical-north` | `#FF5A1F` | 国际橙：磁针北端、夜跑反光点标、3D 顶峰、待核时/待申诉提示 |
+| `--tactical-accent-iof` / `--tactical-accent-iof-xray` / `--tactical-iof-ground` | `#C026D3` / `#A626A4` / `#03090B` | 赛道连线、检查点圆环、X-Ray 镜环；透视镜纸白内使用 `#A626A4`（5.42:1） |
+| `--tactical-xray-bg` | `#F4F1EA` | **仅限** X-Ray 透视镜裁剪内部使用的纸白底 |
 | `--tactical-green` / `--tactical-amber` / `--tactical-danger` | `#10B981` / `#F59E0B` / `#F87171` | 成功、警告与异常状态 |
 | `--tactical-focus` | `#79F2CC` | 键盘焦点环 |
-| `--tactical-topo-line` / `--tactical-topo-line-soft` | `rgba(16,185,129,.22)` / `rgba(148,226,213,.09)` | 主、次装饰等高线 |
-| `--tactical-glow` / `--tactical-accent-soft` | `rgba(16,185,129,.14)` | 卡片聚光与激活表面 |
+| `--tactical-topo-line` / `--tactical-topo-line-soft` | `rgba(16,185,129,0.22)` / `rgba(148,226,213,0.09)` | 主、次装饰等高线 |
+| `--tactical-glow` / `--tactical-accent-soft` | `rgba(16,185,129,0.14)` | 卡片聚光与激活表面 |
 
 - 正文与次要文字对比度至少 4.5:1，识别控件所需的图形与键盘焦点指示至少 3:1。状态使用文字与可见图形表达。低亮度等高线以及玻璃高光属于纯装饰。
-- 数字、计时与统计值使用 `tabular-nums`，`MetricTile` 的数值使用 `--tactical-font-mono`。页面使用 `bg-tactical-glass`、`bg-tactical-glass-strong`、`text-tactical-accent` 等语义类。
+- 数字、计时与统计值使用 `tabular-nums`，`MetricTile` 的数值使用 `--tactical-font-mono`；`.tac-metric__label` 保持自然大小写与正常字间距（不强制全大写追踪眉标）。页面使用 `bg-tactical-glass`、`bg-tactical-glass-strong`、`text-tactical-accent`、`text-tactical-north` 等语义类。
 
 ### Web 管理端悬浮顶栏
 
@@ -97,6 +99,7 @@ App 根容器默认挂载 `.mobile-outdoor`（户外强光高对比码表风）�
 | `--mobile-ink` / `--mobile-ink-muted` | `#0B1F1A` / `#3F554F` | `#F8FAFC` / `#CBD5E1` |
 | `--mobile-primary` / `--mobile-on-primary` | `#065F46` / `#FFFFFF` | `#10B981` / `#04130D` |
 | `--mobile-accent` | `#B45309` | `#FBBF24` |
+| `--mobile-north` | `#FF5A1F`（仅深色横幅/表盘北针图形，不作浅底正文） | `#FF5A1F` |
 | `--mobile-border` / `--mobile-divider` | `#6B7F78` / `#D4DDD7` | `#64748B` / `#1E293B` |
 | `--mobile-danger` / `--mobile-warning` / `--mobile-focus` | `#A22D25` / `#744400` / `#AD5B00` | `#F87171` / `#FBBF24` / `#FDE68A` |
 | 遥测条 `--mobile-telemetry-*` | 底 `#0B0F14`、字 `#FFFFFF`、辅助 `#CBD5E1`、强调 `#34D399` / `#FBBF24` | 底 `#000000`、其余同左 |
@@ -120,13 +123,19 @@ App 根容器默认挂载 `.mobile-outdoor`（户外强光高对比码表风）�
 - 系统开启 `prefers-reduced-motion: reduce` 时，背景仅绘制静态首帧（尺寸变化时重绘），停止帧循环，手动开关遵循系统偏好。卡片关闭抬升和聚光，列表直接显示，导航胶囊即时换位，状态圆点停止扩散。手动关闭背景流动时同样保留静态首帧。
 - 动效只作氛围与状态强调，不延迟信息呈现；关键状态、数值与操作结果必须有文字/图形表达，不得仅依赖动画或颜色。
 - 原语仅提供视觉与交互容器，不实现赛事逻辑、数据请求或路由；页面在各自任务中接入并保留既有路由、表单 id/label 与无障碍语义。
-- 共享控件 `client/src/shared/ui/ui.css` 已接入三套主题容器：挂载 `.web-tactical`、`.mobile-outdoor` 或 `.mobile-night` 后，`Button`、`Card`、`Input`、`Field`、`Badge`、`Dialog`、`HoldButton` 自动读取对应 Token（主按钮采用主题主色与匹配的文字色，危险按钮保持独立深红底白字）；未挂载主题容器时仍使用原 M1-3 浅色默认值，页面改造按各自任务推进。
+- 共享控件 `client/src/shared/ui/ui.css` 已接入三套主题容器：挂载 `.web-tactical`、`.mobile-outdoor` 或 `.mobile-night` 后，`Button`、`Card`、`Input`、`Field`、`Badge`、`IconSwap`、`Dialog`、`HoldButton` 自动读取对应 Token（`.web-tactical` 已移除遗留 `#e879f9` 与灰阶 `#71717a / #1f2530 / #0f1217` 兜底，统一复用 `--tactical-accent-hover`、`--tactical-control-border`、`--tactical-surface`、`--tactical-surface-2`；未挂载主题容器时仍使用原 M1-3 浅色默认值）。
+- **共享微交互冻结参数**：
+  - 按钮 `:active:not(:disabled)` 统一 `transform: scale(0.96)`（`150ms ease-out`），禁用态不缩放；`:hover` 统一包裹在 `@media (hover: hover)` 内并配 `-webkit-tap-highlight-color: transparent`。
+  - 输入校验态 `[aria-invalid="true"]` 保持 `1px` 边框宽度不变，改用 `box-shadow: inset 0 0 0 1px var(--ui-danger)` 实现零布局抖动。
+  - 弹窗（`Dialog`）入场 `250ms ease-out`（`scale(0.98) translateY(8px) → 1/0`）、退场 `150ms ease-out`，容器启用 `overscroll-behavior: contain` 防止穿透滚动，并保留 `border: 1px solid transparent` 兼容强制色模式。
+  - 图标状态切换（`IconSwap` / `.ui-icon-swap__item`）采用 `scale 0.25 → 1`、`opacity 0 → 1`、`blur 4px → 0`，`300ms cubic-bezier(0.2, 0, 0, 1)`，双图标常驻 DOM；`prefers-reduced-motion: reduce` 下全部过渡与弹窗动画静默。
+  - `HoldButton` 3 秒长按直接执行、取消条件与整秒倒计时播报规则保持不变。
 
 ## v2 布局与复盘视觉规范
 
 ### Web 暗色战术 Bento 布局
 
-v1.8 起 Web 管理端沿用 `.web-tactical` 冷青深板岩主题（155° 背景渐变、半透明玻璃表面与 1 px 顶部内高光），页面骨架为悬浮玻璃胶囊导航 + 流式宽屏内容区。
+v1.8 起的 Web 管理端已升级为 `.web-tactical` 深曜石四色战术主题（160° 渐变背景、`rgba(11,20,25,0.76)` 玻璃表面与 1 px 顶部内高光），页面骨架为悬浮玻璃胶囊导航 + 流式宽屏内容区。
 
 - **赛事列表**：Bento 态势卡与悬浮玻璃列表组合，路线拓扑缩略图放大展示，统计值使用等宽数字（`tabular-nums`）。
 - **赛事详情**：页面上半部为非对称两栏 Bento——左侧「路线态势预览」显示路线缩略示意与总长，右侧「关键进度与待处理事项」承载待核申诉与产物就绪状态；其下依次为「实时赛事态势」（待裁决申诉、近期完赛冲线动态流与七项聚合指标卡）和等宽数字赛事指标卡。
