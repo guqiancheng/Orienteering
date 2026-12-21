@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import type { WebTheme } from '../theme';
 import { cn } from './cn';
 import { useTacticalReducedMotion } from './useTacticalReducedMotion';
 import './web-ui.css';
@@ -9,6 +10,7 @@ export interface TacticalCanvasFieldProps {
   variant?: TacticalCanvasVariant;
   className?: string;
   paused?: boolean;
+  theme?: WebTheme;
 }
 
 const SKIP_INTERACTIVE_SELECTOR =
@@ -51,6 +53,7 @@ export function TacticalCanvasField({
   variant = 'terrain3d',
   className,
   paused = false,
+  theme = 'dark',
 }: TacticalCanvasFieldProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const reducedMotion = useTacticalReducedMotion();
@@ -61,6 +64,7 @@ export function TacticalCanvasField({
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
 
+    const isLight = theme === 'light';
     let width = canvas.clientWidth || window.innerWidth;
     let height = canvas.clientHeight || window.innerHeight;
     let controls = seedControls(width, height);
@@ -70,6 +74,7 @@ export function TacticalCanvasField({
     let pitch = 0.62;
     let frame = 0;
     let time = 0;
+    const defaultLoupeR = isLight ? 120 : 110;
 
     const pointer = {
       x: width * 0.52,
@@ -81,8 +86,8 @@ export function TacticalCanvasField({
       down: false,
       ox: width * 0.52,
       oy: height * 0.5,
-      loupeR: 110,
-      targetLoupeR: 110,
+      loupeR: defaultLoupeR,
+      targetLoupeR: defaultLoupeR,
     };
 
     function getLocalPoint(clientX: number, clientY: number) {
@@ -106,9 +111,15 @@ export function TacticalCanvasField({
       ctx.clip();
 
       const gradient = ctx.createRadialGradient(pointer.x, pointer.y, 10, pointer.x, pointer.y, beamR);
-      gradient.addColorStop(0, pointer.down ? 'rgba(16,185,129,0.24)' : 'rgba(16,185,129,0.15)');
-      gradient.addColorStop(0.6, 'rgba(16,185,129,0.05)');
-      gradient.addColorStop(1, 'rgba(5,9,12,0)');
+      if (isLight) {
+        gradient.addColorStop(0, 'rgba(255, 77, 0, 0.20)');
+        gradient.addColorStop(0.6, 'rgba(255, 77, 0, 0.06)');
+        gradient.addColorStop(1, 'rgba(255, 77, 0, 0)');
+      } else {
+        gradient.addColorStop(0, pointer.down ? 'rgba(16,185,129,0.24)' : 'rgba(16,185,129,0.15)');
+        gradient.addColorStop(0.6, 'rgba(16,185,129,0.05)');
+        gradient.addColorStop(1, 'rgba(5,9,12,0)');
+      }
       ctx.fillStyle = gradient;
       ctx.fillRect(pointer.x - beamR, pointer.y - beamR, beamR * 2, beamR * 2);
 
@@ -123,7 +134,11 @@ export function TacticalCanvasField({
           if (x === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
-        ctx.strokeStyle = r % 3 === 0 ? 'rgba(52,211,153,0.42)' : 'rgba(148,226,213,0.18)';
+        ctx.strokeStyle = isLight
+          ? 'rgba(24, 24, 27, 0.09)'
+          : r % 3 === 0
+            ? 'rgba(52,211,153,0.42)'
+            : 'rgba(148,226,213,0.18)';
         ctx.lineWidth = r % 3 === 0 ? 1.4 : 1;
         ctx.stroke();
       }
@@ -134,25 +149,40 @@ export function TacticalCanvasField({
         const glow = 1 - d / beamR;
         ctx.beginPath();
         ctx.arc(cp.x, cp.y, 10, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(255, 90, 31, ${0.4 + glow * 0.6})`;
+        ctx.strokeStyle = isLight
+          ? `rgba(255, 77, 0, ${0.4 + glow * 0.6})`
+          : `rgba(255, 90, 31, ${0.4 + glow * 0.6})`;
         ctx.lineWidth = 2;
         ctx.stroke();
-        ctx.fillStyle = `rgba(255, 90, 31, ${0.5 + glow * 0.5})`;
+        ctx.fillStyle = isLight
+          ? `rgba(255, 77, 0, ${0.5 + glow * 0.5})`
+          : `rgba(255, 90, 31, ${0.5 + glow * 0.5})`;
         ctx.beginPath();
         ctx.arc(cp.x, cp.y, 3, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = `rgba(243,247,248,${0.5 + glow * 0.5})`;
+        ctx.fillStyle = isLight
+          ? `rgba(20, 20, 22, ${0.5 + glow * 0.5})`
+          : `rgba(243,247,248,${0.5 + glow * 0.5})`;
         ctx.font = 'bold 11px ui-monospace, monospace';
         ctx.fillText(`#${cp.code}`, cp.x + 13, cp.y + 4);
       }
       ctx.restore();
+
+      if (isLight) {
+        // 亮色准星：以信号橙细环标示探照中心。
+        ctx.beginPath();
+        ctx.arc(pointer.x, pointer.y, 18, 0, Math.PI * 2);
+        ctx.strokeStyle = '#ff4d00';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
 
       if (pointer.down) {
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(pointer.ox, pointer.oy);
         ctx.lineTo(pointer.x, pointer.y);
-        ctx.strokeStyle = '#ff5a1f';
+        ctx.strokeStyle = isLight ? '#ff4d00' : '#ff5a1f';
         ctx.lineWidth = 1.8;
         ctx.setLineDash([6, 4]);
         ctx.stroke();
@@ -169,7 +199,7 @@ export function TacticalCanvasField({
         }
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(52,211,153,${p.alpha})`;
+        ctx.strokeStyle = isLight ? `rgba(255, 77, 0, ${p.alpha})` : `rgba(52,211,153,${p.alpha})`;
         ctx.lineWidth = 2;
         ctx.stroke();
       }
@@ -217,7 +247,7 @@ export function TacticalCanvasField({
         pts.push(row);
       }
 
-      ctx.lineWidth = 1.1;
+      ctx.lineWidth = isLight ? 1.15 : 1.1;
       for (let r = 0; r < rows; r += 1) {
         for (let c = 0; c < cols - 1; c += 1) {
           const a = pts[r][c];
@@ -226,8 +256,9 @@ export function TacticalCanvasField({
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
           ctx.lineTo(b.x, b.y);
-          ctx.strokeStyle =
-            h > 0.66
+          ctx.strokeStyle = isLight
+            ? 'rgba(24, 24, 27, 0.20)'
+            : h > 0.66
               ? `rgba(255, 90, 31, ${0.22 + h * 0.52})`
               : `rgba(16, 185, 129, ${0.12 + h * 0.36})`;
           ctx.stroke();
@@ -241,7 +272,9 @@ export function TacticalCanvasField({
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
           ctx.lineTo(b.x, b.y);
-          ctx.strokeStyle = `rgba(148, 226, 213, ${0.08 + h * 0.2})`;
+          ctx.strokeStyle = isLight
+            ? 'rgba(24, 24, 27, 0.20)'
+            : `rgba(148, 226, 213, ${0.08 + h * 0.2})`;
           ctx.stroke();
         }
       }
@@ -269,18 +302,22 @@ export function TacticalCanvasField({
           }
           const nx = Math.cos(angle) * len;
           const ny = Math.sin(angle) * len;
+          const lightAlpha = 0.36 + energy * 0.6;
           ctx.beginPath();
           ctx.moveTo(x - nx * 0.65, y - ny * 0.65);
           ctx.lineTo(x, y);
-          ctx.strokeStyle = `rgba(148, 226, 213, ${0.12 + energy * 0.25})`;
+          ctx.strokeStyle = isLight
+            ? `rgba(24, 24, 27, ${0.26 * lightAlpha})`
+            : `rgba(148, 226, 213, ${0.12 + energy * 0.25})`;
           ctx.lineWidth = 1.1;
           ctx.stroke();
 
           ctx.beginPath();
           ctx.moveTo(x, y);
           ctx.lineTo(x + nx, y + ny);
-          ctx.strokeStyle =
-            energy > 0.22
+          ctx.strokeStyle = isLight
+            ? `rgba(255, 77, 0, ${lightAlpha})`
+            : energy > 0.22
               ? `rgba(255, 90, 31, ${0.4 + energy * 0.6})`
               : 'rgba(255, 90, 31, 0.26)';
           ctx.lineWidth = 1.2 + energy * 1.4;
@@ -316,7 +353,7 @@ export function TacticalCanvasField({
       pointer.loupeR += (pointer.targetLoupeR - pointer.loupeR) * 0.14;
       const radius = pointer.loupeR;
 
-      ctx.strokeStyle = 'rgba(148, 226, 213, 0.05)';
+      ctx.strokeStyle = isLight ? 'rgba(24, 24, 27, 0.05)' : 'rgba(148, 226, 213, 0.05)';
       ctx.lineWidth = 1;
       for (let x = 0; x < width; x += 56) {
         ctx.beginPath();
@@ -335,7 +372,22 @@ export function TacticalCanvasField({
       traceLoupePath(ctx, pointer.x, pointer.y, radius, t, pointer.down);
       ctx.clip();
 
-      ctx.fillStyle = '#f4f1ea';
+      if (isLight) {
+        // 瑞士图纸白 X-Ray「赤霞红图」：亮底原生显影，镜内为柔和赤霞光圈（无黑色反色块）。
+        const halo = ctx.createRadialGradient(
+          pointer.x,
+          pointer.y,
+          radius * 0.2,
+          pointer.x,
+          pointer.y,
+          radius,
+        );
+        halo.addColorStop(0, 'rgba(253, 226, 222, 0.78)');
+        halo.addColorStop(1, 'rgba(253, 226, 222, 0.28)');
+        ctx.fillStyle = halo;
+      } else {
+        ctx.fillStyle = '#f4f1ea';
+      }
       ctx.fillRect(
         pointer.x - radius - 20,
         pointer.y - radius - 20,
@@ -354,9 +406,14 @@ export function TacticalCanvasField({
           if (x === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
-        ctx.strokeStyle =
-          r % 4 === 0 ? 'rgba(146, 64, 14, 0.42)' : 'rgba(146, 64, 14, 0.2)';
-        ctx.lineWidth = r % 4 === 0 ? 1.4 : 0.9;
+        if (isLight) {
+          ctx.strokeStyle = 'rgba(176, 46, 36, 0.34)';
+          ctx.lineWidth = 1.25;
+        } else {
+          ctx.strokeStyle =
+            r % 4 === 0 ? 'rgba(146, 64, 14, 0.42)' : 'rgba(146, 64, 14, 0.2)';
+          ctx.lineWidth = r % 4 === 0 ? 1.4 : 0.9;
+        }
         ctx.stroke();
       }
 
@@ -365,30 +422,52 @@ export function TacticalCanvasField({
         if (idx === 0) ctx.moveTo(cp.x, cp.y);
         else ctx.lineTo(cp.x, cp.y);
       });
-      ctx.strokeStyle = '#a626a4';
-      ctx.lineWidth = 2.2;
-      ctx.setLineDash([6, 4]);
+      if (isLight) {
+        ctx.strokeStyle = '#d92d20';
+        ctx.lineWidth = 2.6;
+      } else {
+        ctx.strokeStyle = '#a626a4';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([6, 4]);
+      }
       ctx.stroke();
-      ctx.setLineDash([]);
+      if (!isLight) ctx.setLineDash([]);
 
       for (const cp of controls) {
         ctx.beginPath();
         ctx.arc(cp.x, cp.y, 10, 0, Math.PI * 2);
-        ctx.fillStyle = '#f4f1ea';
+        ctx.fillStyle = isLight ? 'rgba(253, 226, 222, 0.90)' : '#f4f1ea';
         ctx.fill();
-        ctx.strokeStyle = '#a626a4';
-        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = isLight ? '#d92d20' : '#a626a4';
+        ctx.lineWidth = isLight ? 2.6 : 2.2;
         ctx.stroke();
-        ctx.fillStyle = '#a626a4';
+        ctx.fillStyle = isLight ? '#d92d20' : '#a626a4';
         ctx.font = 'bold 10px ui-monospace, monospace';
         ctx.fillText(cp.code, cp.x - 6, cp.y + 3.5);
       }
 
       ctx.restore();
       traceLoupePath(ctx, pointer.x, pointer.y, radius, t, pointer.down);
-      ctx.strokeStyle = '#c026d3';
-      ctx.lineWidth = 2;
+      if (isLight) {
+        ctx.strokeStyle = 'rgba(217, 45, 32, 0.52)';
+        ctx.lineWidth = 1.6;
+      } else {
+        ctx.strokeStyle = '#c026d3';
+        ctx.lineWidth = 2;
+      }
       ctx.stroke();
+
+      if (isLight) {
+        // 取景环内侧中心十字细刻度。
+        ctx.strokeStyle = 'rgba(217, 45, 32, 0.52)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(pointer.x - 10, pointer.y);
+        ctx.lineTo(pointer.x + 10, pointer.y);
+        ctx.moveTo(pointer.x, pointer.y - 10);
+        ctx.lineTo(pointer.x, pointer.y + 10);
+        ctx.stroke();
+      }
     }
 
     function draw(t: number) {
@@ -424,7 +503,7 @@ export function TacticalCanvasField({
         waves.push({ x: pt.x, y: pt.y, r: 10, amp: 28, life: 1 });
       }
       if (variant === 'xray') {
-        pointer.targetLoupeR = 230;
+        pointer.targetLoupeR = isLight ? 220 : 230;
       }
     }
 
@@ -450,7 +529,7 @@ export function TacticalCanvasField({
       if (variant === 'nighto') {
         pings.push({ x: pt.x, y: pt.y, r: 8, alpha: 1 });
       } else if (variant === 'xray') {
-        pointer.targetLoupeR = 110;
+        pointer.targetLoupeR = isLight ? 120 : 110;
       }
     }
 
@@ -483,12 +562,13 @@ export function TacticalCanvasField({
       window.removeEventListener('pointercancel', onPointerUp);
       cancelAnimationFrame(frame);
     };
-  }, [variant, inactive]);
+  }, [variant, inactive, theme]);
 
   return (
     <canvas
       ref={canvasRef}
       data-canvas-variant={variant}
+      data-canvas-theme={theme}
       data-canvas-active={inactive ? 'false' : 'true'}
       className={cn('tac-topo', className)}
       aria-hidden="true"
