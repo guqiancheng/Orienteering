@@ -127,7 +127,8 @@ describe('Web and App design tokens', () => {
     expect(token(web, 'tactical-bg-end')).toBe('#0a1318');
     expect(token(web, 'tactical-surface')).toBe('#0b1419');
     expect(token(web, 'tactical-surface-2')).toBe('rgba(16, 29, 36, 0.88)');
-    expect(token(web, 'tactical-glass')).toBe('rgba(11, 20, 25, 0.76)');
+    expect(token(web, 'tactical-glass')).toBe('rgba(11, 20, 25, 0.30)');
+    expect(token(web, 'tactical-glass-blur')).toBe('3px');
     expect(token(web, 'tactical-border-strong')).toBe('rgba(16, 185, 129, 0.48)');
     expect(token(web, 'tactical-ink')).toBe('#f3f7f8');
     expect(token(web, 'tactical-ink-muted')).toBe('#8ea7ad');
@@ -141,8 +142,16 @@ describe('Web and App design tokens', () => {
     expect(token(web, 'tactical-amber')).toBe('#f59e0b');
     expect(web).not.toContain('--mobile-');
 
+    const xray = blockFor(WEB_UI_CSS, '.web-tactical[data-bg-variant="xray"]');
+    expect(token(xray, 'tactical-glass')).toBe('rgba(11, 20, 25, 0.60)');
+    expect(token(xray, 'tactical-glass-blur')).toBe('5px');
+    const metric = blockFor(WEB_UI_CSS, '.tac-metric');
+    expect(metric).toContain('var(--tactical-glass, rgba(11, 20, 25, 0.30))');
+    expect(metric).not.toContain('#0b1419');
+
     expect(blockFor(INDEX_CSS, '.mobile-outdoor')).not.toContain('--tactical-');
     expect(blockFor(INDEX_CSS, '.mobile-night')).not.toContain('--tactical-');
+    expect(TAILWIND_CONFIG).toContain('glass: \'var(--tactical-glass, rgba(11, 20, 25, 0.30))\'');
     expect(TAILWIND_CONFIG).toContain('north: \'var(--tactical-north, #FF5A1F)\'');
     expect(TAILWIND_CONFIG).toContain('\'xray-bg\': \'var(--tactical-xray-bg, #F4F1EA)\'');
     expect(TAILWIND_CONFIG).toContain('\'iof-xray\': \'var(--tactical-accent-iof-xray, #A626A4)\'');

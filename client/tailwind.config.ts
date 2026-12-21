@@ -15,7 +15,7 @@ const config: Config = {
           bg: 'var(--tactical-bg, #05090C)',
           surface: 'var(--tactical-surface, #0B1419)',
           'surface-2': 'var(--tactical-surface-2, rgba(16, 29, 36, 0.88))',
-          glass: 'var(--tactical-glass, rgba(11, 20, 25, 0.76))',
+          glass: 'var(--tactical-glass, rgba(11, 20, 25, 0.30))',
           'glass-strong': 'var(--tactical-glass-strong, rgba(10, 22, 27, 0.84))',
           border: 'var(--tactical-border, rgba(148, 226, 213, 0.14))',
           'border-strong': 'var(--tactical-border-strong, rgba(16, 185, 129, 0.48))',

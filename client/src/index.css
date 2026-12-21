@@ -22,7 +22,8 @@
   --tactical-bg-end: #0a1318;
   --tactical-surface: #0b1419;
   --tactical-surface-2: rgba(16, 29, 36, 0.88);
-  --tactical-glass: rgba(11, 20, 25, 0.76);
+  --tactical-glass: rgba(11, 20, 25, 0.30);
+  --tactical-glass-blur: 3px;
   --tactical-glass-strong: rgba(10, 22, 27, 0.84);
 
   --tactical-border: rgba(148, 226, 213, 0.14);

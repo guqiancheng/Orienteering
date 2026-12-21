@@ -74,7 +74,10 @@ export function AdminLayout({
   const activeIndex = navItems.findIndex((item) => isNavActive(location.pathname, item.to));
   const backgroundMoving = !backgroundPaused && !reducedMotion;
   return (
-    <div className="web-tactical relative isolate min-h-screen bg-tactical-bg font-tactical text-tactical-ink">
+    <div
+      className="web-tactical relative isolate min-h-screen bg-tactical-bg font-tactical text-tactical-ink"
+      data-bg-variant={backgroundVariant}
+    >
       <div className="pointer-events-none fixed inset-0 -z-10">
         <TacticalCanvasField variant={backgroundVariant} paused={backgroundPaused} />
       </div>
