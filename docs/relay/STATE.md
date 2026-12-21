@@ -23,4 +23,6 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | — | — | — | — | 无在途任务 | — | — | DOCS-SHOWCASE-ALIGN（e6dc16d）已快速合入待清理 | 2026-12-21 |
+| DOCS-ADMIN-GUIDE-REFRESH | codex/docs-admin-guide-refresh | C:/Users/Administrator/.codex/worktrees/docs-admin-guide-refresh/Orienteering | ef84ccb | R1 | 已派发开发窗口 | — | — | 等待开发交付（模板 2） | 2026-12-21 |
+| DOCS-PLAYER-GUIDE-REFRESH | codex/docs-player-guide-refresh | C:/Users/Administrator/.codex/worktrees/docs-player-guide-refresh/Orienteering | ef84ccb | R1 | 已派发开发窗口 | — | — | 等待开发交付（模板 2） | 2026-12-21 |
+| — | — | — | — | — | 最近收口 | — | — | DOCS-FACTS-SYNC（bbde385）已快速合入待清理 | 2026-12-21 |
