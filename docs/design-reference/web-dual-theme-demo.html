@@ -1,0 +1,821 @@
+<!doctype html>
+<html lang="zh-CN" data-web-theme="light-blueprint" data-bg-variant="compass">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Orienteering Web 暗色 + 5 种通透白色主题交互 Demo</title>
+<style>
+  :root {
+    --radius-card: 14px;
+    --radius-control: 9px;
+    --font-sans: ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  }
+
+  /* ── 0. 暗色绿色（现行基准） ── */
+  html[data-web-theme="dark"] {
+    color-scheme: dark;
+    --bg: #05090c;
+    --bg-end: #0a1318;
+    --glass: rgba(11, 20, 25, 0.32);
+    --glass-nested: rgba(16, 29, 36, 0.26);
+    --glass-blur: 3px;
+    --glass-strong: rgba(10, 22, 27, 0.86);
+    --control-bg: rgba(9, 18, 23, 0.90);
+    --border: rgba(148, 226, 213, 0.16);
+    --border-strong: rgba(16, 185, 129, 0.56);
+    --highlight: rgba(181, 242, 228, 0.16);
+    --ink: #f3f7f8;
+    --ink-muted: #93acb2;
+    --accent: #10b981;
+    --accent-soft: rgba(16, 185, 129, 0.14);
+    --north: #ff5a1f;
+    --iof: #c026d3;
+    --amber: #f59e0b;
+    --shadow-card: 0 14px 32px -22px rgba(0, 0, 0, 0.82);
+    --shadow-hover: 0 22px 44px -20px rgba(0, 0, 0, 0.92), 0 0 0 1px rgba(16, 185, 129, 0.18);
+    --topo-ground: rgba(3, 9, 11, 0.52);
+    --bg-grad:
+      radial-gradient(circle at 18% 10%, rgba(16, 185, 129, 0.11), transparent 44%),
+      radial-gradient(circle at 86% 88%, rgba(192, 38, 211, 0.08), transparent 46%),
+      linear-gradient(160deg, var(--bg) 0%, var(--bg-end) 100%);
+    --on-accent: #04130d;
+  }
+  html[data-web-theme="dark"][data-bg-variant="xray"] {
+    --glass: rgba(11, 20, 25, 0.62);
+    --glass-nested: rgba(16, 29, 36, 0.52);
+    --glass-blur: 5px;
+  }
+
+  /* ── 1. 冷雾纸白（通透版：运动仪表 / Apple 风） ── */
+  html[data-web-theme="light-cool"] {
+    color-scheme: light;
+    --bg: #f1f5f7;
+    --bg-end: #e5edf1;
+    --glass: rgba(255, 255, 255, 0.34);
+    --glass-nested: rgba(255, 255, 255, 0.26);
+    --glass-blur: 3.5px;
+    --glass-strong: rgba(255, 255, 255, 0.88);
+    --control-bg: rgba(255, 255, 255, 0.94);
+    --border: rgba(15, 38, 44, 0.13);
+    --border-strong: rgba(5, 150, 105, 0.56);
+    --highlight: rgba(255, 255, 255, 0.88);
+    --ink: #0e2026;
+    --ink-muted: #455d63;
+    --accent: #059669;
+    --accent-soft: rgba(5, 150, 105, 0.13);
+    --north: #ea580c;
+    --iof: #a626a4;
+    --amber: #b45309;
+    --shadow-card: 0 12px 28px -18px rgba(15, 38, 44, 0.18);
+    --shadow-hover: 0 22px 40px -18px rgba(15, 38, 44, 0.26), 0 0 0 1px rgba(5, 150, 105, 0.20);
+    --topo-ground: rgba(232, 240, 242, 0.52);
+    --bg-grad:
+      radial-gradient(circle at 16% 8%, rgba(16, 185, 129, 0.14), transparent 44%),
+      radial-gradient(circle at 86% 90%, rgba(192, 38, 211, 0.09), transparent 46%),
+      linear-gradient(160deg, var(--bg) 0%, var(--bg-end) 100%);
+    --on-accent: #ffffff;
+  }
+
+  /* ── 2. 暖地图纸白（通透版：IOF 纸质定向地图风） ── */
+  html[data-web-theme="light-warm"] {
+    color-scheme: light;
+    --bg: #f5f1e8;
+    --bg-end: #e9e1d2;
+    --glass: rgba(253, 250, 244, 0.36);
+    --glass-nested: rgba(255, 252, 246, 0.26);
+    --glass-blur: 3.5px;
+    --glass-strong: rgba(253, 251, 246, 0.90);
+    --control-bg: rgba(255, 254, 250, 0.95);
+    --border: rgba(58, 45, 28, 0.15);
+    --border-strong: rgba(6, 122, 85, 0.54);
+    --highlight: rgba(255, 255, 255, 0.82);
+    --ink: #1e2019;
+    --ink-muted: #565041;
+    --accent: #067a55;
+    --accent-soft: rgba(6, 122, 85, 0.13);
+    --north: #d9480f;
+    --iof: #a626a4;
+    --amber: #9c5206;
+    --shadow-card: 0 12px 28px -18px rgba(48, 40, 28, 0.20);
+    --shadow-hover: 0 22px 40px -18px rgba(48, 40, 28, 0.28), 0 0 0 1px rgba(6, 122, 85, 0.20);
+    --topo-ground: rgba(240, 232, 214, 0.55);
+    --bg-grad:
+      radial-gradient(circle at 18% 10%, rgba(16, 145, 96, 0.11), transparent 45%),
+      radial-gradient(circle at 86% 88%, rgba(217, 119, 6, 0.10), transparent 48%),
+      linear-gradient(160deg, var(--bg) 0%, var(--bg-end) 100%);
+    --on-accent: #ffffff;
+  }
+
+  /* ── 3. 冰川雪白（冬季/滑雪定向 · 极清透冰蓝） ── */
+  html[data-web-theme="light-glacier"] {
+    color-scheme: light;
+    --bg: #edf4fb;
+    --bg-end: #dfebf7;
+    --glass: rgba(255, 255, 255, 0.30);
+    --glass-nested: rgba(248, 252, 255, 0.24);
+    --glass-blur: 3px;
+    --glass-strong: rgba(250, 253, 255, 0.88);
+    --control-bg: rgba(255, 255, 255, 0.94);
+    --border: rgba(14, 56, 94, 0.13);
+    --border-strong: rgba(2, 132, 199, 0.54);
+    --highlight: rgba(255, 255, 255, 0.92);
+    --ink: #0d2236;
+    --ink-muted: #466179;
+    --accent: #0284c7;
+    --accent-soft: rgba(2, 132, 199, 0.12);
+    --north: #f97316;
+    --iof: #9333ea;
+    --amber: #c2410c;
+    --shadow-card: 0 12px 28px -18px rgba(14, 56, 94, 0.20);
+    --shadow-hover: 0 22px 40px -18px rgba(14, 56, 94, 0.28), 0 0 0 1px rgba(2, 132, 199, 0.22);
+    --topo-ground: rgba(224, 238, 250, 0.54);
+    --bg-grad:
+      radial-gradient(circle at 18% 8%, rgba(56, 189, 248, 0.18), transparent 46%),
+      radial-gradient(circle at 86% 88%, rgba(147, 51, 234, 0.08), transparent 46%),
+      linear-gradient(160deg, var(--bg) 0%, var(--bg-end) 100%);
+    --on-accent: #ffffff;
+  }
+
+  /* ── 4. 晨曦薄荷白（清晨林间露水 · 青春校园活力） ── */
+  html[data-web-theme="light-mint"] {
+    color-scheme: light;
+    --bg: #ecf7f2;
+    --bg-end: #dcefe6;
+    --glass: rgba(255, 255, 255, 0.34);
+    --glass-nested: rgba(246, 255, 251, 0.26);
+    --glass-blur: 3.5px;
+    --glass-strong: rgba(248, 255, 252, 0.88);
+    --control-bg: rgba(255, 255, 255, 0.94);
+    --border: rgba(6, 78, 59, 0.14);
+    --border-strong: rgba(4, 120, 87, 0.54);
+    --highlight: rgba(255, 255, 255, 0.90);
+    --ink: #07291f;
+    --ink-muted: #356053;
+    --accent: #047857;
+    --accent-soft: rgba(16, 185, 129, 0.16);
+    --north: #ea580c;
+    --iof: #a626a4;
+    --amber: #d97706;
+    --shadow-card: 0 12px 28px -18px rgba(6, 78, 59, 0.18);
+    --shadow-hover: 0 22px 40px -18px rgba(6, 78, 59, 0.26), 0 0 0 1px rgba(16, 185, 129, 0.24);
+    --topo-ground: rgba(220, 242, 232, 0.55);
+    --bg-grad:
+      radial-gradient(circle at 12% 10%, rgba(16, 185, 129, 0.20), transparent 44%),
+      radial-gradient(circle at 86% 85%, rgba(251, 191, 36, 0.13), transparent 46%),
+      linear-gradient(160deg, var(--bg) 0%, var(--bg-end) 100%);
+    --on-accent: #ffffff;
+  }
+
+  /* ── 5. 瑞士图纸白（极简制图硫酸纸 · 炭黑 + 信号橙） ── */
+  html[data-web-theme="light-blueprint"] {
+    color-scheme: light;
+    --bg: #f7f7f4;
+    --bg-end: #ecece6;
+    --glass: rgba(255, 255, 255, 0.30);
+    --glass-nested: rgba(255, 255, 255, 0.22);
+    --glass-blur: 3px;
+    --glass-strong: rgba(252, 252, 250, 0.90);
+    --control-bg: rgba(255, 255, 255, 0.96);
+    --border: rgba(24, 24, 27, 0.15);
+    --border-strong: rgba(255, 77, 0, 0.62);
+    --highlight: rgba(255, 255, 255, 0.85);
+    --ink: #141416;
+    --ink-muted: #525258;
+    --accent: #e64800;
+    --accent-soft: rgba(255, 77, 0, 0.11);
+    --north: #ff4d00;
+    --iof: #a626a4;
+    --amber: #b45309;
+    --shadow-card: 0 10px 26px -18px rgba(20, 20, 22, 0.16);
+    --shadow-hover: 0 20px 38px -18px rgba(20, 20, 22, 0.24), 0 0 0 1px rgba(255, 77, 0, 0.22);
+    --topo-ground: rgba(238, 238, 233, 0.50);
+    --bg-grad:
+      radial-gradient(circle at 20% 10%, rgba(255, 77, 0, 0.06), transparent 42%),
+      radial-gradient(circle at 86% 88%, rgba(166, 38, 164, 0.05), transparent 45%),
+      linear-gradient(160deg, var(--bg) 0%, var(--bg-end) 100%);
+    --on-accent: #ffffff;
+  }
+
+  /* 亮色 + X-Ray 时：镜内反转为深曜石夜视地图，卡片适当加深半透确保文字锐利 */
+  html:not([data-web-theme="dark"])[data-bg-variant="xray"] {
+    --glass: rgba(255, 255, 255, 0.52);
+    --glass-nested: rgba(255, 255, 255, 0.44);
+    --glass-blur: 5px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    font-family: var(--font-sans);
+    background: var(--bg-grad);
+    color: var(--ink);
+    transition: background 240ms ease, color 200ms ease;
+    overflow-x: hidden;
+  }
+
+  #bg-canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+    pointer-events: none;
+  }
+
+  .shell {
+    position: relative;
+    z-index: 1;
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 16px 20px 64px;
+    display: grid;
+    gap: 16px;
+  }
+
+  /* ── 顶栏（高对比保护） ── */
+  .topbar {
+    position: sticky;
+    top: 12px;
+    z-index: 20;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: 22px;
+    border: 1px solid var(--border);
+    background: var(--glass-strong);
+    backdrop-filter: blur(16px);
+    box-shadow: inset 0 1px 0 var(--highlight), var(--shadow-card);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-weight: 800;
+    font-size: 13.5px;
+  }
+  .brand-badge {
+    width: 32px; height: 32px;
+    border-radius: 9px;
+    display: grid; place-items: center;
+    background: var(--accent-soft);
+    border: 1px solid var(--border-strong);
+    color: var(--accent);
+    font-size: 15px;
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .pill-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    padding: 3px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--control-bg);
+    gap: 2px;
+  }
+  .pill {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink-muted);
+    font: 600 12px/1 var(--font-sans);
+    padding: 7px 11px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 120ms ease;
+    white-space: nowrap;
+  }
+  .pill:hover { color: var(--ink); }
+  .pill:active { transform: scale(0.96); }
+  .pill[aria-pressed="true"] {
+    background: var(--accent-soft);
+    border-color: var(--border-strong);
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  /* ── 统一通透玻璃基类 ── */
+  .glass-panel {
+    position: relative;
+    border-radius: var(--radius-card);
+    border: 1px solid var(--border);
+    background: var(--glass);
+    backdrop-filter: blur(var(--glass-blur));
+    box-shadow: inset 0 1px 0 var(--highlight), var(--shadow-card);
+    transition: border-color 180ms ease, box-shadow 180ms ease, background 200ms ease;
+  }
+  .glass-panel--container:hover { border-color: var(--border-strong); }
+  .float-card {
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, box-shadow 180ms ease, background 200ms ease;
+  }
+  .float-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--border-strong);
+    box-shadow: inset 0 1px 0 var(--highlight), var(--shadow-hover);
+  }
+
+  /* ── 说明条 ── */
+  .token-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    font-size: 12.5px;
+    color: var(--ink-muted);
+  }
+  .token-strip strong { color: var(--ink); }
+  .swatches { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .swatch { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: 11px; }
+  .swatch i { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--border); display: inline-block; }
+
+  /* ── KPI 小卡 ── */
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .kpi { padding: 16px 18px; display: grid; gap: 6px; --bar: var(--accent); }
+  .kpi::before {
+    content: ""; position: absolute; top: 0; left: 18px;
+    width: 28px; height: 2px; border-radius: 0 0 2px 2px;
+    background: var(--bar); box-shadow: 0 0 10px var(--bar);
+    transition: width 200ms ease, box-shadow 200ms ease;
+  }
+  .kpi:hover::before { width: 44px; box-shadow: 0 0 16px var(--bar); }
+  .kpi--muted { --bar: var(--ink-muted); }
+  .kpi--amber { --bar: var(--amber); }
+  .kpi--iof { --bar: var(--iof); }
+  .kpi__label { font-size: 12px; font-weight: 600; color: var(--ink-muted); }
+  .kpi__val { font-family: var(--font-mono); font-size: 30px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .kpi__unit { font-size: 14px; font-weight: 600; color: var(--ink-muted); margin-left: 4px; }
+  .kpi__hint { font-size: 12px; color: var(--ink-muted); }
+
+  /* ── 主体双栏 ── */
+  .main-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(300px, 0.85fr); gap: 16px; align-items: start; }
+  .panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  .panel-title { font-size: 15px; font-weight: 800; margin: 0; }
+  .panel-sub { font-size: 12px; color: var(--ink-muted); margin: 3px 0 0; }
+
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+  .input, .select {
+    height: 38px; padding: 0 12px;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--border);
+    background: var(--control-bg); color: var(--ink);
+    font: 500 13px var(--font-sans); outline: none;
+  }
+  .input { flex: 1; min-width: 180px; }
+  .input:focus, .select:focus { border-color: var(--border-strong); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .btn-primary {
+    height: 38px; padding: 0 14px; border-radius: var(--radius-control); border: none;
+    background: var(--accent); color: var(--on-accent); font: 700 13px var(--font-sans); cursor: pointer;
+    transition: transform 120ms ease;
+  }
+  .btn-primary:active { transform: scale(0.96); }
+
+  .event-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .event-card {
+    padding: 14px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--glass-nested); backdrop-filter: blur(var(--glass-blur));
+    display: grid; gap: 10px; cursor: pointer;
+  }
+  .event-card__top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 700; }
+  .dot-status { display: inline-flex; align-items: center; gap: 6px; }
+  .dot-status i { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+  .id-tag { font-family: var(--font-mono); font-size: 11px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--control-bg); color: var(--ink-muted); }
+  .topo-box { width: 100%; height: 92px; border-radius: 9px; border: 1px solid var(--border); background: var(--topo-ground); display: block; }
+  .event-card__name { font-size: 14px; font-weight: 700; margin: 0; }
+  .event-card__meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+  .link-cta { color: var(--accent); font-weight: 700; }
+
+  .side-stack { display: grid; gap: 10px; }
+  .bind-card {
+    padding: 12px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--glass-nested); backdrop-filter: blur(var(--glass-blur));
+    display: grid; gap: 8px;
+  }
+  .bind-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .bind-left { display: flex; align-items: center; gap: 9px; }
+  .cp-ring { width: 30px; height: 30px; border-radius: 999px; border: 2px solid var(--accent); display: grid; place-items: center; font: 700 11px var(--font-mono); color: var(--accent); }
+  .cp-badge { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border-strong); }
+  .cp-coord { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-muted); }
+
+  .hint-footer { padding: 12px 16px; font-size: 12px; color: var(--ink-muted); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+
+  @media (max-width: 980px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .main-grid { grid-template-columns: 1fr; }
+    .event-grid { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .float-card:hover { transform: none; }
+    .kpi::before, .float-card, .glass-panel { transition: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="bg-canvas"></canvas>
+
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">⌖</span>
+      <span>ORIENTEERING · 暗色 + 5 种通透白色主题</span>
+    </div>
+
+    <div class="controls">
+      <div class="pill-group" role="group" aria-label="主题切换">
+        <button class="pill" data-theme="dark" aria-pressed="false">暗色绿色</button>
+        <button class="pill" data-theme="light-cool" aria-pressed="false">冷雾纸白</button>
+        <button class="pill" data-theme="light-warm" aria-pressed="false">暖地图纸白</button>
+        <button class="pill" data-theme="light-glacier" aria-pressed="false">冰川雪白</button>
+        <button class="pill" data-theme="light-mint" aria-pressed="false">晨曦薄荷白</button>
+        <button class="pill" data-theme="light-blueprint" aria-pressed="true">瑞士图纸白</button>
+      </div>
+
+      <div class="pill-group" role="group" aria-label="背景变体">
+        <button class="pill" data-variant="compass" aria-pressed="true">磁针阵列</button>
+        <button class="pill" data-variant="terrain3d" aria-pressed="false">3D 地形</button>
+        <button class="pill" data-variant="nighto" aria-pressed="false">头灯探照</button>
+        <button class="pill" data-variant="xray" aria-pressed="false">X-Ray 透视</button>
+      </div>
+
+      <button class="pill" id="flow-toggle" aria-pressed="true" style="border-color: var(--border); background: var(--control-bg);">背景流动</button>
+    </div>
+  </header>
+
+  <section class="glass-panel glass-panel--container token-strip">
+    <div><strong id="theme-desc"></strong><span></span></div>
+    <div class="swatches" id="swatch-bar"></div>
+  </section>
+
+  <section class="kpi-grid">
+    <div class="glass-panel float-card kpi kpi--muted">
+      <span class="kpi__label">赛事总数（悬停试上浮）</span>
+      <div><span class="kpi__val">6</span><span class="kpi__unit">场</span></div>
+      <span class="kpi__hint">通透玻璃 · 背生动效清晰</span>
+    </div>
+    <div class="glass-panel float-card kpi">
+      <span class="kpi__label">已发布</span>
+      <div><span class="kpi__val">2</span><span class="kpi__unit">场</span></div>
+      <span class="kpi__hint">可扫码报名与下载二维码</span>
+    </div>
+    <div class="glass-panel float-card kpi kpi--amber">
+      <span class="kpi__label">草稿准备中</span>
+      <div><span class="kpi__val">2</span><span class="kpi__unit">场</span></div>
+      <span class="kpi__hint">底图与点位已绑定</span>
+    </div>
+    <div class="glass-panel float-card kpi kpi--iof">
+      <span class="kpi__label">在队选手</span>
+      <div><span class="kpi__val">6</span><span class="kpi__unit">人</span></div>
+      <span class="kpi__hint">含 19 条已上传轨迹</span>
+    </div>
+  </section>
+
+  <div class="main-grid">
+    <section class="glass-panel glass-panel--container" style="padding: 18px;">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">赛事列表与筛选（大容器不上浮，只亮边框）</h2>
+          <p class="panel-sub">已将白色卡片透明度下调至 0.30–0.36 / 模糊 3–3.5px，对齐暗色绿色的通透感。</p>
+        </div>
+        <button class="btn-primary">+ 新建赛事</button>
+      </div>
+
+      <div class="toolbar">
+        <input class="input" type="text" placeholder="搜索赛事名称或编号（实底高对比保护）..." />
+        <select class="select" aria-label="状态筛选">
+          <option>全部状态</option>
+          <option>草稿</option>
+          <option>已发布</option>
+          <option>已结束</option>
+        </select>
+      </div>
+
+      <div class="event-grid">
+        <article class="event-card float-card">
+          <div class="event-card__top">
+            <span class="dot-status" style="color: var(--amber);"><i style="background: var(--amber);"></i>草稿</span>
+            <span class="id-tag">#6</span>
+          </div>
+          <svg class="topo-box" viewBox="0 0 280 96" aria-hidden="true">
+            <polyline points="126,22 178,34 190,62 140,78 92,62 82,38" fill="none" stroke="var(--iof)" stroke-width="2.2" stroke-linejoin="round" />
+            <polygon points="126,15 120,26 132,26" fill="none" stroke="var(--iof)" stroke-width="2" />
+            <circle cx="178" cy="34" r="5" fill="var(--bg)" stroke="var(--iof)" stroke-width="2" />
+            <circle cx="190" cy="62" r="5" fill="var(--bg)" stroke="var(--iof)" stroke-width="2" />
+            <circle cx="140" cy="78" r="5" fill="var(--bg)" stroke="var(--iof)" stroke-width="2" />
+            <circle cx="92" cy="62" r="5" fill="var(--bg)" stroke="var(--iof)" stroke-width="2" />
+            <circle cx="82" cy="38" r="5" fill="none" stroke="var(--iof)" stroke-width="2" />
+            <circle cx="82" cy="38" r="2.2" fill="none" stroke="var(--iof)" stroke-width="1.8" />
+          </svg>
+          <h3 class="event-card__name">【演示-V2】校园定向制图练习</h3>
+          <div class="event-card__meta"><span>4 个打卡点 · 1.90 km</span><span class="link-cta">查看详情 →</span></div>
+        </article>
+
+        <article class="event-card float-card">
+          <div class="event-card__top">
+            <span class="dot-status" style="color: var(--accent);"><i style="background: var(--accent);"></i>已发布</span>
+            <span class="id-tag">#5</span>
+          </div>
+          <svg class="topo-box" viewBox="0 0 280 96" aria-hidden="true">
+            <polyline points="72,66 106,28 158,24 202,48 184,76 122,74" fill="none" stroke="var(--iof)" stroke-width="2.2" stroke-linejoin="round" />
+            <polygon points="72,59 66,70 78,70" fill="none" stroke="var(--iof)" stroke-width="2" />
+            <circle cx="106" cy="28" r="5" fill="var(--bg)" stroke="var(--iof)" stroke-width="2" />
+            <circle cx="158" cy="24" r="5" fill="var(--bg)" stroke="var(--iof)" stroke-width="2" />
+            <circle cx="202" cy="48" r="5" fill="var(--bg)" stroke="var(--iof)" stroke-width="2" />
+            <circle cx="184" cy="76" r="5" fill="var(--bg)" stroke="var(--iof)" stroke-width="2" />
+            <circle cx="122" cy="74" r="5" fill="none" stroke="var(--iof)" stroke-width="2" />
+            <circle cx="122" cy="74" r="2.2" fill="none" stroke="var(--iof)" stroke-width="1.8" />
+          </svg>
+          <h3 class="event-card__name">【演示-V2】周末城市定向体验赛</h3>
+          <div class="event-card__meta"><span>5 个打卡点 · 2.45 km</span><span class="link-cta">查看详情 →</span></div>
+        </article>
+      </div>
+    </section>
+
+    <aside class="glass-panel glass-panel--container" style="padding: 16px;">
+      <div class="panel-head" style="margin-bottom: 10px;">
+        <div>
+          <h2 class="panel-title">路线点位 &amp; 坐标绑定</h2>
+          <p class="panel-sub">外层与子卡全部通透玻璃，动效直接透过来</p>
+        </div>
+        <span class="cp-badge">6 / 6 已绑</span>
+      </div>
+
+      <div class="side-stack">
+        <div class="bind-card float-card">
+          <div class="bind-head">
+            <div class="bind-left">
+              <span class="cp-ring">起</span>
+              <div>
+                <div style="font-weight:700; font-size:13px;">起点 · 西门集合点</div>
+                <div class="cp-coord">圆心 20.8% / 50.0%</div>
+              </div>
+            </div>
+            <span class="cp-badge">已绑坐标</span>
+          </div>
+          <select class="select" style="width:100%; height:34px; font-size:12px;">
+            <option>点位 1 · 西门起点（116.38225, 40.01310）</option>
+          </select>
+        </div>
+
+        <div class="bind-card float-card">
+          <div class="bind-head">
+            <div class="bind-left">
+              <span class="cp-ring">01</span>
+              <div>
+                <div style="font-weight:700; font-size:13px;">第 1 点 · 田径场北侧</div>
+                <div class="cp-coord">圆心 41.7% / 18.8%</div>
+              </div>
+            </div>
+            <span class="id-tag">3H</span>
+          </div>
+          <select class="select" style="width:100%; height:34px; font-size:12px;">
+            <option>点位 2 · 田径场北侧（116.38475, 40.01560）</option>
+          </select>
+        </div>
+
+        <div class="bind-card float-card">
+          <div class="bind-head">
+            <div class="bind-left">
+              <span class="cp-ring">02</span>
+              <div>
+                <div style="font-weight:700; font-size:13px;">第 2 点 · 东侧林地</div>
+                <div class="cp-coord">圆心 79.2% / 21.3%</div>
+              </div>
+            </div>
+            <span class="id-tag">J4</span>
+          </div>
+          <select class="select" style="width:100%; height:34px; font-size:12px;">
+            <option>点位 3 · 东侧林地（116.38925, 40.01540）</option>
+          </select>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="glass-panel hint-footer">
+    <span>点击上方 6 个主题实时对比；所有白色主题均已调高背景线条显色度并降低卡片不透明度（0.30–0.36 / blur 3–3.5px），动效直透卡片。</span>
+    <span style="font-family:var(--font-mono);">preview only · 未改动业务代码</span>
+  </footer>
+</div>
+
+<script>
+(() => {
+  const html = document.documentElement;
+  const canvas = document.getElementById('bg-canvas');
+  const ctx = canvas.getContext('2d');
+  const flowBtn = document.getElementById('flow-toggle');
+  const themeDesc = document.getElementById('theme-desc');
+  const swatchBar = document.getElementById('swatch-bar');
+
+  const THEME_META = {
+    'dark': {
+      name: '暗色绿色（现行基准）',
+      swatches: [['--bg','#05090C'],['--glass','0.32/3px'],['--accent','#10B981'],['--north','#FF5A1F'],['--iof','#C026D3']],
+      desc: '深曜石底 + 翡翠/国际橙/IOF 紫，适合指挥台与暗光环境。',
+      needle: '#ff5a1f', tail: 'rgba(148, 226, 213, 0.24)', mesh: 'rgba(16, 185, 129, 0.26)', grid: 'rgba(148, 226, 213, 0.10)', beam: 'rgba(16, 185, 129, 0.26)'
+    },
+    'light-cool': {
+      name: '冷雾纸白（Apple / 运动仪表）',
+      swatches: [['--bg','#F1F5F7'],['--glass','0.34/3.5px'],['--accent','#059669'],['--north','#EA580C'],['--iof','#A626A4']],
+      desc: '现代冷灰雾白 + 翡翠绿，最克制耐看、办公汇报百搭。',
+      needle: '#ea580c', tail: 'rgba(15, 38, 44, 0.26)', mesh: 'rgba(5, 150, 105, 0.28)', grid: 'rgba(15, 38, 44, 0.10)', beam: 'rgba(5, 150, 105, 0.24)'
+    },
+    'light-warm': {
+      name: '暖地图纸白（IOF 纸质地图）',
+      swatches: [['--bg','#F5F1E8'],['--glass','0.36/3.5px'],['--accent','#067A55'],['--north','#D9480F'],['--iof','#A626A4']],
+      desc: '微暖羊皮纸地图底 + 森林绿，最有传统定向越野纸图韵味。',
+      needle: '#d9480f', tail: 'rgba(58, 45, 28, 0.26)', mesh: 'rgba(140, 88, 36, 0.26)', grid: 'rgba(58, 45, 28, 0.10)', beam: 'rgba(217, 119, 6, 0.22)'
+    },
+    'light-glacier': {
+      name: '冰川雪白（滑雪定向 / 极光冰蓝）',
+      swatches: [['--bg','#EDF4FB'],['--glass','0.30/3px'],['--accent','#0284C7'],['--north','#F97316'],['--iof','#9333EA']],
+      desc: '冰蓝雪原感 + 高饱和橙色磁针，冷冽通透、科技感最强。',
+      needle: '#f97316', tail: 'rgba(14, 56, 94, 0.26)', mesh: 'rgba(2, 132, 199, 0.28)', grid: 'rgba(14, 56, 94, 0.10)', beam: 'rgba(2, 132, 199, 0.24)'
+    },
+    'light-mint': {
+      name: '晨曦薄荷白（林间清晨 / 校园活力）',
+      swatches: [['--bg','#ECF7F2'],['--glass','0.34/3.5px'],['--accent','#047857'],['--north','#EA580C'],['--iof','#A626A4']],
+      desc: '带一点露水薄荷绿 + 暖阳金光晕，明快有生命力、很适合校园体育。',
+      needle: '#ea580c', tail: 'rgba(6, 78, 59, 0.24)', mesh: 'rgba(4, 120, 87, 0.28)', grid: 'rgba(6, 78, 59, 0.10)', beam: 'rgba(16, 185, 129, 0.28)'
+    },
+    'light-blueprint': {
+      name: '瑞士图纸白（极简硫酸纸 / 信号橙）',
+      swatches: [['--bg','#F7F7F4'],['--glass','0.30/3px'],['--accent','#E64800'],['--north','#FF4D00'],['--iof','#A626A4']],
+      desc: '几乎纯白纸面 + 炭黑等宽字 + 瑞士信号橙，设计感最锐利高级。',
+      needle: '#ff4d00', tail: 'rgba(24, 24, 27, 0.26)', mesh: 'rgba(24, 24, 27, 0.20)', grid: 'rgba(24, 24, 27, 0.09)', beam: 'rgba(255, 77, 0, 0.20)'
+    }
+  };
+
+  let theme = 'light-blueprint';
+  let variant = 'compass';
+  let flowing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  flowBtn.setAttribute('aria-pressed', String(flowing));
+
+  const pointer = { x: window.innerWidth * 0.52, y: window.innerHeight * 0.42, tx: window.innerWidth * 0.52, ty: window.innerHeight * 0.42, down: false };
+  let t = 0;
+
+  function updateMeta() {
+    const m = THEME_META[theme];
+    themeDesc.textContent = m.name;
+    themeDesc.nextSibling.textContent = ' — ' + m.desc;
+    swatchBar.innerHTML = m.swatches.map(([k, v]) => `<span class="swatch"><i style="background:${v.startsWith('#') ? v : (theme==='dark'?'rgba(11,20,25,.45)':'rgba(255,255,255,.55)')}"></i>${k} ${v}</span>`).join('');
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  window.addEventListener('pointermove', (e) => { pointer.tx = e.clientX; pointer.ty = e.clientY; });
+  window.addEventListener('pointerdown', (e) => { if (!e.target.closest('button,input,select')) pointer.down = true; });
+  window.addEventListener('pointerup', () => { pointer.down = false; });
+
+  document.querySelectorAll('[data-theme]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      theme = btn.dataset.theme;
+      html.setAttribute('data-web-theme', theme);
+      document.querySelectorAll('[data-theme]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+      updateMeta();
+    });
+  });
+
+  document.querySelectorAll('[data-variant]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      variant = btn.dataset.variant;
+      html.setAttribute('data-bg-variant', variant);
+      document.querySelectorAll('[data-variant]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    });
+  });
+
+  flowBtn.addEventListener('click', () => {
+    flowing = !flowing;
+    flowBtn.setAttribute('aria-pressed', String(flowing));
+  });
+
+  function isLight() { return theme !== 'dark'; }
+
+  function drawCompass(w, h) {
+    const m = THEME_META[theme];
+    const step = 44;
+    const cols = Math.ceil(w / step) + 1;
+    const rows = Math.ceil(h / step) + 1;
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const px = x * step + 22, py = y * step + 22;
+        const dx = pointer.x - px, dy = pointer.y - py;
+        const dist = Math.hypot(dx, dy);
+        const angle = Math.atan2(dy, dx) + Math.sin(t * 0.6 + (x + y) * 0.25) * 0.08;
+        const near = Math.max(0, 1 - dist / 260);
+        const len = 10 + near * 6;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(angle);
+        ctx.lineWidth = 1.5 + near * 0.7;
+        ctx.globalAlpha = (isLight() ? 0.36 : 0.28) + near * 0.60;
+        ctx.beginPath(); ctx.moveTo(-len * 0.7, 0); ctx.lineTo(0, 0); ctx.strokeStyle = m.tail; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(len, 0); ctx.strokeStyle = m.needle; ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawTerrain3d(w, h) {
+    const m = THEME_META[theme];
+    const cols = 26, rows = 18;
+    const mx = (pointer.x / w - 0.5) * 2, my = (pointer.y / h - 0.5) * 2;
+    ctx.strokeStyle = m.mesh;
+    ctx.lineWidth = isLight() ? 1.15 : 1;
+    const proj = (gx, gy) => {
+      const nx = gx / (cols - 1) - 0.5, ny = gy / (rows - 1);
+      const z = Math.sin(nx * 5.2 + t * 0.5 + mx) * Math.cos(ny * 4.5 - t * 0.35 + my) * 34;
+      const persp = 0.45 + ny * 0.9;
+      return [w * 0.5 + nx * w * 1.18 * persp, h * 0.26 + ny * h * 0.86 - z * persp];
+    };
+    for (let r = 0; r < rows; r++) {
+      ctx.beginPath();
+      for (let c = 0; c < cols; c++) { const [px, py] = proj(c, r); c === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py); }
+      ctx.stroke();
+    }
+    for (let c = 0; c < cols; c++) {
+      ctx.beginPath();
+      for (let r = 0; r < rows; r++) { const [px, py] = proj(c, r); r === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py); }
+      ctx.stroke();
+    }
+  }
+
+  function drawNighto(w, h) {
+    const m = THEME_META[theme];
+    const r = pointer.down ? 320 : 220;
+    ctx.strokeStyle = m.grid;
+    ctx.lineWidth = 1;
+    for (let x = 0; x < w; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+    for (let y = 0; y < h; y += 48) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+    const g = ctx.createRadialGradient(pointer.x, pointer.y, 10, pointer.x, pointer.y, r);
+    g.addColorStop(0, m.beam);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.beginPath(); ctx.arc(pointer.x, pointer.y, 18, 0, Math.PI * 2);
+    ctx.strokeStyle = m.needle; ctx.lineWidth = 1.8; ctx.stroke();
+  }
+
+  function drawXray(w, h) {
+    const m = THEME_META[theme];
+    const r = pointer.down ? 220 : 110;
+    ctx.strokeStyle = m.grid; ctx.lineWidth = 1;
+    for (let x = 0; x < w; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+    for (let y = 0; y < h; y += 48) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+
+    ctx.save();
+    ctx.beginPath(); ctx.arc(pointer.x, pointer.y, r, 0, Math.PI * 2); ctx.clip();
+    ctx.fillStyle = isLight() ? '#0a1419' : '#f4f1ea';
+    ctx.fillRect(pointer.x - r, pointer.y - r, r * 2, r * 2);
+    ctx.strokeStyle = isLight() ? 'rgba(52, 211, 153, 0.28)' : 'rgba(166, 102, 50, 0.30)';
+    ctx.lineWidth = 1.1;
+    for (let i = 0; i < 8; i++) {
+      ctx.beginPath(); ctx.ellipse(w * 0.52, h * 0.45, 110 + i * 58, 70 + i * 38, 0.22, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.strokeStyle = isLight() ? '#e879f9' : '#a626a4';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.18, h * 0.62); ctx.lineTo(w * 0.36, h * 0.32); ctx.lineTo(w * 0.58, h * 0.28);
+    ctx.lineTo(w * 0.78, h * 0.54); ctx.lineTo(w * 0.62, h * 0.76);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.beginPath(); ctx.arc(pointer.x, pointer.y, r, 0, Math.PI * 2);
+    ctx.strokeStyle = isLight() ? '#a626a4' : '#c026d3';
+    ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  function frame() {
+    const w = window.innerWidth, h = window.innerHeight;
+    pointer.x += (pointer.tx - pointer.x) * (flowing ? 0.12 : 1);
+    pointer.y += (pointer.ty - pointer.y) * (flowing ? 0.12 : 1);
+    if (flowing) t += 0.016;
+    ctx.clearRect(0, 0, w, h);
+    if (variant === 'compass') drawCompass(w, h);
+    else if (variant === 'terrain3d') drawTerrain3d(w, h);
+    else if (variant === 'nighto') drawNighto(w, h);
+    else drawXray(w, h);
+    requestAnimationFrame(frame);
+  }
+
+  updateMeta();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
