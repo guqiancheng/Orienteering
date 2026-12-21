@@ -23,4 +23,5 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | — | — | — | — | 无在途任务 | — | — | DOCS T1–T4、UI T1–T4 与玻璃透明度方案（#14–#22）均已合入并清理（活跃 worktree 1/10） | 2026-12-21 |
+| UI-WEB-BLUEPRINT-LIGHT-THEME | codex/ui-web-blueprint-light-theme | C:/Users/Administrator/.codex/worktrees/ui-web-blueprint-light-theme/Orienteering | 0e53c62 | R1 | 已派发开发窗口 | — | — | 等待开发交付（模板 2） | 2026-12-21 |
+| — | — | — | — | — | 最近收口 | — | — | UI-WEB-GLASS-AND-FLOAT-UNIFY（be51e4f）已快速合入待清理 | 2026-12-21 |
