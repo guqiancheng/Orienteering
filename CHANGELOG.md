@@ -1,8 +1,34 @@
 # 更新记录
 
+## 版本号对应说明
+
+- 阶段版本 `v2.0` / `v2.1` / `v2.2` 为 PRD 与任务表口径的内部研发阶段。
+- Android 源码当前为 `versionName 2.0.1` / `versionCode 3`；`client/package.json` 与 `server/pyproject.toml` 的 `version` 仍为 `0.1.0`（现状，未改代码）。
+- 正式发布计划仍按 [`AGENTS.md`](AGENTS.md) 的统一 `v2.0.0` Release 执行；本文件不改动 `AGENTS.md` 规则，如有口径疑问交主控台登记待裁决。
+
 ## v2.0.1（当前源码版本，待发布）
 
 Android 源码为 **2.0.1**（[构建配置](client/android/app/build.gradle) 中 `versionName "2.0.1"`、`versionCode 3`）。截至 2026-12-20，本地 Git 标签 `v2.0.0`、`v2.0.1` 分别指向 `0628cd9`、`541fbd6`。GitHub 最新公开发布仍为 [v1.8.1](https://github.com/guqiancheng/Orienteering/releases/tag/v1.8.1)，附件为该版调试包。V2 尚无公开 Release 或正式 APK。
+
+### 变更摘要（`v2.0.0..v2.0.1`，共 31 条提交）
+
+- **`3f8f549` 升级版本号至 v2.0.1**：`client/android/app/build.gradle` 的 `versionCode 2→3`、`versionName 2.0.0→2.0.1`，并注销双端精修工作树。
+- **`V2-WEB-UI-POLISH`**：Web 端走查 12 项精修（队员管理搜索/筛选与 CSV 导入模板、实时成绩榜全员切换、待核申诉同步遥测计数、导出下拉菜单、历史页原片清理与轨迹上传文案统一、登录页移除环境变量名等），经 R2/R3 修复后合入。
+- **`V2-APP-UI-POLISH`**：安卓端走查 6 项精修（状态徽章防折行、训练库返回入口、路线距离改 km、72 小时提交窗口与 GPS 打卡说明通俗化等）。
+- **`V2-WEB-HISTORY-LINKS`**：Web 跨页快捷跳转链接与教练分析台入口（历史页来源跳转、队员姓名直达个人战绩）。
+- **`V2-ATHLETE-RECORD-DETAIL-BE` / `V2-ATHLETE-RECORD-DETAIL-WEB`**：新增队员单场复盘详情与单人战报只读接口（`GET /api/v1/admin/athletes/{athlete_id}/records/{kind}/{record_id}` 及 `poster.png`，同步 OpenAPI 与 `schema.d.ts`），以及 Web 队员单场复盘页（个人轨迹画布与回放、横向对比、逐点拆解、战报预览下载）。
+- **`V2-ATHLETE-TRACK-PACE`**：个人轨迹配速色阶、实时配速与累计里程读数、迷你配速条；R2 修复长轨迹配速色阶间断并统一图例阈值。
+
+### 已合入但未发版的非文档提交（`v2.0.1..HEAD`）
+
+以下 4 个非文档提交已合入 master，但尚未随任何正式版本发布：
+
+- `f359660`：`V2-ATHLETE-TRACK-AUTOLOAD`，打开队员单场复盘页自动加载个人轨迹分段。
+- `ed2b08d`：`V2-ATHLETE-TRACK-REALMAP`，在个人复盘轨迹上叠加真实赛事底图（图片配准或在线高德视口，底图不可用时回退）。
+- `7e75839`：`SEED-DEMO-FIX`，修复 `scripts/seed_demo.py` 的结果详情导入路径（改从 `app.services.run_results` 导入 `build_result_detail`），演示数据脚本恢复可用。
+- `11b6276`：`V2-APP-BATTERY-PROMPT`，新增电池优化检测与设置跳转引导卡片（队员主页与训练课程页，不新增权限）。
+
+以上合入未发版；`client/package.json` 与 `server/pyproject.toml` 的 `version` 仍为 `0.1.0`。
 
 ## v2.0.0（研发记录，未正式发布）
 
