@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .stage {
+      position: relative;
+      height: 290px;
+      border-radius: 12px;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 18% 10%, rgba(16, 185, 129, 0.11), transparent 44%),
+        radial-gradient(circle at 86% 88%, rgba(192, 38, 211, 0.08), transparent 44%),
+        linear-gradient(160deg, #05090c 0%, #0a1318 100%);
+      border: 1px solid rgba(148, 226, 213, 0.16);
+      cursor: crosshair;
+      user-select: none;
+    }
+    .glass-card {
+      border: 1px solid rgba(148, 226, 213, 0.18);
+      border-radius: 12px;
+      box-shadow: inset 0 1px 0 rgba(181, 242, 228, 0.14), 0 12px 26px -18px rgba(0, 0, 0, 0.85);
+      transition: background-color 160ms ease, backdrop-filter 160ms ease;
+    }
+    .metric-card {
+      position: relative;
+      border: 1px solid rgba(148, 226, 213, 0.16);
+      border-radius: 10px;
+      transition: background-color 160ms ease, backdrop-filter 160ms ease;
+    }
+    .metric-card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 12px;
+      width: 22px;
+      height: 2px;
+      border-radius: 0 0 2px 2px;
+      background: var(--m-accent, #10b981);
+      box-shadow: 0 0 10px var(--m-accent, #10b981);
+    }
+    .tab-active {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
+  <div class="py-2 space-y-2.5 min-w-0">
+    <!-- 单行紧凑控制栏：切换 4 种背景 + 透明度/模糊度滑块 -->
+    <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pb-2 border-b border-[var(--card-border)] text-xs">
+      <div class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap" role="tablist" aria-label="背景模式">
+        <button data-variant="compass" type="button" class="v-btn px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-medium cursor-pointer tab-active">
+          compass
+        </button>
+        <button data-variant="terrain3d" type="button" class="v-btn px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-medium cursor-pointer">
+          terrain3d
+        </button>
+        <button data-variant="nighto" type="button" class="v-btn px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-medium cursor-pointer">
+          nighto
+        </button>
+        <button data-variant="xray" type="button" class="v-btn px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-medium cursor-pointer">
+          xray（方案一）
+        </button>
+      </div>
+      <div class="flex flex-wrap items-center gap-3 text-[var(--muted-foreground)]">
+        <button id="btn-compare" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer whitespace-nowrap">
+          对比当前（0.76）
+        </button>
+        <label class="flex items-center gap-1.5 whitespace-nowrap">
+          透明度
+          <input id="range-alpha" type="range" min="0.30" max="0.90" step="0.02" value="0.52" class="w-16 accent-[var(--primary)]" />
+          <span id="val-alpha" class="font-mono tabular-nums text-[var(--foreground)] w-8">0.52</span>
+        </label>
+        <label class="flex items-center gap-1.5 whitespace-nowrap">
+          模糊
+          <input id="range-blur" type="range" min="0" max="16" step="1" value="5" class="w-14 accent-[var(--primary)]" />
+          <span id="val-blur" class="font-mono tabular-nums text-[var(--foreground)] w-8">5px</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- 局部预览画布 -->
+    <div id="stage" class="stage">
+      <canvas id="bg-canvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+
+      <!-- 模拟不同页面的局部卡片 -->
+      <div id="overlay-wrap" class="relative z-10 h-full p-4 flex flex-col justify-center gap-3 pointer-events-none">
+        <!-- 常规页局部（compass / terrain3d / xray） -->
+        <div id="panel-standard" class="space-y-2.5">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div class="metric-card p-2.5" style="--m-accent:#10b981">
+              <div class="text-xs text-[#8ea7ad]" id="m1-label">在册队员</div>
+              <div class="text-base font-bold font-mono tabular-nums text-[#f3f7f8] mt-0.5" id="m1-val">48 人</div>
+            </div>
+            <div class="metric-card p-2.5" style="--m-accent:#8ea7ad">
+              <div class="text-xs text-[#8ea7ad]" id="m2-label">本季场次</div>
+              <div class="text-base font-bold font-mono tabular-nums text-[#f3f7f8] mt-0.5" id="m2-val">12 场</div>
+            </div>
+            <div class="metric-card p-2.5" style="--m-accent:#c026d3">
+              <div class="text-xs text-[#8ea7ad]" id="m3-label">完赛率</div>
+              <div class="text-base font-bold font-mono tabular-nums text-[#f3f7f8] mt-0.5" id="m3-val">94.2%</div>
+            </div>
+            <div class="metric-card p-2.5" style="--m-accent:#f59e0b">
+              <div class="text-xs text-[#8ea7ad]" id="m4-label">待核时</div>
+              <div class="text-base font-bold font-mono tabular-nums text-[#f3f7f8] mt-0.5" id="m4-val">2 条</div>
+            </div>
+          </div>
+
+          <div class="glass-card p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div class="min-w-0">
+              <div class="text-sm font-bold text-[#f3f7f8]" id="card-title">队员管理 / 赛事详情</div>
+              <div class="text-xs text-[#8ea7ad] mt-0.5" id="card-desc">移动鼠标，观察背后罗盘针随指针偏转并透过半透卡片浮现。</div>
+            </div>
+            <span class="shrink-0 px-2.5 py-1 rounded-md text-xs font-semibold bg-[#10b981]/20 text-[#34d399] border border-[#10b981]/35">
+              建议 α ≈ 0.52
+            </span>
+          </div>
+        </div>
+
+        <!-- 登录页局部（nighto） -->
+        <div id="panel-login" class="hidden max-w-xs mx-auto w-full">
+          <div class="glass-card p-4 space-y-3">
+            <div>
+              <div class="text-sm font-bold text-[#f3f7f8]">管理端登录</div>
+              <div class="text-xs text-[#8ea7ad] mt-0.5">探照灯扫过输入框时，建议保留更高不透明度。</div>
+            </div>
+            <div class="space-y-2">
+              <div class="rounded-lg border border-[#547a76] px-3 py-1.5 text-xs text-[#8ea7ad]" style="background: rgba(5, 9, 12, 0.72);">admin@club.local</div>
+              <div class="rounded-lg border border-[#547a76] px-3 py-1.5 text-xs text-[#8ea7ad]" style="background: rgba(5, 9, 12, 0.72);">••••••••</div>
+            </div>
+            <div class="rounded-lg bg-[#10b981] text-[#04130d] text-xs font-bold text-center py-1.5">进入指挥台</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="badge" class="absolute bottom-2 right-2.5 z-20 px-2 py-0.5 rounded bg-[#05090c]/75 border border-[#94e2d5]/20 text-xs text-[#94e2d5] pointer-events-none">
+        compass · 方案一（0.52 / 5px）
+      </div>
+    </div>
+
+    <div id="caption" class="text-xs text-[var(--muted-foreground)] leading-relaxed"></div>
+  </div>
+
+  <script>
+    const stage = document.getElementById('stage');
+    const canvas = document.getElementById('bg-canvas');
+    const ctx = canvas.getContext('2d');
+    const vBtns = Array.from(document.querySelectorAll('.v-btn'));
+    const btnCompare = document.getElementById('btn-compare');
+    const rangeAlpha = document.getElementById('range-alpha');
+    const rangeBlur = document.getElementById('range-blur');
+    const valAlpha = document.getElementById('val-alpha');
+    const valBlur = document.getElementById('val-blur');
+    const badge = document.getElementById('badge');
+    const caption = document.getElementById('caption');
+    const panelStandard = document.getElementById('panel-standard');
+    const panelLogin = document.getElementById('panel-login');
+    const glassCards = Array.from(document.querySelectorAll('.glass-card'));
+    const metricCards = Array.from(document.querySelectorAll('.metric-card'));
+    const cardTitle = document.getElementById('card-title');
+    const cardDesc = document.getElementById('card-desc');
+    const m1Label = document.getElementById('m1-label');
+    const m1Val = document.getElementById('m1-val');
+    const m2Label = document.getElementById('m2-label');
+    const m2Val = document.getElementById('m2-val');
+    const m3Label = document.getElementById('m3-label');
+    const m3Val = document.getElementById('m3-val');
+    const m4Label = document.getElementById('m4-label');
+    const m4Val = document.getElementById('m4-val');
+
+    const META = {
+      compass: {
+        recAlpha: 0.52,
+        recBlur: 5,
+        title: '队员管理 / 赛事详情 / 新建赛事',
+        desc: '移动鼠标，观察背后橙青罗盘针随指针偏转并透过卡片浮现。',
+        metrics: [['在册队员', '48 人'], ['本季场次', '12 场'], ['完赛率', '94.2%'], ['待核时', '2 条']],
+        note: '<strong class="text-[var(--foreground)]">compass：</strong>背景是稀疏罗盘针，降到 `0.52 / blur 5px` 后动感明显增强，且不会影响文字可读性（表单输入框单独保底 `0.78+`）。',
+      },
+      terrain3d: {
+        recAlpha: 0.52,
+        recBlur: 5,
+        title: '赛事列表 / 历史赛事 / 战绩趋势',
+        desc: '移动鼠标，观察 3D 地形网格起伏透过半透卡片自然显现。',
+        metrics: [['活跃赛事', '3 场'], ['历史归档', '27 场'], ['累计轨迹', '412 条'], ['总里程', '1,084 km']],
+        note: '<strong class="text-[var(--foreground)]">terrain3d：</strong>这是全站默认背景；之前 `MetricTile` 全实色把网格切得比较碎，统一改半透后整页更有纵深感。',
+      },
+      nighto: {
+        recAlpha: 0.68,
+        recBlur: 8,
+        title: '登录页 / 路由兜底',
+        desc: '移动鼠标，体验夜定向绿色探照灯扫过登录卡片边缘。',
+        metrics: [['', ''], ['', ''], ['', ''], ['', '']],
+        note: '<strong class="text-[var(--foreground)]">nighto：</strong>登录卡片需要高聚焦感，建议比内页稍实一些（`0.68 / blur 8px`），光束从边缘和输入框外圈透出即可。',
+      },
+      xray: {
+        recAlpha: 0.52,
+        recBlur: 5,
+        title: '单场复盘 / 教练分析台 / 路线规划入口',
+        desc: '按你选定的方案一：保留硬切洋红白饼风格，仅降低卡片不透明度与模糊度。',
+        metrics: [['总用时', '17:49.1'], ['路线 / 实跑', '2.32 / 2.38'], ['平均配速', '7:40 /km'], ['打卡通过', '0 / 5 点']],
+        note: '<strong class="text-[var(--foreground)]">xray（方案一）：</strong>保持原有 `110px` 硬切洋红纸底，外卡与指标卡统一 `0.52 / blur 5px`；白块上的字仍清晰可读。',
+      },
+    };
+
+    const state = {
+      variant: 'compass',
+      alpha: 0.52,
+      blur: 5,
+      compareCurrent: false,
+      px: 180,
+      py: 140,
+      tx: 180,
+      ty: 140,
+      auto: true,
+      t: 0,
+    };
+
+    function applyUI() {
+      const m = META[state.variant];
+      const isLogin = state.variant === 'nighto';
+      panelStandard.classList.toggle('hidden', isLogin);
+      panelLogin.classList.toggle('hidden', !isLogin);
+
+      if (!isLogin) {
+        cardTitle.textContent = m.title;
+        cardDesc.textContent = m.desc;
+        m1Label.textContent = m.metrics[0][0]; m1Val.textContent = m.metrics[0][1];
+        m2Label.textContent = m.metrics[1][0]; m2Val.textContent = m.metrics[1][1];
+        m3Label.textContent = m.metrics[2][0]; m3Val.textContent = m.metrics[2][1];
+        m4Label.textContent = m.metrics[3][0]; m4Val.textContent = m.metrics[3][1];
+      }
+
+      const bg = `rgba(11, 20, 25, ${state.alpha.toFixed(2)})`;
+      const blurCss = `blur(${state.blur}px)`;
+      glassCards.forEach((el) => {
+        el.style.backgroundColor = bg;
+        el.style.backdropFilter = blurCss;
+        el.style.webkitBackdropFilter = blurCss;
+      });
+      metricCards.forEach((el) => {
+        if (state.compareCurrent) {
+          el.style.backgroundColor = '#0b1419';
+          el.style.backdropFilter = 'none';
+          el.style.webkitBackdropFilter = 'none';
+        } else {
+          el.style.backgroundColor = bg;
+          el.style.backdropFilter = blurCss;
+          el.style.webkitBackdropFilter = blurCss;
+        }
+      });
+
+      rangeAlpha.value = String(state.alpha);
+      rangeBlur.value = String(state.blur);
+      valAlpha.textContent = state.alpha.toFixed(2);
+      valBlur.textContent = `${state.blur}px`;
+      btnCompare.textContent = state.compareCurrent ? '切回推荐值' : '对比当前（0.76）';
+      btnCompare.classList.toggle('tab-active', state.compareCurrent);
+
+      vBtns.forEach((b) => b.classList.toggle('tab-active', b.dataset.variant === state.variant));
+      badge.textContent = `${state.variant} · ${state.compareCurrent ? '当前效果' : '半透预览'}（${state.alpha.toFixed(2)} / ${state.blur}px）`;
+      caption.innerHTML = m.note;
+    }
+
+    vBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.variant = btn.dataset.variant;
+        state.compareCurrent = false;
+        state.alpha = META[state.variant].recAlpha;
+        state.blur = META[state.variant].recBlur;
+        applyUI();
+      });
+    });
+
+    btnCompare.addEventListener('click', () => {
+      state.compareCurrent = !state.compareCurrent;
+      if (state.compareCurrent) {
+        state.alpha = 0.76;
+        state.blur = 14;
+      } else {
+        state.alpha = META[state.variant].recAlpha;
+        state.blur = META[state.variant].recBlur;
+      }
+      applyUI();
+    });
+
+    rangeAlpha.addEventListener('input', (e) => {
+      state.alpha = parseFloat(e.target.value);
+      state.compareCurrent = false;
+      applyUI();
+    });
+    rangeBlur.addEventListener('input', (e) => {
+      state.blur = parseInt(e.target.value, 10);
+      state.compareCurrent = false;
+      applyUI();
+    });
+
+    let width = 0;
+    let height = 0;
+    let controls = [];
+
+    function resize() {
+      const rect = stage.getBoundingClientRect();
+      width = rect.width || 600;
+      height = rect.height || 290;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      controls = [
+        { code: '31', x: width * 0.16, y: height * 0.34 },
+        { code: '32', x: width * 0.34, y: height * 0.64 },
+        { code: '33', x: width * 0.56, y: height * 0.30 },
+        { code: '34', x: width * 0.76, y: height * 0.62 },
+      ];
+    }
+
+    function drawCompass(t) {
+      const gap = 38;
+      const len = 11;
+      const influence = 180;
+      for (let y = gap * 0.5; y < height; y += gap) {
+        for (let x = gap * 0.5; x < width; x += gap) {
+          const dx = state.px - x;
+          const dy = state.py - y;
+          const dist = Math.hypot(dx, dy);
+          let angle = -Math.PI / 2 + Math.sin(x * 0.012 + y * 0.012 + t * 0.8) * 0.12;
+          let energy = 0;
+          if (dist < influence) {
+            energy = Math.pow(1 - dist / influence, 1.5);
+            const target = Math.atan2(dy, dx);
+            let diff = target - angle;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            angle += diff * energy;
+          }
+          const nx = Math.cos(angle) * len;
+          const ny = Math.sin(angle) * len;
+          ctx.beginPath();
+          ctx.moveTo(x - nx * 0.65, y - ny * 0.65);
+          ctx.lineTo(x, y);
+          ctx.strokeStyle = `rgba(148, 226, 213, ${0.14 + energy * 0.3})`;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + nx, y + ny);
+          ctx.strokeStyle = energy > 0.22 ? `rgba(255, 90, 31, ${0.45 + energy * 0.55})` : 'rgba(255, 90, 31, 0.28)';
+          ctx.lineWidth = 1.2 + energy * 1.4;
+          ctx.stroke();
+        }
+      }
+    }
+
+    function drawTerrain(t) {
+      const cols = 22;
+      const rows = 14;
+      const scale = Math.min(width, height) * 0.056;
+      const cx = width * 0.5;
+      const cy = height * 0.56;
+      const cosY = Math.cos(0.55);
+      const sinY = Math.sin(0.55);
+      const pts = [];
+      for (let r = 0; r < rows; r += 1) {
+        const row = [];
+        for (let c = 0; c < cols; c += 1) {
+          const gx = c - (cols - 1) / 2;
+          const gz = r - (rows - 1) / 2;
+          let elev = Math.sin(gx * 0.38 + t * 0.55) * Math.cos(gz * 0.38 - t * 0.35) * 24 + Math.sin((gx + gz) * 0.24) * 14;
+          const rx = gx * cosY - gz * sinY;
+          const rz = gx * sinY + gz * cosY;
+          const sx = cx + rx * scale * 1.45;
+          const baseSy = cy + rz * scale * 0.62;
+          const pd = Math.hypot(sx - state.px, baseSy - state.py);
+          if (pd < 150) elev += Math.pow(1 - pd / 150, 2) * 32;
+          row.push({ x: sx, y: baseSy - elev, elev });
+        }
+        pts.push(row);
+      }
+      ctx.lineWidth = 1.1;
+      for (let r = 0; r < rows; r += 1) {
+        for (let c = 0; c < cols - 1; c += 1) {
+          const a = pts[r][c];
+          const b = pts[r][c + 1];
+          const h = Math.max(0, Math.min(1, (a.elev + 30) / 80));
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.strokeStyle = h > 0.66 ? `rgba(255, 90, 31, ${0.26 + h * 0.5})` : `rgba(16, 185, 129, ${0.16 + h * 0.36})`;
+          ctx.stroke();
+        }
+      }
+      for (let c = 0; c < cols; c += 1) {
+        for (let r = 0; r < rows - 1; r += 1) {
+          const a = pts[r][c];
+          const b = pts[r + 1][c];
+          const h = Math.max(0, Math.min(1, (a.elev + 30) / 80));
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.strokeStyle = `rgba(148, 226, 213, ${0.10 + h * 0.22})`;
+          ctx.stroke();
+        }
+      }
+    }
+
+    function drawNightO(t) {
+      const beamR = 175;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(state.px, state.py, beamR, 0, Math.PI * 2);
+      ctx.clip();
+
+      const g = ctx.createRadialGradient(state.px, state.py, 10, state.px, state.py, beamR);
+      g.addColorStop(0, 'rgba(16,185,129,0.22)');
+      g.addColorStop(0.6, 'rgba(16,185,129,0.06)');
+      g.addColorStop(1, 'rgba(5,9,12,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(state.px - beamR, state.py - beamR, beamR * 2, beamR * 2);
+
+      for (let r = 0; r < 14; r += 1) {
+        const y0 = (height / 13) * r;
+        ctx.beginPath();
+        for (let x = 0; x <= width; x += 24) {
+          const y = y0 + Math.sin(x * 0.008 + r * 0.7) * 18 + Math.cos(x * 0.015 - r * 0.5 + t * 0.25) * 7;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = r % 3 === 0 ? 'rgba(52,211,153,0.48)' : 'rgba(148,226,213,0.20)';
+        ctx.lineWidth = r % 3 === 0 ? 1.4 : 1;
+        ctx.stroke();
+      }
+
+      for (const cp of controls) {
+        const d = Math.hypot(cp.x - state.px, cp.y - state.py);
+        if (d > beamR) continue;
+        const glow = 1 - d / beamR;
+        ctx.beginPath();
+        ctx.arc(cp.x, cp.y, 9, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 90, 31, ${0.4 + glow * 0.6})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = `rgba(243,247,248,${0.55 + glow * 0.45})`;
+        ctx.font = 'bold 10px ui-monospace, monospace';
+        ctx.fillText(`#${cp.code}`, cp.x + 12, cp.y + 3.5);
+      }
+      ctx.restore();
+    }
+
+    function traceLoupe(cx, cy, r, t) {
+      ctx.beginPath();
+      for (let i = 0; i <= 48; i += 1) {
+        const a = (i / 48) * Math.PI * 2;
+        const wob = Math.sin(a * 4 + t * 2.4) * 3 + Math.cos(a * 3 - t * 1.7) * 3;
+        const px = cx + Math.cos(a) * (r + wob);
+        const py = cy + Math.sin(a) * (r + wob);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    }
+
+    function drawXRay(t) {
+      ctx.strokeStyle = 'rgba(148, 226, 213, 0.05)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < width; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke(); }
+      for (let y = 0; y < height; y += 48) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke(); }
+
+      const r = 110;
+      ctx.save();
+      traceLoupe(state.px, state.py, r, t);
+      ctx.clip();
+      ctx.fillStyle = '#f4f1ea';
+      ctx.fillRect(state.px - r - 20, state.py - r - 20, (r + 20) * 2, (r + 20) * 2);
+
+      for (let row = 0; row < 14; row += 1) {
+        const y0 = (height / 13) * row;
+        ctx.beginPath();
+        for (let x = 0; x <= width; x += 22) {
+          const y = y0 + Math.sin(x * 0.008 + row * 0.65) * 18 + Math.cos(x * 0.015 - row * 0.8) * 8;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = row % 4 === 0 ? 'rgba(146, 64, 14, 0.44)' : 'rgba(146, 64, 14, 0.22)';
+        ctx.lineWidth = row % 4 === 0 ? 1.4 : 0.9;
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      controls.forEach((cp, idx) => (idx === 0 ? ctx.moveTo(cp.x, cp.y) : ctx.lineTo(cp.x, cp.y)));
+      ctx.strokeStyle = '#a626a4';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (const cp of controls) {
+        ctx.beginPath();
+        ctx.arc(cp.x, cp.y, 9, 0, Math.PI * 2);
+        ctx.fillStyle = '#f4f1ea';
+        ctx.fill();
+        ctx.strokeStyle = '#a626a4';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = '#a626a4';
+        ctx.font = 'bold 10px ui-monospace, monospace';
+        ctx.fillText(cp.code, cp.x - 6, cp.y + 3.5);
+      }
+      ctx.restore();
+      traceLoupe(state.px, state.py, r, t);
+      ctx.strokeStyle = '#c026d3';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    function draw() {
+      state.t += 0.016;
+      if (state.auto) {
+        state.tx = width * (0.48 + Math.sin(state.t * 0.55) * 0.22);
+        state.ty = height * (0.48 + Math.cos(state.t * 0.42) * 0.18);
+      }
+      state.px += (state.tx - state.px) * 0.14;
+      state.py += (state.ty - state.py) * 0.14;
+
+      ctx.clearRect(0, 0, width, height);
+      if (state.variant === 'compass') drawCompass(state.t);
+      else if (state.variant === 'terrain3d') drawTerrain(state.t);
+      else if (state.variant === 'nighto') drawNightO(state.t);
+      else drawXRay(state.t);
+
+      requestAnimationFrame(draw);
+    }
+
+    stage.addEventListener('pointermove', (e) => {
+      const rect = stage.getBoundingClientRect();
+      state.auto = false;
+      state.tx = e.clientX - rect.left;
+      state.ty = e.clientY - rect.top;
+    });
+    stage.addEventListener('pointerleave', () => { state.auto = true; });
+
+    resize();
+    applyUI();
+    window.addEventListener('resize', resize);
+    draw();
+  </script>
+</body>
+</html>

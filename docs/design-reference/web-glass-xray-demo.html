@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .demo-stage {
+      position: relative;
+      height: 330px;
+      border-radius: 12px;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 18% 10%, rgba(16, 185, 129, 0.11), transparent 44%),
+        radial-gradient(circle at 86% 88%, rgba(192, 38, 211, 0.08), transparent 44%),
+        linear-gradient(160deg, #05090c 0%, #0a1318 100%);
+      border: 1px solid rgba(148, 226, 213, 0.16);
+      cursor: crosshair;
+      user-select: none;
+    }
+    .demo-card {
+      border: 1px solid rgba(148, 226, 213, 0.18);
+      border-radius: 12px;
+      box-shadow: inset 0 1px 0 rgba(181, 242, 228, 0.14), 0 12px 28px -18px rgba(0, 0, 0, 0.85);
+      transition: background-color 180ms ease, backdrop-filter 180ms ease, border-color 180ms ease;
+    }
+    .demo-metric {
+      position: relative;
+      border: 1px solid rgba(148, 226, 213, 0.16);
+      border-radius: 10px;
+      transition: background-color 180ms ease, backdrop-filter 180ms ease;
+    }
+    .demo-metric::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 12px;
+      width: 22px;
+      height: 2px;
+      border-radius: 0 0 2px 2px;
+      background: var(--m-accent, #10b981);
+      box-shadow: 0 0 10px var(--m-accent, #10b981);
+    }
+    .demo-pill-active {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
+  <div class="py-2 space-y-2.5 min-w-0">
+    <!-- 顶部单行紧凑控制栏 -->
+    <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pb-2 border-b border-[var(--card-border)] text-xs">
+      <div class="flex items-center gap-1.5" role="tablist" aria-label="视觉预设">
+        <button id="btn-current" type="button" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-medium transition-colors cursor-pointer">
+          当前效果
+        </button>
+        <button id="btn-opt2" type="button" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-medium transition-colors cursor-pointer demo-pill-active">
+          方案二（推荐）
+        </button>
+        <button id="btn-opt1" type="button" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-medium transition-colors cursor-pointer">
+          方案一（仅调透）
+        </button>
+      </div>
+      <div class="flex flex-wrap items-center gap-3 text-[var(--muted-foreground)]">
+        <label class="flex items-center gap-1.5 whitespace-nowrap">
+          透明度
+          <input id="range-alpha" type="range" min="0.30" max="0.90" step="0.02" value="0.56" class="w-16 accent-[var(--primary)]" />
+          <span id="val-alpha" class="font-mono tabular-nums text-[var(--foreground)] w-8">0.56</span>
+        </label>
+        <label class="flex items-center gap-1.5 whitespace-nowrap">
+          半径
+          <input id="range-radius" type="range" min="90" max="230" step="5" value="175" class="w-16 accent-[var(--primary)]" />
+          <span id="val-radius" class="font-mono tabular-nums text-[var(--foreground)] w-10">175px</span>
+        </label>
+        <label class="flex items-center gap-1.5 whitespace-nowrap">
+          模糊
+          <input id="range-blur" type="range" min="0" max="18" step="1" value="6" class="w-14 accent-[var(--primary)]" />
+          <span id="val-blur" class="font-mono tabular-nums text-[var(--foreground)] w-8">6px</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- 交互式预览舞台 -->
+    <div id="stage" class="demo-stage" aria-label="鼠标移动预览透视镜与卡片层叠效果">
+      <canvas id="xray-canvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+
+      <!-- 模拟真实复盘页卡片 -->
+      <div class="relative z-10 h-full p-4 flex flex-col justify-between gap-3 pointer-events-none">
+        <!-- 顶部选手信息卡 -->
+        <div id="card-hero" class="demo-card p-3.5 flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-sm font-bold text-[#f3f7f8]">林远（主角）</span>
+              <span class="px-1.5 py-0.5 rounded text-xs font-mono bg-[#102026]/70 text-[#8ea7ad] border border-[#94e2d5]/20">A001</span>
+              <span class="px-1.5 py-0.5 rounded text-xs bg-[#102026]/70 text-[#8ea7ad] border border-[#94e2d5]/20">公开组</span>
+            </div>
+            <div class="text-xs font-semibold text-[#e6eef0] mt-1 truncate">【演示-V2】湿地森林中距离挑战赛</div>
+          </div>
+          <span class="shrink-0 px-2 py-0.5 rounded-full text-xs font-semibold bg-[#10b981]/20 text-[#34d399] border border-[#10b981]/35">有效</span>
+        </div>
+
+        <!-- 4个指标卡（对比实色 vs 统一玻璃层级） -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div class="demo-metric p-2.5" style="--m-accent:#10b981">
+            <div class="text-xs text-[#8ea7ad]">总用时</div>
+            <div class="text-base font-bold font-mono tabular-nums text-[#f3f7f8] mt-0.5">17:49.1</div>
+          </div>
+          <div class="demo-metric p-2.5" style="--m-accent:#8ea7ad">
+            <div class="text-xs text-[#8ea7ad]">路线 / 实跑</div>
+            <div class="text-base font-bold font-mono tabular-nums text-[#f3f7f8] mt-0.5">2.32 / 2.38</div>
+          </div>
+          <div class="demo-metric p-2.5" style="--m-accent:#c026d3">
+            <div class="text-xs text-[#8ea7ad]">平均配速</div>
+            <div class="text-base font-bold font-mono tabular-nums text-[#f3f7f8] mt-0.5">7:40 /km</div>
+          </div>
+          <div class="demo-metric p-2.5" style="--m-accent:#f59e0b">
+            <div class="text-xs text-[#8ea7ad]">打卡通过</div>
+            <div class="text-base font-bold font-mono tabular-nums text-[#f3f7f8] mt-0.5">0 / 5 点</div>
+          </div>
+        </div>
+
+        <!-- 下方横向对比/轨迹卡预览 -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 flex-1 min-h-0">
+          <div id="card-compare" class="demo-card p-3 sm:col-span-2 flex flex-col justify-between">
+            <div>
+              <div class="text-sm font-bold text-[#f3f7f8]">横向对比</div>
+              <div class="text-xs text-[#8ea7ad] mt-0.5">移动鼠标扫过卡片边缘与中间区域，观察文字可读性与地图透出</div>
+            </div>
+            <div class="grid grid-cols-2 gap-2 mt-2">
+              <div class="demo-sub rounded-lg border border-[#94e2d5]/15 px-2.5 py-1.5">
+                <div class="text-xs text-[#8ea7ad]">个人用时</div>
+                <div class="text-sm font-bold font-mono tabular-nums text-[#f3f7f8]">17:49.1</div>
+              </div>
+              <div class="demo-sub rounded-lg border border-[#94e2d5]/15 px-2.5 py-1.5">
+                <div class="text-xs text-[#8ea7ad]">同组均值</div>
+                <div class="text-sm font-bold font-mono tabular-nums text-[#f3f7f8]">21:01.9</div>
+              </div>
+            </div>
+          </div>
+          <div id="card-map" class="demo-card p-3 flex flex-col justify-between" style="background: rgba(11, 20, 25, 0.86); backdrop-filter: blur(10px);">
+            <div class="text-xs font-bold text-[#34d399]">地图保护区（始终较实）</div>
+            <div class="text-xs text-[#8ea7ad] leading-relaxed">底图与密集表格保持较高不透明度，避免白底透入影响判读。</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 角落提示 -->
+      <div id="mode-badge" class="absolute bottom-2 right-2.5 z-20 px-2 py-0.5 rounded bg-[#05090c]/75 border border-[#94e2d5]/20 text-xs text-[#94e2d5] pointer-events-none">
+        移动鼠标体验 · 方案二
+      </div>
+    </div>
+
+    <!-- 底部一句话说明 -->
+    <div id="caption" class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+      <strong class="text-[var(--foreground)]">方案二要点：</strong>统一 `SpotlightCard` 与 `MetricTile` 为半透玻璃层（`0.56` + `blur 6px`），把透视镜放大到 `175px` 并做径向渐隐 + 低饱和双圈取景器，保留右侧底图/表格的稳固不透明度。
+    </div>
+  </div>
+
+  <script>
+    const stage = document.getElementById('stage');
+    const canvas = document.getElementById('xray-canvas');
+    const ctx = canvas.getContext('2d');
+
+    const btnCurrent = document.getElementById('btn-current');
+    const btnOpt1 = document.getElementById('btn-opt1');
+    const btnOpt2 = document.getElementById('btn-opt2');
+    const rangeAlpha = document.getElementById('range-alpha');
+    const rangeRadius = document.getElementById('range-radius');
+    const rangeBlur = document.getElementById('range-blur');
+    const valAlpha = document.getElementById('val-alpha');
+    const valRadius = document.getElementById('val-radius');
+    const valBlur = document.getElementById('val-blur');
+    const modeBadge = document.getElementById('mode-badge');
+    const caption = document.getElementById('caption');
+
+    const cardHero = document.getElementById('card-hero');
+    const cardCompare = document.getElementById('card-compare');
+    const metrics = Array.from(document.querySelectorAll('.demo-metric'));
+    const subs = Array.from(document.querySelectorAll('.demo-sub'));
+
+    const state = {
+      preset: 'opt2',
+      alpha: 0.56,
+      radius: 175,
+      blur: 6,
+      metricSolid: false,
+      softEdge: true,
+      paperAlpha: 0.78,
+      doubleRing: true,
+      px: 130,
+      py: 155,
+      tx: 130,
+      ty: 155,
+      auto: true,
+      t: 0,
+    };
+
+    const PRESETS = {
+      current: {
+        label: '当前效果',
+        alpha: 0.76,
+        radius: 110,
+        blur: 14,
+        metricSolid: true,
+        softEdge: false,
+        paperAlpha: 1.0,
+        doubleRing: false,
+        caption: '<strong class="text-[var(--foreground)]">当前效果：</strong>外卡 `0.76` + `blur 14px`，指标卡为实色 `#0b1419`；透视镜半径仅 `110px` 且是硬切洋红实边白饼，只露出边缘一小角。',
+      },
+      opt1: {
+        label: '方案一（仅调透）',
+        alpha: 0.52,
+        radius: 110,
+        blur: 5,
+        metricSolid: false,
+        softEdge: false,
+        paperAlpha: 1.0,
+        doubleRing: false,
+        caption: '<strong class="text-[var(--foreground)]">方案一（仅调透）：</strong>直接把外卡和指标卡都降到 `0.52` + `blur 5px`，白块确实透出来了，但硬切实边白饼感仍然明显。',
+      },
+      opt2: {
+        label: '方案二（推荐）',
+        alpha: 0.56,
+        radius: 175,
+        blur: 6,
+        metricSolid: false,
+        softEdge: true,
+        paperAlpha: 0.78,
+        doubleRing: true,
+        caption: '<strong class="text-[var(--foreground)]">方案二要点：</strong>统一 `SpotlightCard` 与 `MetricTile` 为半透玻璃层（`0.56` + `blur 6px`），把透视镜放大到 `175px` 并做径向渐隐 + 低饱和双圈取景器，保留右侧底图/表格的稳固不透明度。',
+      },
+    };
+
+    function applyStyles() {
+      const bg = `rgba(11, 20, 25, ${state.alpha.toFixed(2)})`;
+      const blurCss = `blur(${state.blur}px)`;
+      [cardHero, cardCompare].forEach((el) => {
+        el.style.backgroundColor = bg;
+        el.style.backdropFilter = blurCss;
+        el.style.webkitBackdropFilter = blurCss;
+      });
+      metrics.forEach((el) => {
+        if (state.metricSolid) {
+          el.style.backgroundColor = '#0b1419';
+          el.style.backdropFilter = 'none';
+          el.style.webkitBackdropFilter = 'none';
+        } else {
+          const mAlpha = Math.max(0.32, state.alpha - 0.04);
+          el.style.backgroundColor = `rgba(11, 20, 25, ${mAlpha.toFixed(2)})`;
+          el.style.backdropFilter = `blur(${Math.max(2, state.blur - 1)}px)`;
+          el.style.webkitBackdropFilter = `blur(${Math.max(2, state.blur - 1)}px)`;
+        }
+      });
+      subs.forEach((el) => {
+        const sAlpha = state.metricSolid ? 0.88 : Math.max(0.28, state.alpha - 0.12);
+        el.style.backgroundColor = `rgba(16, 29, 36, ${sAlpha.toFixed(2)})`;
+      });
+
+      rangeAlpha.value = String(state.alpha);
+      rangeRadius.value = String(state.radius);
+      rangeBlur.value = String(state.blur);
+      valAlpha.textContent = state.alpha.toFixed(2);
+      valRadius.textContent = `${state.radius}px`;
+      valBlur.textContent = `${state.blur}px`;
+
+      [
+        [btnCurrent, 'current'],
+        [btnOpt1, 'opt1'],
+        [btnOpt2, 'opt2'],
+      ].forEach(([btn, key]) => {
+        btn.classList.toggle('demo-pill-active', state.preset === key);
+      });
+
+      const label = PRESETS[state.preset] ? PRESETS[state.preset].label : '自定义';
+      modeBadge.textContent = `移动鼠标体验 · ${label}`;
+      if (PRESETS[state.preset]) {
+        caption.innerHTML = PRESETS[state.preset].caption;
+      }
+    }
+
+    function setPreset(key) {
+      const p = PRESETS[key];
+      if (!p) return;
+      state.preset = key;
+      state.alpha = p.alpha;
+      state.radius = p.radius;
+      state.blur = p.blur;
+      state.metricSolid = p.metricSolid;
+      state.softEdge = p.softEdge;
+      state.paperAlpha = p.paperAlpha;
+      state.doubleRing = p.doubleRing;
+      applyStyles();
+    }
+
+    btnCurrent.addEventListener('click', () => setPreset('current'));
+    btnOpt1.addEventListener('click', () => setPreset('opt1'));
+    btnOpt2.addEventListener('click', () => setPreset('opt2'));
+
+    rangeAlpha.addEventListener('input', (e) => {
+      state.alpha = parseFloat(e.target.value);
+      state.metricSolid = false;
+      state.preset = 'custom';
+      applyStyles();
+    });
+    rangeRadius.addEventListener('input', (e) => {
+      state.radius = parseInt(e.target.value, 10);
+      state.preset = 'custom';
+      applyStyles();
+    });
+    rangeBlur.addEventListener('input', (e) => {
+      state.blur = parseInt(e.target.value, 10);
+      state.preset = 'custom';
+      applyStyles();
+    });
+
+    let width = 0;
+    let height = 0;
+    let controls = [];
+
+    function resize() {
+      const rect = stage.getBoundingClientRect();
+      width = rect.width || 600;
+      height = rect.height || 330;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      controls = [
+        { code: '31', x: width * 0.14, y: height * 0.36 },
+        { code: '32', x: width * 0.28, y: height * 0.62 },
+        { code: '33', x: width * 0.44, y: height * 0.30 },
+        { code: '34', x: width * 0.60, y: height * 0.66 },
+        { code: '35', x: width * 0.78, y: height * 0.38 },
+      ];
+    }
+
+    function traceLoupe(cx, cy, r, t, wobble) {
+      ctx.beginPath();
+      const steps = 48;
+      for (let i = 0; i <= steps; i += 1) {
+        const a = (i / steps) * Math.PI * 2;
+        const wob = wobble
+          ? Math.sin(a * 4 + t * 2.1) * 3 + Math.cos(a * 3 - t * 1.5) * 2.5
+          : 0;
+        const x = cx + Math.cos(a) * (r + wob);
+        const y = cy + Math.sin(a) * (r + wob);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+    }
+
+    function drawMapContents(t) {
+      // 等高线
+      for (let r = 0; r < 14; r += 1) {
+        const y0 = (height / 13) * r;
+        ctx.beginPath();
+        for (let x = 0; x <= width; x += 20) {
+          const y =
+            y0 +
+            Math.sin(x * 0.009 + r * 0.7) * 18 +
+            Math.cos(x * 0.017 - r * 0.6) * 8;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = r % 4 === 0 ? 'rgba(146, 64, 14, 0.50)' : 'rgba(146, 64, 14, 0.24)';
+        ctx.lineWidth = r % 4 === 0 ? 1.4 : 0.9;
+        ctx.stroke();
+      }
+      // 虚线航线
+      ctx.beginPath();
+      controls.forEach((cp, idx) => {
+        if (idx === 0) ctx.moveTo(cp.x, cp.y);
+        else ctx.lineTo(cp.x, cp.y);
+      });
+      ctx.strokeStyle = '#a626a4';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 检查点圈
+      for (const cp of controls) {
+        ctx.beginPath();
+        ctx.arc(cp.x, cp.y, 10, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(244, 241, 234, 0.92)';
+        ctx.fill();
+        ctx.strokeStyle = '#a626a4';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = '#a626a4';
+        ctx.font = 'bold 10px ui-monospace, monospace';
+        ctx.fillText(cp.code, cp.x - 6, cp.y + 3.5);
+      }
+    }
+
+    function draw() {
+      state.t += 0.016;
+      if (state.auto) {
+        state.tx = width * (0.28 + Math.sin(state.t * 0.55) * 0.16);
+        state.ty = height * (0.48 + Math.cos(state.t * 0.42) * 0.18);
+      }
+      state.px += (state.tx - state.px) * 0.14;
+      state.py += (state.ty - state.py) * 0.14;
+
+      ctx.clearRect(0, 0, width, height);
+
+      // 背景暗网格
+      ctx.strokeStyle = 'rgba(148, 226, 213, 0.06)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < width; x += 48) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+        ctx.stroke();
+      }
+      for (let y = 0; y < height; y += 48) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+      }
+
+      const r = state.radius;
+      ctx.save();
+      traceLoupe(state.px, state.py, r, state.t, !state.softEdge);
+      ctx.clip();
+
+      if (state.softEdge) {
+        const g = ctx.createRadialGradient(state.px, state.py, r * 0.2, state.px, state.py, r);
+        g.addColorStop(0, `rgba(244, 241, 234, ${state.paperAlpha})`);
+        g.addColorStop(0.68, `rgba(244, 241, 234, ${(state.paperAlpha * 0.72).toFixed(2)})`);
+        g.addColorStop(1, 'rgba(244, 241, 234, 0)');
+        ctx.fillStyle = g;
+      } else {
+        ctx.fillStyle = `rgba(244, 241, 234, ${state.paperAlpha})`;
+      }
+      ctx.fillRect(state.px - r - 20, state.py - r - 20, (r + 20) * 2, (r + 20) * 2);
+
+      drawMapContents(state.t);
+      ctx.restore();
+
+      if (state.doubleRing) {
+        // 柔和双圈取景器
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(state.px, state.py, r, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(192, 38, 211, 0.42)';
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([8, 6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.beginPath();
+        ctx.arc(state.px, state.py, r - 8, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(148, 226, 213, 0.26)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        traceLoupe(state.px, state.py, r, state.t, true);
+        ctx.strokeStyle = '#c026d3';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      requestAnimationFrame(draw);
+    }
+
+    stage.addEventListener('pointermove', (e) => {
+      const rect = stage.getBoundingClientRect();
+      state.auto = false;
+      state.tx = e.clientX - rect.left;
+      state.ty = e.clientY - rect.top;
+    });
+    stage.addEventListener('pointerleave', () => {
+      state.auto = true;
+    });
+
+    resize();
+    applyStyles();
+    window.addEventListener('resize', resize);
+    draw();
+  </script>
+</body>
+</html>
