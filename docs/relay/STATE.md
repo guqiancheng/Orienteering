@@ -23,5 +23,4 @@
 
 | 任务ID | 分支 | 工作树 | 基准 | 轮次 | 当前阶段 | 开发 commit | 检验报告 | 下一步 | 更新时间 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| UI-WEB-BLUEPRINT-LIGHT-THEME | codex/ui-web-blueprint-light-theme | C:/Users/Administrator/.codex/worktrees/ui-web-blueprint-light-theme/Orienteering | 0e53c62 | R1 | 已派发开发窗口 | — | — | 等待开发交付（模板 2） | 2026-12-21 |
-| — | — | — | — | — | 最近收口 | — | — | UI-WEB-GLASS-AND-FLOAT-UNIFY（be51e4f）已快速合入待清理 | 2026-12-21 |
+| — | — | — | — | — | 无在途任务 | — | — | 统一玻璃层（be51e4f）与瑞士图纸白双主题（6e74a38）均已快速合入待清理 | 2026-12-21 |
