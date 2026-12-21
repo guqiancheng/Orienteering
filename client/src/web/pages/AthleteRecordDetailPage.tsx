@@ -10,7 +10,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { Badge, Button, Card } from '../../shared/ui';
-import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard } from '../ui';
+import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, TacticalSelect } from '../ui';
 import {
   WEB_ROUTES,
   athleteHistoryPath,
@@ -900,19 +900,19 @@ export function RecordReplayControls({
         <label htmlFor="record-replay-speed" className="text-xs text-tactical-muted">
           倍速
         </label>
-        <select
+        <TacticalSelect
           id="record-replay-speed"
           data-testid="record-replay-speed"
-          value={speed}
-          onChange={(event) => onSpeedChange(Number(event.target.value) as ReplaySpeed)}
-          className="min-h-10 rounded-lg border border-tactical-border tac-control-surface px-2 text-xs text-tactical-ink"
-        >
-          {REPLAY_SPEED_OPTIONS.map((option) => (
-            <option key={option} value={option}>
-              {option}×
-            </option>
-          ))}
-        </select>
+          aria-label="倍速"
+          size="sm"
+          className="min-h-10 px-2 text-xs"
+          value={String(speed)}
+          options={REPLAY_SPEED_OPTIONS.map((option) => ({
+            value: String(option),
+            label: `${option}×`,
+          }))}
+          onChange={(next) => onSpeedChange(Number(next) as ReplaySpeed)}
+        />
         <label htmlFor="record-replay-progress" className="sr-only">
           回放进度
         </label>

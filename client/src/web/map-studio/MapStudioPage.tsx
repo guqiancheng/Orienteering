@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button } from '../../shared/ui';
-import { SpotlightCard, StatusPulse } from '../ui';
+import { SpotlightCard, StatusPulse, TacticalSelect } from '../ui';
 import {
   clearImageDraftIntent,
   getAdminEvent,
@@ -659,16 +659,18 @@ function StudioWorkbench() {
               </svg>
               新建空白
             </button>
-            <select
-              className="compact"
+            <TacticalSelect
+              className="compact h-[29px] min-h-0 min-w-[82px] rounded-md px-2 text-xs"
               title="地图比例尺"
               aria-label="地图比例尺"
-              value={ui.mapScale}
-              onChange={(e) => engine?.changeMapScale(Number(e.target.value) || 4000)}
-            >
-              <option value="4000">1:4000</option>
-              <option value="5000">1:5000</option>
-            </select>
+              size="sm"
+              value={String(ui.mapScale)}
+              options={[
+                { value: '4000', label: '1:4000' },
+                { value: '5000', label: '1:5000' },
+              ]}
+              onChange={(next) => engine?.changeMapScale(Number(next) || 4000)}
+            />
             <button className="btn purple" title="一键加载示范校园片段" onClick={handleLoadDemo}>
               <svg
                 aria-hidden="true"
@@ -822,16 +824,18 @@ function StudioWorkbench() {
           </div>
 
           <div className="topgroup divider-left">
-            <select
-              className="compact"
+            <TacticalSelect
+              className="compact h-[29px] min-h-0 min-w-[64px] rounded-md px-2 text-xs"
               title="PNG 导出倍率"
               aria-label="PNG 导出倍率"
+              size="sm"
               value={pngScale}
-              onChange={(e) => setPngScale(e.target.value === '3' ? '3' : '2')}
-            >
-              <option value="2">2×</option>
-              <option value="3">3×</option>
-            </select>
+              options={[
+                { value: '2', label: '2×' },
+                { value: '3', label: '3×' },
+              ]}
+              onChange={(next) => setPngScale(next === '3' ? '3' : '2')}
+            />
             <details ref={exportMenuRef} className="relative">
               <summary
                 className="btn primary list-none cursor-pointer"

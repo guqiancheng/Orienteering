@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw } from 'lucide-react';
 import { Badge, Button } from '../../shared/ui';
+import { TacticalSelect } from '../ui';
 import { describeApiError, getTrackSegments } from '../pages/adminApi';
 import {
   OWNER_TYPE_LABELS,
@@ -202,19 +203,19 @@ export function ReplayStage({
         <label htmlFor="analysis-replay-speed" className="text-xs text-tactical-muted">
           倍速
         </label>
-        <select
+        <TacticalSelect
           id="analysis-replay-speed"
           data-testid="analysis-replay-speed"
-          value={speed}
-          onChange={(event) => onSpeedChange(Number(event.target.value) as ReplaySpeed)}
-          className="min-h-10 rounded-lg border border-tactical-border tac-control-surface px-2 text-xs text-tactical-ink"
-        >
-          {REPLAY_SPEED_OPTIONS.map((option) => (
-            <option key={option} value={option}>
-              {option}×
-            </option>
-          ))}
-        </select>
+          aria-label="倍速"
+          size="sm"
+          className="min-h-10 px-2 text-xs"
+          value={String(speed)}
+          options={REPLAY_SPEED_OPTIONS.map((option) => ({
+            value: String(option),
+            label: `${option}×`,
+          }))}
+          onChange={(next) => onSpeedChange(Number(next) as ReplaySpeed)}
+        />
         <label htmlFor="analysis-replay-progress" className="sr-only">
           回放进度（真实时间轴）
         </label>

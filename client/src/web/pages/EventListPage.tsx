@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Plus, RefreshCw } from 'lucide-react';
 import { Button } from '../../shared/ui';
-import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, StatusPulse } from '../ui';
+import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, StatusPulse, TacticalSelect } from '../ui';
 import { WEB_ROUTES, eventDetailPath } from '../paths';
 import { listAdminEvents, type AdminEventSummary, type EventStatus } from './adminApi';
 import { AdminLayout } from './AdminLayout';
@@ -204,21 +204,18 @@ export function EventListPage() {
 
         <SpotlightCard interactive={false} className="p-4">
           <div className="flex flex-wrap items-end justify-between gap-4">
-            <label className="grid gap-1 text-sm font-bold text-tactical-ink" htmlFor="event-status-filter">
-              状态筛选
-              <select
+            <div className="grid gap-1 text-sm font-bold text-tactical-ink">
+              <label htmlFor="event-status-filter">状态筛选</label>
+              <TacticalSelect
                 id="event-status-filter"
-                className="min-h-[48px] rounded-lg border border-[color:var(--ui-border)] tac-control-surface px-3 text-base text-tactical-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                aria-label="状态筛选"
+                size="lg"
+                className="min-w-[180px]"
                 value={status}
-                onChange={(event) => setStatus(event.target.value as '' | EventStatus)}
-              >
-                {FILTERS.map((filter) => (
-                  <option key={filter.value} value={filter.value}>
-                    {filter.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={FILTERS.map((filter) => ({ value: filter.value, label: filter.label }))}
+                onChange={(next) => setStatus(next as '' | EventStatus)}
+              />
+            </div>
             <Button variant="secondary" disabled={loading} onClick={() => void load(status)}>
               <RefreshCw size={18} aria-hidden="true" />
               刷新

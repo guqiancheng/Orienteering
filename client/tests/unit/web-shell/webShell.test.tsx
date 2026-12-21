@@ -95,6 +95,17 @@ describe('Web tactical shell', () => {
     expect(html).toContain('value="IMAGE"');
   });
 
+  it('orders navigation symmetrically with 新建赛事 in the center', () => {
+    const html = render(
+      <AdminLayout title="赛事列表">
+        <p>内容区</p>
+      </AdminLayout>,
+      '/events',
+    );
+    const hrefs = Array.from(html.matchAll(/<a[^>]*href="([^"]+)"/g)).map((match) => match[1]);
+    expect(hrefs).toEqual(['/events', '/history', '/events/new', '/athletes', '/map-studio']);
+  });
+
   it('keeps 队员管理 active on athlete history routes', () => {
     const html = render(
       <AdminLayout title="队员战绩趋势">
