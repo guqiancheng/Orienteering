@@ -29,6 +29,7 @@
   16. `UI-WEB-5IN1-CHROME-AND-SELECT` R2 — worktree `C:/Users/Administrator/.codex/worktrees/ui-web-5in1-chrome-and-select/Orienteering`（HEAD `b1d6642`，clean）、分支 `codex/ui-web-5in1-chrome-and-select`、收件箱 `docs/reviews/inbox/`（R1/R2 报告，采纳 `UI-WEB-5IN1-CHROME-AND-SELECT-R2-DeepSeek-000221.md`，快速合入 `804fd92`，待清理）。
   17. `UI-WEB-EVENT-NEW-ONE-STEP` R1 — worktree `C:/Users/Administrator/.codex/worktrees/ui-web-event-new-one-step/Orienteering`（HEAD `ca9c9ea`，clean）、分支 `codex/ui-web-event-new-one-step`、收件箱 `docs/reviews/inbox/UI-WEB-EVENT-NEW-ONE-STEP-R1-Gemini-001420.md`（快速合入 `8ba12c0`，待清理）。
   18. `WEB-UPGRADE-W4-COURSE-TELEMETRY` R1 — worktree `C:/Users/Administrator/.codex/worktrees/web-upgrade-w4-course-telemetry/Orienteering`（HEAD `e6b7950`，clean）、分支 `feat/web-upgrade-w4-course-telemetry`、收件箱 `docs/reviews/inbox/WEB-UPGRADE-W4-COURSE-TELEMETRY-R1-Helium-144402.md`（快速合入 `889b326`，待清理）。
+  19. `WEB-UPGRADE-W2-LIST-NAV` R1 — worktree `C:/Users/Administrator/.codex/worktrees/web-upgrade-w2-list-nav/Orienteering`（HEAD `43e1163`，clean）、分支 `feat/web-upgrade-w2-list-nav`、收件箱 `docs/reviews/inbox/WEB-UPGRADE-W2-LIST-NAV-R1-Gemini-144416.md`（快速合入 `55cf6b0`，待清理）。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
