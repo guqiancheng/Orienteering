@@ -31,6 +31,7 @@
   18. `WEB-UPGRADE-W4-COURSE-TELEMETRY` R1 — worktree `C:/Users/Administrator/.codex/worktrees/web-upgrade-w4-course-telemetry/Orienteering`（HEAD `e6b7950`，clean）、分支 `feat/web-upgrade-w4-course-telemetry`、收件箱 `docs/reviews/inbox/WEB-UPGRADE-W4-COURSE-TELEMETRY-R1-Helium-144402.md`（快速合入 `889b326`，待清理）。
   19. `WEB-UPGRADE-W2-LIST-NAV` R1 — worktree `C:/Users/Administrator/.codex/worktrees/web-upgrade-w2-list-nav/Orienteering`（HEAD `43e1163`，clean）、分支 `feat/web-upgrade-w2-list-nav`、收件箱 `docs/reviews/inbox/WEB-UPGRADE-W2-LIST-NAV-R1-Gemini-144416.md`（快速合入 `55cf6b0`，待清理）。
   20. `WEB-UPGRADE-W3-ANALYSIS-ATHLETE` R1 — worktree `C:/Users/Administrator/.codex/worktrees/web-upgrade-w3-analysis-athlete/Orienteering`（HEAD `65742a1`，clean）、分支 `feat/web-upgrade-w3-analysis-athlete`、收件箱 `docs/reviews/inbox/WEB-UPGRADE-W3-ANALYSIS-ATHLETE-R1-Helium-151424.md`（快速合入 `7a625a8`，待清理）。
+  21. `WEB-POLISH-AND-DEMO-RICH` R2 — worktree `C:/Users/Administrator/.codex/worktrees/web-polish-and-demo-rich/Orienteering`（HEAD `31edde5`，clean）、分支 `feat/web-polish-and-demo-rich`、收件箱 `docs/reviews/inbox/WEB-POLISH-AND-DEMO-RICH-R2-DeepSeek-154825.md`（快速合入 `3332013`，待清理）；主目录原未跟踪 seed_demo_rich.py 旧版备份于 `C:/Users/Administrator/.codex/tmp/master-untracked-backup/seed_demo_rich.pre-merge.py`。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
