@@ -14,7 +14,16 @@ import {
   Users,
 } from 'lucide-react';
 import { Badge, Button, Card, Dialog, Field, Input } from '../../shared/ui';
-import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, TacticalSelect } from '../ui';
+import {
+  MetricTile,
+  MotionGrid,
+  MotionGridItem,
+  SpotlightCard,
+  TacticalSelect,
+  TimeRangeFilter,
+  type TimeRangeBasisOption,
+  type TimeRangeSelection,
+} from '../ui';
 import { athleteHistoryPath } from '../paths';
 import { AdminLayout } from './AdminLayout';
 import {
@@ -28,7 +37,13 @@ import {
   type UpdateAthleteBody,
 } from './adminApi';
 import { useAdminFailure } from './useAdminFailure';
-import { formatTimestamp } from './view';
+import {
+  getAthletesLeaderboard,
+  toAnalysisTimeQuery,
+  type AthleteLeaderboardResponse,
+} from '../analysis';
+import { formatPace } from './HistoryPage';
+import { formatMeters, formatTimestamp } from './view';
 
 export const MEMBER_CODE_PATTERN = /^[A-Z0-9_-]{1,64}$/;
 
@@ -205,6 +220,386 @@ export function ImportResultPanel({ result }: { result: AthleteImportResult }) {
   );
 }
 
+export type LeaderboardEntryData = NonNullable<AthleteLeaderboardResponse['entries']>[number];
+export type AthletesViewMode = 'list' | 'leaderboard';
+
+export const ATHLETES_SEASON_BASIS_OPTIONS: readonly TimeRangeBasisOption[] = [
+  { value: 'ended', label: '赛事结束时间' },
+];
+
+export const DEFAULT_ATHLETES_SEASON_TIME_RANGE: TimeRangeSelection = {
+  preset: 'ALL',
+  basis: 'ended',
+  customStart: '',
+  customEnd: '',
+};
+
+export const LEADERBOARD_POINTS_NOTE =
+  '积分规则：第 1 名 10 分、第 2 名 8 分、第 3 名 6 分、第 4 名 5 分、第 5 名 4 分、第 6 名 3 分、第 7 名 2 分、其余有效完赛 1 分；有效正式赛 ≥ 3 场自动颁发荣誉勋章与战术风格画像。';
+
+export interface DuelMetricResult {
+  key: string;
+  label: string;
+  leftValue: string;
+  rightValue: string;
+  leftPct: number;
+  rightPct: number;
+  leftBetter: boolean;
+  rightBetter: boolean;
+  higherIsBetter: boolean;
+}
+
+export interface DuelComparison {
+  left: LeaderboardEntryData;
+  right: LeaderboardEntryData;
+  metrics: DuelMetricResult[];
+  leftWins: number;
+  rightWins: number;
+  ties: number;
+}
+
+export function buildDuelComparison(
+  left: LeaderboardEntryData,
+  right: LeaderboardEntryData,
+): DuelComparison {
+  const specs: Array<{
+    key: string;
+    label: string;
+    left: number | null;
+    right: number | null;
+    format: (value: number) => string;
+    higherIsBetter: boolean;
+  }> = [
+    {
+      key: 'score',
+      label: '赛季积分',
+      left: left.score,
+      right: right.score,
+      format: (value) => `${value} 分`,
+      higherIsBetter: true,
+    },
+    {
+      key: 'valid_race_count',
+      label: '有效正式赛',
+      left: left.valid_race_count,
+      right: right.valid_race_count,
+      format: (value) => `${value} 场`,
+      higherIsBetter: true,
+    },
+    {
+      key: 'avg_pace_sec_per_km',
+      label: '平均配速',
+      left: left.avg_pace_sec_per_km ?? null,
+      right: right.avg_pace_sec_per_km ?? null,
+      format: (value) => formatPace(value),
+      higherIsBetter: false,
+    },
+    {
+      key: 'top3_count',
+      label: '前三次数',
+      left: left.top3_count,
+      right: right.top3_count,
+      format: (value) => `${value} 次`,
+      higherIsBetter: true,
+    },
+    {
+      key: 'zero_mistake_streak',
+      label: '零失误连胜',
+      left: left.zero_mistake_streak,
+      right: right.zero_mistake_streak,
+      format: (value) => `${value} 场`,
+      higherIsBetter: true,
+    },
+    {
+      key: 'fastest_leg_count',
+      label: '最快赛段次数',
+      left: left.fastest_leg_count,
+      right: right.fastest_leg_count,
+      format: (value) => `${value} 次`,
+      higherIsBetter: true,
+    },
+    {
+      key: 'training_count',
+      label: '赛后训练',
+      left: left.training_count,
+      right: right.training_count,
+      format: (value) => `${value} 次`,
+      higherIsBetter: true,
+    },
+    {
+      key: 'total_distance_m',
+      label: '总里程',
+      left: left.total_distance_m,
+      right: right.total_distance_m,
+      format: (value) => formatMeters(value),
+      higherIsBetter: true,
+    },
+  ];
+  const metrics: DuelMetricResult[] = specs.map((spec) => {
+    const leftNumber = spec.left ?? 0;
+    const rightNumber = spec.right ?? 0;
+    const scale = Math.max(leftNumber, rightNumber, 0);
+    const leftPct = scale > 0 ? Math.max(0, Math.min(100, (leftNumber / scale) * 100)) : 0;
+    const rightPct = scale > 0 ? Math.max(0, Math.min(100, (rightNumber / scale) * 100)) : 0;
+    let winner: 'left' | 'right' | 'tie' = 'tie';
+    if (spec.left === null && spec.right !== null) winner = 'right';
+    else if (spec.right === null && spec.left !== null) winner = 'left';
+    else if (spec.left !== null && spec.right !== null && spec.left !== spec.right) {
+      winner = spec.higherIsBetter
+        ? spec.left > spec.right
+          ? 'left'
+          : 'right'
+        : spec.left < spec.right
+          ? 'left'
+          : 'right';
+    }
+    return {
+      key: spec.key,
+      label: spec.label,
+      leftValue: spec.left === null ? '—' : spec.format(spec.left),
+      rightValue: spec.right === null ? '—' : spec.format(spec.right),
+      leftPct,
+      rightPct,
+      leftBetter: winner === 'left',
+      rightBetter: winner === 'right',
+      higherIsBetter: spec.higherIsBetter,
+    };
+  });
+  return {
+    left,
+    right,
+    metrics,
+    leftWins: metrics.filter((metric) => metric.leftBetter).length,
+    rightWins: metrics.filter((metric) => metric.rightBetter).length,
+    ties: metrics.filter((metric) => !metric.leftBetter && !metric.rightBetter).length,
+  };
+}
+
+export function AthletesDuelPanel({ entries }: { entries: readonly LeaderboardEntryData[] }) {
+  const [leftId, setLeftId] = useState<number | null>(null);
+  const [rightId, setRightId] = useState<number | null>(null);
+  if (entries.length < 2) {
+    return (
+      <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+        1v1 战术对决台至少需要 2 名队员的赛季统计数据。
+      </p>
+    );
+  }
+  const leftEntry = entries.find((entry) => entry.athlete_id === leftId) ?? entries[0];
+  const rightEntry =
+    entries.find(
+      (entry) => entry.athlete_id === rightId && entry.athlete_id !== leftEntry.athlete_id,
+    ) ??
+    entries.find((entry) => entry.athlete_id !== leftEntry.athlete_id) ??
+    entries[1];
+  const comparison = buildDuelComparison(leftEntry, rightEntry);
+  const options = entries.map((entry) => ({
+    value: String(entry.athlete_id),
+    label: `#${entry.rank} ${entry.name}（${entry.member_code}）`,
+  }));
+  return (
+    <div className="grid gap-4" data-testid="athlete-duel-panel">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-1.5">
+          <label htmlFor="duel-left-athlete" className="text-xs font-bold text-tactical-muted">
+            左侧选手
+          </label>
+          <TacticalSelect
+            id="duel-left-athlete"
+            aria-label="选择左侧对决选手"
+            value={String(leftEntry.athlete_id)}
+            options={options}
+            onChange={(value) => setLeftId(Number(value))}
+          />
+        </div>
+        <div className="grid gap-1.5">
+          <label htmlFor="duel-right-athlete" className="text-xs font-bold text-tactical-muted">
+            右侧选手
+          </label>
+          <TacticalSelect
+            id="duel-right-athlete"
+            aria-label="选择右侧对决选手"
+            value={String(rightEntry.athlete_id)}
+            options={options}
+            onChange={(value) => setRightId(Number(value))}
+          />
+        </div>
+      </div>
+      <p className="text-sm text-tactical-muted">
+        <strong className="text-tactical-ink">{comparison.left.name}</strong> 胜出{' '}
+        <strong className="text-tactical-accent tabular-nums">{comparison.leftWins}</strong> 项 ·{' '}
+        <strong className="text-tactical-ink">{comparison.right.name}</strong> 胜出{' '}
+        <strong className="text-tactical-accent tabular-nums">{comparison.rightWins}</strong> 项 ·
+        平局 <strong className="tabular-nums">{comparison.ties}</strong> 项
+      </p>
+      <div className="grid gap-2.5">
+        {comparison.metrics.map((metric) => (
+          <div
+            key={metric.key}
+            data-testid={`duel-metric-${metric.key}`}
+            className="grid gap-1.5 rounded-xl border border-tactical-divider tac-glass-nested p-3"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span
+                className={
+                  metric.leftBetter ? 'font-bold text-tactical-green' : 'text-tactical-muted'
+                }
+              >
+                {metric.leftValue}
+              </span>
+              <span className="font-bold text-tactical-muted">
+                {metric.label}
+                {metric.higherIsBetter ? '' : '（越低越好）'}
+              </span>
+              <span
+                className={
+                  metric.rightBetter ? 'font-bold text-tactical-green' : 'text-tactical-muted'
+                }
+              >
+                {metric.rightValue}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="h-2 overflow-hidden rounded-full bg-tactical-surface-2">
+                <div
+                  className={`h-full rounded-full ${metric.leftBetter ? 'bg-tactical-green' : 'bg-tactical-accent/60'}`}
+                  style={{ width: `${metric.leftPct}%` }}
+                />
+              </div>
+              <div className="flex h-2 justify-end overflow-hidden rounded-full bg-tactical-surface-2">
+                <div
+                  className={`h-full rounded-full ${metric.rightBetter ? 'bg-tactical-green' : 'bg-tactical-accent/60'}`}
+                  style={{ width: `${metric.rightPct}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function SeasonLeaderboardTable({ entries }: { entries: readonly LeaderboardEntryData[] }) {
+  if (entries.length === 0) {
+    return (
+      <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+        当前筛选条件下暂无队员赛季统计。
+      </p>
+    );
+  }
+  return (
+    <div className="overflow-x-auto">
+      <table
+        data-testid="season-leaderboard"
+        className="w-full border-collapse text-left text-sm"
+      >
+        <thead>
+          <tr className="border-b border-tactical-border text-tactical-muted">
+            <th scope="col" className="py-2 pr-4">
+              排名
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              队员
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              组别
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              积分
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              有效正式赛
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              赛后训练
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              总里程
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              均配速
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              前三
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              零失误连胜
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              最快赛段
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              勋章
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              战术风格
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {entries.map((entry) => (
+            <tr
+              key={entry.athlete_id}
+              data-athlete-id={entry.athlete_id}
+              data-rank={entry.rank}
+              className="border-b border-tactical-divider align-top last:border-b-0"
+            >
+              <td className="py-3 pr-4 align-top tabular-nums font-bold">#{entry.rank}</td>
+              <th scope="row" className="py-3 pr-4 text-left align-top">
+                <Link
+                  to={athleteHistoryPath(entry.athlete_id)}
+                  className="font-bold text-tactical-ink underline decoration-tactical-border underline-offset-4 transition-colors hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                >
+                  {entry.name}
+                </Link>
+                <span className="mt-0.5 block text-xs font-normal text-tactical-muted">
+                  {entry.member_code}
+                  {entry.is_active ? '' : ' · 已停用'}
+                </span>
+              </th>
+              <td className="py-3 pr-4 align-top">{entry.group_name ?? '—'}</td>
+              <td className="py-3 pr-4 align-top tabular-nums font-bold">{entry.score}</td>
+              <td className="py-3 pr-4 align-top tabular-nums">{entry.valid_race_count}</td>
+              <td className="py-3 pr-4 align-top tabular-nums">{entry.training_count}</td>
+              <td className="py-3 pr-4 align-top tabular-nums">
+                {formatMeters(entry.total_distance_m)}
+              </td>
+              <td className="py-3 pr-4 align-top tabular-nums">
+                {formatPace(entry.avg_pace_sec_per_km)}
+              </td>
+              <td className="py-3 pr-4 align-top tabular-nums">{entry.top3_count}</td>
+              <td className="py-3 pr-4 align-top tabular-nums">{entry.zero_mistake_streak}</td>
+              <td className="py-3 pr-4 align-top tabular-nums">{entry.fastest_leg_count}</td>
+              <td className="py-3 pr-4 align-top">
+                <div className="flex flex-wrap gap-1">
+                  {(entry.badges ?? []).length === 0 ? (
+                    <span className="text-xs text-tactical-muted">
+                      {entry.valid_race_count < 3 ? '有效正式赛 < 3' : '—'}
+                    </span>
+                  ) : (
+                    (entry.badges ?? []).map((badge) => (
+                      <Badge key={badge.code} tone="success" className="whitespace-nowrap">
+                        {badge.label}
+                      </Badge>
+                    ))
+                  )}
+                </div>
+              </td>
+              <td className="py-3 pr-4 align-top">
+                <span className="font-bold text-tactical-ink">{entry.style_label}</span>
+                <span className="mt-0.5 block text-xs text-tactical-muted">
+                  {entry.style_description}
+                </span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 const EMPTY_CREATE_DRAFT: AthleteCreateDraft = {
   memberCode: '',
   name: '',
@@ -220,6 +615,15 @@ export function AthletesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [viewMode, setViewMode] = useState<AthletesViewMode>('list');
+  const [seasonRange, setSeasonRange] = useState<TimeRangeSelection>(
+    DEFAULT_ATHLETES_SEASON_TIME_RANGE,
+  );
+  const [leaderboard, setLeaderboard] = useState<AthleteLeaderboardResponse | null>(null);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [leaderboardError, setLeaderboardError] = useState('');
+  const [leaderboardNonce, setLeaderboardNonce] = useState(0);
+  const seasonTimeQuery = useMemo(() => toAnalysisTimeQuery(seasonRange), [seasonRange]);
 
   const [createDraft, setCreateDraft] = useState<AthleteCreateDraft>(EMPTY_CREATE_DRAFT);
   const [createErrors, setCreateErrors] = useState<AthleteFormErrors>({});
@@ -263,6 +667,39 @@ export function AthletesPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (viewMode !== 'leaderboard') return;
+    const controller = new AbortController();
+    setLeaderboardLoading(true);
+    setLeaderboardError('');
+    const groupName =
+      groupFilter !== 'ALL' && groupFilter !== '__NONE__' ? groupFilter : undefined;
+    getAthletesLeaderboard(
+      {
+        startAt: seasonTimeQuery.startAt,
+        endAt: seasonTimeQuery.endAt,
+        groupName,
+      },
+      controller.signal,
+    )
+      .then((response) => {
+        if (!controller.signal.aborted) setLeaderboard(response);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setLeaderboard(null);
+        setLeaderboardError(reportFailure(err));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLeaderboardLoading(false);
+      });
+    return () => controller.abort();
+  }, [viewMode, groupFilter, seasonTimeQuery.startAt, seasonTimeQuery.endAt, leaderboardNonce, reportFailure]);
+
+  const leaderboardEntries: LeaderboardEntryData[] = useMemo(
+    () => leaderboard?.entries ?? [],
+    [leaderboard],
+  );
   const summary = useMemo(() => summarizeAthletes(athletes), [athletes]);
   const availableGroups = useMemo(() => {
     const groups = new Set<string>();
@@ -461,8 +898,11 @@ export function AthletesPage() {
           <Button
             variant="secondary"
             className="min-h-11 px-3 py-1.5 text-sm"
-            disabled={loading}
-            onClick={() => void load()}
+            disabled={loading || leaderboardLoading}
+            onClick={() => {
+              void load();
+              setLeaderboardNonce((nonce) => nonce + 1);
+            }}
           >
             <RefreshCw size={16} aria-hidden="true" />
             刷新
@@ -650,6 +1090,98 @@ export function AthletesPage() {
         ) : null}
 
         <MotionGridItem>
+          <div
+            role="group"
+            aria-label="队员视图切换"
+            className="flex flex-wrap items-center gap-2"
+          >
+            <Button
+              variant={viewMode === 'list' ? 'primary' : 'secondary'}
+              aria-pressed={viewMode === 'list'}
+              data-testid="athletes-view-list"
+              className="min-h-10 px-3 py-1.5 text-sm"
+              onClick={() => setViewMode('list')}
+            >
+              队员列表
+            </Button>
+            <Button
+              variant={viewMode === 'leaderboard' ? 'primary' : 'secondary'}
+              aria-pressed={viewMode === 'leaderboard'}
+              data-testid="athletes-view-leaderboard"
+              className="min-h-10 px-3 py-1.5 text-sm"
+              onClick={() => setViewMode('leaderboard')}
+            >
+              赛季积分榜
+            </Button>
+            <span className="text-xs text-tactical-muted">
+              赛季积分榜汇总正式赛积分、勋章、战术风格画像与 1v1 对决。
+            </span>
+          </div>
+        </MotionGridItem>
+
+        {viewMode === 'leaderboard' ? (
+          <>
+            <MotionGridItem>
+              <Card className="grid gap-4" aria-labelledby="athlete-leaderboard-title">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 id="athlete-leaderboard-title" className="text-lg font-bold">
+                      赛季积分榜
+                    </h2>
+                    <p className="mt-1 text-xs leading-5 text-tactical-muted">
+                      {LEADERBOARD_POINTS_NOTE}
+                    </p>
+                  </div>
+                  <span className="text-xs text-tactical-muted tabular-nums">
+                    共 {leaderboardEntries.length} 名队员
+                  </span>
+                </div>
+                <TimeRangeFilter
+                  value={seasonRange}
+                  onChange={setSeasonRange}
+                  basisOptions={ATHLETES_SEASON_BASIS_OPTIONS}
+                  hits={leaderboardEntries.length}
+                  total={leaderboardEntries.length}
+                  unit="名队员"
+                  disabled={leaderboardLoading}
+                />
+                {leaderboardError ? (
+                  <p
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-tactical-danger tac-control-surface p-3 text-sm font-bold text-tactical-danger"
+                  >
+                    <ShieldAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+                    {leaderboardError}
+                  </p>
+                ) : leaderboardLoading ? (
+                  <p className="text-sm leading-6 text-tactical-muted">正在加载赛季积分榜…</p>
+                ) : (
+                  <SeasonLeaderboardTable entries={leaderboardEntries} />
+                )}
+              </Card>
+            </MotionGridItem>
+            <MotionGridItem>
+              <Card className="grid gap-4" aria-labelledby="athlete-duel-title">
+                <div>
+                  <h2 id="athlete-duel-title" className="text-lg font-bold">
+                    1v1 战术对决台
+                  </h2>
+                  <p className="mt-1 text-xs leading-5 text-tactical-muted">
+                    选择两名队员按积分、配速、前三次数、零失误连胜、最快赛段、训练与里程等维度逐项对比（配速越低越好）。
+                  </p>
+                </div>
+                {leaderboardLoading ? (
+                  <p className="text-sm leading-6 text-tactical-muted">正在加载对决数据…</p>
+                ) : (
+                  <AthletesDuelPanel entries={leaderboardEntries} />
+                )}
+              </Card>
+            </MotionGridItem>
+          </>
+        ) : null}
+
+        {viewMode === 'list' ? (
+        <MotionGridItem>
           <Card className="grid gap-4" aria-labelledby="athlete-list-title">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -808,6 +1340,7 @@ export function AthletesPage() {
             )}
           </Card>
         </MotionGridItem>
+        ) : null}
       </MotionGrid>
 
       <Dialog

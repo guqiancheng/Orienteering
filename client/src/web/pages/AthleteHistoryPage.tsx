@@ -1,8 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Activity, ArrowLeft, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
+import { Activity, ArrowLeft, Award, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
 import { Badge, Button, Card, Dialog, Input } from '../../shared/ui';
-import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard } from '../ui';
+import {
+  MetricTile,
+  MonthGroupSection,
+  MotionGrid,
+  MotionGridItem,
+  SpotlightCard,
+  TacticalSelect,
+  TimeRangeFilter,
+  groupByMonth,
+  isCustomRangeInverted,
+  resolveTimeRange,
+  withinTimeRange,
+  type TimeRangeBasisOption,
+  type TimeRangeSelection,
+} from '../ui';
 import { WEB_ROUTES, athleteRecordDetailPath } from '../paths';
 import { AdminLayout } from './AdminLayout';
 import {
@@ -29,7 +43,299 @@ import {
   type AthleteKindFilter,
   type AthleteTrendPoint,
 } from './athleteHistoryView';
+import { getAthletesLeaderboard, type AthleteLeaderboardResponse } from '../analysis';
 import { formatTimestamp } from './view';
+
+const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export const ATHLETE_TIME_BASIS_OPTIONS: readonly TimeRangeBasisOption[] = [
+  { value: 'time', label: '记录时间' },
+];
+
+export const DEFAULT_ATHLETE_TIME_RANGE: TimeRangeSelection = {
+  preset: 'ALL',
+  basis: 'time',
+  customStart: '',
+  customEnd: '',
+};
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+/** UTC 毫秒对应的 Asia/Shanghai 日期键（YYYY-MM-DD）。 */
+export function shanghaiDateKey(ms: number): string {
+  const shifted = new Date(ms + SHANGHAI_OFFSET_MS);
+  return `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}`;
+}
+
+export function shanghaiYear(ms: number): number {
+  return new Date(ms + SHANGHAI_OFFSET_MS).getUTCFullYear();
+}
+
+export function currentShanghaiYear(nowMs: number = Date.now()): number {
+  return shanghaiYear(nowMs);
+}
+
+export interface ActivityCalendarDay {
+  date: string;
+  count: number;
+  raceCount: number;
+  trainingCount: number;
+  /** 0 = 无记录，1–4 递增热力。 */
+  intensity: number;
+}
+
+export interface ActivityCalendarWeek {
+  weekIndex: number;
+  days: Array<ActivityCalendarDay | null>;
+}
+
+export interface ActivityCalendarData {
+  year: number;
+  weeks: ActivityCalendarWeek[];
+  totalCount: number;
+  activeDays: number;
+  maxCount: number;
+}
+
+export function buildActivityCalendarYearOptions(
+  items: readonly AthleteRunSummary[],
+): number[] {
+  const years = new Set<number>();
+  for (const item of items) {
+    const timestamp = recordTimestamp(item);
+    if (timestamp > 0) years.add(shanghaiYear(timestamp));
+  }
+  return [...years].sort((left, right) => right - left);
+}
+
+/** 按 Asia/Shanghai 自然日聚合年度参赛/训练热力日历（周一为一周起点）。 */
+export function buildActivityCalendar(
+  items: readonly AthleteRunSummary[],
+  year: number,
+): ActivityCalendarData {
+  const counts = new Map<string, { race: number; training: number }>();
+  for (const item of items) {
+    const timestamp = recordTimestamp(item);
+    if (!(timestamp > 0) || shanghaiYear(timestamp) !== year) continue;
+    const key = shanghaiDateKey(timestamp);
+    const bucket = counts.get(key) ?? { race: 0, training: 0 };
+    if (item.kind === 'RACE') bucket.race += 1;
+    else bucket.training += 1;
+    counts.set(key, bucket);
+  }
+  let maxCount = 0;
+  let totalCount = 0;
+  for (const bucket of counts.values()) {
+    const count = bucket.race + bucket.training;
+    totalCount += count;
+    if (count > maxCount) maxCount = count;
+  }
+  const yearStartUtc = Date.UTC(year, 0, 1);
+  const nextYearStartUtc = Date.UTC(year + 1, 0, 1);
+  const leadingEmpty = (new Date(yearStartUtc).getUTCDay() + 6) % 7;
+  const cells: Array<ActivityCalendarDay | null> = Array.from({ length: leadingEmpty }, () => null);
+  for (let cursor = yearStartUtc; cursor < nextYearStartUtc; cursor += DAY_MS) {
+    const dateValue = new Date(cursor);
+    const date = `${dateValue.getUTCFullYear()}-${pad2(dateValue.getUTCMonth() + 1)}-${pad2(dateValue.getUTCDate())}`;
+    const bucket = counts.get(date);
+    const count = bucket ? bucket.race + bucket.training : 0;
+    const intensity =
+      count === 0 ? 0 : maxCount <= 1 ? 1 : Math.max(1, Math.min(4, Math.ceil((count / maxCount) * 4)));
+    cells.push({
+      date,
+      count,
+      raceCount: bucket?.race ?? 0,
+      trainingCount: bucket?.training ?? 0,
+      intensity,
+    });
+  }
+  while (cells.length % 7 !== 0) cells.push(null);
+  const weeks: ActivityCalendarWeek[] = [];
+  for (let index = 0; index < cells.length; index += 7) {
+    weeks.push({ weekIndex: weeks.length, days: cells.slice(index, index + 7) });
+  }
+  return {
+    year,
+    weeks,
+    totalCount,
+    activeDays: counts.size,
+    maxCount,
+  };
+}
+
+const CALENDAR_INTENSITY_CLASS: Record<number, string> = {
+  0: 'bg-tactical-surface-2',
+  1: 'bg-tactical-accent/25',
+  2: 'bg-tactical-accent/45',
+  3: 'bg-tactical-accent/70',
+  4: 'bg-tactical-accent',
+};
+
+export function ActivityHeatCalendar({
+  items,
+  year,
+  years,
+  selectedDate,
+  onYearChange,
+  onSelectDate,
+}: {
+  items: readonly AthleteRunSummary[];
+  year: number;
+  years: readonly number[];
+  selectedDate: string | null;
+  onYearChange: (year: number) => void;
+  onSelectDate: (date: string) => void;
+}) {
+  const calendar = useMemo(() => buildActivityCalendar(items, year), [items, year]);
+  const yearOptions = [...years];
+  if (!yearOptions.includes(year)) yearOptions.push(year);
+  return (
+    <div className="grid gap-3" data-testid="activity-heat-calendar">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <TacticalSelect
+            aria-label="选择热力日历年份"
+            size="sm"
+            value={String(year)}
+            options={yearOptions.map((option) => ({ value: String(option), label: `${option} 年` }))}
+            onChange={(next) => onYearChange(Number(next))}
+          />
+          <Badge tone="neutral">{calendar.totalCount} 条记录</Badge>
+          <Badge tone="neutral">{calendar.activeDays} 个活跃日</Badge>
+        </div>
+        <span className="text-xs text-tactical-muted">点击有记录的日期可联动时间筛选</span>
+      </div>
+      <div className="overflow-x-auto pb-1">
+        <div className="flex gap-1" role="img" aria-label={`${year} 年参赛与训练热力日历`}>
+          {calendar.weeks.map((week) => (
+            <div key={week.weekIndex} className="grid grid-rows-7 gap-1">
+              {week.days.map((day, dayIndex) =>
+                day ? (
+                  <button
+                    key={day.date}
+                    type="button"
+                    data-testid={`heat-day-${day.date}`}
+                    data-count={day.count}
+                    aria-label={`${day.date} 共 ${day.count} 条记录`}
+                    aria-pressed={selectedDate === day.date}
+                    disabled={day.count === 0}
+                    title={`${day.date}：正式赛 ${day.raceCount} 条 / 训练 ${day.trainingCount} 条`}
+                    onClick={() => onSelectDate(day.date)}
+                    className={`h-3.5 w-3.5 rounded-sm border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-tactical-focus ${CALENDAR_INTENSITY_CLASS[day.intensity]} ${
+                      selectedDate === day.date
+                        ? 'border-tactical-ink ring-2 ring-tactical-ink/60'
+                        : 'border-tactical-divider'
+                    } ${day.count === 0 ? 'cursor-default opacity-60' : 'cursor-pointer'}`}
+                  />
+                ) : (
+                  <span key={`empty-${week.weekIndex}-${dayIndex}`} className="h-3.5 w-3.5" />
+                ),
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="flex items-center gap-1.5 text-xs text-tactical-muted">
+        <span>少</span>
+        {[0, 1, 2, 3, 4].map((level) => (
+          <span
+            key={level}
+            aria-hidden="true"
+            className={`inline-block h-3 w-3 rounded-sm border border-tactical-divider ${CALENDAR_INTENSITY_CLASS[level]}`}
+          />
+        ))}
+        <span>多</span>
+      </div>
+    </div>
+  );
+}
+
+export type LeaderboardEntryData = NonNullable<AthleteLeaderboardResponse['entries']>[number];
+
+export function AthleteHonorPanel({
+  entry,
+  loading,
+}: {
+  entry: LeaderboardEntryData | null;
+  loading?: boolean;
+}) {
+  if (loading) {
+    return (
+      <p className="mt-3 rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+        正在加载荣誉勋章与战术风格画像…
+      </p>
+    );
+  }
+  if (!entry) {
+    return (
+      <p className="mt-3 rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+        暂未取得赛季荣誉数据；有效正式赛累计 ≥ 3 场后自动颁发荣誉勋章与战术风格画像。
+      </p>
+    );
+  }
+  return (
+    <div className="mt-3 grid gap-3" data-testid="athlete-honor-panel">
+      <div className="rounded-xl border border-tactical-divider tac-glass-nested p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-bold text-tactical-muted">战术风格画像</span>
+          <Badge tone="neutral">{entry.style_code}</Badge>
+        </div>
+        <p className="mt-1 text-base font-bold text-tactical-ink">{entry.style_label}</p>
+        <p className="mt-1 text-sm leading-6 text-tactical-muted">{entry.style_description}</p>
+      </div>
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-bold">荣誉勋章</h3>
+          <span className="text-xs text-tactical-muted tabular-nums">
+            有效正式赛 {entry.valid_race_count} 场 · 赛后训练 {entry.training_count} 次
+          </span>
+        </div>
+        {(entry.badges ?? []).length === 0 ? (
+          <p className="mt-2 rounded-xl border border-dashed border-tactical-border p-3 text-sm leading-6 text-tactical-muted">
+            有效正式赛不足 3 场（当前 {entry.valid_race_count} 场），累计 3 场及以上有效正式赛后自动颁发荣誉勋章。
+          </p>
+        ) : (
+          <ul className="mt-2 grid gap-2 sm:grid-cols-2" data-testid="athlete-badges">
+            {(entry.badges ?? []).map((badge) => (
+              <li
+                key={badge.code}
+                data-badge-code={badge.code}
+                className="flex items-start gap-2 rounded-xl border border-tactical-divider tac-glass-nested p-3"
+              >
+                <Award size={18} className="mt-0.5 shrink-0 text-tactical-amber" aria-hidden="true" />
+                <div>
+                  <p className="text-sm font-bold text-tactical-ink">{badge.label}</p>
+                  <p className="mt-0.5 text-xs leading-5 text-tactical-muted">{badge.description}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <dl className="grid gap-2 text-sm sm:grid-cols-4">
+        <div>
+          <dt className="text-tactical-muted">赛季积分</dt>
+          <dd className="font-bold tabular-nums">{entry.score}</dd>
+        </div>
+        <div>
+          <dt className="text-tactical-muted">前三次数</dt>
+          <dd className="font-bold tabular-nums">{entry.top3_count}</dd>
+        </div>
+        <div>
+          <dt className="text-tactical-muted">零失误连胜</dt>
+          <dd className="font-bold tabular-nums">{entry.zero_mistake_streak}</dd>
+        </div>
+        <div>
+          <dt className="text-tactical-muted">最快赛段</dt>
+          <dd className="font-bold tabular-nums">{entry.fastest_leg_count}</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
 
 function AthleteActiveBadge({ active }: { active?: boolean | null }) {
   if (active === false) return <Badge tone="neutral" className="whitespace-nowrap">已停用</Badge>;
@@ -233,6 +539,70 @@ export function AthleteRecordRow({
   );
 }
 
+export function AthleteRecordsTable({
+  athleteId,
+  items,
+  historyGroup,
+  distances,
+}: {
+  athleteId: number;
+  items: readonly AthleteRunSummary[];
+  historyGroup: string | null | undefined;
+  distances: Record<number, number | null>;
+}) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-left text-sm">
+        <thead>
+          <tr className="border-b border-tactical-border text-tactical-muted">
+            <th scope="col" className="py-2 pr-4">
+              类型
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              赛事 / 训练来源
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              时间
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              模式
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              组别
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              状态
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              名次
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              用时
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              配速
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              轨迹
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((record) => (
+            <AthleteRecordRow
+              key={`${record.kind}-${record.id}`}
+              athleteId={athleteId}
+              record={record}
+              historyGroup={historyGroup}
+              distanceM={distances[record.event_id]}
+            />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function AthleteHistoryPage() {
   const params = useParams();
   const reportFailure = useAdminFailure();
@@ -242,6 +612,10 @@ export function AthleteHistoryPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [kindFilter, setKindFilter] = useState<AthleteKindFilter>('ALL');
+  const [timeRange, setTimeRange] = useState<TimeRangeSelection>(DEFAULT_ATHLETE_TIME_RANGE);
+  const [calendarYear, setCalendarYear] = useState<number | null>(null);
+  const [leaderboardEntry, setLeaderboardEntry] = useState<LeaderboardEntryData | null>(null);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
   const [deletePasswordError, setDeletePasswordError] = useState('');
@@ -290,12 +664,66 @@ export function AthleteHistoryPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (athleteId === null) {
+      setLeaderboardEntry(null);
+      return;
+    }
+    const controller = new AbortController();
+    setLeaderboardLoading(true);
+    getAthletesLeaderboard({}, controller.signal)
+      .then((response) => {
+        if (controller.signal.aborted) return;
+        setLeaderboardEntry(
+          (response.entries ?? []).find((entry) => entry.athlete_id === athleteId) ?? null,
+        );
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setLeaderboardEntry(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLeaderboardLoading(false);
+      });
+    return () => controller.abort();
+  }, [athleteId]);
+
   const allItems = useMemo(() => history?.items ?? [], [history]);
-  const summary = useMemo(() => summarizeAthleteRecords(allItems), [allItems]);
-  const filteredItems = useMemo(
-    () => filterAthleteRecords(allItems, kindFilter),
-    [allItems, kindFilter],
+  const resolvedTimeRange = useMemo(
+    () =>
+      isCustomRangeInverted(timeRange)
+        ? { start: null, end: null }
+        : resolveTimeRange(timeRange),
+    [timeRange],
   );
+  const timeFilteredItems = useMemo(
+    () =>
+      allItems.filter((item) =>
+        withinTimeRange(recordTimestamp(item), resolvedTimeRange),
+      ),
+    [allItems, resolvedTimeRange],
+  );
+  const summary = useMemo(() => summarizeAthleteRecords(timeFilteredItems), [timeFilteredItems]);
+  const filteredItems = useMemo(
+    () => filterAthleteRecords(timeFilteredItems, kindFilter),
+    [timeFilteredItems, kindFilter],
+  );
+  const monthGroups = useMemo(
+    () =>
+      groupByMonth(filteredItems, (item) => recordTimestamp(item), {
+        unscheduledLabel: '时间缺失',
+      }),
+    [filteredItems],
+  );
+  const yearOptions = useMemo(() => {
+    const options = buildActivityCalendarYearOptions(allItems);
+    return options.length > 0 ? options : [currentShanghaiYear()];
+  }, [allItems]);
+  const activeYear =
+    calendarYear !== null && yearOptions.includes(calendarYear) ? calendarYear : yearOptions[0];
+  const selectedCalendarDate =
+    timeRange.preset === 'CUSTOM' && timeRange.customStart && timeRange.customEnd === timeRange.customStart
+      ? timeRange.customStart
+      : null;
   const trendPoints = useMemo(
     () => buildTrendPoints(filteredItems, distances),
     [filteredItems, distances],
@@ -447,6 +875,61 @@ export function AthleteHistoryPage() {
             </MotionGridItem>
 
             <MotionGridItem>
+              <Card className="grid gap-4" aria-labelledby="athlete-calendar-title">
+                <div>
+                  <h2 id="athlete-calendar-title" className="text-lg font-bold">
+                    年度参赛与训练热力日历
+                  </h2>
+                  <p className="mt-1 text-sm leading-6 text-tactical-muted">
+                    按 Asia/Shanghai 自然日聚合正式赛与赛后训练记录；点击有记录的日期可联动时间筛选，再次点击同一日期取消。
+                  </p>
+                </div>
+                <ActivityHeatCalendar
+                  items={allItems}
+                  year={activeYear}
+                  years={yearOptions}
+                  selectedDate={selectedCalendarDate}
+                  onYearChange={setCalendarYear}
+                  onSelectDate={(date) => {
+                    setTimeRange((current) =>
+                      current.preset === 'CUSTOM' &&
+                      current.customStart === date &&
+                      current.customEnd === date
+                        ? DEFAULT_ATHLETE_TIME_RANGE
+                        : {
+                            preset: 'CUSTOM',
+                            basis: 'time',
+                            customStart: date,
+                            customEnd: date,
+                          },
+                    );
+                  }}
+                />
+                <TimeRangeFilter
+                  value={timeRange}
+                  onChange={setTimeRange}
+                  basisOptions={ATHLETE_TIME_BASIS_OPTIONS}
+                  hits={timeFilteredItems.length}
+                  total={allItems.length}
+                  unit="条记录"
+                  disabled={loading}
+                />
+              </Card>
+            </MotionGridItem>
+
+            <MotionGridItem>
+              <Card className="grid gap-2" aria-labelledby="athlete-honor-title">
+                <div className="flex items-center gap-2">
+                  <Award size={20} className="text-tactical-amber" aria-hidden="true" />
+                  <h2 id="athlete-honor-title" className="text-lg font-bold">
+                    荣誉勋章与战术风格画像
+                  </h2>
+                </div>
+                <AthleteHonorPanel entry={leaderboardEntry} loading={leaderboardLoading} />
+              </Card>
+            </MotionGridItem>
+
+            <MotionGridItem>
               <SpotlightCard interactive={false} className="grid gap-4 p-6">
                 <div className="flex items-center gap-2">
                   <Activity size={20} className="text-tactical-accent" aria-hidden="true" />
@@ -495,55 +978,19 @@ export function AthleteHistoryPage() {
                       : '当前筛选下没有记录。'}
                   </p>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-left text-sm">
-                      <thead>
-                        <tr className="border-b border-tactical-border text-tactical-muted">
-                          <th scope="col" className="py-2 pr-4">
-                            类型
-                          </th>
-                          <th scope="col" className="py-2 pr-4">
-                            赛事 / 训练来源
-                          </th>
-                          <th scope="col" className="py-2 pr-4">
-                            时间
-                          </th>
-                          <th scope="col" className="py-2 pr-4">
-                            模式
-                          </th>
-                          <th scope="col" className="py-2 pr-4">
-                            组别
-                          </th>
-                          <th scope="col" className="py-2 pr-4">
-                            状态
-                          </th>
-                          <th scope="col" className="py-2 pr-4">
-                            名次
-                          </th>
-                          <th scope="col" className="py-2 pr-4">
-                            用时
-                          </th>
-                          <th scope="col" className="py-2 pr-4">
-                            配速
-                          </th>
-                          <th scope="col" className="py-2 pr-4">
-                            轨迹
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredItems.map((record) => (
-                          <AthleteRecordRow
-                            key={`${record.kind}-${record.id}`}
-                            athleteId={history.athlete_id}
-                            record={record}
-                            historyGroup={history.group_name}
-                            distanceM={distances[record.event_id]}
-                          />
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <MonthGroupSection
+                    groups={monthGroups}
+                    countUnit="条"
+                    renderItem={() => null}
+                    renderGroupBody={(items) => (
+                      <AthleteRecordsTable
+                        athleteId={history.athlete_id}
+                        items={items}
+                        historyGroup={history.group_name}
+                        distances={distances}
+                      />
+                    )}
+                  />
                 )}
               </Card>
             </MotionGridItem>

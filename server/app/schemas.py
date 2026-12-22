@@ -654,6 +654,30 @@ class LegStatItem(BaseModel):
     distance_m: float | None = None
 
 
+class RunSplitLeg(BaseModel):
+    """One runner's adopted duration for a single leg (``leg_index`` is 1-based)."""
+
+    leg_index: int
+    from_seq: int
+    to_seq: int
+    duration_ms: int
+
+
+class RunSplitRow(BaseModel):
+    """Per-runner leg split row for the history split matrix and mistake radar."""
+
+    run_id: int
+    bib: str
+    player_name: str
+    athlete_id: int | None = None
+    entry_mode: EntryMode = EntryMode.LIGHTWEIGHT
+    group_name_snapshot: str | None = None
+    outcome: RunOutcome | None = None
+    rank: int | None = None
+    effective_duration_ms: int | None = None
+    legs: list[RunSplitLeg] = Field(default_factory=list)
+
+
 class EventHistoryResponse(BaseModel):
     event_id: int
     name: str
@@ -674,6 +698,7 @@ class EventHistoryResponse(BaseModel):
     all_runs: list[HistoryRunItem] = Field(default_factory=list)
     control_stats: list[ControlStatItem] = Field(default_factory=list)
     leg_stats: list[LegStatItem] = Field(default_factory=list)
+    per_run_splits: list[RunSplitRow] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -1513,6 +1538,48 @@ class AthleteHistoryResponse(BaseModel):
     group_name: str | None = None
     is_active: bool = Field(default_factory=lambda: True)
     items: list[AthleteRunSummary] = Field(default_factory=list)
+
+
+class AthleteBadge(BaseModel):
+    """Automatic honor badge derived from a season leaderboard aggregation."""
+
+    code: str
+    label: str
+    description: str
+
+
+class AthleteLeaderboardEntry(BaseModel):
+    """One ranked athlete row with season points, style profile and badges.
+
+    Badges are only granted when ``valid_race_count >= 3``.
+    """
+
+    rank: int
+    athlete_id: int
+    member_code: str
+    name: str
+    group_name: str | None = None
+    is_active: bool = True
+    score: int = 0
+    valid_race_count: int = 0
+    training_count: int = 0
+    total_distance_m: float = 0.0
+    avg_pace_sec_per_km: float | None = None
+    top3_count: int = 0
+    zero_mistake_streak: int = 0
+    fastest_leg_count: int = 0
+    badges: list[AthleteBadge] = Field(default_factory=list)
+    style_code: str = "ROOKIE"
+    style_label: str = "待启航"
+    style_description: str = "完成至少 3 场有效正式赛后生成战术风格画像。"
+
+
+class AthleteLeaderboardResponse(BaseModel):
+    generated_at: int
+    start_at: int | None = None
+    end_at: int | None = None
+    group_name: str | None = None
+    entries: list[AthleteLeaderboardEntry] = Field(default_factory=list)
 
 
 class AdminAthleteRecordAthlete(BaseModel):

@@ -3,4 +3,11 @@ export { CoachAnalysisMap, type CoachAnalysisMapEvent, type CoachAnalysisMapProp
 export { RegistrationPanel, type RegistrationPanelProps } from './RegistrationPanel';
 export { LegDetourTable } from './LegDetourTable';
 export { StopHotspotPanel } from './StopHotspotPanel';
-export { SegmentReplayPanel, type SegmentReplayPanelProps } from './SegmentReplayPanel';
+export {
+  SegmentReplayPanel,
+  GhostReplayPanel,
+  type SegmentReplayPanelProps,
+  type GhostReplayPanelProps,
+} from './SegmentReplayPanel';
+export * from './ghostReplay';
+export * from './api';

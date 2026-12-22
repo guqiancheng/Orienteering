@@ -53,6 +53,7 @@ type LeaderboardEntry = components['schemas']['LeaderboardEntry'];
 type HistoryRunItem = components['schemas']['HistoryRunItem'];
 type ControlStatItem = components['schemas']['ControlStatItem'];
 type LegStatItem = components['schemas']['LegStatItem'];
+type RunSplitRow = components['schemas']['RunSplitRow'];
 type EntryMode = components['schemas']['EntryMode'];
 
 export type EntryModeFilter = 'ALL' | 'LIGHTWEIGHT' | 'MEMBER';
@@ -447,6 +448,538 @@ export function LegStatsTable({
         </tbody>
       </table>
     </div>
+  );
+}
+
+export interface SplitMatrixCell {
+  durationMs: number | null;
+  ratioToAvg: number | null;
+  isFastest: boolean;
+  isMistake: boolean;
+}
+
+export interface SplitMatrixColumn {
+  legIndex: number;
+  sampleCount: number;
+  avgDurationMs: number | null;
+  minDurationMs: number | null;
+}
+
+export interface SplitMatrixRow {
+  runId: number;
+  bib: string;
+  playerName: string;
+  rank: number | null;
+  outcome: string | null;
+  effectiveDurationMs: number | null;
+  cells: SplitMatrixCell[];
+}
+
+export interface SplitMatrixData {
+  columns: SplitMatrixColumn[];
+  rows: SplitMatrixRow[];
+}
+
+/** 样本达到阈值才将慢于均值的赛段标红，避免少量样本误判。 */
+export const SPLIT_MISTAKE_MIN_SAMPLES = 3;
+export const SPLIT_MISTAKE_RATIO = 1.15;
+
+export function buildSplitMatrix(
+  splits: readonly RunSplitRow[],
+  legStats: readonly LegStatItem[],
+): SplitMatrixData {
+  const statByLeg = new Map<number, LegStatItem>();
+  for (const stat of legStats) statByLeg.set(stat.leg_index, stat);
+  const legIndexes = [
+    ...new Set(splits.flatMap((row) => (row.legs ?? []).map((leg) => leg.leg_index))),
+  ].sort((left, right) => left - right);
+  const columns: SplitMatrixColumn[] = legIndexes.map((legIndex) => {
+    const stat = statByLeg.get(legIndex);
+    return {
+      legIndex,
+      sampleCount: stat?.sample_count ?? 0,
+      avgDurationMs: stat?.avg_duration_ms ?? null,
+      minDurationMs: stat?.min_duration_ms ?? null,
+    };
+  });
+  const rows: SplitMatrixRow[] = splits.map((row) => {
+    const durationByLeg = new Map<number, number>();
+    for (const leg of row.legs ?? []) durationByLeg.set(leg.leg_index, leg.duration_ms);
+    return {
+      runId: row.run_id,
+      bib: row.bib,
+      playerName: row.player_name,
+      rank: row.rank ?? null,
+      outcome: row.outcome ?? null,
+      effectiveDurationMs: row.effective_duration_ms ?? null,
+      cells: columns.map((column) => {
+        const duration = durationByLeg.get(column.legIndex);
+        if (typeof duration !== 'number' || !Number.isFinite(duration)) {
+          return { durationMs: null, ratioToAvg: null, isFastest: false, isMistake: false };
+        }
+        const avgDuration =
+          typeof column.avgDurationMs === 'number' && Number.isFinite(column.avgDurationMs)
+            ? column.avgDurationMs
+            : null;
+        const hasAvg = avgDuration !== null && avgDuration > 0;
+        const ratio = hasAvg && avgDuration !== null ? duration / avgDuration : null;
+        const isFastest =
+          typeof column.minDurationMs === 'number' &&
+          Number.isFinite(column.minDurationMs) &&
+          duration <= column.minDurationMs;
+        const isMistake =
+          hasAvg &&
+          ratio !== null &&
+          ratio > SPLIT_MISTAKE_RATIO &&
+          column.sampleCount >= SPLIT_MISTAKE_MIN_SAMPLES;
+        return {
+          durationMs: duration,
+          ratioToAvg: ratio,
+          isFastest,
+          isMistake,
+        };
+      }),
+    };
+  });
+  return { columns, rows };
+}
+
+export interface MistakeRadarAxis {
+  legIndex: number;
+  label: string;
+  durationMs: number | null;
+  lossMs: number;
+  lossRatio: number;
+  hasMistake: boolean;
+}
+
+export interface MistakeRadarData {
+  runId: number;
+  bib: string;
+  playerName: string;
+  axes: MistakeRadarAxis[];
+}
+
+/** 以各赛段最快成绩为基准，计算某位选手的时间损失雷达轴。 */
+export function buildMistakeRadar(
+  splits: readonly RunSplitRow[],
+  legStats: readonly LegStatItem[],
+  runId?: number,
+): MistakeRadarData | null {
+  if (splits.length === 0) return null;
+  const target =
+    (typeof runId === 'number' ? splits.find((row) => row.run_id === runId) : undefined) ??
+    [...splits].sort((left, right) => {
+      const leftRank = left.rank ?? Number.MAX_SAFE_INTEGER;
+      const rightRank = right.rank ?? Number.MAX_SAFE_INTEGER;
+      return leftRank - rightRank || left.run_id - right.run_id;
+    })[0];
+  if (!target) return null;
+  const statByLeg = new Map<number, LegStatItem>();
+  for (const stat of legStats) statByLeg.set(stat.leg_index, stat);
+  const durationByLeg = new Map<number, number>();
+  for (const leg of target.legs ?? []) durationByLeg.set(leg.leg_index, leg.duration_ms);
+  const legIndexes = [...new Set([...statByLeg.keys(), ...durationByLeg.keys()])].sort(
+    (left, right) => left - right,
+  );
+  const axes: MistakeRadarAxis[] = legIndexes.map((legIndex) => {
+    const stat = statByLeg.get(legIndex);
+    const duration = durationByLeg.get(legIndex) ?? null;
+    const minDuration = stat?.min_duration_ms ?? null;
+    const avgDuration = stat?.avg_duration_ms ?? null;
+    const lossMs =
+      typeof duration === 'number' && typeof minDuration === 'number' && duration > minDuration
+        ? duration - minDuration
+        : 0;
+    const lossRatio = typeof minDuration === 'number' && minDuration > 0 ? lossMs / minDuration : 0;
+    const hasMistake =
+      typeof duration === 'number' &&
+      typeof avgDuration === 'number' &&
+      avgDuration > 0 &&
+      duration / avgDuration > SPLIT_MISTAKE_RATIO &&
+      (stat?.sample_count ?? 0) >= SPLIT_MISTAKE_MIN_SAMPLES;
+    return {
+      legIndex,
+      label: `第 ${legIndex} 段`,
+      durationMs: duration,
+      lossMs,
+      lossRatio,
+      hasMistake,
+    };
+  });
+  return {
+    runId: target.run_id,
+    bib: target.bib,
+    playerName: target.player_name,
+    axes,
+  };
+}
+
+function neutralizeCsvCell(value: string): string {
+  if (/^[=+\-@]/.test(value)) return `'${value}`;
+  return value;
+}
+
+function escapeCsvCell(value: string): string {
+  const safe = neutralizeCsvCell(value);
+  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+}
+
+/** 导出分段明细 CSV（含 UTF-8 BOM 与公式注入中和）。 */
+export function buildSplitsCsv(splits: readonly RunSplitRow[]): string {
+  if (splits.length === 0) return '';
+  const header = [
+    'run_id',
+    'bib',
+    'player_name',
+    'rank',
+    'leg_index',
+    'from_seq',
+    'to_seq',
+    'duration_ms',
+  ];
+  const lines: string[] = [header.join(',')];
+  for (const row of splits) {
+    for (const leg of row.legs ?? []) {
+      lines.push(
+        [
+          String(row.run_id),
+          escapeCsvCell(row.bib),
+          escapeCsvCell(row.player_name),
+          row.rank != null ? String(row.rank) : '',
+          String(leg.leg_index),
+          String(leg.from_seq),
+          String(leg.to_seq),
+          String(leg.duration_ms),
+        ].join(','),
+      );
+    }
+  }
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
+}
+
+export function SplitMatrixTable({
+  splits,
+  legStats,
+  controlCount,
+}: {
+  splits: readonly RunSplitRow[];
+  legStats: readonly LegStatItem[];
+  controlCount: number;
+}) {
+  const matrix = useMemo(() => buildSplitMatrix(splits, legStats), [splits, legStats]);
+  if (matrix.rows.length === 0 || matrix.columns.length === 0) {
+    return (
+      <p className="mt-3 rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+        暂无可用分段矩阵数据（需已采纳打卡明细且形成完整赛段）。
+      </p>
+    );
+  }
+  return (
+    <div className="mt-3 overflow-x-auto">
+      <table
+        data-testid="split-matrix-table"
+        className="w-full border-collapse text-left text-sm"
+      >
+        <thead>
+          <tr className="border-b border-tactical-border text-tactical-muted">
+            <th scope="col" className="py-2 pr-4">
+              选手
+            </th>
+            <th scope="col" className="py-2 pr-4">
+              总用时
+            </th>
+            {matrix.columns.map((column) => {
+              const stat = legStats.find((item) => item.leg_index === column.legIndex);
+              return (
+                <th key={column.legIndex} scope="col" className="whitespace-nowrap py-2 pr-4">
+                  <span className="block">
+                    {stat ? formatLegInterval(stat, controlCount) : `第 ${column.legIndex} 段`}
+                  </span>
+                  <span className="block text-xs font-normal text-tactical-muted">
+                    样本 {column.sampleCount}
+                    {column.sampleCount < SPLIT_MISTAKE_MIN_SAMPLES ? '（不标红）' : ''}
+                  </span>
+                </th>
+              );
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {matrix.rows.map((row) => (
+            <tr key={row.runId} className="border-b border-tactical-divider last:border-b-0">
+              <th scope="row" className="py-3 pr-4 text-left align-top font-bold">
+                <span className="tabular-nums text-tactical-muted">#{row.bib}</span> {row.playerName}
+                {row.rank != null ? (
+                  <span className="ml-2 text-xs font-normal text-tactical-muted">第 {row.rank} 名</span>
+                ) : null}
+              </th>
+              <td className="py-3 pr-4 align-top tabular-nums">
+                {formatDurationMs(row.effectiveDurationMs)}
+              </td>
+              {row.cells.map((cell, index) => (
+                <td
+                  key={matrix.columns[index].legIndex}
+                  data-mistake={cell.isMistake ? 'true' : undefined}
+                  data-fastest={cell.isFastest ? 'true' : undefined}
+                  className={cn(
+                    'py-3 pr-4 align-top tabular-nums',
+                    cell.isMistake
+                      ? 'bg-tactical-danger/10 font-bold text-tactical-danger'
+                      : cell.isFastest
+                        ? 'font-bold text-tactical-green'
+                        : '',
+                  )}
+                  title={
+                    cell.isMistake && cell.ratioToAvg
+                      ? `慢于均值 ${Math.round((cell.ratioToAvg - 1) * 100)}%`
+                      : undefined
+                  }
+                >
+                  {formatDurationMs(cell.durationMs)}
+                  {cell.isFastest ? <span className="ml-1 text-xs">最快</span> : null}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function MistakeRadar({
+  splits,
+  legStats,
+}: {
+  splits: readonly RunSplitRow[];
+  legStats: readonly LegStatItem[];
+}) {
+  const [selectedRunId, setSelectedRunId] = useState<number | 'auto'>('auto');
+  const radar = useMemo(
+    () =>
+      buildMistakeRadar(
+        splits,
+        legStats,
+        selectedRunId === 'auto' ? undefined : selectedRunId,
+      ),
+    [splits, legStats, selectedRunId],
+  );
+  if (!radar || radar.axes.length === 0) {
+    return (
+      <p className="mt-3 rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+        暂无可用于失误雷达的分段样本。
+      </p>
+    );
+  }
+  const size = 240;
+  const center = size / 2;
+  const maxLoss = Math.max(...radar.axes.map((axis) => axis.lossRatio), 0.01);
+  const pointAt = (index: number, ratio: number): [number, number] => {
+    const angle = (Math.PI * 2 * index) / radar.axes.length - Math.PI / 2;
+    const radius = 18 + (ratio / maxLoss) * 76;
+    return [center + radius * Math.cos(angle), center + radius * Math.sin(angle)];
+  };
+  const polygonPoints = radar.axes
+    .map((axis, index) => pointAt(index, axis.lossRatio).map((n) => n.toFixed(1)).join(','))
+    .join(' ');
+  const topMistakes = [...radar.axes]
+    .filter((axis) => axis.lossMs > 0)
+    .sort((left, right) => right.lossMs - left.lossMs)
+    .slice(0, 3);
+  return (
+    <div className="mt-3 grid gap-3 rounded-xl border border-tactical-divider tac-glass-nested p-4 md:grid-cols-[260px_1fr]">
+      <div>
+        <label htmlFor="mistake-radar-run" className="text-xs font-bold text-tactical-muted">
+          选择选手
+        </label>
+        <select
+          id="mistake-radar-run"
+          value={selectedRunId === 'auto' ? 'auto' : String(selectedRunId)}
+          onChange={(event) =>
+            setSelectedRunId(event.target.value === 'auto' ? 'auto' : Number(event.target.value))
+          }
+          className="mt-1 min-h-9 w-full rounded-lg border border-tactical-border bg-transparent px-2 py-1 text-sm"
+        >
+          <option value="auto">自动（最佳名次）</option>
+          {splits.map((row) => (
+            <option key={row.run_id} value={row.run_id}>
+              #{row.bib} {row.player_name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <svg
+          data-testid="mistake-radar"
+          role="img"
+          aria-label={`失误雷达：${radar.playerName} 各赛段相对最快成绩的时间损失`}
+          viewBox={`0 0 ${size} ${size}`}
+          className="h-60 w-60 max-w-full"
+        >
+          {radar.axes.map((axis, index) => {
+            const [x, y] = pointAt(index, maxLoss);
+            const [labelX, labelY] = pointAt(index, maxLoss * 1.18);
+            return (
+              <g key={axis.legIndex}>
+                <line
+                  x1={center}
+                  y1={center}
+                  x2={x}
+                  y2={y}
+                  stroke="currentColor"
+                  strokeOpacity="0.2"
+                />
+                <text
+                  x={labelX}
+                  y={labelY}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fontSize="10"
+                  fill="currentColor"
+                  fillOpacity="0.75"
+                >
+                  {axis.legIndex}
+                </text>
+              </g>
+            );
+          })}
+          <polygon
+            points={polygonPoints}
+            fill="var(--tactical-accent, #10B981)"
+            fillOpacity="0.22"
+            stroke="var(--tactical-accent, #10B981)"
+            strokeWidth="2"
+          />
+          {radar.axes.map((axis, index) => {
+            const [x, y] = pointAt(index, axis.lossRatio);
+            return (
+              <circle
+                key={axis.legIndex}
+                cx={x}
+                cy={y}
+                r={axis.hasMistake ? 4.5 : 3}
+                fill={axis.hasMistake ? 'var(--tactical-danger, #EF4444)' : 'var(--tactical-accent, #10B981)'}
+              />
+            );
+          })}
+        </svg>
+        <p className="mt-2 text-sm text-tactical-muted">
+          当前选手：<strong className="text-tactical-ink">{radar.playerName}</strong>
+          {topMistakes.length > 0 ? (
+            <>
+              ；主要时间损失：
+              {topMistakes
+                .map((axis) => `第 ${axis.legIndex} 段 +${formatDurationMs(axis.lossMs)}`)
+                .join('、')}
+            </>
+          ) : (
+            '；各赛段均达到最快分段水平'
+          )}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export function PaceCard({
+  history,
+  legStats,
+}: {
+  history: EventHistory;
+  legStats: readonly LegStatItem[];
+}) {
+  return (
+    <Card
+      aria-labelledby="pace-card-title"
+      className="print:break-inside-avoid"
+      data-testid="pace-card"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 id="pace-card-title" className="text-lg font-bold">
+            分段配速参考卡（Pace Card）
+          </h2>
+          <p className="mt-1 text-xs leading-5 text-tactical-muted">
+            可打印赛前参考：按赛段列出距离、平均用时、平均配速与最快分段。
+          </p>
+        </div>
+        <Button
+          variant="secondary"
+          className="min-h-9 px-3 py-1.5 text-sm print:hidden"
+          disabled={legStats.length === 0}
+          onClick={() => window.print()}
+        >
+          打印 Pace Card
+        </Button>
+      </div>
+      <dl className="mt-3 grid gap-2 rounded-xl border border-tactical-divider tac-glass-nested p-3 text-sm sm:grid-cols-3">
+        <div>
+          <dt className="text-tactical-muted">赛事</dt>
+          <dd className="font-bold">{history.name}</dd>
+        </div>
+        <div>
+          <dt className="text-tactical-muted">路线总长</dt>
+          <dd className="font-bold tabular-nums">{formatMeters(history.total_distance_m)}</dd>
+        </div>
+        <div>
+          <dt className="text-tactical-muted">打卡点</dt>
+          <dd className="font-bold tabular-nums">{history.control_count} 个</dd>
+        </div>
+      </dl>
+      {legStats.length === 0 ? (
+        <p className="mt-3 rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+          暂无分段用时统计，无法生成配速参考卡。
+        </p>
+      ) : (
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-tactical-border text-tactical-muted">
+                <th scope="col" className="py-2 pr-4">
+                  赛段
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  区间
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  距离
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  平均用时
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  平均配速
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  最快分段
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  参考目标（平均 × 1.1）
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {legStats.map((leg) => (
+                <tr key={leg.leg_index} className="border-b border-tactical-divider last:border-b-0">
+                  <td className="py-2 pr-4 tabular-nums">{leg.leg_index}</td>
+                  <td className="py-2 pr-4">{formatLegInterval(leg, history.control_count)}</td>
+                  <td className="py-2 pr-4 tabular-nums">{formatMeters(leg.distance_m)}</td>
+                  <td className="py-2 pr-4 tabular-nums">{formatDurationMs(leg.avg_duration_ms)}</td>
+                  <td className="py-2 pr-4 tabular-nums">{formatPace(leg.avg_pace_sec_per_km)}</td>
+                  <td className="py-2 pr-4 tabular-nums">{formatDurationMs(leg.min_duration_ms)}</td>
+                  <td className="py-2 pr-4 tabular-nums">
+                    {typeof leg.avg_duration_ms === 'number' && Number.isFinite(leg.avg_duration_ms)
+                      ? formatDurationMs(Math.round(leg.avg_duration_ms * 1.1))
+                      : '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -982,6 +1515,13 @@ export function HistoryDetailPage() {
     return map;
   }, [allRuns]);
   const filteredRuns = useMemo(() => filterRunsByMode(allRuns, modeFilter), [allRuns, modeFilter]);
+  const legStats = useMemo(() => history?.leg_stats ?? [], [history]);
+  const perRunSplits = useMemo(() => history?.per_run_splits ?? [], [history]);
+  const filteredSplits = useMemo(() => {
+    if (modeFilter === 'ALL') return perRunSplits;
+    const allowedRunIds = new Set(filteredRuns.map((run) => run.run_id));
+    return perRunSplits.filter((row) => allowedRunIds.has(row.run_id));
+  }, [perRunSplits, filteredRuns, modeFilter]);
   const filteredEntries = useMemo(
     () => filterLeaderboardByMode(leaderboard, modeFilter),
     [leaderboard, modeFilter],
@@ -1016,6 +1556,20 @@ export function HistoryDetailPage() {
       setExportingCsv(false);
     }
   }, [history, reportFailure]);
+
+  const handleExportSplitsCsv = useCallback(() => {
+    if (!history) return;
+    const csv = buildSplitsCsv(filteredSplits);
+    if (!csv) {
+      setNotice('当前筛选下暂无可导出的分段明细。');
+      return;
+    }
+    triggerBlobDownload(
+      new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+      `event-${history.event_id}-splits.csv`,
+    );
+    setNotice('已导出分段 CSV。');
+  }, [history, filteredSplits]);
 
   const handleDownloadPoster = useCallback(async () => {
     if (!history) return;
@@ -1479,6 +2033,37 @@ export function HistoryDetailPage() {
                 />
               </Card>
             </div>
+
+            <Card aria-labelledby="history-split-matrix-title">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 id="history-split-matrix-title" className="text-lg font-bold">
+                    分段矩阵与失误雷达
+                  </h2>
+                  <p className="mt-1 text-xs leading-5 text-tactical-muted">
+                    逐选手对照各赛段用时；仅当该赛段样本 ≥ {SPLIT_MISTAKE_MIN_SAMPLES} 且慢于均值{' '}
+                    {Math.round((SPLIT_MISTAKE_RATIO - 1) * 100)}% 时标红提示失误。
+                  </p>
+                </div>
+                <Button
+                  variant="secondary"
+                  className="min-h-9 px-3 py-1.5 text-sm"
+                  disabled={filteredSplits.length === 0}
+                  onClick={handleExportSplitsCsv}
+                >
+                  <Download size={14} aria-hidden="true" />
+                  导出分段 CSV
+                </Button>
+              </div>
+              <SplitMatrixTable
+                splits={filteredSplits}
+                legStats={legStats}
+                controlCount={history.control_count}
+              />
+              <MistakeRadar splits={filteredSplits} legStats={legStats} />
+            </Card>
+
+            <PaceCard history={history} legStats={legStats} />
           </>
         ) : null}
       </div>
