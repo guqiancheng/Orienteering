@@ -51,9 +51,9 @@ def get_run(db: Session, run_id: int) -> Run:
     return run
 
 
-def get_event(db: Session, event_id: int) -> Event:
+def get_event(db: Session, event_id: int, *, include_deleted: bool = False) -> Event:
     event = db.get(Event, event_id)
-    if event is None:
+    if event is None or (not include_deleted and event.deleted_at is not None):
         raise ApiError(404, "EVENT_NOT_FOUND", f"Event {event_id} not found")
     return event
 

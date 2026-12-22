@@ -357,12 +357,63 @@ export interface paths {
         get: operations["getAdminEvent"];
         put?: never;
         post?: never;
-        /** Delete a draft event */
+        /** Soft-delete a draft event */
         delete: operations["deleteAdminEvent"];
         options?: never;
         head?: never;
         /** Update draft event metadata */
         patch: operations["updateAdminEvent"];
+        trace?: never;
+    };
+    "/api/v1/admin/events/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore a soft-deleted draft event */
+        post: operations["restoreAdminEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/events/{id}/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clone an event into a new draft event */
+        post: operations["cloneAdminEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/events/{id}/checkpoint-friction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Aggregate checkpoint friction from the cloned source event */
+        get: operations["getEventCheckpointFriction"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/admin/events/{id}/course": {
@@ -1534,6 +1585,7 @@ export interface components {
         AdminEventListResponse: {
             /** Items */
             items: components["schemas"]["AdminEventSummary"][];
+            counts?: components["schemas"]["EventStatusCounts"];
         };
         /** AdminEventSummary */
         AdminEventSummary: {
@@ -1547,6 +1599,9 @@ export interface components {
             /** Gps Radius M */
             gps_radius_m: number;
             map_mode: components["schemas"]["MapMode"];
+            format_tag?: components["schemas"]["EventFormatTag"];
+            /** Cloned From Event Id */
+            cloned_from_event_id?: number | null;
             /** Total Distance M */
             total_distance_m?: number | null;
             /**
@@ -1593,6 +1648,8 @@ export interface components {
             published_at?: number | null;
             /** Ended At */
             ended_at?: number | null;
+            /** Deleted At */
+            deleted_at?: number | null;
         };
         /** AdminLoginRequest */
         AdminLoginRequest: {
@@ -2093,6 +2150,56 @@ export interface components {
             /** Survey Point Id */
             survey_point_id?: number | null;
         };
+        /** CheckpointFrictionItem */
+        CheckpointFrictionItem: {
+            /** Seq */
+            seq: number;
+            /** Code */
+            code?: string | null;
+            /**
+             * Total Attempts
+             * @default 0
+             */
+            total_attempts: number;
+            /**
+             * Gps Fail Rate
+             * @default 0
+             */
+            gps_fail_rate: number;
+            /**
+             * Retake Count
+             * @default 0
+             */
+            retake_count: number;
+            /**
+             * Missing Rate
+             * @default 0
+             */
+            missing_rate: number;
+            /**
+             * Appeal Count
+             * @default 0
+             */
+            appeal_count: number;
+            /** @default OK */
+            level: components["schemas"]["CheckpointFrictionLevel"];
+            /** Advice */
+            advice?: string | null;
+        };
+        /**
+         * CheckpointFrictionLevel
+         * @enum {string}
+         */
+        CheckpointFrictionLevel: "OK" | "WARNING" | "HIGH";
+        /** CheckpointFrictionResponse */
+        CheckpointFrictionResponse: {
+            /** Event Id */
+            event_id: number;
+            /** Source Event Id */
+            source_event_id?: number | null;
+            /** Items */
+            items?: components["schemas"]["CheckpointFrictionItem"][];
+        };
         /**
          * CheckpointKind
          * @enum {string}
@@ -2294,6 +2401,7 @@ export interface components {
             max_runners: number;
             /** @default ONLINE */
             map_mode: components["schemas"]["MapMode"];
+            format_tag?: components["schemas"]["EventFormatTag"];
         };
         /**
          * DeleteAthleteTracksResponse
@@ -2583,6 +2691,9 @@ export interface components {
             /** Gps Radius M */
             gps_radius_m: number;
             map_mode: components["schemas"]["MapMode"];
+            format_tag?: components["schemas"]["EventFormatTag"];
+            /** Cloned From Event Id */
+            cloned_from_event_id?: number | null;
             basemap_meta?: components["schemas"]["BasemapMeta"] | null;
             image_meta?: components["schemas"]["ImageMapMeta"] | null;
             distance_style?: components["schemas"]["DistanceStyle"] | null;
@@ -2621,9 +2732,16 @@ export interface components {
             published_at?: number | null;
             /** Ended At */
             ended_at?: number | null;
+            /** Deleted At */
+            deleted_at?: number | null;
             /** Checkpoints */
             checkpoints?: components["schemas"]["CheckpointResponse"][];
         };
+        /**
+         * EventFormatTag
+         * @enum {string}
+         */
+        EventFormatTag: "STANDARD" | "MICRO" | "SCORE" | "NIGHT";
         /** EventHistoryResponse */
         EventHistoryResponse: {
             /** Event Id */
@@ -2741,6 +2859,34 @@ export interface components {
          * @enum {string}
          */
         EventStatus: "DRAFT" | "PUBLISHED" | "ENDED";
+        /** EventStatusCounts */
+        EventStatusCounts: {
+            /**
+             * Active Total
+             * @default 0
+             */
+            active_total: number;
+            /**
+             * Published
+             * @default 0
+             */
+            published: number;
+            /**
+             * Draft
+             * @default 0
+             */
+            draft: number;
+            /**
+             * Ended
+             * @default 0
+             */
+            ended: number;
+            /**
+             * Deleted
+             * @default 0
+             */
+            deleted: number;
+        };
         /**
          * ExitIntent
          * @enum {string}
@@ -4386,6 +4532,7 @@ export interface components {
             admin_pin?: string | null;
             /** Max Runners */
             max_runners?: number | null;
+            format_tag?: components["schemas"]["EventFormatTag"] | null;
         };
         /** UpdateImageMarkersRequest */
         UpdateImageMarkersRequest: {
@@ -6082,6 +6229,7 @@ export interface operations {
         parameters: {
             query?: {
                 status?: components["schemas"]["EventStatus"] | null;
+                deleted_only?: boolean;
             };
             header?: never;
             path?: never;
@@ -6406,6 +6554,234 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EventDetailResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    restoreAdminEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventDetailResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    cloneAdminEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventDetailResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getEventCheckpointFriction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckpointFrictionResponse"];
                 };
             };
             /** @description Authentication required or invalid token */
@@ -6866,7 +7242,9 @@ export interface operations {
     };
     getEventRoutePreviewMap: {
         parameters: {
-            query?: never;
+            query?: {
+                basemap_only?: boolean;
+            };
             header?: never;
             path: {
                 id: number;

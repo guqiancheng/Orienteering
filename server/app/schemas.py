@@ -71,6 +71,19 @@ class MapMode(StrEnum):
     IMAGE = "IMAGE"
 
 
+class EventFormatTag(StrEnum):
+    STANDARD = "STANDARD"
+    MICRO = "MICRO"
+    SCORE = "SCORE"
+    NIGHT = "NIGHT"
+
+
+class CheckpointFrictionLevel(StrEnum):
+    OK = "OK"
+    WARNING = "WARNING"
+    HIGH = "HIGH"
+
+
 class CheckpointKind(StrEnum):
     START = "START"
     CONTROL = "CONTROL"
@@ -379,6 +392,14 @@ class CheckpointResponse(BaseModel):
     bound_survey_point_id: int | None = None
 
 
+class EventStatusCounts(BaseModel):
+    active_total: int = 0
+    published: int = 0
+    draft: int = 0
+    ended: int = 0
+    deleted: int = 0
+
+
 class AdminEventSummary(BaseModel):
     id: int
     name: str
@@ -386,6 +407,8 @@ class AdminEventSummary(BaseModel):
     join_code: str | None = None
     gps_radius_m: int
     map_mode: MapMode
+    format_tag: EventFormatTag = Field(default_factory=lambda: EventFormatTag.STANDARD)
+    cloned_from_event_id: int | None = None
     total_distance_m: float | None = None
     control_count: int = 0
     course_revision: int
@@ -400,10 +423,12 @@ class AdminEventSummary(BaseModel):
     created_at: int
     published_at: int | None = None
     ended_at: int | None = None
+    deleted_at: int | None = None
 
 
 class AdminEventListResponse(BaseModel):
     items: list[AdminEventSummary]
+    counts: EventStatusCounts = Field(default_factory=EventStatusCounts)
 
 
 class CreateEventRequest(BaseModel):
@@ -414,6 +439,7 @@ class CreateEventRequest(BaseModel):
     #: Chosen once at creation: ONLINE goes straight to AMap picking, IMAGE
     #: imports a base/finished picture first. Defaults to the legacy ONLINE mode.
     map_mode: MapMode = MapMode.ONLINE
+    format_tag: EventFormatTag = Field(default_factory=lambda: EventFormatTag.STANDARD)
 
 
 class UpdateEventRequest(BaseModel):
@@ -421,6 +447,7 @@ class UpdateEventRequest(BaseModel):
     gps_radius_m: int | None = Field(default=None, ge=5, le=100)
     admin_pin: str | None = Field(default=None, min_length=4, max_length=32)
     max_runners: int | None = Field(default=None, ge=1, le=50)
+    format_tag: EventFormatTag | None = None
 
 
 class EventDetailResponse(BaseModel):
@@ -431,6 +458,8 @@ class EventDetailResponse(BaseModel):
     join_code: str | None = None
     gps_radius_m: int
     map_mode: MapMode
+    format_tag: EventFormatTag = Field(default_factory=lambda: EventFormatTag.STANDARD)
+    cloned_from_event_id: int | None = None
     basemap_meta: BasemapMeta | None = None
     #: IMAGE-mode fields. They stay ``None`` for ONLINE events, which keeps the
     #: AMap response byte-for-byte additive-only (old clients ignore them).
@@ -448,7 +477,26 @@ class EventDetailResponse(BaseModel):
     created_at: int
     published_at: int | None = None
     ended_at: int | None = None
+    deleted_at: int | None = None
     checkpoints: list[CheckpointResponse] = Field(default_factory=list)
+
+
+class CheckpointFrictionItem(BaseModel):
+    seq: int
+    code: str | None = None
+    total_attempts: int = 0
+    gps_fail_rate: float = 0.0
+    retake_count: int = 0
+    missing_rate: float = 0.0
+    appeal_count: int = 0
+    level: CheckpointFrictionLevel = CheckpointFrictionLevel.OK
+    advice: str | None = None
+
+
+class CheckpointFrictionResponse(BaseModel):
+    event_id: int
+    source_event_id: int | None = None
+    items: list[CheckpointFrictionItem] = Field(default_factory=list)
 
 
 class DeleteEventResponse(BaseModel):

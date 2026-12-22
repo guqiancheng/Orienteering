@@ -39,6 +39,10 @@ class Event(Base):
         CheckConstraint("max_runners >= 1", name="ck_events_max_runners"),
         CheckConstraint("course_revision >= 1", name="ck_events_course_revision"),
         CheckConstraint("state_version >= 0", name="ck_events_state_version"),
+        CheckConstraint(
+            "format_tag IN ('STANDARD', 'MICRO', 'SCORE', 'NIGHT')",
+            name="ck_events_format_tag",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -69,6 +73,18 @@ class Event(Base):
     #: Whether an ENDED event may still be reused for post-event training.
     allow_post_event_training: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="1"
+    )
+    #: Soft-delete timestamp (UTC ms). ``NULL`` means active / visible.
+    deleted_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+    #: Format classification metadata (no change to core scoring/rules engine).
+    format_tag: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="STANDARD", server_default="STANDARD"
+    )
+    #: Optional source event id when created via one-click clone.
+    cloned_from_event_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("events.id", ondelete="SET NULL", name="fk_events_cloned_from_event_id"),
+        nullable=True,
     )
 
     checkpoints: Mapped[list[Checkpoint]] = relationship(

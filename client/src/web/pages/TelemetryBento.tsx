@@ -257,8 +257,8 @@ export function TelemetryBento({
         <MetricTile label="最快配速" value={formatTelemetryPace(summary?.fastest_pace_sec_per_km ?? null)}
           unit="min/km" hint={summary?.leader_bib ? `领先号牌 #${summary.leader_bib}` : undefined} />
         <MetricTile label="近 10 分钟冲线" value={summary?.recent_10m_finishes ?? '—'} tone="green" />
-        <MetricTile label="待人工裁决申诉" value={summary?.pending_appeals_count ?? '—'}
-          hint={summary ? `待核时 ${summary.pending_clock_reviews_count} 人` : undefined} tone="amber" />
+        <MetricTile label="待人工裁决申诉" value={summary?.pending_appeals_count ?? '—'} tone="amber" />
+        <MetricTile label="待核时人数" value={summary?.pending_clock_reviews_count ?? '—'} unit="人" tone="amber" />
       </div>
     </section>
   );

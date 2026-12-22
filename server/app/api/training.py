@@ -102,7 +102,11 @@ def list_training_courses(request: Request, db: Db) -> TrainingCourseListRespons
     events = list(
         db.scalars(
             select(Event)
-            .where(Event.status == "ENDED", Event.allow_post_event_training.is_(True))
+            .where(
+                Event.status == "ENDED",
+                Event.allow_post_event_training.is_(True),
+                Event.deleted_at.is_(None),
+            )
             .order_by(Event.ended_at.desc(), Event.id.desc())
         ).all()
     )
