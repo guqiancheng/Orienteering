@@ -931,7 +931,7 @@ export function MistakeRadar({
                 backgroundColor: 'color-mix(in srgb, var(--tactical-accent, #10B981) 22%, transparent)',
               }}
             />
-            当前选手（相对最快基准损耗）
+            当前选手（越靠中心损耗越小）
           </li>
           <li className="inline-flex items-center gap-2">
             <span
@@ -1063,14 +1063,14 @@ export function MistakeRadar({
                 相对全场均值多耗 +{formatDurationMs(summary.totalLostToAvgMs)}
               </dd>
             </div>
-            <div className="rounded-lg border border-tactical-divider tac-control-surface p-2.5">
+            <div className="min-w-0 rounded-lg border border-tactical-divider tac-control-surface p-2.5">
               <dt className="text-xs text-tactical-muted">相对效率 / 综合稳定性</dt>
               <dd className="mt-0.5 text-lg font-bold tabular-nums text-tactical-ink">
                 {formatScore(summary.relativeEfficiency, '%')} ·{' '}
                 {formatScore(summary.stabilityScore, '')}
               </dd>
-              <dd className="text-xs text-tactical-muted">
-                效率 = 最快基准和 / 本人总用时；稳定性随各段偏离均值波动增大而降低
+              <dd className="text-xs leading-relaxed text-tactical-muted break-words">
+                效率 = 最快基准和 / 本人总用时；稳定性越高表示各段波动越小
               </dd>
             </div>
             <div className="rounded-lg border border-tactical-divider tac-control-surface p-2.5">

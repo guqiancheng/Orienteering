@@ -748,7 +748,7 @@ export function EventNewPage() {
         onOpenChange={setLibraryOpen}
         title="从线上底图库挑选"
         description={`选择一张已保存到服务器的底图，创建赛事草稿时将自动绑定（当前底图类型：${RENDER_MODE_LABELS[renderMode]}）。`}
-        className="w-full max-w-2xl"
+        className="w-full max-w-4xl"
       >
         <div className="grid gap-3">
           <div role="group" aria-label="底图类型筛选" className="flex flex-wrap items-center gap-2">
@@ -790,7 +790,7 @@ export function EventNewPage() {
                 : '该类型下暂无底图，请切换筛选条件或先到「制图台」保存。'}
             </p>
           ) : (
-            <div className="grid max-h-[46vh] gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
+            <div className="grid max-h-[54vh] gap-3 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
               {filteredAssets.map((asset) => (
                 <article
                   key={asset.id}

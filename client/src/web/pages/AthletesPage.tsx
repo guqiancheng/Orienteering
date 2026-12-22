@@ -1231,29 +1231,29 @@ export function AthletesPage() {
                 <table className="w-full border-collapse text-left text-sm">
                   <thead>
                     <tr className="border-b border-tactical-border text-tactical-muted">
-                      <th scope="col" className="py-2 pr-4">
+                      <th scope="col" className="w-[10%] whitespace-nowrap py-2.5 pr-4">
                         队员编号
                       </th>
-                      <th scope="col" className="py-2 pr-4">
+                      <th scope="col" className="w-[11%] whitespace-nowrap py-2.5 pr-4">
                         姓名
                       </th>
-                      <th scope="col" className="py-2 pr-4">
+                      <th scope="col" className="w-[14%] whitespace-nowrap py-2.5 pr-4">
                         组别
                       </th>
-                      <th scope="col" className="py-2 pr-4">
+                      <th scope="col" className="w-[11%] whitespace-nowrap py-2.5 pr-4">
                         状态
                       </th>
                       <th
                         scope="col"
-                        className="py-2 pr-4"
+                        className="w-[9%] whitespace-nowrap py-2.5 pr-4 text-xs font-medium"
                         title="每次重置口令或停用账号时自动递增，用于使旧设备登录会话失效"
                       >
                         会话版本
                       </th>
-                      <th scope="col" className="py-2 pr-4">
+                      <th scope="col" className="w-[19%] whitespace-nowrap py-2.5 pr-4">
                         更新时间
                       </th>
-                      <th scope="col" className="py-2 pr-4">
+                      <th scope="col" className="whitespace-nowrap py-2.5 text-right">
                         操作
                       </th>
                     </tr>
@@ -1265,20 +1265,29 @@ export function AthletesPage() {
                         <tr
                           key={athlete.id}
                           data-athlete-id={athlete.id}
-                          className="border-b border-tactical-divider last:border-b-0"
+                          className="border-b border-tactical-divider transition-colors last:border-b-0 hover:bg-tactical-surface-hover/50"
                         >
-                          <th scope="row" className="py-3 pr-4 text-left align-top font-bold tracking-wide">
+                          <th scope="row" className="whitespace-nowrap py-3 pr-4 text-left align-middle font-bold tracking-wide">
                             {athlete.member_code}
                           </th>
-                          <td className="py-3 pr-4 align-top">{athlete.name}</td>
-                          <td className="py-3 pr-4 align-top">{athlete.group_name ?? '—'}</td>
-                          <td className="py-3 pr-4 align-top">
+                          <td className="whitespace-nowrap py-3 pr-4 align-middle">{athlete.name}</td>
+                          <td className="whitespace-nowrap py-3 pr-4 align-middle">{athlete.group_name ?? '—'}</td>
+                          <td className="whitespace-nowrap py-3 pr-4 align-middle">
                             <AthleteStatusBadge athlete={athlete} />
                           </td>
-                          <td className="py-3 pr-4 align-top tabular-nums">v{athlete.token_version}</td>
-                          <td className="py-3 pr-4 align-top">{formatTimestamp(athlete.updated_at)}</td>
-                          <td className="py-3 pr-4 align-top">
-                            <div className="flex flex-wrap items-center gap-2">
+                          <td className="whitespace-nowrap py-3 pr-4 align-middle">
+                            <span
+                              className="inline-block rounded bg-tactical-surface-muted/60 px-1.5 py-0.5 text-xs tabular-nums text-tactical-muted"
+                              title="会话版本号（重置口令或停用后递增）"
+                            >
+                              v{athlete.token_version}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap py-3 pr-4 align-middle tabular-nums text-tactical-muted">
+                            {formatTimestamp(athlete.updated_at)}
+                          </td>
+                          <td className="py-3 text-right align-middle">
+                            <div className="flex flex-wrap items-center justify-end gap-2 lg:flex-nowrap">
                               <Link
                                 to={athleteHistoryPath(athlete.id)}
                                 className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-tactical-border px-2.5 py-1 text-xs font-bold text-tactical-accent transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"

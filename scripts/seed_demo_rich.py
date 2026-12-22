@@ -162,11 +162,23 @@ def seed_athletes(db: Session, athlete_pin: str) -> dict[str, Athlete]:
     return result
 
 
+DEMO_MAPS_DIR = Path(__file__).resolve().parent / "assets" / "demo_maps"
+
+
 def seed_map_library(db: Session, storage: LocalDiskStorage) -> list[MapLibraryAsset]:
     specs = [
-        (f"{DEMO_MAP_PREFIX}奥森南园·标准底图", "BASE_MAP", "demo_aosen_base.png", (236, 248, 240), (34, 150, 94)),
-        (f"{DEMO_MAP_PREFIX}北校区·冲刺成图", "FINISHED_MAP", "demo_campus_finished.png", (240, 244, 252), (166, 38, 164)),
-        (f"{DEMO_MAP_PREFIX}西山公园·林地底图", "BASE_MAP", "demo_xishan_base.png", (248, 244, 232), (180, 120, 48)),
+        # 6 × 纯净底图（BASE_MAP）
+        (f"{DEMO_MAP_PREFIX}西山公园·山地等高线底图", "BASE_MAP", "demo_xishan_base.png", (248, 244, 232), (180, 120, 48)),
+        (f"{DEMO_MAP_PREFIX}香山北坡·陡坡冲沟底图", "BASE_MAP", "demo_xiangshan_base.png", (244, 246, 231), (156, 102, 42)),
+        (f"{DEMO_MAP_PREFIX}百望山·森林山脊底图", "BASE_MAP", "demo_baiwangshan_base.png", (240, 248, 236), (34, 150, 94)),
+        (f"{DEMO_MAP_PREFIX}八大处·双峰鞍部底图", "BASE_MAP", "demo_badachu_base.png", (244, 246, 232), (168, 106, 42)),
+        (f"{DEMO_MAP_PREFIX}鹫峰·坡地山咀底图", "BASE_MAP", "demo_jiufeng_base.png", (249, 245, 232), (176, 112, 40)),
+        (f"{DEMO_MAP_PREFIX}凤凰岭·花岗岩峡谷底图", "BASE_MAP", "demo_fenghuangling_base.png", (250, 246, 234), (162, 92, 34)),
+        # 4 × 成品图（FINISHED_MAP）
+        (f"{DEMO_MAP_PREFIX}蟒山森林·长距离越野成图", "FINISHED_MAP", "demo_mangshan_finished.png", (242, 246, 234), (166, 38, 164)),
+        (f"{DEMO_MAP_PREFIX}妙峰山·山地中距离成图", "FINISHED_MAP", "demo_miaofengshan_finished.png", (248, 244, 232), (166, 38, 164)),
+        (f"{DEMO_MAP_PREFIX}杭州西湖·宝石山冲刺成图", "FINISHED_MAP", "demo_westlake_finished.png", (240, 248, 246), (166, 38, 164)),
+        (f"{DEMO_MAP_PREFIX}南京紫金山·经典接力成图", "FINISHED_MAP", "demo_zijinshan_finished.png", (244, 248, 234), (166, 38, 164)),
     ]
     assets: list[MapLibraryAsset] = []
     for name, render_mode, filename, bg, accent in specs:
@@ -174,7 +186,11 @@ def seed_map_library(db: Session, storage: LocalDiskStorage) -> list[MapLibraryA
         if existing is not None:
             assets.append(existing)
             continue
-        png = _make_synthetic_map_png(name, f"模式：{render_mode} · 1400×1000 本地合成占位", bg, accent)
+        asset_path = DEMO_MAPS_DIR / filename
+        if asset_path.is_file():
+            png = asset_path.read_bytes()
+        else:
+            png = _make_synthetic_map_png(name, f"模式：{render_mode} · 1400×1000 本地合成占位", bg, accent)
         key = f"media/map_library/{uuid.uuid4().hex}.png"
         storage.put_bytes_atomic(key, png)
         asset = MapLibraryAsset(
@@ -929,7 +945,9 @@ def main() -> None:
         print("全场景演示数据写入完成：")
         print(f"  数据目录：{data_dir}")
         print(f"  队员账号：{len(athletes)} 人（启用与停用混合，默认口令：{args.athlete_pin}）")
-        print(f"  地图库资产：{len(assets)} 张（BASE_MAP × 2 / FINISHED_MAP × 1）")
+        base_count = sum(1 for asset in assets if asset.render_mode == "BASE_MAP")
+        finished_count = sum(1 for asset in assets if asset.render_mode == "FINISHED_MAP")
+        print(f"  地图库资产：{len(assets)} 张（BASE_MAP × {base_count} / FINISHED_MAP × {finished_count}）")
         print(f"  id={pub_event.id} {pub_event.name} PUBLISHED join_code={pub_code} url={join_url(args.public_base_url, pub_code)}")
         print(f"  id={ended_event.id} {ended_event.name} ENDED 14人（8队员+6轻量，含GPS轨迹热力）")
         print(f"  id={score_event.id} {score_event.name} ENDED 9人（8队员+1轻量，历史趋势数据）")
