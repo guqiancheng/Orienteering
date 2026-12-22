@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { fetchEventRoutePreviewMap, type AdminEventDetail } from './adminApi';
 import { formatMeters } from './view';
 
@@ -35,10 +35,24 @@ export function RoutePreview({ event }: { event: AdminEventDetail }) {
   const known = points.filter((point): point is Point => point !== null);
   const [mapUrl, setMapUrl] = useState<string | null>(null);
   const [fit, setFit] = useState<RoutePreviewFit>('meet');
+  const [pan, setPan] = useState({ x: 50, y: 50 });
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    panX: number;
+    panY: number;
+    width: number;
+    height: number;
+  } | null>(null);
 
   useEffect(() => {
     setMapUrl(null);
     setFit('meet');
+    setPan({ x: 50, y: 50 });
+    setDragging(false);
+    dragRef.current = null;
     if (event.map_mode !== 'ONLINE' || known.length === 0) return undefined;
 
     let cancelled = false;
@@ -58,6 +72,43 @@ export function RoutePreview({ event }: { event: AdminEventDetail }) {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [event.id, event.map_mode, event.course_revision, known.length]);
+
+  const clampPct = (value: number) => Math.max(0, Math.min(100, value));
+
+  const onStagePointerDown = (pointerEvent: ReactPointerEvent<HTMLImageElement>) => {
+    if (fit !== 'slice' || pointerEvent.button !== 0) return;
+    const rect = pointerEvent.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    dragRef.current = {
+      pointerId: pointerEvent.pointerId,
+      startX: pointerEvent.clientX,
+      startY: pointerEvent.clientY,
+      panX: pan.x,
+      panY: pan.y,
+      width: rect.width,
+      height: rect.height,
+    };
+    pointerEvent.currentTarget.setPointerCapture(pointerEvent.pointerId);
+    setDragging(true);
+  };
+
+  const onStagePointerMove = (pointerEvent: ReactPointerEvent<HTMLImageElement>) => {
+    const state = dragRef.current;
+    if (!state || state.pointerId !== pointerEvent.pointerId) return;
+    const dxPct = ((pointerEvent.clientX - state.startX) / state.width) * 100;
+    const dyPct = ((pointerEvent.clientY - state.startY) / state.height) * 100;
+    setPan({
+      x: clampPct(state.panX - dxPct),
+      y: clampPct(state.panY - dyPct),
+    });
+  };
+
+  const onStagePointerEnd = (pointerEvent: ReactPointerEvent<HTMLImageElement>) => {
+    const state = dragRef.current;
+    if (!state || state.pointerId !== pointerEvent.pointerId) return;
+    dragRef.current = null;
+    setDragging(false);
+  };
 
   return (
     <section aria-labelledby="route-preview-title" className="grid gap-3">
@@ -96,20 +147,44 @@ export function RoutePreview({ event }: { event: AdminEventDetail }) {
           <img
             src={mapUrl}
             alt={`路线高德底图预览，共 ${known.length} 个点`}
+            draggable={false}
+            onPointerDown={onStagePointerDown}
+            onPointerMove={onStagePointerMove}
+            onPointerUp={onStagePointerEnd}
+            onPointerCancel={onStagePointerEnd}
             className={
               fit === 'meet'
-                ? 'relative mx-auto block w-full object-contain'
-                : 'relative block h-full w-full object-cover'
+                ? 'relative mx-auto block w-full select-none object-contain'
+                : `relative block h-full w-full select-none touch-none object-cover ${
+                    dragging ? 'cursor-grabbing' : 'cursor-grab'
+                  }`
             }
-            style={fit === 'meet' ? { maxHeight: 460 } : undefined}
+            style={
+              fit === 'meet'
+                ? { maxHeight: 460 }
+                : { objectPosition: `${pan.x.toFixed(1)}% ${pan.y.toFixed(1)}%` }
+            }
           />
+          {fit === 'slice' ? (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-2 left-2 z-10 rounded-md border border-tactical-border/70 bg-black/55 px-2 py-0.5 text-[11px] font-medium text-white/90"
+            >
+              拖动平移查看边缘
+            </span>
+          ) : null}
           <button
             type="button"
             data-testid="route-preview-fit-toggle"
             aria-label={
               fit === 'meet' ? '当前：完整适应，点击切换为铺满视口' : '当前：铺满视口，点击切换为完整适应'
             }
-            onClick={() => setFit((current) => (current === 'meet' ? 'slice' : 'meet'))}
+            onClick={() => {
+              setPan({ x: 50, y: 50 });
+              setDragging(false);
+              dragRef.current = null;
+              setFit((current) => (current === 'meet' ? 'slice' : 'meet'));
+            }}
             className="absolute right-2 top-2 z-10 rounded-md border border-tactical-border tac-control-surface px-2 py-1 text-xs font-bold text-tactical-ink hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
           >
             {fit === 'meet' ? '铺满视口' : '完整适应'}
