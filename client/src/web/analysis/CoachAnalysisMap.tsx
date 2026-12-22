@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { fetchEventBasemapForAnalysis } from '../pages/adminApi';
 import {
   buildHeatmapCells,
@@ -31,6 +31,77 @@ function lngLatToWebMercatorPixel(lng: number, lat: number, wmZoom: number): { x
   const x = ((lng + 180) / 360) * worldPx;
   const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * worldPx;
   return { x, y };
+}
+
+type MapFit = 'meet' | 'slice';
+
+/** 叠图舞台：底层同源底图放大模糊衬底 + 前景完整 svg（投影坐标系不变），右上角切换适应方式。 */
+function MapStage({
+  bgUrl,
+  viewWidth,
+  viewHeight,
+  ariaLabel,
+  fit,
+  onFitChange,
+  overlay,
+  children,
+}: {
+  bgUrl: string | null;
+  viewWidth: number;
+  viewHeight: number;
+  ariaLabel: string;
+  fit: MapFit;
+  onFitChange: (next: MapFit) => void;
+  overlay?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className="relative w-full overflow-hidden rounded-xl border border-tactical-border tac-glass-nested"
+      style={{ aspectRatio: `${viewWidth} / ${viewHeight}`, maxHeight: 640 }}
+    >
+      <div
+        aria-hidden="true"
+        data-testid="coach-analysis-backdrop"
+        className="pointer-events-none absolute inset-0"
+        style={
+          bgUrl
+            ? {
+                backgroundImage: `url("${bgUrl}")`,
+                backgroundSize: 'cover',
+                backgroundPosition: 'center',
+                filter: 'blur(18px) saturate(0.9)',
+                transform: 'scale(1.2)',
+                opacity: 0.55,
+              }
+            : {
+                backgroundImage:
+                  'linear-gradient(var(--tactical-border) 1px, transparent 1px), linear-gradient(90deg, var(--tactical-border) 1px, transparent 1px)',
+                backgroundSize: '24px 24px',
+                opacity: 0.35,
+              }
+        }
+      />
+      <svg
+        viewBox={`0 0 ${viewWidth} ${viewHeight}`}
+        preserveAspectRatio={`xMidYMid ${fit}`}
+        role="img"
+        aria-label={ariaLabel}
+        className="relative block h-full w-full"
+      >
+        {children}
+      </svg>
+      <button
+        type="button"
+        aria-pressed={fit === 'slice'}
+        onClick={() => onFitChange(fit === 'meet' ? 'slice' : 'meet')}
+        className="absolute right-2 top-2 z-10 rounded-md border border-tactical-border tac-control-surface px-2 py-1 text-xs font-bold text-tactical-ink hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+      >
+        {fit === 'meet' ? '铺满视口' : '完整适应'}
+      </button>
+      {overlay}
+    </div>
+  );
 }
 
 export interface CoachAnalysisMapProps {
@@ -125,6 +196,7 @@ export function CoachAnalysisMap({
   const registration = analysis.registration ?? null;
   const registrationSummary = describeRegistration(mapMode, registration);
 
+  const [fit, setFit] = useState<MapFit>('meet');
   const [onlineBasemap, setOnlineBasemap] = useState<{
     url: string;
     centerLng: number;
@@ -176,14 +248,14 @@ export function CoachAnalysisMap({
           data-testid="coach-analysis-map"
           data-map-mode="IMAGE"
         >
-          <div className="relative overflow-hidden rounded-xl border border-tactical-border tac-glass-nested">
-            <svg
-              viewBox={`0 0 ${projector.viewWidth} ${projector.viewHeight}`}
-              role="img"
-              aria-label="IMAGE 像素配准后的热力网格与轨迹叠图"
-              className="block h-auto w-full"
-              style={{ maxHeight: 560 }}
-            >
+          <MapStage
+            bgUrl={imageUrl}
+            viewWidth={projector.viewWidth}
+            viewHeight={projector.viewHeight}
+            ariaLabel="IMAGE 像素配准后的热力网格与轨迹叠图"
+            fit={fit}
+            onFitChange={setFit}
+          >
               {imageUrl ? (
                 <image
                   href={imageUrl}
@@ -268,8 +340,7 @@ export function CoachAnalysisMap({
                 width={projector.viewWidth}
                 height={projector.viewHeight}
               />
-            </svg>
-          </div>
+          </MapStage>
           <MapLegend showRegistration />
           <p className="text-xs leading-5 text-tactical-muted">
             IMAGE 底图按服务端像素配准矩阵叠加；预览轨迹为服务端抽稀结果，完整分段需按需加载。
@@ -286,14 +357,22 @@ export function CoachAnalysisMap({
         data-testid="coach-analysis-map"
         data-map-mode="IMAGE-DEGRADED"
       >
-        <div className="relative overflow-hidden rounded-xl border border-tactical-border tac-glass-nested">
-          <svg
-            viewBox={`0 0 ${width} ${height}`}
-            role="img"
-            aria-label="IMAGE 配准降级：仅展示图片底图与点位"
-            className="block h-auto w-full"
-            style={{ maxHeight: 560 }}
-          >
+        <MapStage
+          bgUrl={imageUrl}
+          viewWidth={width}
+          viewHeight={height}
+          ariaLabel="IMAGE 配准降级：仅展示图片底图与点位"
+          fit={fit}
+          onFitChange={setFit}
+          overlay={
+            <p
+              data-testid="analysis-degraded-notice"
+              className="absolute inset-x-3 bottom-3 rounded-lg border border-tactical-amber tac-control-surface px-3 py-2 text-xs leading-5 font-bold text-tactical-amber"
+            >
+              {registrationSummary.summary} 当前仅展示底图与点位，不叠加轨迹层。
+            </p>
+          }
+        >
             {imageUrl ? (
               <image
                 href={imageUrl}
@@ -307,14 +386,7 @@ export function CoachAnalysisMap({
               <rect x={0} y={0} width={width} height={height} fill="var(--tactical-surface-2)" />
             )}
             <CheckpointMarkers checkpoints={event?.checkpoints} width={width} height={height} />
-          </svg>
-          <p
-            data-testid="analysis-degraded-notice"
-            className="absolute inset-x-3 bottom-3 rounded-lg border border-tactical-amber tac-control-surface px-3 py-2 text-xs leading-5 font-bold text-tactical-amber"
-          >
-            {registrationSummary.summary} 当前仅展示底图与点位，不叠加轨迹层。
-          </p>
-        </div>
+        </MapStage>
         <MapLegend showRegistration />
       </div>
     );
@@ -343,14 +415,14 @@ export function CoachAnalysisMap({
   const checkpointRadius = onlineBasemap ? 14 : 2.2;
   return (
     <div className="grid gap-3" data-testid="coach-analysis-map" data-map-mode="ONLINE">
-      <div className="relative overflow-hidden rounded-xl border border-tactical-border tac-glass-nested">
-        <svg
-          viewBox={`0 0 ${viewWidth} ${viewHeight}`}
-          role="img"
-          aria-label={onlineBasemap ? '在线模式高德底图与热力网格轨迹叠图' : '在线模式热力网格与轨迹示意叠图'}
-          className="block h-auto w-full"
-          style={{ maxHeight: 560 }}
-        >
+      <MapStage
+        bgUrl={onlineBasemap?.url ?? null}
+        viewWidth={viewWidth}
+        viewHeight={viewHeight}
+        ariaLabel={onlineBasemap ? '在线模式高德底图与热力网格轨迹叠图' : '在线模式热力网格与轨迹示意叠图'}
+        fit={fit}
+        onFitChange={setFit}
+      >
           {onlineBasemap ? (
             <image
               href={onlineBasemap.url}
@@ -440,8 +512,7 @@ export function CoachAnalysisMap({
               />
             );
           })}
-        </svg>
-      </div>
+      </MapStage>
       <MapLegend showRegistration={false} />
       <p className="text-xs leading-5 text-tactical-muted">
         {onlineBasemap

@@ -44,7 +44,8 @@
   font-family: var(--ui);
   color: var(--ink);
   background: var(--bg);
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
 .ms-root,
@@ -92,13 +93,13 @@
   flex-wrap: wrap;
 }
 .ms-root .topbar-main {
-  min-height: 46px;
+  min-height: 50px;
   padding-top: 5px;
   padding-bottom: 5px;
   gap: 10px;
 }
 .ms-root .topbar-tools {
-  min-height: 42px;
+  min-height: 46px;
   padding-top: 4px;
   padding-bottom: 4px;
   border-top: 1px solid var(--line-soft);
@@ -126,7 +127,7 @@
     0 0 14px var(--accent-soft);
 }
 .ms-root .brand-title {
-  font-size: 14.5px;
+  font-size: 15.5px;
   font-weight: 750;
   letter-spacing: -0.2px;
   line-height: 1.15;
@@ -136,7 +137,7 @@
   color: var(--accent);
 }
 .ms-root .brand-sub {
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--muted);
   margin-top: 2px;
   white-space: nowrap;
@@ -160,13 +161,13 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 29px;
-  padding: 0 9px;
+  height: 32px;
+  padding: 0 11px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--panel-2);
   color: var(--ink-soft);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
   white-space: nowrap;
   transition: background-color 0.12s ease-out, border-color 0.12s ease-out, color 0.12s ease-out, box-shadow 0.12s ease-out, transform 0.15s ease-out;
@@ -215,12 +216,12 @@
   color: var(--ink);
 }
 .ms-root .btn.icon-only {
-  width: 29px;
+  width: 32px;
   padding: 0;
 }
 .ms-root .btn .kbd {
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: 11.5px;
   line-height: 1;
   background: var(--panel-deep);
   color: var(--muted);
@@ -230,12 +231,12 @@
   font-weight: 600;
 }
 .ms-root select.compact {
-  height: 29px;
+  height: 32px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--panel-2);
   padding: 0 5px 0 7px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink);
 }
 .ms-root .ms-export-menu {
@@ -250,10 +251,10 @@
   border: 1px solid var(--line-soft);
   border-radius: 7px;
   background: var(--panel-2);
-  height: 31px;
+  height: 33px;
 }
 .ms-root .ref-controls label {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -271,7 +272,7 @@
   width: 30px;
   text-align: right;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
 }
@@ -281,8 +282,8 @@
   color: var(--amber);
 }
 .ms-root .tool-btn {
-  height: 31px;
-  padding: 0 8px;
+  height: 33px;
+  padding: 0 10px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
@@ -290,7 +291,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
   white-space: nowrap;
   transition: background-color 0.12s ease-out, border-color 0.12s ease-out, color 0.12s ease-out, box-shadow 0.12s ease-out;
@@ -316,7 +317,7 @@
 }
 .ms-root .tool-btn .kbd {
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: 11.5px;
   color: var(--muted);
   background: var(--panel-2);
   border-radius: 3px;
@@ -354,7 +355,7 @@
   flex-shrink: 0;
 }
 .ms-root .tools-row-label {
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--muted);
   font-weight: 650;
   margin-right: 2px;
@@ -366,7 +367,7 @@
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 318px;
+  grid-template-columns: minmax(0, 1fr) 6px var(--ms-sidebar-width, 360px);
 }
 .ms-root .stage {
   position: relative;
@@ -405,7 +406,7 @@
   border: 1px solid var(--line);
   border-radius: 7px;
   padding: 5px 9px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
@@ -454,7 +455,7 @@
   min-width: 52px;
   text-align: center;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--ink);
   padding: 0 2px;
@@ -463,10 +464,29 @@
 .ms-root .zoom-cluster .zoom-fit {
   width: auto;
   padding: 0 7px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   gap: 3px;
   display: inline-flex;
+}
+
+/* ───────── Sidebar resizer ───────── */
+.ms-root .sidebar-resizer {
+  position: relative;
+  z-index: 11;
+  width: 6px;
+  cursor: ew-resize;
+  background: var(--line-soft);
+  touch-action: none;
+  transition: background-color 0.12s ease-out;
+}
+.ms-root .sidebar-resizer:hover,
+.ms-root .sidebar-resizer.active {
+  background: var(--accent);
+}
+.ms-root .sidebar-resizer:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 /* ───────── Sidebar ───────── */
@@ -480,7 +500,7 @@
   box-shadow: var(--shadow-md);
 }
 .ms-root .sidebar-head {
-  padding: 12px 14px 9px;
+  padding: 14px 16px 11px;
   border-bottom: 1px solid var(--line-soft);
   flex-shrink: 0;
 }
@@ -491,13 +511,13 @@
   gap: 8px;
 }
 .ms-root .sidebar-title {
-  font-size: 12.5px;
+  font-size: 14.5px;
   font-weight: 750;
   letter-spacing: 0.1px;
   color: var(--ink);
 }
 .ms-root .sidebar-sub {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--muted);
   margin-top: 4px;
   line-height: 1.45;
@@ -510,7 +530,7 @@
   flex-wrap: wrap;
 }
 .ms-root .legend-pill {
-  font-size: 9.5px;
+  font-size: 11.5px;
   padding: 2px 5px;
   border-radius: 4px;
   background: var(--panel-2);
@@ -539,7 +559,7 @@
   border-color: var(--purple-border);
 }
 .ms-root .legend-arrow {
-  font-size: 9px;
+  font-size: 11.5px;
   color: var(--muted);
 }
 .ms-root .inspector {
@@ -576,12 +596,12 @@
   flex: 1;
 }
 .ms-root .insp-kicker {
-  font-size: 9.5px;
+  font-size: 11.5px;
   color: var(--muted);
   font-weight: 650;
 }
 .ms-root .insp-name {
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 700;
   color: var(--ink);
   margin-top: 1px;
@@ -593,10 +613,10 @@
   color: var(--accent);
   margin-right: 4px;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .ms-root .kind-tag {
-  font-size: 9.5px;
+  font-size: 11.5px;
   font-weight: 650;
   padding: 2px 5px;
   border-radius: 4px;
@@ -631,7 +651,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--muted);
 }
 .ms-root .selection-title strong {
@@ -639,13 +659,13 @@
   font-weight: 650;
 }
 .ms-root .selection-empty {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--muted);
   margin-top: 5px;
   line-height: 1.5;
 }
 .ms-root .selection-detail {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-soft);
   margin-top: 5px;
   line-height: 1.5;
@@ -663,7 +683,7 @@
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--panel-2);
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--ink-soft);
   font-weight: 550;
   display: inline-flex;
@@ -688,7 +708,7 @@
   align-items: center;
   gap: 5px;
   margin-top: 6px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-soft);
 }
 .ms-root .control-num-field input {
@@ -698,7 +718,7 @@
   border-radius: 5px;
   padding: 0 6px;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   text-align: center;
   background: var(--panel-2);
   color: var(--ink);
@@ -736,14 +756,14 @@
   flex-shrink: 0;
 }
 .ms-root .group-title {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 750;
   color: var(--ink);
   flex: 1;
   letter-spacing: 0.1px;
 }
 .ms-root .group-count {
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--muted);
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
@@ -821,7 +841,7 @@
 }
 .ms-root .sym-code {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 700;
   color: var(--accent);
 }
@@ -829,7 +849,7 @@
   color: var(--accent-deep);
 }
 .ms-root .sym-name {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink);
   white-space: nowrap;
@@ -837,7 +857,7 @@
   text-overflow: ellipsis;
 }
 .ms-root .sym-desc {
-  font-size: 9.5px;
+  font-size: 11.5px;
   color: var(--muted);
   margin-top: 2px;
   white-space: nowrap;
@@ -871,7 +891,7 @@
   align-items: center;
   gap: 10px;
   padding: 0 12px;
-  font-size: 11px;
+  font-size: 11.5px;
   z-index: 20;
 }
 .ms-root .status-hint {
@@ -894,7 +914,7 @@
 }
 .ms-root .status-coords {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--ink-soft);
   white-space: nowrap;
   display: flex;
@@ -917,7 +937,7 @@
 }
 .ms-root .status-symbol .code {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11.5px;
   background: var(--tactical-highlight);
   padding: 2px 5px;
   border-radius: 4px;
@@ -929,7 +949,7 @@
 }
 .ms-root .status-zoom {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--ink-soft);
   width: 42px;
   text-align: right;
@@ -946,7 +966,7 @@
   color: var(--ink);
   padding: 8px 15px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 13px;
   box-shadow: var(--shadow-lg);
   z-index: 1000;
   opacity: 0;
@@ -1001,13 +1021,13 @@
 }
 .ms-root .modal-head {
   padding: 15px 18px 0;
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 750;
   color: var(--ink);
 }
 .ms-root .modal-body {
   padding: 8px 18px 16px;
-  font-size: 12.5px;
+  font-size: 13.5px;
   color: var(--ink-soft);
   line-height: 1.65;
 }
@@ -1044,7 +1064,7 @@
   margin-bottom: 5px;
 }
 .ms-root .ms-library-title {
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 700;
   color: var(--ink);
 }
@@ -1060,7 +1080,7 @@
   border: 1px solid var(--line-soft);
   border-radius: 6px;
   background: var(--panel-2);
-  font-size: 10.5px;
+  font-size: 11.5px;
 }
 .ms-root .ms-library-item-top {
   display: flex;
@@ -1082,18 +1102,18 @@
   border-radius: 4px;
   background: var(--accent-soft);
   color: var(--accent-deep);
-  font-size: 9.5px;
+  font-size: 11.5px;
   font-weight: 650;
 }
 .ms-root .ms-library-meta {
   margin-top: 2px;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11.5px;
 }
 .ms-root .ms-library-empty {
   margin: 0;
-  font-size: 10.5px;
+  font-size: 11.5px;
   line-height: 1.5;
   color: var(--muted);
 }
@@ -1111,7 +1131,7 @@
   border: 0;
   padding: 0;
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-soft);
 }
 .ms-root .ms-field legend,
@@ -1143,7 +1163,7 @@
   border-radius: 8px;
   background: var(--panel-deep);
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .ms-root .ms-radio-card input {
   margin-top: 2px;
@@ -1157,12 +1177,12 @@
   display: block;
   margin-top: 2px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11.5px;
 }
 .ms-root .ms-form-error {
   margin: 0;
   color: var(--danger);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
 }
 

@@ -893,7 +893,7 @@ export function AthletesPage() {
             }}
           >
             <Upload size={16} aria-hidden="true" />
-            CSV 批量导入
+            批量导入队员
           </Button>
           <Button
             variant="secondary"
@@ -1023,7 +1023,7 @@ export function AthletesPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Upload size={20} className="text-tactical-accent" aria-hidden="true" />
-                  <h2 className="text-lg font-bold">CSV 批量导入</h2>
+                  <h2 className="text-lg font-bold">批量导入队员账号档案（CSV）</h2>
                 </div>
                 <div className="flex items-center gap-2">
                   <Button
@@ -1040,7 +1040,7 @@ export function AthletesPage() {
                 </div>
               </div>
               <p className="mt-1 text-sm leading-6 text-tactical-muted">
-                表头需包含 <code className="text-tactical-ink">member_code,name,group_name,pin</code>
+                通过 CSV 文件批量导入队员账号档案，表头需包含 <code className="text-tactical-ink">member_code,name,group_name,pin</code>
                 （顺序不限，UTF-8 或 GB18030）。逐行独立校验：新编号创建、已存在编号跳过、非法或重复行报错，合法行仍会导入。
               </p>
               <form className="mt-4 grid items-start gap-4" onSubmit={onImportSubmit}>
@@ -1223,7 +1223,7 @@ export function AthletesPage() {
             ) : filteredAthletes.length === 0 ? (
               <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
                 {athletes.length === 0
-                  ? '暂无队员账号，请点击右上角「新建队员」或「CSV 批量导入」。'
+                  ? '暂无队员账号，请点击右上角「新建队员」或「批量导入队员」。'
                   : '没有匹配当前筛选条件的队员。'}
               </p>
             ) : (
