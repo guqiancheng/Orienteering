@@ -226,3 +226,7 @@ html[data-web-theme="light"] .web-tactical[data-bg-variant="xray"] {
     scroll-behavior: auto !important;
   }
 }
+
+html {
+  scrollbar-gutter: stable;
+}

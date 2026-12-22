@@ -38,6 +38,29 @@ import {
 } from './symbols';
 import './studio.css';
 
+const SIDEBAR_WIDTH_KEY = 'ms-sidebar-width';
+const SIDEBAR_WIDTH_DEFAULT = 360;
+const SIDEBAR_WIDTH_MIN = 280;
+const SIDEBAR_WIDTH_MAX = 560;
+
+function clampSidebarWidth(value: number): number {
+  return Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, Math.round(value)));
+}
+
+/** 侧栏宽度 = 布局右缘 − 指针 X − 分割条半宽；使用布局右缘以兼容 scrollbar-gutter 造成的视口偏移。 */
+export function computeSidebarWidth(workspaceRight: number, clientX: number): number {
+  return clampSidebarWidth(workspaceRight - clientX - 3);
+}
+
+function readSidebarWidth(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    return Number.isFinite(raw) && raw > 0 ? clampSidebarWidth(raw) : SIDEBAR_WIDTH_DEFAULT;
+  } catch {
+    return SIDEBAR_WIDTH_DEFAULT;
+  }
+}
+
 const INITIAL_UI: StudioUiState = {
   mapScale: 4000,
   activeSymbolId: '521',
@@ -286,6 +309,46 @@ function StudioWorkbench() {
   const reportFailure = useAdminFailure();
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(readSidebarWidth);
+  const [resizing, setResizing] = useState(false);
+  const applySidebarWidth = useCallback((next: number, persist: boolean) => {
+    const width = clampSidebarWidth(next);
+    setSidebarWidth(width);
+    if (persist) {
+      try {
+        window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(width));
+      } catch {
+        /* 存储不可用时仅本次会话生效 */
+      }
+    }
+    window.dispatchEvent(new Event('resize'));
+  }, []);
+  const onResizerPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      const target = event.currentTarget;
+      target.setPointerCapture(event.pointerId);
+      setResizing(true);
+      const widthAt = (clientX: number) =>
+        computeSidebarWidth(
+          workspaceRef.current?.getBoundingClientRect().right ?? window.innerWidth,
+          clientX,
+        );
+      const move = (e: PointerEvent) => applySidebarWidth(widthAt(e.clientX), false);
+      const up = (e: PointerEvent) => {
+        target.removeEventListener('pointermove', move);
+        target.removeEventListener('pointerup', up);
+        target.removeEventListener('pointercancel', up);
+        setResizing(false);
+        applySidebarWidth(widthAt(e.clientX), true);
+      };
+      target.addEventListener('pointermove', move);
+      target.addEventListener('pointerup', up);
+      target.addEventListener('pointercancel', up);
+    },
+    [applySidebarWidth],
+  );
   const exportMenuRef = useRef<HTMLDetailsElement | null>(null);
   const gridRef = useRef<HTMLCanvasElement | null>(null);
   const paperRef = useRef<HTMLCanvasElement | null>(null);
@@ -1043,7 +1106,11 @@ function StudioWorkbench() {
         </div>
       </header>
 
-      <div className="workspace">
+      <div
+        className="workspace"
+        ref={workspaceRef}
+        style={{ '--ms-sidebar-width': `${sidebarWidth}px` } as React.CSSProperties}
+      >
         <main className="stage" id="stage" ref={stageRef}>
           <canvas id="gridCanvas" ref={gridRef} aria-hidden="true" />
           <canvas id="paperCanvas" ref={paperRef} aria-label="制图画布" />
@@ -1068,6 +1135,22 @@ function StudioWorkbench() {
           </div>
         </main>
 
+        <div
+          className={`sidebar-resizer${resizing ? ' active' : ''}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整符号栏宽度（双击恢复默认）"
+          aria-valuemin={SIDEBAR_WIDTH_MIN}
+          aria-valuemax={SIDEBAR_WIDTH_MAX}
+          aria-valuenow={sidebarWidth}
+          tabIndex={0}
+          onPointerDown={onResizerPointerDown}
+          onDoubleClick={() => applySidebarWidth(SIDEBAR_WIDTH_DEFAULT, true)}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft') applySidebarWidth(sidebarWidth + 16, true);
+            else if (event.key === 'ArrowRight') applySidebarWidth(sidebarWidth - 16, true);
+          }}
+        />
         <aside className="sidebar">
           <div className="sidebar-head">
             <div className="sidebar-title-row">

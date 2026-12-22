@@ -1105,35 +1105,35 @@ export function SeasonChronicleStrip({ events }: { events: readonly AdminEventSu
       </header>
       <ol
         data-testid="season-chronicle-strip"
-        className="flex snap-x gap-3 overflow-x-auto pb-2"
+        className="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-3 pt-2"
       >
         {seasons.map((season) => (
           <li
             key={season.year}
-            className="tac-float-card min-w-[210px] snap-start rounded-xl border border-tactical-border tac-glass-nested p-3"
+            className="tac-float-card min-w-[260px] snap-start rounded-xl border border-tactical-border tac-glass-nested p-4"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-sm font-bold text-tactical-accent">
+              <span className="font-mono text-lg font-extrabold text-tactical-accent">
                 {season.year}
               </span>
               <Badge tone="neutral">{season.eventCount} 场</Badge>
             </div>
-            <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+            <dl className="mt-3 grid grid-cols-3 gap-x-3 text-xs">
               <div>
                 <dt className="text-tactical-muted">完赛人次</dt>
-                <dd className="font-bold tabular-nums">{season.finishedCount}</dd>
+                <dd className="text-xl font-bold tabular-nums">{season.finishedCount}</dd>
               </div>
               <div>
                 <dt className="text-tactical-muted">有效成绩</dt>
-                <dd className="font-bold tabular-nums">{season.validCount}</dd>
+                <dd className="text-xl font-bold tabular-nums">{season.validCount}</dd>
               </div>
               <div>
                 <dt className="text-tactical-muted">累计里程</dt>
-                <dd className="font-bold tabular-nums">{formatMeters(season.totalDistanceM)}</dd>
+                <dd className="text-xl font-bold tabular-nums">{formatMeters(season.totalDistanceM)}</dd>
               </div>
             </dl>
             {season.longestEvent ? (
-              <p className="mt-2 truncate text-xs text-tactical-muted">
+              <p className="mt-3 truncate border-t border-tactical-divider pt-3 text-sm text-tactical-muted">
                 最长路线：
                 <Link
                   className="font-bold text-tactical-accent underline decoration-tactical-border underline-offset-4 hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"

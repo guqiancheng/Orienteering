@@ -781,8 +781,9 @@ export function EventListPage() {
             </MotionGridItem>
           </MotionGrid>
 
-          <SpotlightCard interactive={false} className="grid gap-4 p-4">
-            <div className="flex flex-wrap items-end justify-between gap-4">
+          <SpotlightCard interactive={false} className="p-4">
+            <div className="grid gap-4">
+            <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
               <div className="grid gap-1 text-sm font-bold text-tactical-ink">
                 <label htmlFor="event-status-filter">状态筛选</label>
                 <TacticalSelect
@@ -847,6 +848,7 @@ export function EventListPage() {
               total={events.length}
               unit="场"
             />
+            </div>
           </SpotlightCard>
 
           {notice ? (
