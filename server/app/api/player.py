@@ -263,7 +263,7 @@ def _result_action(run: Run) -> RunActionResponse:
 )
 def get_event_by_code(join_code: str, db: Session = Depends(get_db)) -> EventByCodeResponse:
     code = join_code.strip().upper()
-    event = db.scalar(select(Event).where(Event.join_code == code))
+    event = db.scalar(select(Event).where(Event.join_code == code, Event.deleted_at.is_(None)))
     if event is None:
         raise ApiError(404, "EVENT_NOT_FOUND", f"No event with join code {code!r}")
     return EventByCodeResponse(

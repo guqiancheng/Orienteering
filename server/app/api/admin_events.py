@@ -28,19 +28,24 @@ from app.domain.codes import (
     validate_codes,
 )
 from app.domain.geo import total_route_distance_m, wgs84_to_gcj02
-from app.models import BaseImage, Checkpoint, Event, Run, SurveyCollection
+from app.models import BaseImage, Checkpoint, Event, PunchAttempt, Run, SurveyCollection
 from app.schemas import (
     AdminEventListResponse,
     AdminEventSummary,
     ArtifactDescriptor,
     ArtifactName,
     BasemapMeta,
+    CheckpointFrictionItem,
+    CheckpointFrictionLevel,
+    CheckpointFrictionResponse,
     CheckpointResponse,
     CreateEventRequest,
     DeleteEventResponse,
     DistanceStyle,
     EventDetailResponse,
+    EventFormatTag,
     EventStatus,
+    EventStatusCounts,
     ImageMapMeta,
     RenderMode,
     TrainingSettingResponse,
@@ -159,6 +164,52 @@ def _control_counts(db: Session, event_ids: list[int]) -> dict[int, int]:
     return {int(row[0]): int(row[1]) for row in rows}
 
 
+def _event_status_counts(db: Session) -> EventStatusCounts:
+    row = db.execute(
+        select(
+            func.sum(case((Event.deleted_at.is_(None), 1), else_=0)),
+            func.sum(
+                case(
+                    (
+                        (Event.deleted_at.is_(None))
+                        & (Event.status == EventStatus.PUBLISHED.value),
+                        1,
+                    ),
+                    else_=0,
+                )
+            ),
+            func.sum(
+                case(
+                    (
+                        (Event.deleted_at.is_(None))
+                        & (Event.status == EventStatus.DRAFT.value),
+                        1,
+                    ),
+                    else_=0,
+                )
+            ),
+            func.sum(
+                case(
+                    (
+                        (Event.deleted_at.is_(None))
+                        & (Event.status == EventStatus.ENDED.value),
+                        1,
+                    ),
+                    else_=0,
+                )
+            ),
+            func.sum(case((Event.deleted_at.is_not(None), 1), else_=0)),
+        )
+    ).one()
+    return EventStatusCounts(
+        active_total=int(row[0] or 0),
+        published=int(row[1] or 0),
+        draft=int(row[2] or 0),
+        ended=int(row[3] or 0),
+        deleted=int(row[4] or 0),
+    )
+
+
 def _event_summary(
     event: Event, counts: tuple[int, int, int, int, int], control_count: int
 ) -> AdminEventSummary:
@@ -170,6 +221,8 @@ def _event_summary(
         join_code=event.join_code,
         gps_radius_m=event.gps_radius_m,
         map_mode=event.map_mode,
+        format_tag=EventFormatTag(event.format_tag),
+        cloned_from_event_id=event.cloned_from_event_id,
         total_distance_m=event.total_distance_m,
         control_count=control_count,
         course_revision=event.course_revision,
@@ -184,6 +237,7 @@ def _event_summary(
         created_at=event.created_at,
         published_at=event.published_at,
         ended_at=event.ended_at,
+        deleted_at=event.deleted_at,
     )
 
 
@@ -230,6 +284,8 @@ def _event_detail(db: Session, event: Event) -> EventDetailResponse:
         join_code=event.join_code,
         gps_radius_m=event.gps_radius_m,
         map_mode=event.map_mode,
+        format_tag=EventFormatTag(event.format_tag),
+        cloned_from_event_id=event.cloned_from_event_id,
         basemap_meta=BasemapMeta.model_validate(event.basemap_meta) if event.basemap_meta else None,
         image_meta=image_map_meta(event.id, image) if image is not None else None,
         distance_style=_distance_style(event),
@@ -245,6 +301,7 @@ def _event_detail(db: Session, event: Event) -> EventDetailResponse:
         created_at=event.created_at,
         published_at=event.published_at,
         ended_at=event.ended_at,
+        deleted_at=event.deleted_at,
         checkpoints=[checkpoint_response(cp) for cp in _ordered_checkpoints(db, event.id)],
     )
 
@@ -258,13 +315,18 @@ def _event_detail(db: Session, event: Event) -> EventDetailResponse:
 def list_admin_events(
     request: Request,
     event_status: EventStatus | None = Query(default=None, alias="status"),
+    deleted_only: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> AdminEventListResponse:
     require_admin(request)
 
     statement = select(Event)
-    if event_status is not None:
-        statement = statement.where(Event.status == event_status.value)
+    if deleted_only:
+        statement = statement.where(Event.deleted_at.is_not(None))
+    else:
+        statement = statement.where(Event.deleted_at.is_(None))
+        if event_status is not None:
+            statement = statement.where(Event.status == event_status.value)
     events = db.execute(statement.order_by(Event.created_at.desc(), Event.id.desc())).scalars().all()
 
     event_ids = [event.id for event in events]
@@ -278,7 +340,8 @@ def list_admin_events(
                 control_counts.get(event.id, 0),
             )
             for event in events
-        ]
+        ],
+        counts=_event_status_counts(db),
     )
 
 
@@ -301,6 +364,7 @@ def create_admin_event(
         name=payload.name,
         gps_radius_m=payload.gps_radius_m,
         map_mode=payload.map_mode.value,
+        format_tag=payload.format_tag.value,
         admin_pin_hash=_hash_admin_pin(payload.admin_pin),
         max_runners=payload.max_runners,
         created_at=utc_now_ms(),
@@ -355,6 +419,9 @@ def update_admin_event(
         values["max_runners"] = updates["max_runners"]
     if "admin_pin" in updates:
         values["admin_pin_hash"] = _hash_admin_pin(updates["admin_pin"])
+    if "format_tag" in updates:
+        raw_tag = updates["format_tag"]
+        values["format_tag"] = raw_tag.value if isinstance(raw_tag, EventFormatTag) else str(raw_tag)
 
     if not values:
         event = _get_event(db, id)
@@ -380,7 +447,7 @@ def update_admin_event(
     "/admin/events/{id}",
     response_model=DeleteEventResponse,
     operation_id="deleteAdminEvent",
-    summary="Delete a draft event",
+    summary="Soft-delete a draft event",
 )
 def delete_admin_event(
     id: int,
@@ -388,18 +455,260 @@ def delete_admin_event(
     db: Session = Depends(get_db),
 ) -> DeleteEventResponse:
     require_admin(request)
-    # Condition the delete on DRAFT so a concurrent publish cannot lose the event.
+    # Soft-delete only active DRAFT events so a concurrent publish cannot lose the event.
     result = db.execute(
-        delete(Event)
-        .where(Event.id == id, Event.status == EventStatus.DRAFT.value)
+        update(Event)
+        .where(
+            Event.id == id,
+            Event.status == EventStatus.DRAFT.value,
+            Event.deleted_at.is_(None),
+        )
+        .values(deleted_at=utc_now_ms())
         .execution_options(synchronize_session=False)
     )
     if result.rowcount == 0:
         db.rollback()
-        _require_draft(_get_event(db, id))
+        existing = _get_event(db, id, include_deleted=False)
+        _require_draft(existing)
         raise ApiError(409, "EVENT_DELETE_CONFLICT", "Event changed concurrently, retry the delete")
     db.commit()
     return DeleteEventResponse(deleted=True, event_id=id)
+
+
+@router.post(
+    "/admin/events/{id}/restore",
+    response_model=EventDetailResponse,
+    operation_id="restoreAdminEvent",
+    summary="Restore a soft-deleted draft event",
+)
+def restore_admin_event(
+    id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> EventDetailResponse:
+    require_admin(request)
+    event = _get_event(db, id, include_deleted=True)
+    if event.deleted_at is None:
+        raise ApiError(409, "EVENT_NOT_DELETED", "Event is not deleted")
+    if event.status != EventStatus.DRAFT.value:
+        raise ApiError(409, "EVENT_NOT_DRAFT", "Only deleted DRAFT events can be restored")
+    result = db.execute(
+        update(Event)
+        .where(
+            Event.id == id,
+            Event.status == EventStatus.DRAFT.value,
+            Event.deleted_at.is_not(None),
+        )
+        .values(deleted_at=None)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount == 0:
+        db.rollback()
+        raise ApiError(409, "EVENT_RESTORE_CONFLICT", "Event changed concurrently, retry restore")
+    db.commit()
+    return _event_detail(db, _get_event(db, id))
+
+
+@router.post(
+    "/admin/events/{id}/clone",
+    response_model=EventDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="cloneAdminEvent",
+    summary="Clone an event into a new draft event",
+)
+def clone_admin_event(
+    id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> EventDetailResponse:
+    require_admin(request)
+    source = _get_event(db, id)
+    source_name = source.name
+    suffix = "（副本）"
+    cloned_name = f"{source_name[: 200 - len(suffix)]}{suffix}"
+    cloned = Event(
+        rule_version=source.rule_version,
+        name=cloned_name,
+        status=EventStatus.DRAFT.value,
+        join_code=None,
+        gps_radius_m=source.gps_radius_m,
+        admin_pin_hash=source.admin_pin_hash,
+        map_mode=source.map_mode,
+        format_tag=source.format_tag,
+        cloned_from_event_id=source.id,
+        basemap_meta=dict(source.basemap_meta) if isinstance(source.basemap_meta, dict) else None,
+        distance_style=dict(source.distance_style) if isinstance(source.distance_style, dict) else None,
+        total_distance_m=source.total_distance_m,
+        course_revision=1,
+        artifact_revision=None,
+        artifacts_meta=None,
+        state_version=0,
+        max_runners=source.max_runners,
+        created_at=utc_now_ms(),
+        published_at=None,
+        ended_at=None,
+        photo_purged_at=None,
+        allow_post_event_training=source.allow_post_event_training,
+        deleted_at=None,
+    )
+    db.add(cloned)
+    db.flush()
+
+    for cp in _ordered_checkpoints(db, source.id):
+        db.add(
+            Checkpoint(
+                event_id=cloned.id,
+                kind=cp.kind,
+                seq=cp.seq,
+                lng_gcj02=cp.lng_gcj02,
+                lat_gcj02=cp.lat_gcj02,
+                code=cp.code,
+                image_x=cp.image_x,
+                image_y=cp.image_y,
+                label_dx_mm=cp.label_dx_mm,
+                label_dy_mm=cp.label_dy_mm,
+                survey_point_id=cp.survey_point_id,
+                bound_survey_point_id=None,
+            )
+        )
+
+    source_image = _base_image(db, source.id)
+    if source_image is not None:
+        db.add(
+            BaseImage(
+                event_id=cloned.id,
+                storage_key=source_image.storage_key,
+                original_filename=source_image.original_filename,
+                mime_type=source_image.mime_type,
+                render_mode=source_image.render_mode,
+                size_bytes=source_image.size_bytes,
+                content_sha256=source_image.content_sha256,
+                width_px=source_image.width_px,
+                height_px=source_image.height_px,
+                exif_orientation=source_image.exif_orientation,
+                created_at=utc_now_ms(),
+            )
+        )
+
+    db.commit()
+    db.refresh(cloned)
+    return _event_detail(db, cloned)
+
+
+@router.get(
+    "/admin/events/{id}/checkpoint-friction",
+    response_model=CheckpointFrictionResponse,
+    operation_id="getEventCheckpointFriction",
+    summary="Aggregate checkpoint friction from the cloned source event",
+)
+def get_event_checkpoint_friction(
+    id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> CheckpointFrictionResponse:
+    require_admin(request)
+    event = _get_event(db, id)
+    source_id = event.cloned_from_event_id
+    if source_id is None:
+        return CheckpointFrictionResponse(event_id=event.id, source_event_id=None, items=[])
+
+    source_controls = [
+        cp for cp in _ordered_checkpoints(db, source_id) if cp.kind == "CONTROL"
+    ]
+    if not source_controls:
+        return CheckpointFrictionResponse(event_id=event.id, source_event_id=source_id, items=[])
+
+    runs = list(db.scalars(select(Run).where(Run.event_id == source_id)).all())
+    run_ids = [run.id for run in runs]
+    attempts = (
+        list(db.scalars(select(PunchAttempt).where(PunchAttempt.run_id.in_(run_ids))).all())
+        if run_ids
+        else []
+    )
+    attempts_by_seq: dict[int, list[PunchAttempt]] = {}
+    for attempt in attempts:
+        attempts_by_seq.setdefault(attempt.seq, []).append(attempt)
+
+    missing_by_seq: dict[int, int] = {}
+    total_detail_by_seq: dict[int, int] = {}
+    appeal_count_total = sum(
+        1
+        for run in runs
+        if run.appeal_state in ("APPEALED", "ACCEPTED", "REJECTED")
+        or run.clock_review_state in ("PENDING", "APPROVED", "REJECTED")
+    )
+    for run in runs:
+        detail = run.result_detail
+        if not isinstance(detail, dict):
+            continue
+        controls_detail = detail.get("controls")
+        if not isinstance(controls_detail, list):
+            continue
+        for entry in controls_detail:
+            if not isinstance(entry, dict):
+                continue
+            seq = entry.get("seq")
+            if isinstance(seq, bool) or not isinstance(seq, int):
+                continue
+            total_detail_by_seq[seq] = total_detail_by_seq.get(seq, 0) + 1
+            if entry.get("failure_reason") == "MISSING":
+                missing_by_seq[seq] = missing_by_seq.get(seq, 0) + 1
+
+    items: list[CheckpointFrictionItem] = []
+    for cp in source_controls:
+        seq_attempts = attempts_by_seq.get(cp.seq, [])
+        total_attempts = len(seq_attempts)
+        gps_fails = sum(1 for a in seq_attempts if not a.gps_pass)
+        gps_fail_rate = round(gps_fails / total_attempts, 4) if total_attempts > 0 else 0.0
+        seen_runs: dict[int, int] = {}
+        for a in seq_attempts:
+            seen_runs[a.run_id] = seen_runs.get(a.run_id, 0) + 1
+        retake_count = sum(max(0, count - 1) for count in seen_runs.values())
+
+        denom = total_detail_by_seq.get(cp.seq, 0)
+        missing_rate = (
+            round(missing_by_seq.get(cp.seq, 0) / denom, 4) if denom > 0 else 0.0
+        )
+        appeal_count = appeal_count_total if (gps_fail_rate > 0 or missing_rate > 0) else 0
+
+        level = CheckpointFrictionLevel.OK
+        advice_parts: list[str] = []
+        if missing_rate >= 0.25 or gps_fail_rate >= 0.4 or appeal_count >= 3:
+            level = CheckpointFrictionLevel.HIGH
+        elif missing_rate >= 0.15 or gps_fail_rate >= 0.25 or appeal_count >= 2:
+            level = CheckpointFrictionLevel.WARNING
+
+        if gps_fail_rate >= 0.25:
+            advice_parts.append(
+                f"上次 {round(gps_fail_rate * 100)}% 打卡未通过 GPS 容许半径，建议排查遮挡或适当调大容许半径"
+            )
+        if missing_rate >= 0.15:
+            advice_parts.append(
+                f"上次缺卡率 {round(missing_rate * 100)}%，建议核查点标显著度与点位描述"
+            )
+        if retake_count >= 2:
+            advice_parts.append(f"上次出现 {retake_count} 次重拍")
+        advice = "；".join(advice_parts) if advice_parts else None
+
+        items.append(
+            CheckpointFrictionItem(
+                seq=cp.seq,
+                code=cp.code,
+                total_attempts=total_attempts,
+                gps_fail_rate=gps_fail_rate,
+                retake_count=retake_count,
+                missing_rate=missing_rate,
+                appeal_count=appeal_count,
+                level=level,
+                advice=advice,
+            )
+        )
+
+    return CheckpointFrictionResponse(
+        event_id=event.id,
+        source_event_id=source_id,
+        items=items,
+    )
 
 
 @router.put(
