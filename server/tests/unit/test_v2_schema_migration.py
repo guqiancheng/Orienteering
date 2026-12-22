@@ -917,7 +917,7 @@ def test_g01_legacy_0007_upgrade_downgrade_reupgrade(tmp_path: Path) -> None:
         assert legacy[table]["rows"], f"seed produced no rows for {table}"
 
     # 0007 -> 0008: backfill, new tables/columns/constraints and FK integrity.
-    run_alembic_upgrade(url, "head")
+    run_alembic_upgrade(url, REVISION_0008)
     with _engine_for(url) as engine:
         _assert_upgraded_state(engine, legacy)
 
@@ -972,7 +972,7 @@ def test_g01_legacy_0007_upgrade_downgrade_reupgrade(tmp_path: Path) -> None:
         )
 
     # 0007 -> 0008 again: the re-upgrade must backfill identically.
-    run_alembic_upgrade(url, "head")
+    run_alembic_upgrade(url, REVISION_0008)
     with _engine_for(url) as engine:
         _assert_upgraded_state(engine, legacy)
 

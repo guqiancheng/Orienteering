@@ -300,6 +300,13 @@ V2_COACH_ANALYSIS_BACKEND_OPERATIONS: set[tuple[str, str]] = {
     ("GET", "/api/v1/admin/runs/{id}/track-reference"),
 }
 
+#: WEB-UPGRADE-W1-BASE mounts the restore, clone and checkpoint-friction routes.
+WEB_UPGRADE_W1_OPERATIONS: set[tuple[str, str]] = {
+    ("POST", "/api/v1/admin/events/{id}/restore"),
+    ("POST", "/api/v1/admin/events/{id}/clone"),
+    ("GET", "/api/v1/admin/events/{id}/checkpoint-friction"),
+}
+
 IMPLEMENTED_OPERATIONS = (
     M2_1_IMPLEMENTED_OPERATIONS
     | M3_1A_IMPLEMENTED_OPERATIONS
@@ -313,6 +320,7 @@ IMPLEMENTED_OPERATIONS = (
     | V2_TRACK_UPLOAD_OPERATIONS
     | V2_TRAINING_BACKEND_OPERATIONS
     | V2_COACH_ANALYSIS_BACKEND_OPERATIONS
+    | WEB_UPGRADE_W1_OPERATIONS
     | TELEMETRY_OPERATIONS
     | {("GET", "/api/v1/health")}
 )

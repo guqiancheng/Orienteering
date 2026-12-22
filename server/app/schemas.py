@@ -407,7 +407,7 @@ class AdminEventSummary(BaseModel):
     join_code: str | None = None
     gps_radius_m: int
     map_mode: MapMode
-    format_tag: EventFormatTag = EventFormatTag.STANDARD
+    format_tag: EventFormatTag = Field(default_factory=lambda: EventFormatTag.STANDARD)
     cloned_from_event_id: int | None = None
     total_distance_m: float | None = None
     control_count: int = 0
@@ -439,7 +439,7 @@ class CreateEventRequest(BaseModel):
     #: Chosen once at creation: ONLINE goes straight to AMap picking, IMAGE
     #: imports a base/finished picture first. Defaults to the legacy ONLINE mode.
     map_mode: MapMode = MapMode.ONLINE
-    format_tag: EventFormatTag = EventFormatTag.STANDARD
+    format_tag: EventFormatTag = Field(default_factory=lambda: EventFormatTag.STANDARD)
 
 
 class UpdateEventRequest(BaseModel):
@@ -458,7 +458,7 @@ class EventDetailResponse(BaseModel):
     join_code: str | None = None
     gps_radius_m: int
     map_mode: MapMode
-    format_tag: EventFormatTag = EventFormatTag.STANDARD
+    format_tag: EventFormatTag = Field(default_factory=lambda: EventFormatTag.STANDARD)
     cloned_from_event_id: int | None = None
     basemap_meta: BasemapMeta | None = None
     #: IMAGE-mode fields. They stay ``None`` for ONLINE events, which keeps the
