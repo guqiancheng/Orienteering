@@ -28,13 +28,17 @@ export function projectRoute(event: AdminEventDetail): Array<Point | null> {
   return raw.map((point) => point && ({ ...point, x: 160 + (point.x - (minX + maxX) / 2) / unitsPerPixel, y: 100 + (point.y - (minY + maxY) / 2) / unitsPerPixel }));
 }
 
+type RoutePreviewFit = 'meet' | 'slice';
+
 export function RoutePreview({ event }: { event: AdminEventDetail }) {
   const points = projectRoute(event);
   const known = points.filter((point): point is Point => point !== null);
   const [mapUrl, setMapUrl] = useState<string | null>(null);
+  const [fit, setFit] = useState<RoutePreviewFit>('meet');
 
   useEffect(() => {
     setMapUrl(null);
+    setFit('meet');
     if (event.map_mode !== 'ONLINE' || known.length === 0) return undefined;
 
     let cancelled = false;
@@ -69,13 +73,47 @@ export function RoutePreview({ event }: { event: AdminEventDetail }) {
         </span>
       </div>
       {mapUrl ? (
-        <div className="overflow-hidden rounded-xl border border-tactical-border tac-glass-nested">
+        <div
+          data-testid="route-preview-stage"
+          data-fit={fit}
+          className={`relative w-full overflow-hidden rounded-xl border border-tactical-border tac-glass-nested ${
+            fit === 'slice' ? 'h-[460px]' : ''
+          }`}
+        >
+          <div
+            aria-hidden="true"
+            data-testid="route-preview-backdrop"
+            className="pointer-events-none absolute inset-0"
+            style={{
+              backgroundImage: `url("${mapUrl}")`,
+              backgroundSize: 'cover',
+              backgroundPosition: 'center',
+              filter: 'blur(18px) saturate(0.9)',
+              transform: 'scale(1.2)',
+              opacity: 0.55,
+            }}
+          />
           <img
             src={mapUrl}
             alt={`路线高德底图预览，共 ${known.length} 个点`}
-            className="mx-auto block w-full object-contain"
-            style={{ maxHeight: 460 }}
+            className={
+              fit === 'meet'
+                ? 'relative mx-auto block w-full object-contain'
+                : 'relative block h-full w-full object-cover'
+            }
+            style={fit === 'meet' ? { maxHeight: 460 } : undefined}
           />
+          <button
+            type="button"
+            data-testid="route-preview-fit-toggle"
+            aria-label={
+              fit === 'meet' ? '当前：完整适应，点击切换为铺满视口' : '当前：铺满视口，点击切换为完整适应'
+            }
+            onClick={() => setFit((current) => (current === 'meet' ? 'slice' : 'meet'))}
+            className="absolute right-2 top-2 z-10 rounded-md border border-tactical-border tac-control-surface px-2 py-1 text-xs font-bold text-tactical-ink hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+          >
+            {fit === 'meet' ? '铺满视口' : '完整适应'}
+          </button>
         </div>
       ) : known.length ? (
         <svg viewBox="0 0 320 200" role="img" aria-label={`路线点位示意，已定位 ${known.length} / ${points.length} 个点`} className="w-full rounded-xl border border-tactical-border tac-glass-nested" style={{ maxHeight: 360 }}>

@@ -551,6 +551,28 @@ export interface MistakeRadarAxis {
   lossMs: number;
   lossRatio: number;
   hasMistake: boolean;
+  /** 该赛段全场最快成绩（基准）。 */
+  minDurationMs: number | null;
+  /** 该赛段全场平均用时。 */
+  avgDurationMs: number | null;
+  /** 本人用时 / 全场平均用时；小于 1 表示快于均值。 */
+  ratioToAvg: number | null;
+  /** 全场平均相对最快基准的损耗比例，用于叠加均值参考多边形。 */
+  avgLossRatio: number | null;
+  /** 相对全场均值多耗的秒数（快于均值时为 0）。 */
+  lostToAvgMs: number;
+}
+
+export interface MistakeRadarSummary {
+  totalLossMs: number;
+  totalLostToAvgMs: number;
+  fastestLeg: MistakeRadarAxis | null;
+  slowestLeg: MistakeRadarAxis | null;
+  /** 各段最快基准之和 / 本人总用时，100% 表示每段均达到全场最快。 */
+  relativeEfficiency: number | null;
+  /** 各段相对均值波动越小越接近 100。 */
+  stabilityScore: number | null;
+  mistakeCount: number;
 }
 
 export interface MistakeRadarData {
@@ -558,9 +580,63 @@ export interface MistakeRadarData {
   bib: string;
   playerName: string;
   axes: MistakeRadarAxis[];
+  summary: MistakeRadarSummary;
 }
 
-/** 以各赛段最快成绩为基准，计算某位选手的时间损失雷达轴。 */
+function summarizeRadarAxes(axes: readonly MistakeRadarAxis[]): MistakeRadarSummary {
+  const timed = axes.filter((axis) => typeof axis.durationMs === 'number' && axis.durationMs > 0);
+  let fastestLeg: MistakeRadarAxis | null = null;
+  let slowestLeg: MistakeRadarAxis | null = null;
+  for (const axis of timed) {
+    if (
+      fastestLeg === null ||
+      axis.lossRatio < fastestLeg.lossRatio ||
+      (axis.lossRatio === fastestLeg.lossRatio && axis.lossMs < fastestLeg.lossMs)
+    ) {
+      fastestLeg = axis;
+    }
+    if (
+      slowestLeg === null ||
+      axis.lossRatio > slowestLeg.lossRatio ||
+      (axis.lossRatio === slowestLeg.lossRatio && axis.lossMs > slowestLeg.lossMs)
+    ) {
+      slowestLeg = axis;
+    }
+  }
+  const withMin = timed.filter(
+    (axis) => typeof axis.minDurationMs === 'number' && axis.minDurationMs > 0,
+  );
+  const totalDuration = withMin.reduce((sum, axis) => sum + (axis.durationMs ?? 0), 0);
+  const totalMin = withMin.reduce((sum, axis) => sum + (axis.minDurationMs ?? 0), 0);
+  const relativeEfficiency =
+    totalDuration > 0 && totalMin > 0
+      ? Math.min(100, (totalMin / totalDuration) * 100)
+      : null;
+  const ratios = axes
+    .map((axis) => axis.ratioToAvg)
+    .filter((ratio): ratio is number => typeof ratio === 'number' && ratio > 0);
+  let stabilityScore: number | null = null;
+  if (ratios.length === 1) {
+    stabilityScore = 100;
+  } else if (ratios.length > 1) {
+    const mean = ratios.reduce((sum, ratio) => sum + ratio, 0) / ratios.length;
+    const variance =
+      ratios.reduce((sum, ratio) => sum + (ratio - mean) ** 2, 0) / ratios.length;
+    const cv = mean > 0 ? Math.sqrt(variance) / mean : 0;
+    stabilityScore = Math.max(0, Math.min(100, (1 - cv) * 100));
+  }
+  return {
+    totalLossMs: axes.reduce((sum, axis) => sum + axis.lossMs, 0),
+    totalLostToAvgMs: axes.reduce((sum, axis) => sum + axis.lostToAvgMs, 0),
+    fastestLeg,
+    slowestLeg,
+    relativeEfficiency,
+    stabilityScore,
+    mistakeCount: axes.filter((axis) => axis.hasMistake).length,
+  };
+}
+
+/** 以各赛段最快成绩与全场均值为基准，计算某位选手的损耗雷达轴与综合指标。 */
 export function buildMistakeRadar(
   splits: readonly RunSplitRow[],
   legStats: readonly LegStatItem[],
@@ -592,6 +668,21 @@ export function buildMistakeRadar(
         ? duration - minDuration
         : 0;
     const lossRatio = typeof minDuration === 'number' && minDuration > 0 ? lossMs / minDuration : 0;
+    const ratioToAvg =
+      typeof duration === 'number' && typeof avgDuration === 'number' && avgDuration > 0
+        ? duration / avgDuration
+        : null;
+    const avgLossRatio =
+      typeof avgDuration === 'number' &&
+      typeof minDuration === 'number' &&
+      minDuration > 0 &&
+      avgDuration > minDuration
+        ? (avgDuration - minDuration) / minDuration
+        : null;
+    const lostToAvgMs =
+      typeof duration === 'number' && typeof avgDuration === 'number' && duration > avgDuration
+        ? duration - avgDuration
+        : 0;
     const hasMistake =
       typeof duration === 'number' &&
       typeof avgDuration === 'number' &&
@@ -605,6 +696,11 @@ export function buildMistakeRadar(
       lossMs,
       lossRatio,
       hasMistake,
+      minDurationMs: typeof minDuration === 'number' ? minDuration : null,
+      avgDurationMs: typeof avgDuration === 'number' ? avgDuration : null,
+      ratioToAvg,
+      avgLossRatio,
+      lostToAvgMs,
     };
   });
   return {
@@ -612,6 +708,7 @@ export function buildMistakeRadar(
     bib: target.bib,
     playerName: target.player_name,
     axes,
+    summary: summarizeRadarAxes(axes),
   };
 }
 
@@ -772,111 +869,251 @@ export function MistakeRadar({
       </p>
     );
   }
-  const size = 240;
+  const size = 300;
   const center = size / 2;
-  const maxLoss = Math.max(...radar.axes.map((axis) => axis.lossRatio), 0.01);
+  const maxRadius = 96;
+  const maxLoss = Math.max(
+    ...radar.axes.map((axis) => axis.lossRatio),
+    ...radar.axes.map((axis) => axis.avgLossRatio ?? 0),
+    0.01,
+  );
   const pointAt = (index: number, ratio: number): [number, number] => {
     const angle = (Math.PI * 2 * index) / radar.axes.length - Math.PI / 2;
-    const radius = 18 + (ratio / maxLoss) * 76;
+    const radius = Math.max(0, (ratio / maxLoss) * maxRadius);
     return [center + radius * Math.cos(angle), center + radius * Math.sin(angle)];
   };
   const polygonPoints = radar.axes
     .map((axis, index) => pointAt(index, axis.lossRatio).map((n) => n.toFixed(1)).join(','))
     .join(' ');
+  const hasAverageReference = radar.axes.some((axis) => axis.avgLossRatio !== null);
+  const averagePolygonPoints = radar.axes
+    .map((axis, index) =>
+      pointAt(index, axis.avgLossRatio ?? 0).map((n) => n.toFixed(1)).join(','),
+    )
+    .join(' ');
   const topMistakes = [...radar.axes]
     .filter((axis) => axis.lossMs > 0)
     .sort((left, right) => right.lossMs - left.lossMs)
     .slice(0, 3);
+  const summary = radar.summary;
+  const formatScore = (value: number | null, suffix: string) =>
+    value === null ? '—' : `${value.toFixed(1)}${suffix}`;
   return (
-    <div className="mt-3 grid gap-3 rounded-xl border border-tactical-divider tac-glass-nested p-4 md:grid-cols-[260px_1fr]">
-      <div>
-        <label htmlFor="mistake-radar-run" className="text-xs font-bold text-tactical-muted">
-          选择选手
-        </label>
-        <select
-          id="mistake-radar-run"
-          value={selectedRunId === 'auto' ? 'auto' : String(selectedRunId)}
-          onChange={(event) =>
-            setSelectedRunId(event.target.value === 'auto' ? 'auto' : Number(event.target.value))
-          }
-          className="mt-1 min-h-9 w-full rounded-lg border border-tactical-border bg-transparent px-2 py-1 text-sm"
-        >
-          <option value="auto">自动（最佳名次）</option>
-          {splits.map((row) => (
-            <option key={row.run_id} value={row.run_id}>
-              #{row.bib} {row.player_name}
-            </option>
-          ))}
-        </select>
+    <div className="mt-3 grid gap-3 rounded-xl border border-tactical-divider tac-glass-nested p-4 md:grid-cols-[240px_1fr]">
+      <div className="grid content-start gap-3">
+        <div>
+          <label htmlFor="mistake-radar-run" className="text-xs font-bold text-tactical-muted">
+            选择选手
+          </label>
+          <select
+            id="mistake-radar-run"
+            value={selectedRunId === 'auto' ? 'auto' : String(selectedRunId)}
+            onChange={(event) =>
+              setSelectedRunId(event.target.value === 'auto' ? 'auto' : Number(event.target.value))
+            }
+            className="mt-1 min-h-9 w-full rounded-lg border border-tactical-border bg-transparent px-2 py-1 text-sm"
+          >
+            <option value="auto">自动（最佳名次）</option>
+            {splits.map((row) => (
+              <option key={row.run_id} value={row.run_id}>
+                #{row.bib} {row.player_name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <ul className="grid gap-1 text-xs text-tactical-muted" aria-label="雷达图例">
+          <li className="inline-flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="inline-block h-2.5 w-2.5 rounded-sm border-2"
+              style={{
+                borderColor: 'var(--tactical-accent, #10B981)',
+                backgroundColor: 'color-mix(in srgb, var(--tactical-accent, #10B981) 22%, transparent)',
+              }}
+            />
+            当前选手（相对最快基准损耗）
+          </li>
+          <li className="inline-flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="inline-block h-0 w-4 border-t-2 border-dashed"
+              style={{ borderColor: 'var(--tactical-ink-muted, #93ACB2)' }}
+            />
+            全场均值参考
+          </li>
+          <li className="inline-flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="inline-block h-2.5 w-2.5 rounded-full"
+              style={{ backgroundColor: 'var(--tactical-danger, #EF4444)' }}
+            />
+            失误段（慢于均值 ≥ {Math.round((SPLIT_MISTAKE_RATIO - 1) * 100)}%）
+          </li>
+        </ul>
       </div>
-      <div>
-        <svg
-          data-testid="mistake-radar"
-          role="img"
-          aria-label={`失误雷达：${radar.playerName} 各赛段相对最快成绩的时间损失`}
-          viewBox={`0 0 ${size} ${size}`}
-          className="h-60 w-60 max-w-full"
-        >
-          {radar.axes.map((axis, index) => {
-            const [x, y] = pointAt(index, maxLoss);
-            const [labelX, labelY] = pointAt(index, maxLoss * 1.18);
-            return (
-              <g key={axis.legIndex}>
-                <line
-                  x1={center}
-                  y1={center}
-                  x2={x}
-                  y2={y}
-                  stroke="currentColor"
-                  strokeOpacity="0.2"
-                />
-                <text
-                  x={labelX}
-                  y={labelY}
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                  fontSize="10"
-                  fill="currentColor"
-                  fillOpacity="0.75"
-                >
-                  {axis.legIndex}
-                </text>
-              </g>
-            );
-          })}
-          <polygon
-            points={polygonPoints}
-            fill="var(--tactical-accent, #10B981)"
-            fillOpacity="0.22"
-            stroke="var(--tactical-accent, #10B981)"
-            strokeWidth="2"
-          />
-          {radar.axes.map((axis, index) => {
-            const [x, y] = pointAt(index, axis.lossRatio);
-            return (
-              <circle
-                key={axis.legIndex}
-                cx={x}
-                cy={y}
-                r={axis.hasMistake ? 4.5 : 3}
-                fill={axis.hasMistake ? 'var(--tactical-danger, #EF4444)' : 'var(--tactical-accent, #10B981)'}
+      <div className="grid gap-3 lg:grid-cols-[300px_1fr] lg:items-start">
+        <div>
+          <svg
+            data-testid="mistake-radar"
+            role="img"
+            aria-label={`失误雷达：${radar.playerName} 各赛段相对最快成绩的时间损失与全场均值参考`}
+            viewBox={`0 0 ${size} ${size}`}
+            className="h-auto w-full max-w-[300px]"
+          >
+            {[0.25, 0.5, 0.75, 1].map((level) => (
+              <polygon
+                key={`radar-ring-${level}`}
+                points={radar.axes
+                  .map((_, index) =>
+                    pointAt(index, maxLoss * level).map((n) => n.toFixed(1)).join(','),
+                  )
+                  .join(' ')}
+                fill="none"
+                stroke="var(--tactical-border, rgba(148, 226, 213, 0.16))"
+                strokeWidth="1"
               />
-            );
-          })}
-        </svg>
-        <p className="mt-2 text-sm text-tactical-muted">
-          当前选手：<strong className="text-tactical-ink">{radar.playerName}</strong>
-          {topMistakes.length > 0 ? (
-            <>
-              ；主要时间损失：
-              {topMistakes
-                .map((axis) => `第 ${axis.legIndex} 段 +${formatDurationMs(axis.lossMs)}`)
-                .join('、')}
-            </>
-          ) : (
-            '；各赛段均达到最快分段水平'
-          )}
-        </p>
+            ))}
+            {radar.axes.map((axis, index) => {
+              const [x, y] = pointAt(index, maxLoss);
+              const [labelX, labelY] = pointAt(index, maxLoss * 1.16);
+              return (
+                <g key={`radar-axis-${axis.legIndex}`}>
+                  <line
+                    x1={center}
+                    y1={center}
+                    x2={x}
+                    y2={y}
+                    stroke="var(--tactical-border, rgba(148, 226, 213, 0.16))"
+                  />
+                  <text
+                    x={labelX}
+                    y={labelY}
+                    textAnchor="middle"
+                    dominantBaseline="middle"
+                    fontSize="11"
+                    fontWeight={axis.hasMistake ? 700 : 400}
+                    fill={
+                      axis.hasMistake
+                        ? 'var(--tactical-danger, #EF4444)'
+                        : 'var(--tactical-ink-muted, #93ACB2)'
+                    }
+                  >
+                    {axis.legIndex}
+                  </text>
+                </g>
+              );
+            })}
+            {hasAverageReference ? (
+              <polygon
+                data-testid="mistake-radar-average"
+                points={averagePolygonPoints}
+                fill="none"
+                stroke="var(--tactical-ink-muted, #93ACB2)"
+                strokeWidth="1.6"
+                strokeDasharray="4 3"
+                strokeLinejoin="round"
+              >
+                <title>全场各赛段平均用时相对最快基准的损耗参考</title>
+              </polygon>
+            ) : null}
+            <polygon
+              data-testid="mistake-radar-player"
+              points={polygonPoints}
+              fill="var(--tactical-accent, #10B981)"
+              fillOpacity="0.22"
+              stroke="var(--tactical-accent, #10B981)"
+              strokeWidth="2"
+              strokeLinejoin="round"
+            />
+            {radar.axes.map((axis, index) => {
+              const [x, y] = pointAt(index, axis.lossRatio);
+              return (
+                <circle
+                  key={axis.legIndex}
+                  cx={x}
+                  cy={y}
+                  r={axis.hasMistake ? 5.5 : 3.5}
+                  fill={
+                    axis.hasMistake
+                      ? 'var(--tactical-danger, #EF4444)'
+                      : 'var(--tactical-accent, #10B981)'
+                  }
+                  stroke="var(--tactical-surface, #0B1419)"
+                  strokeWidth="1"
+                >
+                  <title>
+                    {`第 ${axis.legIndex} 段：本人 ${formatDurationMs(axis.durationMs)} / 均值 ${formatDurationMs(axis.avgDurationMs)} / 相对最快 +${formatDurationMs(axis.lossMs)}`}
+                  </title>
+                </circle>
+              );
+            })}
+          </svg>
+        </div>
+        <div className="grid gap-3">
+          <dl
+            data-testid="mistake-radar-summary"
+            className="grid gap-2 sm:grid-cols-2"
+          >
+            <div className="rounded-lg border border-tactical-divider tac-control-surface p-2.5">
+              <dt className="text-xs text-tactical-muted">Lost Time（相对最快基准）</dt>
+              <dd className="mt-0.5 text-lg font-bold tabular-nums text-tactical-danger">
+                +{formatDurationMs(summary.totalLossMs)}
+              </dd>
+              <dd className="text-xs text-tactical-muted tabular-nums">
+                相对全场均值多耗 +{formatDurationMs(summary.totalLostToAvgMs)}
+              </dd>
+            </div>
+            <div className="rounded-lg border border-tactical-divider tac-control-surface p-2.5">
+              <dt className="text-xs text-tactical-muted">相对效率 / 综合稳定性</dt>
+              <dd className="mt-0.5 text-lg font-bold tabular-nums text-tactical-ink">
+                {formatScore(summary.relativeEfficiency, '%')} ·{' '}
+                {formatScore(summary.stabilityScore, '')}
+              </dd>
+              <dd className="text-xs text-tactical-muted">
+                效率 = 最快基准和 / 本人总用时；稳定性随各段偏离均值波动增大而降低
+              </dd>
+            </div>
+            <div className="rounded-lg border border-tactical-divider tac-control-surface p-2.5">
+              <dt className="text-xs text-tactical-muted">最快段</dt>
+              <dd className="mt-0.5 text-sm font-bold tabular-nums text-tactical-ink">
+                {summary.fastestLeg
+                  ? `第 ${summary.fastestLeg.legIndex} 段 · ${formatDurationMs(summary.fastestLeg.durationMs)}`
+                  : '—'}
+              </dd>
+              <dd className="text-xs text-tactical-muted tabular-nums">
+                {summary.fastestLeg
+                  ? `相对最快 +${formatDurationMs(summary.fastestLeg.lossMs)}`
+                  : '暂无完整分段'}
+              </dd>
+            </div>
+            <div className="rounded-lg border border-tactical-divider tac-control-surface p-2.5">
+              <dt className="text-xs text-tactical-muted">最慢段 / 失误段</dt>
+              <dd className="mt-0.5 text-sm font-bold tabular-nums text-tactical-ink">
+                {summary.slowestLeg
+                  ? `第 ${summary.slowestLeg.legIndex} 段 · ${formatDurationMs(summary.slowestLeg.durationMs)}`
+                  : '—'}
+              </dd>
+              <dd className="text-xs text-tactical-muted tabular-nums">
+                {summary.slowestLeg
+                  ? `相对最快 +${formatDurationMs(summary.slowestLeg.lossMs)} · 标红 ${summary.mistakeCount} 段`
+                  : '暂无完整分段'}
+              </dd>
+            </div>
+          </dl>
+          <p className="text-sm text-tactical-muted">
+            当前选手：<strong className="text-tactical-ink">{radar.playerName}</strong>
+            {topMistakes.length > 0 ? (
+              <>
+                ；主要时间损失：
+                {topMistakes
+                  .map((axis) => `第 ${axis.legIndex} 段 +${formatDurationMs(axis.lossMs)}`)
+                  .join('、')}
+              </>
+            ) : (
+              '；各赛段均达到最快分段水平'
+            )}
+          </p>
+        </div>
       </div>
     </div>
   );
@@ -1097,7 +1334,7 @@ export function SeasonChronicleStrip({ events }: { events: readonly AdminEventSu
   const seasons = buildSeasonChronicles(events);
   if (seasons.length === 0) return null;
   return (
-    <section aria-label="赛季编年史高光横轴" className="grid gap-3">
+    <section aria-label="赛季编年史高光横轴" className="mt-4 grid gap-3">
       <header className="flex items-center gap-3">
         <h2 className="shrink-0 text-base font-bold text-tactical-ink">赛季编年史高光</h2>
         <span aria-hidden="true" className="h-px min-w-6 flex-1 bg-tactical-divider" />
