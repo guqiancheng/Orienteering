@@ -246,10 +246,29 @@ describe('EventNewPage one-step create', () => {
         max_runners: 50,
         admin_pin: '1234',
         map_mode: 'ONLINE',
+        format_tag: 'STANDARD',
       }),
     );
     expect(uploadEventBaseImage).not.toHaveBeenCalled();
     expect(routePath()).toBe('/events/51/course');
+  });
+
+  it('submits the selected format_tag when creating an event', async () => {
+    vi.mocked(createAdminEvent).mockResolvedValue({
+      ...CREATED_EVENT,
+      id: 52,
+      map_mode: 'ONLINE',
+    } as AdminEventDetail);
+    renderPage();
+
+    clickElement(container.querySelector('input[name="format-tag"][value="NIGHT"]'));
+    setInputValue('#event-name', '夜战定向');
+    setInputValue('#event-admin-pin', '1234');
+    await submitForm();
+
+    expect(createAdminEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ name: '夜战定向', format_tag: 'NIGHT' }),
+    );
   });
 
   it('creates an IMAGE draft, uploads the staged local base map and opens the editor', async () => {

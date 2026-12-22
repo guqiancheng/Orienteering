@@ -10,6 +10,9 @@ import {
 
 export type AdminEventDetail = components['schemas']['EventDetailResponse'];
 export type AdminEventSummary = components['schemas']['AdminEventSummary'];
+export type AdminEventListResponse = components['schemas']['AdminEventListResponse'];
+export type EventStatusCounts = components['schemas']['EventStatusCounts'];
+export type EventFormatTag = components['schemas']['EventFormatTag'];
 export type ArtifactName = components['schemas']['ArtifactName'];
 export type CreateEventBody = components['schemas']['CreateEventRequest'];
 export type DistanceStyle = components['schemas']['DistanceStyle'];
@@ -249,11 +252,39 @@ export async function loginAdmin(password: string): Promise<void> {
   saveAdminToken(response.token, response.expires_at);
 }
 
+export interface AdminEventListQuery {
+  status?: EventStatus | null;
+  /** true 时仅返回软删除草稿（后端忽略 status）。 */
+  deletedOnly?: boolean;
+}
+
+/** 列表 + 状态计数（active_total / published / draft / ended / deleted）。 */
+export async function listAdminEventsResponse(
+  filter: AdminEventListQuery = {},
+): Promise<AdminEventListResponse> {
+  const query: { status?: EventStatus | null; deleted_only?: boolean } = {};
+  if (filter.deletedOnly) query.deleted_only = true;
+  else if (filter.status) query.status = filter.status;
+  return apiClient.request('get', '/api/v1/admin/events', { query });
+}
+
 export async function listAdminEvents(status?: EventStatus | null): Promise<AdminEventSummary[]> {
-  const response = await apiClient.request('get', '/api/v1/admin/events', {
-    query: status ? { status } : undefined,
-  });
+  const response = await listAdminEventsResponse({ status: status ?? null });
   return response.items;
+}
+
+/** 恢复软删除草稿（仅 deleted_at 非空且为 DRAFT 的赛事可恢复）。 */
+export function restoreAdminEvent(eventId: number): Promise<AdminEventDetail> {
+  return apiClient.request('post', '/api/v1/admin/events/{id}/restore', {
+    pathParams: { id: eventId },
+  });
+}
+
+/** 事务克隆赛事为新的草稿副本。 */
+export function cloneAdminEvent(eventId: number): Promise<AdminEventDetail> {
+  return apiClient.request('post', '/api/v1/admin/events/{id}/clone', {
+    pathParams: { id: eventId },
+  });
 }
 
 export function createAdminEvent(body: CreateEventBody): Promise<AdminEventDetail> {

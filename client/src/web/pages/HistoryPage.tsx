@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Activity,
   ArrowLeft,
+  Copy,
   Download,
   History,
   Image as ImageIcon,
@@ -12,15 +13,33 @@ import {
   Trophy,
 } from 'lucide-react';
 import { Badge, Button, Card, Dialog } from '../../shared/ui';
-import { MetricTile, MotionGrid, MotionGridItem, SpotlightCard, cn } from '../ui';
-import { apiClient } from '../../shared/api';
+import {
+  CommandPalette,
+  FormatTagBadge,
+  MetricTile,
+  MonthGroupSection,
+  MotionGrid,
+  MotionGridItem,
+  SpotlightCard,
+  TimeRangeFilter,
+  buildEventCommandItems,
+  cn,
+  groupByMonth,
+  resolveTimeRange,
+  withinTimeRange,
+  type MonthGroup,
+  type TimeRangeBasisOption,
+  type TimeRangeSelection,
+} from '../ui';
 import type { components } from '../../shared/api/schema';
 import { formatLeaderboardName } from '../../shared/time';
-import { WEB_ROUTES, athleteHistoryPath, eventCoachAnalysisPath } from '../paths';
+import { WEB_ROUTES, athleteHistoryPath, eventCoachAnalysisPath, eventDetailPath } from '../paths';
 import { AdminLayout } from './AdminLayout';
 import {
+  cloneAdminEvent,
   exportEventHistoryCsv,
   getEventHistory,
+  listAdminEventsResponse,
   purgeEventMedia,
   renderEventPoster,
   updateEventTrainingSetting,
@@ -435,6 +454,169 @@ function historyDetailPath(eventId: number): string {
   return WEB_ROUTES.HISTORY_DETAIL.replace(':eventId', String(eventId));
 }
 
+async function loadHistorySearchItems() {
+  const response = await listAdminEventsResponse();
+  return buildEventCommandItems(response.items, (event) =>
+    event.status === 'ENDED' ? historyDetailPath(event.id) : eventDetailPath(event.id),
+  );
+}
+
+const HISTORY_BASIS_OPTIONS: readonly TimeRangeBasisOption[] = [
+  { value: 'ended', label: '结束时间' },
+  { value: 'published', label: '发布时间' },
+  { value: 'created', label: '创建时间' },
+];
+
+export const DEFAULT_HISTORY_TIME_RANGE: TimeRangeSelection = {
+  preset: 'ALL',
+  basis: 'ended',
+  customStart: '',
+  customEnd: '',
+};
+
+export function historyBasisTimestamp(
+  event: Pick<AdminEventSummary, 'created_at' | 'published_at' | 'ended_at'>,
+  basis: string,
+): number | null {
+  if (basis === 'published') return event.published_at ?? null;
+  if (basis === 'created') return event.created_at;
+  return event.ended_at ?? null;
+}
+
+export function filterHistoryByTimeRange(
+  events: readonly AdminEventSummary[],
+  selection: TimeRangeSelection,
+  nowMs: number = Date.now(),
+): AdminEventSummary[] {
+  const range = resolveTimeRange(selection, nowMs);
+  return events.filter((event) =>
+    withinTimeRange(historyBasisTimestamp(event, selection.basis), range),
+  );
+}
+
+export function groupHistoryByMonth(
+  events: readonly AdminEventSummary[],
+  basis: string,
+): Array<MonthGroup<AdminEventSummary>> {
+  const sorted = [...events].sort((left, right) => {
+    const leftTs = historyBasisTimestamp(left, basis) ?? 0;
+    const rightTs = historyBasisTimestamp(right, basis) ?? 0;
+    return rightTs - leftTs;
+  });
+  return groupByMonth(sorted, (event) => historyBasisTimestamp(event, basis), {
+    unscheduledLabel: '未排期',
+  });
+}
+
+export interface SeasonChronicleHighlight {
+  year: number;
+  eventCount: number;
+  finishedCount: number;
+  validCount: number;
+  totalDistanceM: number;
+  longestEvent: { id: number; name: string; distanceM: number | null } | null;
+}
+
+/** 按 Asia/Shanghai 年度聚合赛季高光（场次、完赛、有效、累计里程与最长路线）。 */
+export function buildSeasonChronicles(
+  events: readonly AdminEventSummary[],
+): SeasonChronicleHighlight[] {
+  const byYear = new Map<number, AdminEventSummary[]>();
+  for (const event of events) {
+    const timestamp = event.ended_at ?? event.created_at;
+    if (typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp <= 0) continue;
+    const year = new Date(timestamp + 8 * 60 * 60 * 1000).getUTCFullYear();
+    const bucket = byYear.get(year);
+    if (bucket) bucket.push(event);
+    else byYear.set(year, [event]);
+  }
+  return [...byYear.entries()]
+    .sort(([left], [right]) => right - left)
+    .map(([year, items]) => {
+      let finishedCount = 0;
+      let validCount = 0;
+      let totalDistanceM = 0;
+      let longestEvent: SeasonChronicleHighlight['longestEvent'] = null;
+      for (const event of items) {
+        finishedCount += event.finished_count;
+        validCount += event.valid_count;
+        const distance = event.total_distance_m ?? 0;
+        if (Number.isFinite(distance) && distance > 0) {
+          totalDistanceM += distance;
+          if (longestEvent === null || distance > (longestEvent.distanceM ?? 0)) {
+            longestEvent = { id: event.id, name: event.name, distanceM: distance };
+          }
+        }
+      }
+      return {
+        year,
+        eventCount: items.length,
+        finishedCount,
+        validCount,
+        totalDistanceM,
+        longestEvent,
+      };
+    });
+}
+
+/** 历史列表顶部赛季编年史高光横轴：按赛季横向排列场次、完赛与最长路线。 */
+export function SeasonChronicleStrip({ events }: { events: readonly AdminEventSummary[] }) {
+  const seasons = buildSeasonChronicles(events);
+  if (seasons.length === 0) return null;
+  return (
+    <section aria-label="赛季编年史高光横轴" className="grid gap-3">
+      <header className="flex items-center gap-3">
+        <h2 className="shrink-0 text-base font-bold text-tactical-ink">赛季编年史高光</h2>
+        <span aria-hidden="true" className="h-px min-w-6 flex-1 bg-tactical-divider" />
+        <span className="shrink-0 text-xs text-tactical-muted">共 {seasons.length} 个赛季</span>
+      </header>
+      <ol
+        data-testid="season-chronicle-strip"
+        className="flex snap-x gap-3 overflow-x-auto pb-2"
+      >
+        {seasons.map((season) => (
+          <li
+            key={season.year}
+            className="tac-float-card min-w-[210px] snap-start rounded-xl border border-tactical-border tac-glass-nested p-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-sm font-bold text-tactical-accent">
+                {season.year}
+              </span>
+              <Badge tone="neutral">{season.eventCount} 场</Badge>
+            </div>
+            <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+              <div>
+                <dt className="text-tactical-muted">完赛人次</dt>
+                <dd className="font-bold tabular-nums">{season.finishedCount}</dd>
+              </div>
+              <div>
+                <dt className="text-tactical-muted">有效成绩</dt>
+                <dd className="font-bold tabular-nums">{season.validCount}</dd>
+              </div>
+              <div>
+                <dt className="text-tactical-muted">累计里程</dt>
+                <dd className="font-bold tabular-nums">{formatMeters(season.totalDistanceM)}</dd>
+              </div>
+            </dl>
+            {season.longestEvent ? (
+              <p className="mt-2 truncate text-xs text-tactical-muted">
+                最长路线：
+                <Link
+                  className="font-bold text-tactical-accent underline decoration-tactical-border underline-offset-4 hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                  to={historyDetailPath(season.longestEvent.id)}
+                >
+                  {season.longestEvent.name}
+                </Link>
+              </p>
+            ) : null}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 function rankBadgeClass(rank: number): string {
   if (rank === 1) return 'border-tactical-amber text-tactical-amber';
   if (rank === 2) return 'border-tactical-ink-muted text-tactical-ink';
@@ -511,18 +693,19 @@ export function createHistoryRequestGate(): HistoryRequestGate {
  * CSV 与战报导出及已结束赛事维护操作，现场仲裁仍在 App 管理员端完成。
  */
 export function HistoryPage() {
+  const navigate = useNavigate();
   const reportFailure = useAdminFailure();
   const [events, setEvents] = useState<AdminEventSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [timeRange, setTimeRange] = useState<TimeRangeSelection>(DEFAULT_HISTORY_TIME_RANGE);
+  const [cloningId, setCloningId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const response = await apiClient.request('get', '/api/v1/admin/events', {
-        query: { status: 'ENDED' },
-      });
+      const response = await listAdminEventsResponse({ status: 'ENDED' });
       setEvents(response.items);
     } catch (err) {
       setEvents([]);
@@ -535,6 +718,132 @@ export function HistoryPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const filteredEvents = useMemo(
+    () => filterHistoryByTimeRange(events, timeRange),
+    [events, timeRange],
+  );
+  const monthGroups = useMemo(
+    () => groupHistoryByMonth(filteredEvents, timeRange.basis),
+    [filteredEvents, timeRange.basis],
+  );
+  const basisLabel =
+    HISTORY_BASIS_OPTIONS.find((option) => option.value === timeRange.basis)?.label ?? '结束时间';
+
+  const handleClone = useCallback(
+    async (event: AdminEventSummary) => {
+      if (cloningId !== null) return;
+      setCloningId(event.id);
+      setError('');
+      try {
+        const cloned = await cloneAdminEvent(event.id);
+        navigate(eventDetailPath(cloned.id));
+      } catch (err) {
+        setError(reportFailure(err));
+      } finally {
+        setCloningId(null);
+      }
+    },
+    [cloningId, navigate, reportFailure],
+  );
+
+  const renderHistoryTable = (items: readonly AdminEventSummary[]) => (
+    <div className="overflow-x-auto rounded-xl border border-tactical-divider tac-glass-nested">
+      <table className="w-full border-collapse text-left text-sm">
+        <thead>
+          <tr className="border-b border-tactical-border text-tactical-muted">
+            <th scope="col" className="px-3 py-2 pr-4">
+              赛事名称
+            </th>
+            <th scope="col" className="px-3 py-2 pr-4">
+              状态
+            </th>
+            <th scope="col" className="px-3 py-2 pr-4">
+              赛制
+            </th>
+            <th scope="col" className="px-3 py-2 pr-4">
+              打卡点
+            </th>
+            <th scope="col" className="px-3 py-2 pr-4">
+              路线总长
+            </th>
+            <th scope="col" className="px-3 py-2 pr-4">
+              累计报名 / 候赛取消 / 当前占位
+            </th>
+            <th scope="col" className="px-3 py-2 pr-4">
+              完赛 / 有效
+            </th>
+            <th scope="col" className="px-3 py-2 pr-4">
+              {basisLabel}
+            </th>
+            <th scope="col" className="px-3 py-2 pr-4">
+              操作
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((event) => (
+            <tr
+              key={event.id}
+              data-history-event-id={event.id}
+              className="border-b border-tactical-divider last:border-b-0"
+            >
+              <th scope="row" className="px-3 py-3 pr-4 text-left align-top text-base font-bold">
+                <Link
+                  className="text-tactical-ink underline decoration-tactical-border underline-offset-4 transition-colors hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                  to={historyDetailPath(event.id)}
+                >
+                  {event.name}
+                </Link>
+                <span className="ml-2 font-mono text-xs font-normal text-tactical-muted">
+                  #{event.id}
+                </span>
+              </th>
+              <td className="px-3 py-3 pr-4 align-top">
+                <Badge tone={statusTone(event.status)}>{STATUS_LABELS[event.status]}</Badge>
+              </td>
+              <td className="px-3 py-3 pr-4 align-top">
+                <FormatTagBadge tag={event.format_tag} />
+              </td>
+              <td className="px-3 py-3 pr-4 align-top tabular-nums">{event.control_count}</td>
+              <td className="px-3 py-3 pr-4 align-top tabular-nums">
+                {formatMeters(event.total_distance_m)}
+              </td>
+              <td className="px-3 py-3 pr-4 align-top tabular-nums">
+                {event.registered_count} / {event.registration_cancelled_count} /{' '}
+                {event.occupied_count}
+              </td>
+              <td className="px-3 py-3 pr-4 align-top tabular-nums">
+                {event.finished_count} / {event.valid_count}
+              </td>
+              <td className="px-3 py-3 pr-4 align-top tabular-nums">
+                {formatTimestamp(historyBasisTimestamp(event, timeRange.basis))}
+              </td>
+              <td className="px-3 py-3 pr-4 align-top">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    className="inline-flex min-h-8 items-center rounded-lg border border-tactical-border px-2 py-1 text-xs font-bold text-tactical-accent transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                    to={historyDetailPath(event.id)}
+                  >
+                    查看详情
+                  </Link>
+                  <Button
+                    variant="secondary"
+                    className="min-h-8 px-2 py-1 text-xs"
+                    disabled={cloningId !== null}
+                    onClick={() => void handleClone(event)}
+                  >
+                    <Copy size={14} aria-hidden="true" />
+                    {cloningId === event.id ? '正在克隆…' : '克隆为草稿'}
+                  </Button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 
   return (
     <AdminLayout
@@ -563,6 +872,17 @@ export function HistoryPage() {
               </p>
             </div>
 
+            <SeasonChronicleStrip events={events} />
+
+            <TimeRangeFilter
+              value={timeRange}
+              onChange={setTimeRange}
+              basisOptions={HISTORY_BASIS_OPTIONS}
+              hits={filteredEvents.length}
+              total={events.length}
+              unit="场"
+            />
+
             {error ? (
               <p
                 role="alert"
@@ -574,70 +894,28 @@ export function HistoryPage() {
 
             {loading ? (
               <p className="text-sm leading-6 text-tactical-muted">正在加载历史赛事…</p>
-            ) : events.length === 0 ? (
+            ) : filteredEvents.length === 0 ? (
               <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
-                暂无已结束赛事。赛事关赛后会自动出现在此列表。
+                {events.length === 0
+                  ? '暂无已结束赛事。赛事关赛后会自动出现在此列表。'
+                  : '当前时间筛选条件下没有历史赛事，可调整时间范围或切换时间依据。'}
               </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-tactical-border text-tactical-muted">
-                      <th scope="col" className="py-2 pr-4">
-                        赛事名称
-                      </th>
-                      <th scope="col" className="py-2 pr-4">
-                        状态
-                      </th>
-                      <th scope="col" className="py-2 pr-4">
-                        打卡点
-                      </th>
-                      <th scope="col" className="py-2 pr-4">
-                        路线总长
-                      </th>
-                      <th scope="col" className="py-2 pr-4">
-                        累计报名 / 候赛取消 / 当前占位
-                      </th>
-                      <th scope="col" className="py-2 pr-4">
-                        完赛 / 有效
-                      </th>
-                      <th scope="col" className="py-2 pr-4">
-                        结束时间
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {events.map((event) => (
-                      <tr key={event.id} className="border-b border-tactical-divider last:border-b-0">
-                        <th scope="row" className="py-3 pr-4 text-base font-bold">
-                          <Link
-                            className="text-tactical-ink underline decoration-tactical-border underline-offset-4 transition-colors hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
-                            to={historyDetailPath(event.id)}
-                          >
-                            {event.name}
-                          </Link>
-                        </th>
-                        <td className="py-3 pr-4">
-                          <Badge tone={statusTone(event.status)}>{STATUS_LABELS[event.status]}</Badge>
-                        </td>
-                        <td className="py-3 pr-4 tabular-nums">{event.control_count}</td>
-                        <td className="py-3 pr-4 tabular-nums">{formatMeters(event.total_distance_m)}</td>
-                        <td className="py-3 pr-4 tabular-nums">
-                          {event.registered_count} / {event.registration_cancelled_count} / {event.occupied_count}
-                        </td>
-                        <td className="py-3 pr-4 tabular-nums">
-                          {event.finished_count} / {event.valid_count}
-                        </td>
-                        <td className="py-3 pr-4">{formatTimestamp(event.ended_at)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <MonthGroupSection
+                groups={monthGroups}
+                countUnit="场"
+                renderItem={() => null}
+                renderGroupBody={(items) => renderHistoryTable(items)}
+              />
             )}
           </SpotlightCard>
         </MotionGridItem>
       </MotionGrid>
+
+      <CommandPalette
+        onNavigate={(path) => navigate(path)}
+        loadSearchItems={loadHistorySearchItems}
+      />
     </AdminLayout>
   );
 }
@@ -1228,6 +1506,11 @@ export function HistoryDetailPage() {
           仅限已结束赛事；清理后本场将标记为「原片已清理」，重复点击不会产生额外影响。
         </p>
       </Dialog>
+
+      <CommandPalette
+        onNavigate={(path) => navigate(path)}
+        loadSearchItems={loadHistorySearchItems}
+      />
     </AdminLayout>
   );
 }
