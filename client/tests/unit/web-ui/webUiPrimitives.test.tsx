@@ -408,6 +408,25 @@ describe('Web UI motion primitives', () => {
     expect(defaultHtml).not.toContain('tac-metric__unit');
   });
 
+  it('toggles interactive and active modifier classes on MetricTile', () => {
+    const defaultHtml = renderToStaticMarkup(<MetricTile label="点位数" value={12} />);
+    expect(defaultHtml).not.toContain('tac-metric--interactive');
+    expect(defaultHtml).not.toContain('tac-metric--active');
+
+    const interactiveActiveHtml = renderToStaticMarkup(
+      <MetricTile label="已检录" value={48} tone="green" interactive active />,
+    );
+    expect(interactiveActiveHtml).toContain('tac-metric--green');
+    expect(interactiveActiveHtml).toContain('tac-metric--interactive');
+    expect(interactiveActiveHtml).toContain('tac-metric--active');
+
+    const activeOnlyHtml = renderToStaticMarkup(
+      <MetricTile label="待核验" value={3} active />,
+    );
+    expect(activeOnlyHtml).toContain('tac-metric--active');
+    expect(activeOnlyHtml).not.toContain('tac-metric--interactive');
+  });
+
   it('renders StatusPulse with visible text and reduced-motion-safe pulse class', () => {
     const liveHtml = renderToStaticMarkup(<StatusPulse label="实时收集中" />);
     expect(liveHtml).toContain('tac-status tac-status--live tac-status--pulsing');
