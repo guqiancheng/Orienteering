@@ -93,7 +93,9 @@ function MapStage({
       </svg>
       <button
         type="button"
-        aria-pressed={fit === 'slice'}
+        aria-label={
+          fit === 'meet' ? '当前：完整适应，点击切换为铺满视口' : '当前：铺满视口，点击切换为完整适应'
+        }
         onClick={() => onFitChange(fit === 'meet' ? 'slice' : 'meet')}
         className="absolute right-2 top-2 z-10 rounded-md border border-tactical-border tac-control-surface px-2 py-1 text-xs font-bold text-tactical-ink hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
       >

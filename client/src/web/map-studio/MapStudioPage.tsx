@@ -47,6 +47,11 @@ function clampSidebarWidth(value: number): number {
   return Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, Math.round(value)));
 }
 
+/** 侧栏宽度 = 布局右缘 − 指针 X − 分割条半宽；使用布局右缘以兼容 scrollbar-gutter 造成的视口偏移。 */
+export function computeSidebarWidth(workspaceRight: number, clientX: number): number {
+  return clampSidebarWidth(workspaceRight - clientX - 3);
+}
+
 function readSidebarWidth(): number {
   try {
     const raw = Number(window.localStorage.getItem(SIDEBAR_WIDTH_KEY));
@@ -304,6 +309,7 @@ function StudioWorkbench() {
   const reportFailure = useAdminFailure();
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState<number>(readSidebarWidth);
   const [resizing, setResizing] = useState(false);
   const applySidebarWidth = useCallback((next: number, persist: boolean) => {
@@ -324,13 +330,18 @@ function StudioWorkbench() {
       const target = event.currentTarget;
       target.setPointerCapture(event.pointerId);
       setResizing(true);
-      const move = (e: PointerEvent) => applySidebarWidth(window.innerWidth - e.clientX - 3, false);
+      const widthAt = (clientX: number) =>
+        computeSidebarWidth(
+          workspaceRef.current?.getBoundingClientRect().right ?? window.innerWidth,
+          clientX,
+        );
+      const move = (e: PointerEvent) => applySidebarWidth(widthAt(e.clientX), false);
       const up = (e: PointerEvent) => {
         target.removeEventListener('pointermove', move);
         target.removeEventListener('pointerup', up);
         target.removeEventListener('pointercancel', up);
         setResizing(false);
-        applySidebarWidth(window.innerWidth - e.clientX - 3, true);
+        applySidebarWidth(widthAt(e.clientX), true);
       };
       target.addEventListener('pointermove', move);
       target.addEventListener('pointerup', up);
@@ -1097,6 +1108,7 @@ function StudioWorkbench() {
 
       <div
         className="workspace"
+        ref={workspaceRef}
         style={{ '--ms-sidebar-width': `${sidebarWidth}px` } as React.CSSProperties}
       >
         <main className="stage" id="stage" ref={stageRef}>

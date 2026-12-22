@@ -146,7 +146,7 @@ describe('athletes page rendering', () => {
     expect(html).toContain('href="/athletes"');
     expect(html).toMatch(/<a[^>]*aria-current="page"[^>]*href="\/athletes"/);
     expect(html).toContain('新建队员');
-    expect(html).toContain('CSV 批量导入');
+    expect(html).toContain('批量导入队员');
     expect(html).toContain('id="athlete-search"');
     expect(html).toContain('全部组别');
     expect(html).toContain('正在加载队员列表…');
