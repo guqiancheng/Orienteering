@@ -7,6 +7,15 @@ import { StatusPulse } from '../ui';
 import { CourseMap, CoursePointSymbol, type MapMode } from './CourseMap';
 import { APPEND_MODE, reduceAfterRemove, reduceMapClick, type EditorMode } from './editorState';
 import {
+  CHECKPOINT_FRICTION_LEVEL_LABELS,
+  checkpointFrictionLabel,
+  formatFrictionRate,
+  sortCheckpointFrictionItems,
+  type CheckpointFrictionItem,
+  type CheckpointFrictionState,
+} from './checkpointFriction';
+import { diagnoseCourse, type CourseDiagnosis, type CourseDifficultyKey } from './diagnosis';
+import {
   canAddControl,
   courseMetrics,
   courseRoute,
@@ -33,8 +42,191 @@ interface CourseEditorProps {
   amapServiceHost?: string;
   /** Current saved course revision, shown in the telemetry HUD. */
   courseRevision?: number;
+  /** Read-only friction health check from the cloned source event, when present. */
+  friction?: CheckpointFrictionState;
   onChange?: (course: CourseInput, metrics: CourseMetrics) => void;
   className?: string;
+}
+
+const DIFFICULTY_TONES: Record<CourseDifficultyKey, 'neutral' | 'success' | 'warning' | 'danger'> = {
+  PENDING: 'neutral',
+  ROOKIE: 'success',
+  INTERMEDIATE: 'neutral',
+  CHALLENGE: 'warning',
+  ELITE: 'danger',
+};
+
+function DiagnosisCard({ diagnosis }: { diagnosis: CourseDiagnosis }) {
+  return (
+    <section
+      data-testid="course-diagnosis-card"
+      aria-labelledby="course-diagnosis-title"
+      className="rounded-xl border border-tactical-border bg-tactical-surface-2/70 p-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4
+          id="course-diagnosis-title"
+          className="text-xs font-bold uppercase tracking-wider text-tactical-muted"
+        >
+          路线难度与风格诊断
+        </h4>
+        <span className="rounded-md border border-tactical-border px-1.5 py-0.5 text-[10px] font-bold text-tactical-muted">
+          平面米制
+        </span>
+      </div>
+      {diagnosis.ready ? (
+        <div className="mt-2 grid gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge tone="neutral">{diagnosis.styleLabel}</Badge>
+            <Badge tone={DIFFICULTY_TONES[diagnosis.difficultyKey]}>
+              难度 {diagnosis.difficultyLabel} · {diagnosis.difficultyScore}/100
+            </Badge>
+          </div>
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+            <div className="flex justify-between gap-2">
+              <dt className="text-tactical-muted">总长</dt>
+              <dd className="font-mono tabular-nums">
+                {formatDistanceM(diagnosis.totalDistanceM)}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-tactical-muted">平均段距</dt>
+              <dd className="font-mono tabular-nums">
+                {formatDistanceM(diagnosis.averageLegM)}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-tactical-muted">最长段</dt>
+              <dd className="font-mono tabular-nums">
+                {formatDistanceM(diagnosis.longestLegM)}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-tactical-muted">最短段</dt>
+              <dd className="font-mono tabular-nums">
+                {formatDistanceM(diagnosis.shortestLegM)}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-tactical-muted">每点间距</dt>
+              <dd className="font-mono tabular-nums">
+                {formatDistanceM(diagnosis.metersPerControl)}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-tactical-muted">点标密度</dt>
+              <dd className="font-mono tabular-nums">
+                {diagnosis.controlsPerKm.toFixed(1)} 个/km
+              </dd>
+            </div>
+          </dl>
+          <ul className="grid gap-1 text-xs leading-5 text-tactical-muted">
+            {diagnosis.reasons.map((reason) => (
+              <li key={reason}>· {reason}</li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <div className="mt-2 grid gap-1.5">
+          <div>
+            <Badge tone="neutral">{diagnosis.styleLabel}</Badge>
+          </div>
+          <p className="text-xs leading-5 text-tactical-muted">{diagnosis.styleHint}</p>
+        </div>
+      )}
+      <p className="mt-2 text-[11px] leading-4 text-tactical-muted">
+        仅按 GCJ-02 坐标平面直线距离（Haversine，米）评估，不含等高线爬升与地面障碍。
+      </p>
+    </section>
+  );
+}
+
+function FrictionItemRow({ item }: { item: CheckpointFrictionItem }) {
+  const tone =
+    item.level === 'HIGH' ? 'danger' : item.level === 'WARNING' ? 'warning' : 'neutral';
+  const borderClass =
+    item.level === 'HIGH'
+      ? 'border-tactical-danger/60'
+      : item.level === 'WARNING'
+        ? 'border-tactical-amber/60'
+        : 'border-tactical-border';
+  return (
+    <li
+      data-testid={`friction-item-${item.seq}`}
+      data-level={item.level}
+      className={`rounded-lg border p-2 text-xs leading-5 ${borderClass}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <span className="font-bold text-tactical-ink">{checkpointFrictionLabel(item)}</span>
+        <Badge tone={tone}>{CHECKPOINT_FRICTION_LEVEL_LABELS[item.level]}</Badge>
+      </div>
+      <p className="mt-1 text-tactical-muted tabular-nums">
+        GPS 未通过 {formatFrictionRate(item.gps_fail_rate)} · 缺卡率{' '}
+        {formatFrictionRate(item.missing_rate)} · 重拍 {item.retake_count} 次 · 申诉{' '}
+        {item.appeal_count} 次（尝试 {item.total_attempts} 次）
+      </p>
+      {item.advice ? <p className="mt-1 text-tactical-ink">{item.advice}</p> : null}
+    </li>
+  );
+}
+
+function CheckpointFrictionCard({ friction }: { friction: CheckpointFrictionState }) {
+  const response = friction.response;
+  const items = sortCheckpointFrictionItems(response?.items ?? []);
+  const attentionCount = items.filter((item) => item.level !== 'OK').length;
+  return (
+    <section
+      data-testid="checkpoint-friction-card"
+      aria-labelledby="checkpoint-friction-title"
+      className="rounded-xl border border-tactical-border bg-tactical-surface-2/70 p-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4
+          id="checkpoint-friction-title"
+          className="text-xs font-bold uppercase tracking-wider text-tactical-muted"
+        >
+          克隆源检查点摩擦度体检
+        </h4>
+        {friction.status === 'ready' ? (
+          <Badge tone={attentionCount > 0 ? 'warning' : 'success'}>
+            {attentionCount > 0 ? `${attentionCount} 处需关注` : '未见明显摩擦'}
+          </Badge>
+        ) : null}
+      </div>
+      {friction.status === 'loading' ? (
+        <p role="status" className="mt-2 text-xs text-tactical-muted">
+          正在读取克隆源摩擦度…
+        </p>
+      ) : null}
+      {friction.status === 'error' ? (
+        <p role="status" className="mt-2 text-xs leading-5 text-tactical-muted">
+          摩擦度体检暂不可用，不影响当前路线编辑与保存。
+        </p>
+      ) : null}
+      {friction.status === 'ready' && response ? (
+        response.source_event_id == null ? (
+          <p className="mt-2 text-xs leading-5 text-tactical-muted">
+            当前赛事没有克隆来源赛事，暂无摩擦度体检数据。
+          </p>
+        ) : items.length === 0 ? (
+          <p className="mt-2 text-xs leading-5 text-tactical-muted">
+            克隆源赛事 #{response.source_event_id} 暂无检查点摩擦度记录。
+          </p>
+        ) : (
+          <div className="mt-2 grid gap-2">
+            <p className="text-xs leading-5 text-tactical-muted">
+              来源赛事 #{response.source_event_id} 上次运行统计，仅供参考，不改动本次路线。
+            </p>
+            <ul className="grid gap-2">
+              {items.map((item) => (
+                <FrictionItemRow key={`${item.seq}-${item.code ?? ''}`} item={item} />
+              ))}
+            </ul>
+          </div>
+        )
+      ) : null}
+    </section>
+  );
 }
 
 const DEFAULT_CENTER: LngLat = [116.397428, 39.90923];
@@ -142,6 +334,7 @@ export function CourseEditor({
   defaultCenter = DEFAULT_CENTER,
   amapServiceHost,
   courseRevision,
+  friction,
   onChange,
   className = '',
 }: CourseEditorProps) {
@@ -155,6 +348,7 @@ export function CourseEditor({
   const [drawerOpen, setDrawerOpen] = useState(true);
 
   const metrics = useMemo(() => courseMetrics(model, gpsRadiusM), [model, gpsRadiusM]);
+  const diagnosis = useMemo(() => diagnoseCourse(model, metrics), [model, metrics]);
   const route = courseRoute(model);
   const legDistanceById = useMemo(
     () => new Map(metrics.legs.map((leg) => [leg.to.id, leg.distanceM])),
@@ -400,6 +594,10 @@ export function CourseEditor({
             </div>
 
             <div className="grid min-h-0 flex-1 content-start gap-3 overflow-y-auto p-4">
+              <DiagnosisCard diagnosis={diagnosis} />
+              {friction && friction.status !== 'idle' ? (
+                <CheckpointFrictionCard friction={friction} />
+              ) : null}
               {route.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
                   还没有点位。点击地图放置第一个打卡点，或先设置起点。

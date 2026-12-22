@@ -16,6 +16,11 @@ import {
   updateEventCourse,
   type AdminEventDetail,
 } from './adminApi';
+import {
+  fetchCheckpointFriction,
+  summarizeCheckpointFriction,
+  type CheckpointFrictionState,
+} from '../course-editor/checkpointFriction';
 import { checkpointsToCourseInput, courseCenter } from './courseInput';
 import { useAdminFailure } from './useAdminFailure';
 import { formatMeters } from './view';
@@ -51,6 +56,10 @@ export function EventCoursePage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [friction, setFriction] = useState<CheckpointFrictionState>({
+    status: 'idle',
+    response: null,
+  });
 
   const numericId = Number(eventId);
 
@@ -76,6 +85,28 @@ export function EventCoursePage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const loadedEventId = event?.id ?? null;
+  const clonedFromEventId = event?.cloned_from_event_id ?? null;
+
+  useEffect(() => {
+    if (loadedEventId === null || clonedFromEventId === null) {
+      setFriction((current) =>
+        current.status === 'idle' ? current : { status: 'idle', response: null },
+      );
+      return undefined;
+    }
+    const controller = new AbortController();
+    setFriction({ status: 'loading', response: null });
+    fetchCheckpointFriction(loadedEventId, controller.signal)
+      .then((response) => {
+        if (!controller.signal.aborted) setFriction({ status: 'ready', response });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFriction({ status: 'error', response: null });
+      });
+    return () => controller.abort();
+  }, [loadedEventId, clonedFromEventId]);
 
   const onEditorChange = useCallback((course: CourseInput, metrics: CourseMetrics) => {
     setDraft(course);
@@ -114,6 +145,9 @@ export function EventCoursePage() {
   const isImageMode = event?.map_mode === 'IMAGE';
   // Image drafts need an imported base picture before the unified editor can open.
   const editingDraft = Boolean(event && isDraft && (!isImageMode || event.image_meta));
+  const frictionSummary = summarizeCheckpointFriction(
+    friction.status === 'ready' ? friction.response : null,
+  );
 
   const description = isImageMode
     ? '在图片底图上布点连线，并与手机采集点池联动完成真实坐标绑定。'
@@ -232,6 +266,16 @@ export function EventCoursePage() {
 
       {event && editingDraft ? (
         <>
+          {clonedFromEventId !== null && frictionSummary.hasAttention ? (
+            <p
+              role="status"
+              className={`relative z-10 shrink-0 border-b border-tactical-border tac-control-surface px-4 py-2 text-sm font-bold sm:px-6 ${
+                frictionSummary.highCount > 0 ? 'text-tactical-danger' : 'text-tactical-amber'
+              }`}
+            >
+              {frictionSummary.summaryText}，详见右侧「克隆源检查点摩擦度体检」。
+            </p>
+          ) : null}
           {error ? (
             <p
               role="alert"
@@ -257,6 +301,7 @@ export function EventCoursePage() {
                   gpsRadiusM={event.gps_radius_m}
                   defaultCenter={courseCenter(event.checkpoints)}
                   courseRevision={event.course_revision}
+                  friction={friction}
                   onChange={onEditorChange}
                 />
               )}
