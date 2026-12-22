@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw } from 'lucide-react';
+import { Download, Pause, Play, RotateCcw } from 'lucide-react';
 import { Badge, Button } from '../../shared/ui';
 import { TacticalSelect } from '../ui';
 import { describeApiError, getTrackSegments } from '../pages/adminApi';
+import {
+  GHOST_COLORS,
+  GHOST_MAX_RUNNERS,
+  buildGhostReplay,
+  buildGpx,
+  ghostFrameAt,
+  type GhostReplayMode,
+} from './ghostReplay';
 import {
   OWNER_TYPE_LABELS,
   REPLAY_SPEED_OPTIONS,
@@ -247,6 +255,385 @@ export function ReplayStage({
       <p className="text-xs leading-5 text-tactical-muted">
         按真实时间轴推进（{speed}× 倍速）：连续区间内按分段起始时间与点间真实时间差插值，停顿时长与采样间隔差异会如实体现；跨开机周期、跨设备或缺失分段处停留 1 秒示意，不计入有效时长。
       </p>
+    </div>
+  );
+}
+
+export interface GhostReplayPanelProps {
+  previews: TrackPreview[];
+  labelOf: (preview: TrackPreview) => string;
+  filenameBase?: string;
+}
+
+/**
+ * W3 Ghost Replay：一次同步回放 2–4 条选中轨迹，支持相对起跑/真实时间对齐与 GPX 1.1 导出。
+ * 分段仍通过懒加载接口按需请求，未加载的轨迹不会阻塞已加载轨迹展示。
+ */
+export function GhostReplayPanel({
+  previews,
+  labelOf,
+  filenameBase,
+}: GhostReplayPanelProps) {
+  const [responses, setResponses] = useState<Record<string, TrackSegments>>({});
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [playing, setPlaying] = useState(false);
+  const [playbackMs, setPlaybackMs] = useState(0);
+  const [speed, setSpeed] = useState<ReplaySpeed>(4);
+  const [mode, setMode] = useState<GhostReplayMode>('relative');
+  const abortRef = useRef<AbortController | null>(null);
+
+  const selectedPreviews = useMemo(() => previews.slice(0, GHOST_MAX_RUNNERS), [previews]);
+  const previewsSignature = useMemo(
+    () => selectedPreviews.map(previewKey).join('|'),
+    [selectedPreviews],
+  );
+
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+    },
+    [],
+  );
+
+  useEffect(() => {
+    setPlaying(false);
+    setPlaybackMs(0);
+  }, [previewsSignature, mode]);
+
+  const loadSelected = useCallback(async () => {
+    if (selectedPreviews.length === 0 || loading) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    setError('');
+    try {
+      const missing = selectedPreviews.filter((preview) => !responses[previewKey(preview)]);
+      const results = await Promise.all(
+        missing.map(async (preview) => {
+          const result = await getTrackSegments(
+            preview.owner_type,
+            preview.owner_id,
+            controller.signal,
+          );
+          return [previewKey(preview), result] as const;
+        }),
+      );
+      if (controller.signal.aborted) return;
+      if (results.length > 0) {
+        setResponses((current) => {
+          const next = { ...current };
+          for (const [key, value] of results) next[key] = value;
+          return next;
+        });
+      }
+      setPlaybackMs(0);
+      setPlaying(false);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setError(describeApiError(err));
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }, [loading, responses, selectedPreviews]);
+
+  const sources = useMemo(
+    () =>
+      selectedPreviews
+        .map((preview) => {
+          const key = previewKey(preview);
+          return {
+            key,
+            label: labelOf(preview),
+            ownerType: preview.owner_type,
+            ownerId: preview.owner_id,
+            segments: responses[key] ?? null,
+          };
+        })
+        .filter((source) => source.segments !== null),
+    [labelOf, responses, selectedPreviews],
+  );
+  const loadedCount = sources.length;
+
+  const model = useMemo(() => buildGhostReplay(sources, mode), [sources, mode]);
+  const frame = useMemo(() => ghostFrameAt(model, playbackMs), [model, playbackMs]);
+  const projectionFrame = useMemo(() => {
+    const gcjPoints: Array<[number, number]> = [];
+    for (const track of model.tracks) {
+      for (const point of track.replay.points) {
+        gcjPoints.push(wgs84ToGcj02(point.lngWgs84, point.latWgs84));
+      }
+    }
+    return (
+      createSchematicFrame(null, gcjPoints) ??
+      (createSchematicFrame([0, 0, 1, 1], []) as SchematicFrame)
+    );
+  }, [model]);
+
+  useEffect(() => {
+    if (!playing || model.durationMs <= 0) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const delta = Math.max(0, now - last);
+      last = now;
+      setPlaybackMs((current) => Math.min(model.durationMs, current + delta * speed));
+      raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [playing, model.durationMs, speed]);
+
+  useEffect(() => {
+    if (playing && model.durationMs > 0 && playbackMs >= model.durationMs) setPlaying(false);
+  }, [playing, playbackMs, model.durationMs]);
+
+  const togglePlayback = () => {
+    if (model.durationMs <= 0) return;
+    if (!playing && playbackMs >= model.durationMs) setPlaybackMs(0);
+    setPlaying((value) => !value);
+  };
+
+  const handleExportGpx = () => {
+    const gpxTracks = selectedPreviews.flatMap((preview) => {
+      const key = previewKey(preview);
+      const response = responses[key];
+      if (!response) return [];
+      return [{ name: labelOf(preview), segments: response.segments }];
+    });
+    if (gpxTracks.length === 0) return;
+    const xml = buildGpx(gpxTracks, {
+      name: filenameBase ? `${filenameBase} 轨迹导出` : 'Ghost Replay 轨迹导出',
+      generatedAtMs: Date.now(),
+    });
+    const blob = new Blob([xml], { type: 'application/gpx+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${filenameBase ? `${filenameBase}-` : ''}ghost-replay.gpx`;
+    anchor.rel = 'noopener';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+
+  if (selectedPreviews.length === 0) {
+    return (
+      <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+        当前筛选下暂无可回放的轨迹预览。
+      </p>
+    );
+  }
+
+  return (
+    <div className="grid gap-3" data-testid="ghost-replay-panel">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <Badge tone="neutral">Ghost Replay 2–4 人同步回放</Badge>
+          <span className="text-xs text-tactical-muted tabular-nums">
+            已选 {selectedPreviews.length} 条 · 已加载 {loadedCount} / {selectedPreviews.length} 条
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            data-testid="ghost-load-segments"
+            disabled={loading || selectedPreviews.length === 0}
+            onClick={() => void loadSelected()}
+          >
+            {loading ? '正在加载分段…' : `加载选中轨迹分段（${selectedPreviews.length} 条）`}
+          </Button>
+          <Button
+            variant="secondary"
+            data-testid="ghost-export-gpx"
+            disabled={loadedCount === 0}
+            onClick={handleExportGpx}
+          >
+            <Download size={16} aria-hidden="true" />
+            导出 GPX
+          </Button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="回放时间对齐模式">
+        <Button
+          variant={mode === 'relative' ? 'primary' : 'secondary'}
+          aria-pressed={mode === 'relative'}
+          data-testid="ghost-mode-relative"
+          className="min-h-9 px-3 py-1 text-xs"
+          onClick={() => setMode('relative')}
+        >
+          相对起跑
+        </Button>
+        <Button
+          variant={mode === 'realTime' ? 'primary' : 'secondary'}
+          aria-pressed={mode === 'realTime'}
+          data-testid="ghost-mode-realtime"
+          className="min-h-9 px-3 py-1 text-xs"
+          onClick={() => setMode('realTime')}
+        >
+          真实时间
+        </Button>
+        <span className="text-xs leading-5 text-tactical-muted">
+          相对起跑按各自起点同步；真实时间按设备采集时间戳对齐起跑偏移（缺失时间戳时退化为相对起跑）。
+        </span>
+      </div>
+
+      {error ? (
+        <p role="alert" className="text-sm font-bold text-tactical-danger">
+          分段加载失败：{error}
+        </p>
+      ) : null}
+
+      <ul className="grid gap-1.5 text-xs">
+        {selectedPreviews.map((preview, index) => {
+          const key = previewKey(preview);
+          const loaded = responses[key] != null;
+          return (
+            <li key={key} className="flex flex-wrap items-center gap-2 text-tactical-muted">
+              <span
+                aria-hidden="true"
+                className="inline-block h-2.5 w-2.5 rounded-full"
+                style={{ backgroundColor: GHOST_COLORS[index % GHOST_COLORS.length] }}
+              />
+              <span className="font-bold text-tactical-ink">{labelOf(preview)}</span>
+              <span className="tabular-nums">
+                轨迹 #{preview.owner_id} · {preview.segment_count} 段 / {preview.point_count} 点
+              </span>
+              <Badge tone={loaded ? 'success' : 'warning'}>{loaded ? '已加载' : '待加载'}</Badge>
+            </li>
+          );
+        })}
+      </ul>
+
+      {loadedCount > 0 ? (
+        <div className="grid gap-3" data-testid="ghost-replay-loaded">
+          <div className="relative overflow-hidden rounded-xl border border-tactical-border tac-glass-nested">
+            <svg
+              viewBox={`0 0 ${projectionFrame.width} ${projectionFrame.height}`}
+              role="img"
+              aria-label={`Ghost Replay 多轨迹同步回放，共 ${loadedCount} 条轨迹`}
+              className="block h-auto w-full"
+              style={{ maxHeight: 420 }}
+            >
+              {model.tracks.map((track) =>
+                groupReplaySegments(track.replay).map((group, groupIndex) => {
+                  const points = group
+                    .map((point) => {
+                      const [lng, lat] = wgs84ToGcj02(point.lngWgs84, point.latWgs84);
+                      const projected = projectionFrame.project(lng, lat);
+                      return `${projected.x.toFixed(1)},${projected.y.toFixed(1)}`;
+                    })
+                    .join(' ');
+                  return points ? (
+                    <polyline
+                      key={`ghost-line-${track.key}-${groupIndex}`}
+                      points={points}
+                      fill="none"
+                      stroke={track.color}
+                      strokeOpacity={0.55}
+                      strokeWidth={1.8}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ) : null;
+                }),
+              )}
+              {frame.entries.map((entry) => {
+                if (!entry.frame) return null;
+                const [lng, lat] = wgs84ToGcj02(entry.frame.lngWgs84, entry.frame.latWgs84);
+                const projected = projectionFrame.project(lng, lat);
+                return (
+                  <circle
+                    key={`ghost-marker-${entry.key}`}
+                    data-testid={`ghost-marker-${entry.key}`}
+                    data-in-gap={entry.frame.inGap ? 'true' : 'false'}
+                    cx={projected.x}
+                    cy={projected.y}
+                    r={4}
+                    fill={entry.color}
+                    stroke="#ffffff"
+                    strokeWidth={1}
+                    vectorEffect="non-scaling-stroke"
+                  >
+                    <title>{entry.label}</title>
+                  </circle>
+                );
+              })}
+            </svg>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              variant="secondary"
+              data-testid="ghost-play-toggle"
+              disabled={model.durationMs <= 0}
+              onClick={togglePlayback}
+            >
+              {playing ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
+              {playing ? '暂停回放' : '播放回放'}
+            </Button>
+            <Button
+              variant="secondary"
+              data-testid="ghost-play-reset"
+              onClick={() => {
+                setPlaying(false);
+                setPlaybackMs(0);
+              }}
+            >
+              <RotateCcw size={16} aria-hidden="true" />
+              重置
+            </Button>
+            <label htmlFor="ghost-replay-speed" className="text-xs text-tactical-muted">
+              倍速
+            </label>
+            <TacticalSelect
+              id="ghost-replay-speed"
+              data-testid="ghost-replay-speed"
+              aria-label="回放倍速"
+              size="sm"
+              className="min-h-10 px-2 text-xs"
+              value={String(speed)}
+              options={REPLAY_SPEED_OPTIONS.map((option) => ({
+                value: String(option),
+                label: `${option}×`,
+              }))}
+              onChange={(next) => setSpeed(Number(next) as ReplaySpeed)}
+            />
+            <label htmlFor="ghost-replay-progress" className="sr-only">
+              多人回放进度
+            </label>
+            <input
+              id="ghost-replay-progress"
+              data-testid="ghost-replay-progress"
+              type="range"
+              min={0}
+              max={model.durationMs}
+              step={100}
+              value={Math.round(playbackMs)}
+              onChange={(event) => {
+                setPlaying(false);
+                setPlaybackMs(Math.max(0, Math.min(model.durationMs, Number(event.target.value))));
+              }}
+              className="min-w-[160px] flex-1 accent-[var(--tactical-accent,#10B981)]"
+            />
+            <span data-testid="ghost-replay-clock" className="text-xs tabular-nums text-tactical-muted">
+              {formatReplayClock(playbackMs)} / {formatReplayClock(model.durationMs)}
+            </span>
+          </div>
+          <p className="text-xs leading-5 text-tactical-muted">
+            当前对齐模式：
+            {mode === 'relative' ? '相对起跑（各轨迹从起点同步出发）' : '真实时间（按设备采集时间戳对齐起跑偏移）'}
+            ；播放时每条轨迹的当前点以独立颜色标记，断档区间保持上一有效点。
+          </p>
+        </div>
+      ) : (
+        <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
+          点击“加载选中轨迹分段”后，将按需请求选中轨迹的全部有序分段并开始多人同步回放。
+        </p>
+      )}
     </div>
   );
 }

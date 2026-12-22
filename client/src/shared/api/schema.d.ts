@@ -39,6 +39,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/athletes/leaderboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Season leaderboard, honor badges and tactical style profiles (web admin) */
+        get: operations["getAdminAthletesLeaderboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/athletes/import": {
         parameters: {
             query?: never;
@@ -1759,6 +1776,18 @@ export interface components {
             token_version: number;
         };
         /**
+         * AthleteBadge
+         * @description Automatic honor badge derived from a season leaderboard aggregation.
+         */
+        AthleteBadge: {
+            /** Code */
+            code: string;
+            /** Label */
+            label: string;
+            /** Description */
+            description: string;
+        };
+        /**
          * AthleteHistoryResponse
          * @description Web-admin view of one athlete's race + training history.
          */
@@ -1836,6 +1865,96 @@ export interface components {
          * @enum {string}
          */
         AthleteImportRowStatus: "CREATED" | "UPDATED" | "SKIPPED" | "ERROR";
+        /**
+         * AthleteLeaderboardEntry
+         * @description One ranked athlete row with season points, style profile and badges.
+         *
+         *     Badges are only granted when ``valid_race_count >= 3``.
+         */
+        AthleteLeaderboardEntry: {
+            /** Rank */
+            rank: number;
+            /** Athlete Id */
+            athlete_id: number;
+            /** Member Code */
+            member_code: string;
+            /** Name */
+            name: string;
+            /** Group Name */
+            group_name?: string | null;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
+            /**
+             * Score
+             * @default 0
+             */
+            score: number;
+            /**
+             * Valid Race Count
+             * @default 0
+             */
+            valid_race_count: number;
+            /**
+             * Training Count
+             * @default 0
+             */
+            training_count: number;
+            /**
+             * Total Distance M
+             * @default 0
+             */
+            total_distance_m: number;
+            /** Avg Pace Sec Per Km */
+            avg_pace_sec_per_km?: number | null;
+            /**
+             * Top3 Count
+             * @default 0
+             */
+            top3_count: number;
+            /**
+             * Zero Mistake Streak
+             * @default 0
+             */
+            zero_mistake_streak: number;
+            /**
+             * Fastest Leg Count
+             * @default 0
+             */
+            fastest_leg_count: number;
+            /** Badges */
+            badges?: components["schemas"]["AthleteBadge"][];
+            /**
+             * Style Code
+             * @default ROOKIE
+             */
+            style_code: string;
+            /**
+             * Style Label
+             * @default 待启航
+             */
+            style_label: string;
+            /**
+             * Style Description
+             * @default 完成至少 3 场有效正式赛后生成战术风格画像。
+             */
+            style_description: string;
+        };
+        /** AthleteLeaderboardResponse */
+        AthleteLeaderboardResponse: {
+            /** Generated At */
+            generated_at: number;
+            /** Start At */
+            start_at?: number | null;
+            /** End At */
+            end_at?: number | null;
+            /** Group Name */
+            group_name?: string | null;
+            /** Entries */
+            entries?: components["schemas"]["AthleteLeaderboardEntry"][];
+        };
         /** AthleteListResponse */
         AthleteListResponse: {
             /** Items */
@@ -2785,6 +2904,8 @@ export interface components {
             control_stats?: components["schemas"]["ControlStatItem"][];
             /** Leg Stats */
             leg_stats?: components["schemas"]["LegStatItem"][];
+            /** Per Run Splits */
+            per_run_splits?: components["schemas"]["RunSplitRow"][];
         };
         /** EventMonitorCounts */
         EventMonitorCounts: {
@@ -3772,6 +3893,45 @@ export interface components {
             controls?: components["schemas"]["ControlResultItem"][];
             /** Attempts */
             attempts?: components["schemas"]["ReviewAttemptDetail"][];
+        };
+        /**
+         * RunSplitLeg
+         * @description One runner's adopted duration for a single leg (``leg_index`` is 1-based).
+         */
+        RunSplitLeg: {
+            /** Leg Index */
+            leg_index: number;
+            /** From Seq */
+            from_seq: number;
+            /** To Seq */
+            to_seq: number;
+            /** Duration Ms */
+            duration_ms: number;
+        };
+        /**
+         * RunSplitRow
+         * @description Per-runner leg split row for the history split matrix and mistake radar.
+         */
+        RunSplitRow: {
+            /** Run Id */
+            run_id: number;
+            /** Bib */
+            bib: string;
+            /** Player Name */
+            player_name: string;
+            /** Athlete Id */
+            athlete_id?: number | null;
+            /** @default LIGHTWEIGHT */
+            entry_mode: components["schemas"]["EntryMode"];
+            /** Group Name Snapshot */
+            group_name_snapshot?: string | null;
+            outcome?: components["schemas"]["RunOutcome"] | null;
+            /** Rank */
+            rank?: number | null;
+            /** Effective Duration Ms */
+            effective_duration_ms?: number | null;
+            /** Legs */
+            legs?: components["schemas"]["RunSplitLeg"][];
         };
         /** SaveImageCoursePointsRequest */
         SaveImageCoursePointsRequest: {
@@ -4794,6 +4954,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AthleteAdminResponse"];
+                };
+            };
+            /** @description Authentication required or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden for current role or event scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State, version, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event ended or short-lived code expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getAdminAthletesLeaderboard: {
+        parameters: {
+            query?: {
+                /** @description Inclusive UTC ms lower bound on event/training time */
+                start_at?: number | null;
+                /** @description Inclusive UTC ms upper bound on event/training time */
+                end_at?: number | null;
+                group_name?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AthleteLeaderboardResponse"];
                 };
             };
             /** @description Authentication required or invalid token */
@@ -10958,6 +11198,10 @@ export interface operations {
         parameters: {
             query?: {
                 scope?: components["schemas"]["AnalysisScope"];
+                /** @description Inclusive UTC ms lower bound on owner activity time */
+                start_at?: number | null;
+                /** @description Inclusive UTC ms upper bound on owner activity time */
+                end_at?: number | null;
             };
             header?: never;
             path: {

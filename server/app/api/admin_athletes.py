@@ -6,22 +6,26 @@ import csv
 import io
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.api.admin_auth import ADMIN_ERROR_RESPONSES, require_admin
 from app.api.errors import ApiError
+from app.api.run_splits import result_detail_controls, run_leg_durations
 from app.db import get_db, utc_now_ms
 from app.domain import state
 from app.models import Athlete, Event, Run, RunTrack, TrainingRun
 from app.schemas import (
     AdminAthleteRecordDetailResponse,
     AthleteAdminResponse,
+    AthleteBadge,
     AthleteHistoryResponse,
     AthleteImportResponse,
     AthleteImportRow,
     AthleteImportRowStatus,
+    AthleteLeaderboardEntry,
+    AthleteLeaderboardResponse,
     AthleteListResponse,
     CreateAthleteRequest,
     DeleteAthleteTracksResponse,
@@ -90,6 +94,389 @@ def list_admin_athletes(request: Request, db: Db) -> AthleteListResponse:
     )
     return AthleteListResponse(
         items=[athlete_admin_response(athlete) for athlete in athletes]
+    )
+
+
+#: Formal race points by overall rank; any other ranked finish still earns 1.
+_RANK_POINTS: dict[int, int] = {1: 10, 2: 8, 3: 6, 4: 5, 5: 4, 6: 3, 7: 2}
+
+
+def _rank_points(rank: int) -> int:
+    return _RANK_POINTS.get(rank, 1 if rank >= 1 else 0)
+
+
+def _race_leaderboard_time():
+    return func.coalesce(Event.ended_at, Event.published_at, Event.created_at)
+
+
+def _training_leaderboard_time():
+    return func.coalesce(
+        TrainingRun.finished_at_device,
+        TrainingRun.started_at_device,
+        TrainingRun.prepared_at,
+    )
+
+
+def _is_zero_mistake(run: Run) -> bool:
+    controls = result_detail_controls(run.result_detail)
+    if not controls:
+        return False
+    return all(raw.get("passed") is True for raw in controls)
+
+
+def _event_control_count(runs: list[Run]) -> int:
+    best = 0
+    for run in runs:
+        for raw in result_detail_controls(run.result_detail) or []:
+            seq = raw.get("seq")
+            if isinstance(seq, int) and not isinstance(seq, bool) and seq > best:
+                best = seq
+    return best
+
+
+def _leaderboard_badges(
+    *,
+    valid_count: int,
+    wins: int,
+    top3_count: int,
+    zero_mistake_streak: int,
+    fastest_leg_count: int,
+    training_count: int,
+) -> list[AthleteBadge]:
+    if valid_count < 3:
+        return []
+    badges: list[AthleteBadge] = []
+    if wins >= 1:
+        badges.append(
+            AthleteBadge(code="CHAMPION", label="冠军猎手", description="至少 1 次正式赛夺冠。")
+        )
+    if top3_count >= 3:
+        badges.append(
+            AthleteBadge(
+                code="PODIUM",
+                label="领奖台常客",
+                description="累计 3 次及以上进入正式赛前三。",
+            )
+        )
+    if fastest_leg_count >= 3:
+        badges.append(
+            AthleteBadge(
+                code="SPEEDSTER",
+                label="分段闪电",
+                description="累计 3 次及以上跑出赛段最快分段。",
+            )
+        )
+    if zero_mistake_streak >= 3:
+        badges.append(
+            AthleteBadge(
+                code="ZERO_MISTAKE",
+                label="零失误连胜",
+                description="连续 3 场及以上有效正式赛零失误完赛。",
+            )
+        )
+    if training_count >= 3:
+        badges.append(
+            AthleteBadge(
+                code="IRON",
+                label="训练标兵",
+                description="完成 3 次及以上赛后复用训练。",
+            )
+        )
+    if valid_count >= 5:
+        badges.append(
+            AthleteBadge(
+                code="CONSISTENT",
+                label="稳定完赛",
+                description="累计 5 场及以上有效正式赛成绩。",
+            )
+        )
+    if not badges:
+        badges.append(
+            AthleteBadge(
+                code="FINISHER",
+                label="完赛达人",
+                description="累计 3 场及以上有效正式赛完赛。",
+            )
+        )
+    return badges
+
+
+def _style_profile(
+    *,
+    valid_count: int,
+    top3_count: int,
+    zero_mistake_streak: int,
+    fastest_leg_count: int,
+    training_count: int,
+    clean_valid_count: int,
+) -> tuple[str, str, str]:
+    if valid_count < 3:
+        return (
+            "ROOKIE",
+            "待启航",
+            "有效正式赛不足 3 场，完成 3 场后解锁战术风格画像与荣誉勋章。",
+        )
+    top3_rate = top3_count / valid_count
+    if top3_rate >= 0.5 or (fastest_leg_count >= 3 and fastest_leg_count >= valid_count):
+        return (
+            "SPEEDSTER",
+            "速度爆发型",
+            "多次进入前三并频繁跑出赛段最快分段，爆发力与选点速度突出。",
+        )
+    if zero_mistake_streak >= 3 or clean_valid_count / valid_count >= 0.8:
+        return (
+            "STEADY",
+            "稳健控场型",
+            "连续零失误完赛比例高，节奏稳定、失误控制出色。",
+        )
+    if training_count >= 3:
+        return (
+            "TRAINER",
+            "勤训成长型",
+            "赛后复用训练积极，持续通过路线复训打磨技术与体能。",
+        )
+    return (
+        "BALANCED",
+        "均衡战术型",
+        "速度、稳定性与训练投入均衡，具备全面战术素养。",
+    )
+
+
+@router.get(
+    "/admin/athletes/leaderboard",
+    response_model=AthleteLeaderboardResponse,
+    operation_id="getAdminAthletesLeaderboard",
+    summary="Season leaderboard, honor badges and tactical style profiles (web admin)",
+)
+def get_admin_athletes_leaderboard(
+    request: Request,
+    db: Db,
+    start_at: Annotated[
+        int | None,
+        Query(ge=0, description="Inclusive UTC ms lower bound on event/training time"),
+    ] = None,
+    end_at: Annotated[
+        int | None,
+        Query(ge=0, description="Inclusive UTC ms upper bound on event/training time"),
+    ] = None,
+    group_name: Annotated[str | None, Query()] = None,
+) -> AthleteLeaderboardResponse:
+    require_admin(request)
+    if start_at is not None and end_at is not None and start_at > end_at:
+        raise ApiError(422, "VALIDATION_ERROR", "start_at must not be greater than end_at")
+    cleaned_group = group_name.strip() if group_name is not None else None
+
+    athletes = list(db.scalars(select(Athlete).order_by(Athlete.member_code, Athlete.id)))
+    if cleaned_group is not None:
+        athletes = [athlete for athlete in athletes if (athlete.group_name or "") == cleaned_group]
+    athlete_ids = {athlete.id for athlete in athletes}
+
+    # Fixed queries (athletes, race runs + events, training runs + events) keep
+    # aggregation independent of athlete count instead of per-athlete queries.
+    run_conditions = [Event.deleted_at.is_(None)]
+    if start_at is not None:
+        run_conditions.append(_race_leaderboard_time() >= start_at)
+    if end_at is not None:
+        run_conditions.append(_race_leaderboard_time() <= end_at)
+    run_rows = db.execute(
+        select(Run, Event).join(Event, Event.id == Run.event_id).where(*run_conditions)
+    ).all()
+    runs_by_event: dict[int, list[Run]] = {}
+    events_by_id: dict[int, Event] = {}
+    for run, event in run_rows:
+        runs_by_event.setdefault(event.id, []).append(run)
+        events_by_id[event.id] = event
+
+    event_time: dict[int, int] = {
+        event_id: int(
+            events_by_id[event_id].ended_at
+            or events_by_id[event_id].published_at
+            or events_by_id[event_id].created_at
+            or 0
+        )
+        for event_id in events_by_id
+    }
+    ranked_by_run: dict[int, state.LeaderboardRow] = {}
+    fastest_leg_counts: dict[int, int] = {}
+    for event_runs in runs_by_event.values():
+        ranked_rows = state.rank_leaderboard(
+            state.LeaderboardCandidate(
+                run_id=run.id,
+                outcome=run.outcome,
+                clock_review_state=run.clock_review_state,
+                duration_ms=run.duration_ms,
+                approved_duration_ms=run.approved_duration_ms,
+                bib=run.bib,
+            )
+            for run in event_runs
+        )
+        for row in ranked_rows:
+            ranked_by_run[row.run_id] = row
+        control_count = _event_control_count(event_runs)
+        if control_count < 1:
+            continue
+        fastest_by_leg: dict[int, int] = {}
+        athlete_legs: list[tuple[int, dict[int, int]]] = []
+        for run in event_runs:
+            if run.id not in ranked_by_run or run.athlete_id not in athlete_ids:
+                continue
+            durations = run_leg_durations(run, control_count)
+            if not durations:
+                continue
+            athlete_legs.append((run.athlete_id, durations))
+            for leg, duration in durations.items():
+                current = fastest_by_leg.get(leg)
+                if current is None or duration < current:
+                    fastest_by_leg[leg] = duration
+        for athlete_id, durations in athlete_legs:
+            for leg, duration in durations.items():
+                if duration == fastest_by_leg.get(leg):
+                    fastest_leg_counts[athlete_id] = fastest_leg_counts.get(athlete_id, 0) + 1
+
+    training_conditions = [
+        Event.deleted_at.is_(None),
+        TrainingRun.status.in_(("SUBMITTED", "FINISHED")),
+    ]
+    if start_at is not None:
+        training_conditions.append(_training_leaderboard_time() >= start_at)
+    if end_at is not None:
+        training_conditions.append(_training_leaderboard_time() <= end_at)
+    training_rows = db.execute(
+        select(TrainingRun, Event)
+        .join(Event, Event.id == TrainingRun.event_id)
+        .where(*training_conditions)
+    ).all()
+
+    metrics: dict[int, dict[str, float | int]] = {
+        athlete.id: {
+            "score": 0,
+            "valid": 0,
+            "training": 0,
+            "distance_m": 0.0,
+            "duration_ms": 0,
+            "top3": 0,
+            "wins": 0,
+            "clean_valid": 0,
+            "zero_streak": 0,
+        }
+        for athlete in athletes
+    }
+    athlete_runs: dict[int, list[Run]] = {}
+    for run, _event in run_rows:
+        if run.athlete_id in athlete_ids:
+            athlete_runs.setdefault(run.athlete_id, []).append(run)
+
+    for athlete_id, runs in athlete_runs.items():
+        bucket = metrics[athlete_id]
+        current_streak = 0
+        for run in sorted(runs, key=lambda item: (event_time.get(item.event_id, 0), item.id)):
+            rank_row = ranked_by_run.get(run.id)
+            if rank_row is None:
+                current_streak = 0
+                continue
+            bucket["valid"] += 1
+            bucket["score"] += _rank_points(rank_row.rank)
+            if rank_row.rank <= 3:
+                bucket["top3"] += 1
+            if rank_row.rank == 1:
+                bucket["wins"] += 1
+            if _is_zero_mistake(run):
+                bucket["clean_valid"] += 1
+                current_streak += 1
+                if current_streak > bucket["zero_streak"]:
+                    bucket["zero_streak"] = current_streak
+            else:
+                current_streak = 0
+            distance = events_by_id[run.event_id].total_distance_m
+            if distance is not None and distance > 0:
+                bucket["distance_m"] += distance
+                bucket["duration_ms"] += rank_row.effective_duration_ms
+
+    for training, event in training_rows:
+        bucket = metrics.get(training.athlete_id)
+        if bucket is None:
+            continue
+        bucket["training"] += 1
+        distance = event.total_distance_m
+        if (
+            training.outcome == state.VALID
+            and training.duration_ms is not None
+            and distance is not None
+            and distance > 0
+        ):
+            bucket["distance_m"] += distance
+            bucket["duration_ms"] += training.duration_ms
+
+    entries: list[AthleteLeaderboardEntry] = []
+    for athlete in athletes:
+        bucket = metrics[athlete.id]
+        valid_count = int(bucket["valid"])
+        duration_total = float(bucket["duration_ms"])
+        distance_total = float(bucket["distance_m"])
+        avg_pace = (
+            round(duration_total / distance_total, 1) if distance_total > 0 else None
+        )
+        zero_streak = int(bucket["zero_streak"])
+        fastest_legs = fastest_leg_counts.get(athlete.id, 0)
+        style_code, style_label, style_description = _style_profile(
+            valid_count=valid_count,
+            top3_count=int(bucket["top3"]),
+            zero_mistake_streak=zero_streak,
+            fastest_leg_count=fastest_legs,
+            training_count=int(bucket["training"]),
+            clean_valid_count=int(bucket["clean_valid"]),
+        )
+        entries.append(
+            AthleteLeaderboardEntry(
+                rank=0,
+                athlete_id=athlete.id,
+                member_code=athlete.member_code,
+                name=athlete.name,
+                group_name=athlete.group_name,
+                is_active=athlete.is_active,
+                score=int(bucket["score"]),
+                valid_race_count=valid_count,
+                training_count=int(bucket["training"]),
+                total_distance_m=round(distance_total, 1),
+                avg_pace_sec_per_km=avg_pace,
+                top3_count=int(bucket["top3"]),
+                zero_mistake_streak=zero_streak,
+                fastest_leg_count=fastest_legs,
+                badges=_leaderboard_badges(
+                    valid_count=valid_count,
+                    wins=int(bucket["wins"]),
+                    top3_count=int(bucket["top3"]),
+                    zero_mistake_streak=zero_streak,
+                    fastest_leg_count=fastest_legs,
+                    training_count=int(bucket["training"]),
+                ),
+                style_code=style_code,
+                style_label=style_label,
+                style_description=style_description,
+            )
+        )
+
+    entries.sort(
+        key=lambda entry: (
+            -entry.score,
+            entry.avg_pace_sec_per_km
+            if entry.avg_pace_sec_per_km is not None
+            else float("inf"),
+            -entry.valid_race_count,
+            -entry.top3_count,
+            entry.name,
+            entry.athlete_id,
+        )
+    )
+    for index, entry in enumerate(entries, start=1):
+        entry.rank = index
+
+    return AthleteLeaderboardResponse(
+        generated_at=utc_now_ms(),
+        start_at=start_at,
+        end_at=end_at,
+        group_name=cleaned_group,
+        entries=entries,
     )
 
 

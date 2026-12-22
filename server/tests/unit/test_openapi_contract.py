@@ -107,6 +107,8 @@ EXPECTED_V1_OPERATIONS: set[tuple[str, str]] = TELEMETRY_OPERATIONS | {
     # V2-ATHLETE-RECORD-DETAIL-BE: single-record review detail and poster preview.
     ("GET", "/api/v1/admin/athletes/{athlete_id}/records/{kind}/{record_id}"),
     ("GET", "/api/v1/admin/athletes/{athlete_id}/records/RACE/{record_id}/poster.png"),
+    # WEB-UPGRADE-W3: season leaderboard with badges and tactical style profiles.
+    ("GET", "/api/v1/admin/athletes/leaderboard"),
     # V2-ATHLETE-BACKEND App: member login, profile, history and personal poster.
     ("POST", "/api/v1/athlete/login"),
     ("GET", "/api/v1/athlete/me"),
@@ -307,6 +309,11 @@ WEB_UPGRADE_W1_OPERATIONS: set[tuple[str, str]] = {
     ("GET", "/api/v1/admin/events/{id}/checkpoint-friction"),
 }
 
+#: WEB-UPGRADE-W3 mounts the season leaderboard route.
+WEB_UPGRADE_W3_OPERATIONS: set[tuple[str, str]] = {
+    ("GET", "/api/v1/admin/athletes/leaderboard"),
+}
+
 IMPLEMENTED_OPERATIONS = (
     M2_1_IMPLEMENTED_OPERATIONS
     | M3_1A_IMPLEMENTED_OPERATIONS
@@ -321,6 +328,7 @@ IMPLEMENTED_OPERATIONS = (
     | V2_TRAINING_BACKEND_OPERATIONS
     | V2_COACH_ANALYSIS_BACKEND_OPERATIONS
     | WEB_UPGRADE_W1_OPERATIONS
+    | WEB_UPGRADE_W3_OPERATIONS
     | TELEMETRY_OPERATIONS
     | {("GET", "/api/v1/health")}
 )
@@ -446,6 +454,10 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
         parameter for parameter in analysis_op["parameters"] if parameter["name"] == "scope"
     )
     assert analysis_scope_param["schema"]["$ref"].endswith("/AnalysisScope")
+    analysis_params = {parameter["name"]: parameter for parameter in analysis_op["parameters"]}
+    assert {"scope", "start_at", "end_at"} <= set(analysis_params)
+    assert analysis_params["start_at"]["in"] == "query"
+    assert analysis_params["end_at"]["in"] == "query"
     segments_op = spec["paths"]["/api/v1/admin/tracks/{owner_type}/{owner_id}/segments"]["get"]
     assert segments_op["operationId"] == "listAdminTrackSegments"
     assert segments_op["responses"]["200"]["content"]["application/json"]["schema"] == {
@@ -462,6 +474,60 @@ def test_all_v1_routes_registered_once_with_typed_openapi(test_settings: Setting
         "$ref": "#/components/schemas/TrackReferenceResponse",
     }
     assert {"401", "403", "404", "422"} <= set(reference_op["responses"])
+
+    # WEB-UPGRADE-W3: history per-run splits, analysis time filters, leaderboard contract.
+    history_op = spec["paths"]["/api/v1/admin/events/{id}/history"]["get"]
+    assert history_op["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/EventHistoryResponse",
+    }
+    history_schema = spec["components"]["schemas"]["EventHistoryResponse"]
+    assert history_schema["properties"]["per_run_splits"]["items"] == {
+        "$ref": "#/components/schemas/RunSplitRow",
+    }
+    split_row_schema = spec["components"]["schemas"]["RunSplitRow"]
+    assert {"run_id", "bib", "player_name"} <= set(split_row_schema["required"])
+    assert "legs" in split_row_schema["properties"]
+    assert split_row_schema["properties"]["legs"]["items"] == {
+        "$ref": "#/components/schemas/RunSplitLeg",
+    }
+    assert {"leg_index", "from_seq", "to_seq", "duration_ms"} <= set(
+        spec["components"]["schemas"]["RunSplitLeg"]["required"]
+    )
+    leaderboard_op = spec["paths"]["/api/v1/admin/athletes/leaderboard"]["get"]
+    assert leaderboard_op["operationId"] == "getAdminAthletesLeaderboard"
+    assert leaderboard_op["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/AthleteLeaderboardResponse",
+    }
+    assert {"401", "403", "422"} <= set(leaderboard_op["responses"])
+    leaderboard_params = {parameter["name"]: parameter for parameter in leaderboard_op["parameters"]}
+    assert {"start_at", "end_at", "group_name"} <= set(leaderboard_params)
+    leaderboard_entry = spec["components"]["schemas"]["AthleteLeaderboardEntry"]
+    assert {
+        "rank",
+        "athlete_id",
+        "member_code",
+        "name",
+        "score",
+        "valid_race_count",
+        "training_count",
+        "total_distance_m",
+        "avg_pace_sec_per_km",
+        "top3_count",
+        "zero_mistake_streak",
+        "fastest_leg_count",
+        "badges",
+        "style_code",
+        "style_label",
+    } <= set(leaderboard_entry["properties"])
+    assert {"rank", "athlete_id", "member_code", "name"} <= set(
+        leaderboard_entry["required"]
+    )
+    assert {"code", "label", "description"} <= set(
+        spec["components"]["schemas"]["AthleteBadge"]["required"]
+    )
+    assert leaderboard_entry["properties"]["badges"]["items"] == {
+        "$ref": "#/components/schemas/AthleteBadge",
+    }
 
     operation_ids: list[str] = []
 

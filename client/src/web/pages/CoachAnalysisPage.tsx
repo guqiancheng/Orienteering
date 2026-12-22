@@ -2,13 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, RefreshCw, ShieldAlert } from 'lucide-react';
 import { Badge, Button, Card } from '../../shared/ui';
-import { MetricTile } from '../ui';
+import {
+  MetricTile,
+  TimeRangeFilter,
+  type TimeRangeBasisOption,
+  type TimeRangeSelection,
+} from '../ui';
 import { WEB_ROUTES, eventDetailPath } from '../paths';
 import { AdminLayout } from './AdminLayout';
 import {
   fetchEventBaseImage,
   getAdminEvent,
-  getEventAnalysis,
   getEventHistory,
   type AdminEventDetail,
 } from './adminApi';
@@ -17,14 +21,17 @@ import { formatTimestamp } from './view';
 import {
   ANALYSIS_SCOPE_OPTIONS,
   CoachAnalysisMap,
+  GHOST_MAX_RUNNERS,
+  GhostReplayPanel,
   LegDetourTable,
   OWNER_TYPE_LABELS,
   RegistrationPanel,
   SCOPE_LABELS,
-  SegmentReplayPanel,
   StopHotspotPanel,
+  getEventAnalysisInRange,
   normalizeAnalysisScope,
   previewKey,
+  toAnalysisTimeQuery,
   type AnalysisScope,
   type EventAnalysis,
   type TrackPreview,
@@ -48,6 +55,17 @@ export function formatTrackPreviewOwner(
   return `#${preview.owner_id}`;
 }
 
+export const COACH_ANALYSIS_BASIS_OPTIONS: readonly TimeRangeBasisOption[] = [
+  { value: 'started', label: '轨迹开始时间' },
+];
+
+export const DEFAULT_COACH_ANALYSIS_TIME_RANGE: TimeRangeSelection = {
+  preset: 'ALL',
+  basis: 'started',
+  customStart: '',
+  customEnd: '',
+};
+
 export function CoachAnalysisPage() {
   const params = useParams();
   const navigate = useNavigate();
@@ -57,6 +75,10 @@ export function CoachAnalysisPage() {
   const [scope, setScope] = useState<AnalysisScope>(() =>
     normalizeAnalysisScope(searchParams.get('scope')),
   );
+  const [timeRange, setTimeRange] = useState<TimeRangeSelection>(
+    DEFAULT_COACH_ANALYSIS_TIME_RANGE,
+  );
+  const [unfilteredCounts, setUnfilteredCounts] = useState<Record<string, number>>({});
 
   const [event, setEvent] = useState<AdminEventDetail | null>(null);
   const [loadingEvent, setLoadingEvent] = useState(true);
@@ -67,7 +89,9 @@ export function CoachAnalysisPage() {
   const [loadingAnalysis, setLoadingAnalysis] = useState(true);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [error, setError] = useState('');
-  const [selectedPreviewKey, setSelectedPreviewKey] = useState('');
+  const [selectedPreviewKeys, setSelectedPreviewKeys] = useState<string[]>([]);
+  const timeQuery = useMemo(() => toAnalysisTimeQuery(timeRange), [timeRange]);
+  const { startAt, endAt } = timeQuery;
 
   useEffect(() => {
     if (eventId === null) {
@@ -120,7 +144,7 @@ export function CoachAnalysisPage() {
   }, [eventId, reportFailure]);
 
   useEffect(() => {
-    setSelectedPreviewKey('');
+    setSelectedPreviewKeys([]);
     if (eventId === null) {
       setAnalysis(null);
       setError('赛事 ID 无效。');
@@ -131,9 +155,13 @@ export function CoachAnalysisPage() {
     setLoadingAnalysis(true);
     setError('');
     setAnalysis(null);
-    getEventAnalysis(eventId, scope, controller.signal)
+    getEventAnalysisInRange(eventId, scope, { startAt, endAt }, controller.signal)
       .then((response) => {
-        if (!controller.signal.aborted) setAnalysis(response);
+        if (controller.signal.aborted) return;
+        setAnalysis(response);
+        if (startAt === undefined && endAt === undefined) {
+          setUnfilteredCounts((current) => ({ ...current, [scope]: response.track_count }));
+        }
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
@@ -144,18 +172,32 @@ export function CoachAnalysisPage() {
         if (!controller.signal.aborted) setLoadingAnalysis(false);
       });
     return () => controller.abort();
-  }, [eventId, scope, refreshNonce, reportFailure]);
+  }, [eventId, scope, startAt, endAt, refreshNonce, reportFailure]);
 
   const previews = useMemo(() => analysis?.previews ?? [], [analysis]);
-  const selectedKey = useMemo(() => {
-    if (previews.length === 0) return '';
-    const keys = previews.map(previewKey);
-    return keys.includes(selectedPreviewKey) ? selectedPreviewKey : keys[0];
-  }, [previews, selectedPreviewKey]);
-  const selectedPreview: TrackPreview | null = useMemo(
-    () => previews.find((preview) => previewKey(preview) === selectedKey) ?? null,
-    [previews, selectedKey],
+  const previewKeys = useMemo(() => previews.map(previewKey), [previews]);
+  const selectedKeys = useMemo(() => {
+    const valid = selectedPreviewKeys.filter((key) => previewKeys.includes(key));
+    if (valid.length > 0) return valid.slice(0, GHOST_MAX_RUNNERS);
+    return previewKeys.length > 0 ? [previewKeys[0]] : [];
+  }, [previewKeys, selectedPreviewKeys]);
+  const selectedPreviews = useMemo(
+    () => previews.filter((preview) => selectedKeys.includes(previewKey(preview))),
+    [previews, selectedKeys],
   );
+  const selectedKey = selectedKeys[0] ?? '';
+  const togglePreview = (key: string) => {
+    setSelectedPreviewKeys((current) => {
+      const valid = current.filter((item) => previewKeys.includes(item));
+      const effective = valid.length > 0 ? valid : previewKeys.length > 0 ? [previewKeys[0]] : [];
+      if (effective.includes(key)) {
+        return effective.length > 1 ? effective.filter((item) => item !== key) : effective;
+      }
+      if (effective.length >= GHOST_MAX_RUNNERS) return effective;
+      return [...effective, key];
+    });
+  };
+  const totalTrackCount = unfilteredCounts[scope] ?? analysis?.track_count ?? 0;
 
   const controlCount = useMemo(() => {
     if (event) {
@@ -229,6 +271,18 @@ export function CoachAnalysisPage() {
               ))}
             </div>
           </div>
+          <TimeRangeFilter
+            value={timeRange}
+            onChange={setTimeRange}
+            basisOptions={COACH_ANALYSIS_BASIS_OPTIONS}
+            hits={analysis?.track_count ?? 0}
+            total={totalTrackCount}
+            unit="条轨迹"
+            disabled={loadingAnalysis}
+          />
+          <p className="text-xs leading-5 text-tactical-muted">
+            时间筛选按归属运动记录的开始时间过滤轨迹（正式赛取开始时间、训练取开始时间），并将区间纳入分析缓存键；起止日期倒置时不发送时间边界。
+          </p>
         </Card>
 
         {error ? (
@@ -351,10 +405,10 @@ export function CoachAnalysisPage() {
             <Card className="grid gap-4" aria-labelledby="coach-replay-title">
               <div>
                 <h2 id="coach-replay-title" className="text-lg font-bold">
-                  轨迹预览与完整分段回放
+                  Ghost Replay 多人同步回放与 GPX 导出
                 </h2>
                 <p className="mt-1 text-sm leading-6 text-tactical-muted">
-                  服务端仅内联每条轨迹的抽稀预览以控制响应体量；选择一条轨迹后，点击“加载完整分段回放”才会按需请求其全部有序分段。
+                  服务端仅内联每条轨迹的抽稀预览以控制响应体量；选择 1–{GHOST_MAX_RUNNERS} 条轨迹后，点击“加载选中轨迹分段”才会按需请求其全部有序分段，同步回放并导出 GPX 1.1。
                 </p>
               </div>
               {previews.length > 0 ? (
@@ -366,18 +420,22 @@ export function CoachAnalysisPage() {
                   {previews.map((preview) => {
                     const key = previewKey(preview);
                     const ownerLabel = formatTrackPreviewOwner(preview, runOwners);
+                    const selected = selectedKeys.includes(key);
+                    const full = !selected && selectedKeys.length >= GHOST_MAX_RUNNERS;
                     return (
                       <Button
                         key={key}
-                        variant={key === selectedKey ? 'primary' : 'secondary'}
-                        aria-pressed={key === selectedKey}
+                        variant={selected ? 'primary' : 'secondary'}
+                        aria-pressed={selected}
+                        disabled={full}
                         data-testid={`analysis-preview-${preview.owner_type}-${preview.owner_id}`}
                         title={`轨迹 ID：${preview.owner_type} #${preview.owner_id}`}
                         className="min-h-10 px-3 py-1.5 text-sm"
-                        onClick={() => setSelectedPreviewKey(key)}
+                        onClick={() => togglePreview(key)}
                       >
                         <span className="inline-flex flex-col items-start text-left leading-tight">
                           <span>
+                            {selected ? '✓ ' : ''}
                             {OWNER_TYPE_LABELS[preview.owner_type]} · {ownerLabel}（
                             {preview.segment_count} 段 / {preview.point_count} 点）
                           </span>
@@ -390,9 +448,14 @@ export function CoachAnalysisPage() {
                   })}
                 </div>
               ) : null}
-              <SegmentReplayPanel
-                key={`${selectedKey}:${analysis.cache_key}`}
-                preview={selectedPreview}
+              <p className="text-xs leading-5 text-tactical-muted">
+                已选 {selectedPreviews.length} / {GHOST_MAX_RUNNERS} 条；最多同时回放 {GHOST_MAX_RUNNERS} 条轨迹，取消勾选可移除，至少保留 1 条。
+              </p>
+              <GhostReplayPanel
+                key={analysis.cache_key}
+                previews={selectedPreviews}
+                labelOf={(preview) => formatTrackPreviewOwner(preview, runOwners)}
+                filenameBase={eventId != null ? `event-${eventId}` : undefined}
               />
             </Card>
           </>

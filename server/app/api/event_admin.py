@@ -32,6 +32,8 @@ from app.api.media import (
     _event_admin_serializer,
     issue_event_admin_token,
 )
+from app.api.run_splits import result_detail_controls as _result_detail_controls
+from app.api.run_splits import run_leg_durations
 from app.api.run_views import run_view
 from app.config import Settings
 from app.db import get_db, utc_now_ms
@@ -74,6 +76,8 @@ from app.schemas import (
     ReviewAttemptDetail,
     RunOcrRerunResponse,
     RunReviewResponse,
+    RunSplitLeg,
+    RunSplitRow,
     SurveyCollectionDetailResponse,
     SurveyCollectionListResponse,
     SurveyCollectionSummary,
@@ -419,17 +423,6 @@ def _leaderboard(runs: list[Run]) -> list[LeaderboardEntry]:
     ]
 
 
-def _result_detail_controls(detail: object) -> list[dict[str, Any]] | None:
-    """Return the control entries of a run's frozen ``result_detail``."""
-
-    if not isinstance(detail, dict):
-        return None
-    controls = detail.get("controls")
-    if not isinstance(controls, list):
-        return None
-    return [item for item in controls if isinstance(item, dict)]
-
-
 def _history_run_items(runs: list[Run]) -> list[HistoryRunItem]:
     """Project every run (all outcomes) into the full participation table."""
 
@@ -550,59 +543,10 @@ def _leg_stats(
         return []
     samples: dict[int, list[int]] = {leg: [] for leg in range(1, control_count + 2)}
     for run in runs:
-        if run.clock_anomaly:
+        durations = run_leg_durations(run, control_count)
+        if durations is None:
             continue
-        if (
-            run.started_boot_id is None
-            or run.started_elapsed_ms is None
-            or run.finished_boot_id is None
-            or run.finished_elapsed_ms is None
-        ):
-            continue
-        controls = _result_detail_controls(run.result_detail)
-        if controls is None:
-            continue
-        adopted: dict[int, tuple[int, str]] = {}
-        for raw in controls:
-            seq = raw.get("seq")
-            if isinstance(seq, bool) or not isinstance(seq, int) or not 1 <= seq <= control_count:
-                continue
-            if raw.get("passed") is not True:
-                continue
-            attempt = raw.get("adopted_attempt")
-            if not isinstance(attempt, dict):
-                continue
-            elapsed = attempt.get("captured_elapsed_ms")
-            boot = attempt.get("captured_boot_id")
-            if (
-                isinstance(elapsed, bool)
-                or not isinstance(elapsed, int)
-                or not isinstance(boot, str)
-                or not boot
-            ):
-                continue
-            adopted[seq] = (elapsed, boot)
-        for leg in range(1, control_count + 2):
-            start_seq, end_seq = leg - 1, leg
-            if start_seq == 0:
-                start_elapsed, start_boot = run.started_elapsed_ms, run.started_boot_id
-            else:
-                start_point = adopted.get(start_seq)
-                if start_point is None:
-                    continue
-                start_elapsed, start_boot = start_point
-            if end_seq == control_count + 1:
-                end_elapsed, end_boot = run.finished_elapsed_ms, run.finished_boot_id
-            else:
-                end_point = adopted.get(end_seq)
-                if end_point is None:
-                    continue
-                end_elapsed, end_boot = end_point
-            if start_boot != end_boot:
-                continue
-            duration = end_elapsed - start_elapsed
-            if duration < 0:
-                continue
+        for leg, duration in durations.items():
             samples[leg].append(duration)
 
     distances = _leg_distances(control_count, checkpoints)
@@ -633,6 +577,57 @@ def _leg_stats(
     return stats
 
 
+def _per_run_splits(runs: list[Run], control_count: int) -> list[RunSplitRow]:
+    """Per-runner adopted leg splits reusing the same parsing as ``_leg_stats``."""
+
+    if control_count < 1:
+        return []
+    ranked = {
+        row.run_id: row
+        for row in state.rank_leaderboard(
+            state.LeaderboardCandidate(
+                run_id=run.id, outcome=run.outcome, clock_review_state=run.clock_review_state,
+                duration_ms=run.duration_ms, approved_duration_ms=run.approved_duration_ms, bib=run.bib,
+            )
+            for run in runs
+        )
+    }
+    rows: list[RunSplitRow] = []
+    for run in runs:
+        durations = run_leg_durations(run, control_count)
+        if not durations:
+            continue
+        rank_row = ranked.get(run.id)
+        effective = (
+            rank_row.effective_duration_ms
+            if rank_row is not None
+            else state.effective_duration_ms(run.approved_duration_ms, run.duration_ms)
+        )
+        rows.append(
+            RunSplitRow(
+                run_id=run.id,
+                bib=run.bib,
+                player_name=run.player_name,
+                athlete_id=run.athlete_id,
+                entry_mode=run.entry_mode,
+                group_name_snapshot=run.group_name_snapshot,
+                outcome=run.outcome,
+                rank=rank_row.rank if rank_row is not None else None,
+                effective_duration_ms=effective,
+                legs=[
+                    RunSplitLeg(
+                        leg_index=leg,
+                        from_seq=leg - 1,
+                        to_seq=leg,
+                        duration_ms=durations[leg],
+                    )
+                    for leg in sorted(durations)
+                ],
+            )
+        )
+    return rows
+
+
 def _event_history(db: Session, event: Event) -> EventHistoryResponse:
     """Build the full Web-admin history payload for one ended event."""
 
@@ -654,6 +649,7 @@ def _event_history(db: Session, event: Event) -> EventHistoryResponse:
         all_runs=_history_run_items(runs),
         control_stats=_control_stats(runs, checkpoints),
         leg_stats=_leg_stats(runs, control_count, checkpoints),
+        per_run_splits=_per_run_splits(runs, control_count),
     )
 
 

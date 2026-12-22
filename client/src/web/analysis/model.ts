@@ -3,6 +3,11 @@
  * WGS-84 → GCJ-02 转换及懒加载分段回放数据构建。全部为无副作用的纯函数，便于单测。
  */
 import type { components } from '../../shared/api/schema';
+import {
+  isCustomRangeInverted,
+  resolveTimeRange,
+  type TimeRangeSelection,
+} from '../ui/TimeRangeFilter';
 
 export type AnalysisScope = components['schemas']['AnalysisScope'];
 export type EventAnalysis = components['schemas']['EventAnalysisResponse'];
@@ -80,6 +85,31 @@ export function formatReplayClock(ms?: number | null): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds - minutes * 60;
   return `${String(minutes).padStart(2, '0')}:${seconds.toFixed(1).padStart(4, '0')}`;
+}
+
+export interface AnalysisTimeQuery {
+  startAt: number | undefined;
+  endAt: number | undefined;
+  inverted: boolean;
+}
+
+/**
+ * 将公共时间筛选（结束为开区间）转换为后端 analysis 的闭区间 UTC ms 参数。
+ * 自定义起止倒置时不发边界，由筛选组件提示错误。
+ */
+export function toAnalysisTimeQuery(
+  selection: TimeRangeSelection,
+  nowMs: number = Date.now(),
+): AnalysisTimeQuery {
+  if (isCustomRangeInverted(selection)) {
+    return { startAt: undefined, endAt: undefined, inverted: true };
+  }
+  const range = resolveTimeRange(selection, nowMs);
+  return {
+    startAt: range.start ?? undefined,
+    endAt: range.end !== null ? range.end - 1 : undefined,
+    inverted: false,
+  };
 }
 
 export function formatLegInterval(
