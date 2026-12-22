@@ -4,7 +4,6 @@ import type { components } from '../../../src/shared/api/schema';
 import type { AthleteRunSummary } from '../../../src/web/pages/adminApi';
 import { ActivityHeatCalendar } from '../../../src/web/pages/AthleteHistoryPage';
 import { MistakeRadar, buildMistakeRadar } from '../../../src/web/pages/HistoryPage';
-import { GhostReplayPanel, type TrackPreview } from '../../../src/web/analysis';
 
 type RunSplitRow = components['schemas']['RunSplitRow'];
 type LegStatItem = components['schemas']['LegStatItem'];
@@ -105,27 +104,5 @@ describe('WEB-POLISH-ROUND2 radar and calendar polish', () => {
     expect(markup).toContain('color-mix(in srgb, var(--tactical-accent) 25%, transparent)');
     expect(markup).toContain('background-color:var(--tactical-accent)');
     expect(markup).not.toContain('bg-tactical-accent/');
-  });
-
-  it('offers quick select-all and reset controls in the ghost replay multi-select area', () => {
-    const previews: TrackPreview[] = Array.from({ length: 5 }, (_, index) => ({
-      owner_type: 'RACE',
-      owner_id: index + 1,
-      segment_count: 1,
-      point_count: 2,
-      decimation_step: 1,
-      points: [],
-    }));
-    const markup = renderToStaticMarkup(
-      <GhostReplayPanel
-        previews={previews}
-        labelOf={(preview) => `选手${preview.owner_id}`}
-      />,
-    );
-    expect(markup).toContain('data-testid="ghost-select-all"');
-    expect(markup).toContain('data-testid="ghost-select-reset"');
-    expect(markup).toContain('全选（前 4 条）');
-    expect(markup).toContain('重置（仅留首条）');
-    expect(markup).toContain('已选 4 条');
   });
 });

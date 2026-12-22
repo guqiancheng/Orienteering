@@ -260,17 +260,26 @@ export function ReplayStage({
 }
 
 export interface GhostReplayPanelProps {
+  /** 当前筛选下全部可用轨迹预览（候选），选中态由父级统一维护。 */
   previews: TrackPreview[];
+  /** 父级维护的已选轨迹 key，必须落在 previews 内。 */
+  selectedKeys: string[];
+  onSelectAll: () => void;
+  onReset: () => void;
   labelOf: (preview: TrackPreview) => string;
   filenameBase?: string;
 }
 
 /**
  * W3 Ghost Replay：一次同步回放 2–4 条选中轨迹，支持相对起跑/真实时间对齐与 GPX 1.1 导出。
- * 分段仍通过懒加载接口按需请求，未加载的轨迹不会阻塞已加载轨迹展示。
+ * 选中态由父级受控维护，面板不再自行保存筛选子集；分段仍通过懒加载接口按需请求，
+ * 未加载的轨迹不会阻塞已加载轨迹展示。
  */
 export function GhostReplayPanel({
   previews,
+  selectedKeys,
+  onSelectAll,
+  onReset,
   labelOf,
   filenameBase,
 }: GhostReplayPanelProps) {
@@ -284,22 +293,18 @@ export function GhostReplayPanel({
   const abortRef = useRef<AbortController | null>(null);
 
   const candidatePreviews = useMemo(() => previews.slice(0, GHOST_MAX_RUNNERS), [previews]);
-  const candidateSignature = useMemo(
-    () => candidatePreviews.map(previewKey).join('|'),
-    [candidatePreviews],
-  );
-  const [activeKeys, setActiveKeys] = useState<string[]>(() =>
-    candidatePreviews.map(previewKey),
-  );
-  useEffect(() => {
-    setActiveKeys(candidatePreviews.map(previewKey));
-  }, [candidateSignature, candidatePreviews]);
   const activePreviews = useMemo(() => {
-    const filtered = candidatePreviews.filter((preview) =>
-      activeKeys.includes(previewKey(preview)),
-    );
-    return filtered.length > 0 ? filtered : candidatePreviews.slice(0, 1);
-  }, [activeKeys, candidatePreviews]);
+    const filtered = previews.filter((preview) => selectedKeys.includes(previewKey(preview)));
+    return filtered.length > 0
+      ? filtered.slice(0, GHOST_MAX_RUNNERS)
+      : candidatePreviews.slice(0, 1);
+  }, [candidatePreviews, previews, selectedKeys]);
+  const allCandidatesSelected = useMemo(
+    () =>
+      candidatePreviews.length > 0 &&
+      candidatePreviews.every((preview) => selectedKeys.includes(previewKey(preview))),
+    [candidatePreviews, selectedKeys],
+  );
   const previewsSignature = useMemo(
     () => activePreviews.map(previewKey).join('|'),
     [activePreviews],
@@ -457,8 +462,8 @@ export function GhostReplayPanel({
             variant="secondary"
             data-testid="ghost-select-all"
             className="min-h-9 px-3 py-1 text-xs"
-            disabled={activePreviews.length === candidatePreviews.length}
-            onClick={() => setActiveKeys(candidatePreviews.map(previewKey))}
+            disabled={allCandidatesSelected}
+            onClick={onSelectAll}
           >
             全选（前 {GHOST_MAX_RUNNERS} 条）
           </Button>
@@ -466,8 +471,8 @@ export function GhostReplayPanel({
             variant="secondary"
             data-testid="ghost-select-reset"
             className="min-h-9 px-3 py-1 text-xs"
-            disabled={activePreviews.length === 1}
-            onClick={() => setActiveKeys(candidatePreviews.slice(0, 1).map(previewKey))}
+            disabled={activePreviews.length <= 1}
+            onClick={onReset}
           >
             重置（仅留首条）
           </Button>

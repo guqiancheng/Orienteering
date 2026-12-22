@@ -197,6 +197,12 @@ export function CoachAnalysisPage() {
       return [...effective, key];
     });
   };
+  const selectAllPreviews = () => {
+    setSelectedPreviewKeys(previewKeys.slice(0, GHOST_MAX_RUNNERS));
+  };
+  const resetPreviews = () => {
+    setSelectedPreviewKeys(previewKeys.length > 0 ? [previewKeys[0]] : []);
+  };
   const totalTrackCount = unfilteredCounts[scope] ?? analysis?.track_count ?? 0;
 
   const controlCount = useMemo(() => {
@@ -453,7 +459,10 @@ export function CoachAnalysisPage() {
               </p>
               <GhostReplayPanel
                 key={analysis.cache_key}
-                previews={selectedPreviews}
+                previews={previews}
+                selectedKeys={selectedKeys}
+                onSelectAll={selectAllPreviews}
+                onReset={resetPreviews}
                 labelOf={(preview) => formatTrackPreviewOwner(preview, runOwners)}
                 filenameBase={eventId != null ? `event-${eventId}` : undefined}
               />
