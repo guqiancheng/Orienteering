@@ -166,12 +166,16 @@ export function buildActivityCalendar(
   };
 }
 
-const CALENDAR_INTENSITY_CLASS: Record<number, string> = {
-  0: 'bg-tactical-surface-2',
-  1: 'bg-tactical-accent/25',
-  2: 'bg-tactical-accent/45',
-  3: 'bg-tactical-accent/70',
-  4: 'bg-tactical-accent',
+/**
+ * 热力等级底色：tactical 颜色 Token 是 CSS 变量，Tailwind 3 无法为 `bg-.../25`
+ * 这类透明度修饰生成规则，会导致 1–3 级色块透明只剩最高级橙点；改用内联 color-mix 保证 0–4 级均可见。
+ */
+const CALENDAR_INTENSITY_BG: Record<number, string> = {
+  0: 'var(--tactical-surface-2)',
+  1: 'color-mix(in srgb, var(--tactical-accent) 25%, transparent)',
+  2: 'color-mix(in srgb, var(--tactical-accent) 45%, transparent)',
+  3: 'color-mix(in srgb, var(--tactical-accent) 70%, transparent)',
+  4: 'var(--tactical-accent)',
 };
 
 export function ActivityHeatCalendar({
@@ -224,11 +228,12 @@ export function ActivityHeatCalendar({
                     disabled={day.count === 0}
                     title={`${day.date}：正式赛 ${day.raceCount} 条 / 训练 ${day.trainingCount} 条`}
                     onClick={() => onSelectDate(day.date)}
-                    className={`h-3.5 w-3.5 rounded-sm border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-tactical-focus ${CALENDAR_INTENSITY_CLASS[day.intensity]} ${
+                    className={`h-3.5 w-3.5 rounded-sm border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-tactical-focus ${
                       selectedDate === day.date
                         ? 'border-tactical-ink ring-2 ring-tactical-ink/60'
                         : 'border-tactical-divider'
                     } ${day.count === 0 ? 'cursor-default opacity-60' : 'cursor-pointer'}`}
+                    style={{ backgroundColor: CALENDAR_INTENSITY_BG[day.intensity] }}
                   />
                 ) : (
                   <span key={`empty-${week.weekIndex}-${dayIndex}`} className="h-3.5 w-3.5" />
@@ -244,7 +249,8 @@ export function ActivityHeatCalendar({
           <span
             key={level}
             aria-hidden="true"
-            className={`inline-block h-3 w-3 rounded-sm border border-tactical-divider ${CALENDAR_INTENSITY_CLASS[level]}`}
+            className="inline-block h-3 w-3 rounded-sm border border-tactical-divider"
+            style={{ backgroundColor: CALENDAR_INTENSITY_BG[level] }}
           />
         ))}
         <span>多</span>

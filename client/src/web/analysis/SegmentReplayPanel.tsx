@@ -260,17 +260,26 @@ export function ReplayStage({
 }
 
 export interface GhostReplayPanelProps {
+  /** 当前筛选下全部可用轨迹预览（候选），选中态由父级统一维护。 */
   previews: TrackPreview[];
+  /** 父级维护的已选轨迹 key，必须落在 previews 内。 */
+  selectedKeys: string[];
+  onSelectAll: () => void;
+  onReset: () => void;
   labelOf: (preview: TrackPreview) => string;
   filenameBase?: string;
 }
 
 /**
  * W3 Ghost Replay：一次同步回放 2–4 条选中轨迹，支持相对起跑/真实时间对齐与 GPX 1.1 导出。
- * 分段仍通过懒加载接口按需请求，未加载的轨迹不会阻塞已加载轨迹展示。
+ * 选中态由父级受控维护，面板不再自行保存筛选子集；分段仍通过懒加载接口按需请求，
+ * 未加载的轨迹不会阻塞已加载轨迹展示。
  */
 export function GhostReplayPanel({
   previews,
+  selectedKeys,
+  onSelectAll,
+  onReset,
   labelOf,
   filenameBase,
 }: GhostReplayPanelProps) {
@@ -283,10 +292,22 @@ export function GhostReplayPanel({
   const [mode, setMode] = useState<GhostReplayMode>('relative');
   const abortRef = useRef<AbortController | null>(null);
 
-  const selectedPreviews = useMemo(() => previews.slice(0, GHOST_MAX_RUNNERS), [previews]);
+  const candidatePreviews = useMemo(() => previews.slice(0, GHOST_MAX_RUNNERS), [previews]);
+  const activePreviews = useMemo(() => {
+    const filtered = previews.filter((preview) => selectedKeys.includes(previewKey(preview)));
+    return filtered.length > 0
+      ? filtered.slice(0, GHOST_MAX_RUNNERS)
+      : candidatePreviews.slice(0, 1);
+  }, [candidatePreviews, previews, selectedKeys]);
+  const allCandidatesSelected = useMemo(
+    () =>
+      candidatePreviews.length > 0 &&
+      candidatePreviews.every((preview) => selectedKeys.includes(previewKey(preview))),
+    [candidatePreviews, selectedKeys],
+  );
   const previewsSignature = useMemo(
-    () => selectedPreviews.map(previewKey).join('|'),
-    [selectedPreviews],
+    () => activePreviews.map(previewKey).join('|'),
+    [activePreviews],
   );
 
   useEffect(
@@ -302,14 +323,14 @@ export function GhostReplayPanel({
   }, [previewsSignature, mode]);
 
   const loadSelected = useCallback(async () => {
-    if (selectedPreviews.length === 0 || loading) return;
+    if (activePreviews.length === 0 || loading) return;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     setLoading(true);
     setError('');
     try {
-      const missing = selectedPreviews.filter((preview) => !responses[previewKey(preview)]);
+      const missing = activePreviews.filter((preview) => !responses[previewKey(preview)]);
       const results = await Promise.all(
         missing.map(async (preview) => {
           const result = await getTrackSegments(
@@ -336,11 +357,11 @@ export function GhostReplayPanel({
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [loading, responses, selectedPreviews]);
+  }, [activePreviews, loading, responses]);
 
   const sources = useMemo(
     () =>
-      selectedPreviews
+      activePreviews
         .map((preview) => {
           const key = previewKey(preview);
           return {
@@ -352,7 +373,7 @@ export function GhostReplayPanel({
           };
         })
         .filter((source) => source.segments !== null),
-    [labelOf, responses, selectedPreviews],
+    [activePreviews, labelOf, responses],
   );
   const loadedCount = sources.length;
 
@@ -396,7 +417,7 @@ export function GhostReplayPanel({
   };
 
   const handleExportGpx = () => {
-    const gpxTracks = selectedPreviews.flatMap((preview) => {
+    const gpxTracks = activePreviews.flatMap((preview) => {
       const key = previewKey(preview);
       const response = responses[key];
       if (!response) return [];
@@ -419,7 +440,7 @@ export function GhostReplayPanel({
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
-  if (selectedPreviews.length === 0) {
+  if (candidatePreviews.length === 0) {
     return (
       <p className="rounded-xl border border-dashed border-tactical-border p-4 text-sm leading-6 text-tactical-muted">
         当前筛选下暂无可回放的轨迹预览。
@@ -433,17 +454,35 @@ export function GhostReplayPanel({
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <Badge tone="neutral">Ghost Replay 2–4 人同步回放</Badge>
           <span className="text-xs text-tactical-muted tabular-nums">
-            已选 {selectedPreviews.length} 条 · 已加载 {loadedCount} / {selectedPreviews.length} 条
+            已选 {activePreviews.length} 条 · 已加载 {loadedCount} / {activePreviews.length} 条
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="secondary"
+            data-testid="ghost-select-all"
+            className="min-h-9 px-3 py-1 text-xs"
+            disabled={allCandidatesSelected}
+            onClick={onSelectAll}
+          >
+            全选（前 {GHOST_MAX_RUNNERS} 条）
+          </Button>
+          <Button
+            variant="secondary"
+            data-testid="ghost-select-reset"
+            className="min-h-9 px-3 py-1 text-xs"
+            disabled={activePreviews.length <= 1}
+            onClick={onReset}
+          >
+            重置（仅留首条）
+          </Button>
+          <Button
+            variant="secondary"
             data-testid="ghost-load-segments"
-            disabled={loading || selectedPreviews.length === 0}
+            disabled={loading || activePreviews.length === 0}
             onClick={() => void loadSelected()}
           >
-            {loading ? '正在加载分段…' : `加载选中轨迹分段（${selectedPreviews.length} 条）`}
+            {loading ? '正在加载分段…' : `加载选中轨迹分段（${activePreviews.length} 条）`}
           </Button>
           <Button
             variant="secondary"
@@ -487,8 +526,8 @@ export function GhostReplayPanel({
         </p>
       ) : null}
 
-      <ul className="grid gap-1.5 text-xs">
-        {selectedPreviews.map((preview, index) => {
+      <ul className="grid gap-1.5 text-xs" data-testid="ghost-preview-list">
+        {activePreviews.map((preview, index) => {
           const key = previewKey(preview);
           const loaded = responses[key] != null;
           return (

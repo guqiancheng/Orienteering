@@ -55,6 +55,16 @@ from app.services.storage import LocalDiskStorage  # noqa: E402
 
 DEMO_ATHLETE_PIN = "demo1234"
 DEMO_MAP_PREFIX = "【演示】"
+CORE_ATHLETE_CODES: tuple[str, ...] = (
+    "M001",
+    "W001",
+    "M002",
+    "W002",
+    "M003",
+    "W003",
+    "M004",
+    "W004",
+)
 
 ATHLETE_SPECS: list[tuple[str, str, str, bool]] = [
     ("M001", "林泽宇", "精英男子组", True),
@@ -297,6 +307,37 @@ def _create_member_run(
     return run
 
 
+def _build_control_elapsed_ms(
+    total_ms: int,
+    control_count: int,
+    rng: random.Random,
+    *,
+    has_mistake: bool,
+) -> list[int]:
+    """把总用时拆成带真实快慢波动的各赛段用时，并返回各控制点的累计用时。
+
+    赛段共 ``control_count + 1`` 段（起点→各控制点→终点）；当 ``has_mistake`` 为真时，
+    随机挑一段放大 1.55–1.9 倍，用于制造慢于全场均值 ≥15% 的典型失误损耗样本。
+    """
+    leg_count = control_count + 1
+    weights = [rng.uniform(0.82, 1.18) for _ in range(leg_count)]
+    if has_mistake:
+        mistake_leg = rng.randrange(leg_count)
+        weights[mistake_leg] *= rng.uniform(1.55, 1.9)
+    weight_sum = sum(weights)
+    durations = [max(1, round(total_ms * weight / weight_sum)) for weight in weights]
+    durations[-1] += total_ms - sum(durations)
+    if durations[-1] <= 0:
+        durations = [max(1, total_ms // leg_count) for _ in range(leg_count)]
+        durations[-1] += total_ms - sum(durations)
+    elapsed: list[int] = []
+    acc = 0
+    for leg in range(control_count):
+        acc += durations[leg]
+        elapsed.append(1_000_000 + acc)
+    return elapsed
+
+
 def seed_rich_ended_runs(
     db: Session,
     storage: LocalDiskStorage,
@@ -336,12 +377,16 @@ def seed_rich_ended_runs(
         assert total_ms is not None
         finish_elapsed = 1_000_000 + total_ms
         finish_wall = start_wall + total_ms
+        has_mistake = idx == 1 or idx % 4 == 3
+        control_elapsed_ms = _build_control_elapsed_ms(
+            total_ms, n, rng, has_mistake=has_mistake
+        )
 
         if kind == "incomplete":
             expected = [f"demo-{event.id}-{bib}-{seq}-{seq}" for seq in range(1, n + 1)]
             attempts = [
                 base.add_attempt(
-                    db, storage, event, run, course, seq, seq, 1_000_000 + round(total_ms * seq / (n + 1))
+                    db, storage, event, run, course, seq, seq, control_elapsed_ms[seq - 1]
                 )
                 for seq in range(1, max(2, n - 1))
             ]
@@ -372,7 +417,7 @@ def seed_rich_ended_runs(
                     course,
                     seq,
                     seq,
-                    1_000_000 + round(total_ms * seq / (n + 1)),
+                    control_elapsed_ms[seq - 1],
                     gps_offset_m=250.0 if gps_fail else 5.0,
                     gps_fail=gps_fail,
                 )
@@ -426,15 +471,34 @@ def seed_training_runs(
     now: int,
     rng: random.Random,
 ) -> int:
-    """跨过去 365 天写入课后训练（轨迹仅为近 30 天保留，控制体量）。"""
+    """主要队员按每周 2–4 次节奏铺满过去 365 天，其余启用队员约每两周一次；近 30 天附带轨迹。"""
+    active_codes = [code for code, athlete in athletes.items() if athlete.is_active]
+    core_codes = [
+        code
+        for code in CORE_ATHLETE_CODES
+        if code in athletes and athletes[code].is_active
+    ]
+    other_codes = [code for code in active_codes if code not in core_codes]
+    schedule: list[tuple[str, int]] = []
+    for code in core_codes:
+        for week in range(52):
+            sessions = rng.randint(2, 4)
+            for weekday in rng.sample(range(7), sessions):
+                days_ago = week * 7 + weekday
+                if days_ago <= 364:
+                    schedule.append((code, days_ago))
+    for code in other_codes:
+        for week in range(0, 52, 2):
+            days_ago = week * 7 + rng.randint(0, 6)
+            if days_ago <= 364:
+                schedule.append((code, days_ago))
+    rng.shuffle(schedule)
+
     count = 0
-    codes = [c for c, a in athletes.items() if a.is_active]
-    for idx in range(90):
-        code = codes[idx % len(codes)]
+    for idx, (code, days_ago) in enumerate(schedule):
         athlete = athletes[code]
         dur = rng.randint(8, 24) * 60_000 + rng.randint(5_000, 45_000)
-        days_ago = 0 if idx < 3 else int(1 + (idx - 3) * 364 / 86)
-        started = now - days_ago * 86_400_000 - (idx + 1) * 3_600_000
+        started = now - days_ago * DAY_MS - rng.randint(1, 10) * 3_600_000
         tr = TrainingRun(
             event_id=event.id,
             athlete_id=athlete.id,
@@ -458,8 +522,8 @@ def seed_training_runs(
             finished_received_at=started + dur + 15_000,
         )
         db.add(tr)
-        db.flush()
         if days_ago <= 30:
+            db.flush()
             _add_synthetic_track(
                 db,
                 owner_type="TRAINING",
@@ -471,6 +535,7 @@ def seed_training_runs(
                 rng=rng,
             )
         count += 1
+    db.flush()
     return count
 
 
@@ -610,9 +675,11 @@ def seed_survey_batches(db: Session, event: Event, batch_names: list[str], rng: 
 def seed_bulk_events(db, storage, settings, args, athletes, rng, pin_hash, now) -> dict[str, int]:
     """补足至约 62 场：已结束 50（另 2 场在主流程）、进行中 3、草稿 2、已删除草稿 2。"""
     active = [c for c, a in athletes.items() if a.is_active]
+    core_codes = [code for code in CORE_ATHLETE_CODES if code in active]
+    other_active = [code for code in active if code not in core_codes]
     stats = {"ended": 0, "published": 0, "draft": 0, "deleted": 0}
 
-    # 已结束 50 场，覆盖过去约 365 天
+    # 已结束 50 场，覆盖过去约 365 天；核心队员轮转参赛，保证每月都有正式赛记录
     for i in range(50):
         scen, n, fmt, radius = SCENARIOS[i % len(SCENARIOS)]
         days_ago = 9 + int(i * 354 / 49)
@@ -622,15 +689,25 @@ def seed_bulk_events(db, storage, settings, args, athletes, rng, pin_hash, now) 
         )
         event.status = "PUBLISHED"
         db.flush()
-        run_count = rng.randint(5, 8)
-        pool = rng.sample(active, min(run_count, len(active)))
+        run_count = rng.randint(6, 8)
+        core_count = min(len(core_codes), 3)
+        core_slots = (
+            [core_codes[(i + k) % len(core_codes)] for k in range(core_count)]
+            if core_codes
+            else []
+        )
+        remaining = max(0, run_count - len(core_slots))
+        other_slots = rng.sample(other_active, min(max(remaining - 1, 0), len(other_active)))
+        guest_slots = max(0, remaining - len(other_slots))
+        member_slots: list[str | None] = [*core_slots, *other_slots, *([None] * guest_slots)]
+        member_slots = (member_slots + [None] * run_count)[:run_count]
         specs = []
         for r_idx in range(run_count):
             kind = ENDED_KINDS[(i + r_idx) % len(ENDED_KINDS)]
             if r_idx < 2:
                 kind = "valid_confirmed"
             total = None if kind in ("dnf", "abandoned") else int((4 + n * 1.3 + r_idx * 0.6) * 60_000 + rng.randint(0, 50_000))
-            member = pool[r_idx] if r_idx % 4 != 3 else None
+            member = member_slots[r_idx]
             name = athletes[member].name if member else f"演示·访客{r_idx + 1}"
             specs.append((str(100 + r_idx + 1), member, name, kind, total))
         seed_rich_ended_runs(db, storage, settings, event, course, base_ms, athletes, rng, specs=specs)
