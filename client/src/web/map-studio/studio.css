@@ -48,6 +48,15 @@
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
+/* 移动端专用壳层元素：桌面端（≥ 1024px）完全隐藏 */
+.ms-mobile-topbar,
+.ms-mobile-dock,
+.ms-mobile-draft-bar,
+.ms-mobile-menu,
+.ms-mobile-menu-backdrop,
+.ms-mobile-sheet-backdrop {
+  display: none;
+}
 .ms-root,
 .ms-root * {
   box-sizing: border-box;
@@ -1044,79 +1053,6 @@
   padding: 0 13px;
 }
 
-/* ───────── Online map library panel ───────── */
-.ms-root .ms-library {
-  margin: 8px 12px 4px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--panel-deep);
-  flex-shrink: 0;
-  max-height: 176px;
-  overflow-y: auto;
-  box-shadow: var(--shadow-sm);
-}
-.ms-root .ms-library-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  margin-bottom: 5px;
-}
-.ms-root .ms-library-title {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--ink);
-}
-.ms-root .ms-library-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 5px;
-}
-.ms-root .ms-library-item {
-  padding: 5px 6px;
-  border: 1px solid var(--line-soft);
-  border-radius: 6px;
-  background: var(--panel-2);
-  font-size: 11.5px;
-}
-.ms-root .ms-library-item-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.ms-root .ms-library-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 650;
-  color: var(--ink-soft);
-}
-.ms-root .ms-library-tag {
-  flex-shrink: 0;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--accent-soft);
-  color: var(--accent-deep);
-  font-size: 11.5px;
-  font-weight: 650;
-}
-.ms-root .ms-library-meta {
-  margin-top: 2px;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 11.5px;
-}
-.ms-root .ms-library-empty {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--muted);
-}
 .ms-root .ms-library-modal {
   width: 420px;
 }
@@ -1194,5 +1130,249 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* 手机 / 窄屏真实绘制工作台（< 1024px）：置于文件末尾确保覆盖桌面基础规则 */
+@media (max-width: 1023px) {
+  .ms-root {
+    min-width: 0;
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
+  }
+  .ms-root .topbar,
+  .ms-root .sidebar-resizer,
+  .ms-root .statusbar {
+    display: none;
+  }
+  .ms-root .workspace {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .ms-root .stage {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+    position: relative;
+    overflow: hidden;
+  }
+  .ms-root .zoom-cluster {
+    top: auto;
+    bottom: 14px;
+    right: 10px;
+    height: auto;
+    transform: scale(0.92);
+    transform-origin: bottom right;
+  }
+  .ms-root .stage-badge {
+    top: 8px;
+    left: 8px;
+    max-width: 58vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11.5px;
+  }
+
+  .ms-mobile-topbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 48px;
+    flex-shrink: 0;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--line);
+    background: var(--tactical-glass-strong);
+    backdrop-filter: blur(14px);
+    z-index: 40;
+  }
+  .ms-m-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 38px;
+    height: 36px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    color: var(--ink);
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .ms-m-icon-btn.active {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .ms-m-scale {
+    height: 34px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    color: var(--ink);
+    padding: 0 6px;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .ms-m-spacer {
+    flex: 1 1 auto;
+  }
+
+  .ms-mobile-menu-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 150;
+    background: rgba(0, 0, 0, 0.25);
+  }
+  .ms-mobile-menu {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    position: fixed;
+    top: 52px;
+    right: 8px;
+    left: 8px;
+    z-index: 155;
+    padding: 12px;
+    border-radius: 14px;
+    border: 1px solid var(--line-hover);
+    background: var(--panel);
+    box-shadow: var(--shadow-lg);
+  }
+  .ms-mobile-menu button {
+    min-height: 40px;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    color: var(--ink);
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 0 8px;
+  }
+  .ms-mobile-menu button.primary {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .ms-mobile-dock {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+    flex-shrink: 0;
+    height: calc(56px + env(safe-area-inset-bottom, 0px));
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--line);
+    background: var(--tactical-glass-strong);
+    backdrop-filter: blur(14px);
+    z-index: 40;
+  }
+  .ms-dock-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink-soft);
+    font-size: 11.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    padding: 0 2px;
+  }
+  .ms-dock-btn.active {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .ms-dock-btn.accent {
+    border-color: var(--line);
+    background: var(--panel-2);
+    color: var(--ink);
+  }
+  .ms-dock-btn.accent.active {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .ms-mobile-draft-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    position: fixed;
+    left: 50%;
+    bottom: 68px;
+    transform: translateX(-50%);
+    z-index: 145;
+    padding: 6px;
+    border-radius: 12px;
+    border: 1px solid var(--line-hover);
+    background: var(--tactical-glass-strong);
+    backdrop-filter: blur(14px);
+    box-shadow: var(--shadow-md);
+  }
+  .ms-mobile-draft-bar button {
+    min-height: 36px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    color: var(--ink);
+    font-size: 12.5px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .ms-mobile-draft-bar button.primary {
+    border-color: var(--accent-border);
+    background: var(--accent);
+    color: #062116;
+  }
+  .ms-mobile-draft-bar button.danger {
+    border-color: var(--danger-border);
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+
+  .ms-mobile-sheet-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 150;
+    background: rgba(0, 0, 0, 0.42);
+  }
+  .ms-root .sidebar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: 68dvh;
+    z-index: 160;
+    border-left: none;
+    border-top: 1px solid var(--line-hover);
+    border-radius: 18px 18px 0 0;
+    box-shadow: var(--shadow-lg);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    transform: translateY(105%);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ms-root .sidebar .symbol-list {
+    flex: 0 0 auto;
+    overflow: visible;
+    padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+  .ms-root.ms-sheet-open .sidebar {
+    transform: translateY(0);
   }
 }

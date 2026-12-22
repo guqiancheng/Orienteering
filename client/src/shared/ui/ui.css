@@ -52,7 +52,7 @@ input:where(.ui-input[aria-invalid=true]) {
 :where(.ui-error) { color: var(--ui-danger); font-weight: 700; }
 :where(.ui-error:empty) { display: none; }
 :where(.ui-badge) {
-  display: inline-flex; align-items: center; border-radius: 999px; padding: 4px 10px;
+  display: inline-flex; align-items: center; flex-shrink: 0; white-space: nowrap; border-radius: 999px; padding: 4px 10px;
   font-size: .875rem; font-weight: 700; background: var(--ui-badge-bg); color: var(--ui-ink);
 }
 :where(.ui-badge--success) { background: var(--ui-badge-success-bg); color: var(--ui-badge-success-ink); }

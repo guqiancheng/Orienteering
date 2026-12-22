@@ -1927,7 +1927,7 @@ export function AthleteRecordDetailPage() {
             </MotionGridItem>
 
             <MotionGridItem>
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
                 <MetricTile
                   label="总用时与名次"
                   value={status.clockHidden ? '—' : formatDurationMs(durationMs)}

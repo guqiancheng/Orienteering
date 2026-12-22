@@ -18,9 +18,11 @@ import {
   MetricTile,
   MotionGrid,
   MotionGridItem,
+  PaginationBar,
   SpotlightCard,
   TacticalSelect,
   TimeRangeFilter,
+  usePagination,
   type TimeRangeBasisOption,
   type TimeRangeSelection,
 } from '../ui';
@@ -157,7 +159,7 @@ export function ImportResultPanel({ result }: { result: AthleteImportResult }) {
   const rows = result.rows ?? [];
   return (
     <div className="grid gap-3" aria-live="polite">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
         <MetricTile label="总行数" value={result.total_rows} unit="行" tone="default" />
         <MetricTile label="已创建" value={result.created_count} unit="人" tone="green" />
         <MetricTile label="已跳过" value={result.skipped_count} unit="行" tone="amber" />
@@ -722,6 +724,7 @@ export function AthletesPage() {
       );
     });
   }, [athletes, groupFilter, searchQuery]);
+  const athletePagination = usePagination(filteredAthletes, 10);
   const handleDownloadCsvTemplate = useCallback(() => {
     const csv = '\uFEFFmember_code,name,group_name,pin\nA001,示例队员,男子组,1234\n';
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -912,7 +915,7 @@ export function AthletesPage() {
     >
       <MotionGrid className="grid gap-4">
         <MotionGridItem>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
             <MetricTile label="队员总数" value={summary.total} unit="人" tone="default" />
             <MetricTile label="启用中" value={summary.active} unit="人" tone="green" />
             <MetricTile label="已停用" value={summary.inactive} unit="人" tone="amber" />
@@ -1227,125 +1230,221 @@ export function AthletesPage() {
                   : '没有匹配当前筛选条件的队员。'}
               </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-tactical-border text-tactical-muted">
-                      <th scope="col" className="w-[10%] whitespace-nowrap py-2.5 pr-4">
-                        队员编号
-                      </th>
-                      <th scope="col" className="w-[11%] whitespace-nowrap py-2.5 pr-4">
-                        姓名
-                      </th>
-                      <th scope="col" className="w-[14%] whitespace-nowrap py-2.5 pr-4">
-                        组别
-                      </th>
-                      <th scope="col" className="w-[11%] whitespace-nowrap py-2.5 pr-4">
-                        状态
-                      </th>
-                      <th
-                        scope="col"
-                        className="w-[9%] whitespace-nowrap py-2.5 pr-4 text-xs font-medium"
-                        title="每次重置口令或停用账号时自动递增，用于使旧设备登录会话失效"
+              <>
+                <div className="grid gap-3 md:hidden" data-testid="athlete-mobile-list">
+                  {athletePagination.pageItems.map((athlete) => {
+                    const busy = rowBusyId === athlete.id;
+                    return (
+                      <article
+                        key={athlete.id}
+                        data-athlete-card-id={athlete.id}
+                        className="grid gap-2.5 rounded-xl border border-tactical-border tac-glass-nested p-3.5"
                       >
-                        会话版本
-                      </th>
-                      <th scope="col" className="w-[19%] whitespace-nowrap py-2.5 pr-4">
-                        更新时间
-                      </th>
-                      <th scope="col" className="whitespace-nowrap py-2.5 text-right">
-                        操作
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredAthletes.map((athlete) => {
-                      const busy = rowBusyId === athlete.id;
-                      return (
-                        <tr
-                          key={athlete.id}
-                          data-athlete-id={athlete.id}
-                          className="border-b border-tactical-divider transition-colors last:border-b-0 hover:bg-tactical-surface-hover/50"
-                        >
-                          <th scope="row" className="whitespace-nowrap py-3 pr-4 text-left align-middle font-bold tracking-wide">
-                            {athlete.member_code}
-                          </th>
-                          <td className="whitespace-nowrap py-3 pr-4 align-middle">{athlete.name}</td>
-                          <td className="whitespace-nowrap py-3 pr-4 align-middle">{athlete.group_name ?? '—'}</td>
-                          <td className="whitespace-nowrap py-3 pr-4 align-middle">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold tracking-wide text-tactical-ink">
+                              {athlete.member_code}
+                              <span className="ml-2 font-semibold">{athlete.name}</span>
+                            </p>
+                            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-tactical-muted">
+                              <span className="whitespace-nowrap">{athlete.group_name ?? '未分组'}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="whitespace-nowrap tabular-nums">v{athlete.token_version}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="whitespace-nowrap tabular-nums">{formatTimestamp(athlete.updated_at)}</span>
+                            </div>
+                          </div>
+                          <span className="shrink-0 whitespace-nowrap [&>*]:whitespace-nowrap">
                             <AthleteStatusBadge athlete={athlete} />
-                          </td>
-                          <td className="whitespace-nowrap py-3 pr-4 align-middle">
-                            <span
-                              className="inline-block rounded bg-tactical-surface-muted/60 px-1.5 py-0.5 text-xs tabular-nums text-tactical-muted"
-                              title="会话版本号（重置口令或停用后递增）"
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 border-t border-tactical-divider pt-2.5">
+                          <Link
+                            to={athleteHistoryPath(athlete.id)}
+                            className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-tactical-border px-3 py-1.5 text-xs font-bold text-tactical-accent transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                          >
+                            <TrendingUp size={14} aria-hidden="true" />
+                            查看战绩
+                          </Link>
+                          <Button
+                            variant="secondary"
+                            className="min-h-10 w-full justify-center whitespace-nowrap px-3 py-1.5 text-xs"
+                            disabled={dialogBusy || busy}
+                            onClick={() => openEditDialog(athlete)}
+                          >
+                            <Pencil size={14} aria-hidden="true" />
+                            编辑
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            className="min-h-10 w-full justify-center whitespace-nowrap px-3 py-1.5 text-xs"
+                            disabled={dialogBusy || busy}
+                            onClick={() => {
+                              setResetTarget(athlete);
+                              setResetPin('');
+                              setResetError(undefined);
+                            }}
+                          >
+                            <KeyRound size={14} aria-hidden="true" />
+                            重置口令
+                          </Button>
+                          {athlete.is_active ? (
+                            <Button
+                              variant="danger"
+                              className="min-h-10 w-full justify-center whitespace-nowrap px-3 py-1.5 text-xs"
+                              disabled={dialogBusy || busy}
+                              onClick={() => setDeactivateTarget(athlete)}
                             >
-                              v{athlete.token_version}
-                            </span>
-                          </td>
-                          <td className="whitespace-nowrap py-3 pr-4 align-middle tabular-nums text-tactical-muted">
-                            {formatTimestamp(athlete.updated_at)}
-                          </td>
-                          <td className="py-3 text-right align-middle">
-                            <div className="flex flex-wrap items-center justify-end gap-2 lg:flex-nowrap">
-                              <Link
-                                to={athleteHistoryPath(athlete.id)}
-                                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-tactical-border px-2.5 py-1 text-xs font-bold text-tactical-accent transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                              <Ban size={14} aria-hidden="true" />
+                              停用
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="secondary"
+                              className="min-h-10 w-full justify-center whitespace-nowrap px-3 py-1.5 text-xs"
+                              disabled={dialogBusy || busy}
+                              onClick={() => void onToggleActive(athlete, true)}
+                            >
+                              <CheckCircle2 size={14} aria-hidden="true" />
+                              {busy ? '正在启用…' : '启用'}
+                            </Button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full min-w-[820px] border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-tactical-border text-tactical-muted">
+                        <th scope="col" className="w-[10%] whitespace-nowrap py-2.5 pr-4">
+                          队员编号
+                        </th>
+                        <th scope="col" className="w-[11%] whitespace-nowrap py-2.5 pr-4">
+                          姓名
+                        </th>
+                        <th scope="col" className="w-[14%] whitespace-nowrap py-2.5 pr-4">
+                          组别
+                        </th>
+                        <th scope="col" className="w-[11%] whitespace-nowrap py-2.5 pr-4">
+                          状态
+                        </th>
+                        <th
+                          scope="col"
+                          className="w-[9%] whitespace-nowrap py-2.5 pr-4 text-xs font-medium"
+                          title="每次重置口令或停用账号时自动递增，用于使旧设备登录会话失效"
+                        >
+                          会话版本
+                        </th>
+                        <th scope="col" className="w-[19%] whitespace-nowrap py-2.5 pr-4">
+                          更新时间
+                        </th>
+                        <th scope="col" className="whitespace-nowrap py-2.5 text-right">
+                          操作
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {athletePagination.pageItems.map((athlete) => {
+                        const busy = rowBusyId === athlete.id;
+                        return (
+                          <tr
+                            key={athlete.id}
+                            data-athlete-id={athlete.id}
+                            className="border-b border-tactical-divider transition-colors last:border-b-0 hover:bg-tactical-surface-hover/50"
+                          >
+                            <th scope="row" className="whitespace-nowrap py-3 pr-4 text-left align-middle font-bold tracking-wide">
+                              {athlete.member_code}
+                            </th>
+                            <td className="whitespace-nowrap py-3 pr-4 align-middle">{athlete.name}</td>
+                            <td className="whitespace-nowrap py-3 pr-4 align-middle">{athlete.group_name ?? '—'}</td>
+                            <td className="whitespace-nowrap py-3 pr-4 align-middle">
+                              <AthleteStatusBadge athlete={athlete} />
+                            </td>
+                            <td className="whitespace-nowrap py-3 pr-4 align-middle">
+                              <span
+                                className="inline-block rounded bg-tactical-surface-muted/60 px-1.5 py-0.5 text-xs tabular-nums text-tactical-muted"
+                                title="会话版本号（重置口令或停用后递增）"
                               >
-                                <TrendingUp size={14} aria-hidden="true" />
-                                查看战绩
-                              </Link>
-                              <Button
-                                variant="secondary"
-                                className="min-h-9 px-2.5 py-1 text-xs"
-                                disabled={dialogBusy || busy}
-                                onClick={() => openEditDialog(athlete)}
-                              >
-                                <Pencil size={14} aria-hidden="true" />
-                                编辑
-                              </Button>
-                              <Button
-                                variant="secondary"
-                                className="min-h-9 px-2.5 py-1 text-xs"
-                                disabled={dialogBusy || busy}
-                                onClick={() => {
-                                  setResetTarget(athlete);
-                                  setResetPin('');
-                                  setResetError(undefined);
-                                }}
-                              >
-                                <KeyRound size={14} aria-hidden="true" />
-                                重置口令
-                              </Button>
-                              {athlete.is_active ? (
-                                <Button
-                                  variant="danger"
-                                  className="min-h-9 px-2.5 py-1 text-xs"
-                                  disabled={dialogBusy || busy}
-                                  onClick={() => setDeactivateTarget(athlete)}
+                                v{athlete.token_version}
+                              </span>
+                            </td>
+                            <td className="whitespace-nowrap py-3 pr-4 align-middle tabular-nums text-tactical-muted">
+                              {formatTimestamp(athlete.updated_at)}
+                            </td>
+                            <td className="py-3 text-right align-middle">
+                              <div className="flex flex-wrap items-center justify-end gap-2 lg:flex-nowrap">
+                                <Link
+                                  to={athleteHistoryPath(athlete.id)}
+                                  className="inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-tactical-border px-2.5 py-1 text-xs font-bold text-tactical-accent transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
                                 >
-                                  <Ban size={14} aria-hidden="true" />
-                                  停用
-                                </Button>
-                              ) : (
+                                  <TrendingUp size={14} aria-hidden="true" />
+                                  查看战绩
+                                </Link>
                                 <Button
                                   variant="secondary"
-                                  className="min-h-9 px-2.5 py-1 text-xs"
+                                  className="min-h-9 shrink-0 whitespace-nowrap px-2.5 py-1 text-xs"
                                   disabled={dialogBusy || busy}
-                                  onClick={() => void onToggleActive(athlete, true)}
+                                  onClick={() => openEditDialog(athlete)}
                                 >
-                                  <CheckCircle2 size={14} aria-hidden="true" />
-                                  {busy ? '正在启用…' : '启用'}
+                                  <Pencil size={14} aria-hidden="true" />
+                                  编辑
                                 </Button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                                <Button
+                                  variant="secondary"
+                                  className="min-h-9 shrink-0 whitespace-nowrap px-2.5 py-1 text-xs"
+                                  disabled={dialogBusy || busy}
+                                  onClick={() => {
+                                    setResetTarget(athlete);
+                                    setResetPin('');
+                                    setResetError(undefined);
+                                  }}
+                                >
+                                  <KeyRound size={14} aria-hidden="true" />
+                                  重置口令
+                                </Button>
+                                {athlete.is_active ? (
+                                  <Button
+                                    variant="danger"
+                                    className="min-h-9 shrink-0 whitespace-nowrap px-2.5 py-1 text-xs"
+                                    disabled={dialogBusy || busy}
+                                    onClick={() => setDeactivateTarget(athlete)}
+                                  >
+                                    <Ban size={14} aria-hidden="true" />
+                                    停用
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    variant="secondary"
+                                    className="min-h-9 shrink-0 whitespace-nowrap px-2.5 py-1 text-xs"
+                                    disabled={dialogBusy || busy}
+                                    onClick={() => void onToggleActive(athlete, true)}
+                                  >
+                                    <CheckCircle2 size={14} aria-hidden="true" />
+                                    {busy ? '正在启用…' : '启用'}
+                                  </Button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <PaginationBar
+                  page={athletePagination.page}
+                  pageCount={athletePagination.pageCount}
+                  total={athletePagination.total}
+                  pageSize={10}
+                  showAll={athletePagination.showAll}
+                  unit="名队员"
+                  onPageChange={athletePagination.setPage}
+                  onToggleShowAll={athletePagination.toggleShowAll}
+                />
+              </>
             )}
           </Card>
         </MotionGridItem>

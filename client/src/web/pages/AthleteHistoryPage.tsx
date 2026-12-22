@@ -833,7 +833,7 @@ export function AthleteHistoryPage() {
         ) : history ? (
           <>
             <MotionGridItem>
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
                 <MetricTile label="正式赛记录" value={summary.race} unit="场" tone="default" />
                 <MetricTile label="赛后训练" value={summary.training} unit="次" tone="magenta" />
                 <MetricTile

@@ -125,7 +125,7 @@ export function MonthGroupSection<T>({
   };
 
   return (
-    <div className={cn('grid gap-6', className)}>
+    <div className={cn('grid min-w-0 gap-6', className)}>
       {groups.map((group) => {
         const isCollapsed = collapsed.has(group.key);
         const bodyId = `${baseId}-${group.key}`;
@@ -134,7 +134,7 @@ export function MonthGroupSection<T>({
             key={group.key}
             data-month-group={group.key}
             aria-label={group.label}
-            className="grid gap-3"
+            className="grid min-w-0 gap-3"
           >
             <header className="flex items-center gap-3">
               <h3 className="shrink-0 text-sm font-bold tracking-wide text-tactical-ink">
@@ -164,7 +164,7 @@ export function MonthGroupSection<T>({
               </button>
             </header>
             {isCollapsed ? null : (
-              <div id={bodyId}>
+              <div id={bodyId} className="min-w-0">
                 {renderGroupBody ? (
                   renderGroupBody(group.items, group)
                 ) : listAs === 'ul' ? (

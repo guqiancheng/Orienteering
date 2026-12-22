@@ -67,6 +67,8 @@ export interface StudioUiState {
   docLabel: string;
   collapsedGroups: Partial<Record<SymbolGroupId, boolean>>;
   controlNumber: string | null;
+  handMode: boolean;
+  draftPointCount: number;
 }
 
 export interface MapStudioEngineOptions {
@@ -211,6 +213,14 @@ export class MapStudioEngine {
   private hoverSnap: HoverSnap | null = null;
   private lastClick = { time: 0, x: 0, y: 0 };
   private spaceDown = false;
+  private handMode = false;
+  private activeTouchPointers = new Map<number, paper.Point>();
+  private pinchState: {
+    startDist: number;
+    startMid: paper.Point;
+    startZoom: number;
+    startCenter: paper.Point;
+  } | null = null;
   private pointerId: number | null = null;
   private docLabel: string;
   private collapsedGroups: Partial<Record<SymbolGroupId, boolean>> = {};
@@ -346,6 +356,8 @@ export class MapStudioEngine {
         selection.length === 1 && selection[0].symbolId === '702'
           ? selection[0].number
           : null,
+      handMode: this.handMode,
+      draftPointCount: this.draft ? this.draft.points.length : 0,
     });
   }
 
@@ -1353,7 +1365,7 @@ export class MapStudioEngine {
       this.setCanvasCursor('grabbing');
       return;
     }
-    if (this.spaceDown) {
+    if (this.spaceDown || this.handMode) {
       this.setCanvasCursor('grab');
       return;
     }
@@ -1585,6 +1597,49 @@ export class MapStudioEngine {
     this.paper.activate();
     const rect = this.paperCanvas.getBoundingClientRect();
     this.zoomAt(new this.paper.Point(rect.width / 2, rect.height / 2), factor);
+  }
+
+  setHandMode(enabled: boolean): void {
+    this.handMode = enabled;
+    if (enabled) {
+      this.panState = null;
+    }
+    this.updateCanvasCursor();
+    this.emit();
+  }
+
+  toggleHandMode(): void {
+    this.setHandMode(!this.handMode);
+  }
+
+  finishActiveDraft(): void {
+    this.paper.activate();
+    if (this.draft && this.draft.points.length > 0) {
+      this.finishDrawing();
+    } else if (this.circleDrag) {
+      this.finishCircle();
+    }
+  }
+
+  cancelActiveDraft(): void {
+    this.paper.activate();
+    if (this.draft || this.circleDrag) {
+      this.cancelDraft();
+      this.toast('已取消当前绘制');
+    }
+  }
+
+  undoActiveDraftPoint(): void {
+    this.paper.activate();
+    if (!this.draft) return;
+    if (this.draft.points.length <= 1) {
+      this.cancelDraft();
+      this.toast('已撤回起点并取消绘制');
+      return;
+    }
+    this.draft.points.pop();
+    this.renderOverlay();
+    this.emit();
   }
 
   private getSceneBounds(): paper.Rectangle | null {
@@ -1923,7 +1978,32 @@ export class MapStudioEngine {
     const raw = this.view.viewToProject(screenPt);
     this.updateCoords(raw);
 
-    if (e.button === 1 || (this.spaceDown && e.button === 0)) {
+    if (e.pointerType === 'touch') {
+      this.activeTouchPointers.set(e.pointerId, screenPt.clone());
+      if (this.activeTouchPointers.size === 2) {
+        e.preventDefault();
+        // 第二指落下时中止可能误触发的单指拖拽，切入双指捏合缩放 + 平移
+        this.panState = null;
+        this.objDrag = null;
+        this.nodeDrag = null;
+        this.refDrag = null;
+        this.penDrag = null;
+        this.circleDrag = null;
+        const pts = [...this.activeTouchPointers.values()];
+        const dist = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const mid = new this.paper.Point((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
+        this.pinchState = {
+          startDist: dist,
+          startMid: mid,
+          startZoom: this.view.zoom,
+          startCenter: this.view.center.clone(),
+        };
+        return;
+      }
+      if (this.activeTouchPointers.size > 2) return;
+    }
+
+    if (e.button === 1 || ((this.spaceDown || this.handMode) && e.button === 0)) {
       e.preventDefault();
       this.panState = {
         startScreen: screenPt.clone(),
@@ -2213,6 +2293,33 @@ export class MapStudioEngine {
     const raw = this.view.viewToProject(screenPt);
     this.updateCoords(raw);
 
+    if (e.pointerType === 'touch' && this.activeTouchPointers.has(e.pointerId)) {
+      this.activeTouchPointers.set(e.pointerId, screenPt.clone());
+      if (this.pinchState && this.activeTouchPointers.size >= 2) {
+        e.preventDefault();
+        const pts = [...this.activeTouchPointers.values()];
+        const dist = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const mid = new this.paper.Point((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
+        const ps = this.pinchState;
+        const nextZoom = Math.max(0.25, Math.min(8, ps.startZoom * (dist / ps.startDist)));
+        // 先按起始中心计算起始中点对应的世界坐标，再保持其贴合当前手指中点
+        const startMidWorld = ps.startCenter.add(
+          ps.startMid
+            .subtract(new this.paper.Point(this.view.viewSize.width / 2, this.view.viewSize.height / 2))
+            .divide(ps.startZoom),
+        );
+        const nextCenter = startMidWorld.subtract(
+          mid
+            .subtract(new this.paper.Point(this.view.viewSize.width / 2, this.view.viewSize.height / 2))
+            .divide(nextZoom),
+        );
+        this.view.zoom = nextZoom;
+        this.view.center = nextCenter;
+        this.afterViewChange(true);
+        return;
+      }
+    }
+
     if (this.panState) {
       const ps = this.panState;
       const dx = (screenPt.x - ps.startScreen.x) / this.view.zoom;
@@ -2372,6 +2479,10 @@ export class MapStudioEngine {
   }
 
   private readonly onPointerUp = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') {
+      this.activeTouchPointers.delete(e.pointerId);
+      if (this.activeTouchPointers.size < 2) this.pinchState = null;
+    }
     if (this.panState) {
       this.panState = null;
       this.releaseCapture(e);
@@ -2426,6 +2537,10 @@ export class MapStudioEngine {
   };
 
   private readonly onPointerCancel = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') {
+      this.activeTouchPointers.delete(e.pointerId);
+      if (this.activeTouchPointers.size < 2) this.pinchState = null;
+    }
     this.panState = null;
     if (this.nodeDrag) {
       const nd = this.nodeDrag;

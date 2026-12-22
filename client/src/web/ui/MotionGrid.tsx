@@ -1,4 +1,5 @@
 import { motion, type HTMLMotionProps } from 'framer-motion';
+import { cn } from './cn';
 import { useTacticalReducedMotion } from './useTacticalReducedMotion';
 
 const group = {
@@ -21,8 +22,8 @@ export function MotionGrid({ as = 'div', ...props }: GroupProps) {
 
 type ItemProps = LayoutProps & { as?: 'div' | 'li' };
 
-export function MotionGridItem({ as = 'div', ...props }: ItemProps) {
+export function MotionGridItem({ as = 'div', className, ...props }: ItemProps) {
   const reducedMotion = useTacticalReducedMotion();
   const Element = motion[as];
-  return <Element {...props} variants={reducedMotion ? undefined : item} />;
+  return <Element {...props} className={cn('min-w-0', className)} variants={reducedMotion ? undefined : item} />;
 }

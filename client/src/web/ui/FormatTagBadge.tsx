@@ -47,7 +47,7 @@ export function FormatTagBadge({
     <span
       data-format-tag={normalized}
       className={cn(
-        'inline-flex items-center rounded-md border tac-control-surface px-2 py-0.5 text-xs font-bold',
+        'inline-flex shrink-0 items-center whitespace-nowrap rounded-md border tac-control-surface px-2 py-0.5 text-xs font-bold',
         FORMAT_TAG_CLASS[normalized],
         className,
       )}

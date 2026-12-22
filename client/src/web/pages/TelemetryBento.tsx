@@ -818,7 +818,7 @@ export function TelemetryBento({
           </div>
         )}
       </SpotlightCard>
-      <div className={bigScreen ? 'grid gap-4 sm:grid-cols-2 xl:grid-cols-4' : 'grid gap-3 sm:grid-cols-2 xl:grid-cols-4'}>
+      <div className={bigScreen ? 'grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4' : 'grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4'}>
         <MetricTile label="已起跑（在途）/ 总人数" value={summary ? `${summary.active_runners} / ${summary.total_runners}` : '—'} />
         <MetricTile label="冲线人数" value={summary?.finished_runners ?? '—'}
           hint={summary ? `冲线率 ${(summary.finish_rate * 100).toFixed(1)}%` : undefined} />

@@ -229,10 +229,10 @@ export function AllRunsTable({
     );
   }
   return (
-    <div className="mt-3 overflow-x-auto">
-      <table className="w-full border-collapse text-left text-sm">
+    <div className="mt-3 w-full min-w-0 overflow-x-auto">
+      <table className="w-full min-w-[820px] border-collapse text-left text-sm">
         <thead>
-          <tr className="border-b border-tactical-border text-tactical-muted">
+          <tr className="whitespace-nowrap border-b border-tactical-border text-tactical-muted">
             <th scope="col" className="py-2 pr-4">
               参赛号
             </th>
@@ -271,8 +271,8 @@ export function AllRunsTable({
                 data-run-status={status.key}
                 className="border-b border-tactical-divider last:border-b-0"
               >
-                <td className="py-3 pr-4 align-top tabular-nums">{run.bib}</td>
-                <th scope="row" className="py-3 pr-4 text-left align-top text-base font-bold">
+                <td className="whitespace-nowrap py-3 pr-4 align-top tabular-nums">{run.bib}</td>
+                <th scope="row" className="whitespace-nowrap py-3 pr-4 text-left align-top text-base font-bold">
                   {run.entry_mode === 'MEMBER' &&
                   typeof run.athlete_id === 'number' &&
                   Number.isInteger(run.athlete_id) &&
@@ -287,18 +287,18 @@ export function AllRunsTable({
                     formatLeaderboardName(run)
                   )}
                 </th>
-                <td className="py-3 pr-4 align-top">
+                <td className="whitespace-nowrap py-3 pr-4 align-top">
                   <EntryModeBadge mode={run.entry_mode} />
                 </td>
-                <td className="py-3 pr-4 align-top">{run.group_name_snapshot ?? '—'}</td>
-                <td className="py-3 pr-4 align-top">
+                <td className="whitespace-nowrap py-3 pr-4 align-top">{run.group_name_snapshot ?? '—'}</td>
+                <td className="whitespace-nowrap py-3 pr-4 align-top">
                   <RunStatusBadge run={run} />
                 </td>
-                <td className="py-3 pr-4 align-top tabular-nums">{run.rank ?? '—'}</td>
-                <td className="py-3 pr-4 align-top tabular-nums">
+                <td className="whitespace-nowrap py-3 pr-4 align-top tabular-nums">{run.rank ?? '—'}</td>
+                <td className="whitespace-nowrap py-3 pr-4 align-top tabular-nums">
                   {formatDurationMs(run.effective_duration_ms ?? run.duration_ms)}
                 </td>
-                <td className="py-3 pr-4 align-top tabular-nums">
+                <td className="whitespace-nowrap py-3 pr-4 align-top tabular-nums">
                   {run.expected_count > 0 ? `${run.uploaded_count} / ${run.expected_count}` : '—'}
                 </td>
                 <td className="py-3 pr-4 align-top">{formatRunNotes(run)}</td>
@@ -320,10 +320,10 @@ export function ControlStatsTable({ stats }: { stats: ControlStatItem[] }) {
     );
   }
   return (
-    <div className="mt-3 overflow-x-auto">
-      <table className="w-full border-collapse text-left text-sm">
+    <div className="mt-3 w-full min-w-0 overflow-x-auto">
+      <table className="w-full min-w-[520px] border-collapse text-left text-sm">
         <thead>
-          <tr className="border-b border-tactical-border text-tactical-muted">
+          <tr className="whitespace-nowrap border-b border-tactical-border text-tactical-muted">
             <th scope="col" className="py-2 pr-4">
               序号
             </th>
@@ -402,10 +402,10 @@ export function LegStatsTable({
     );
   }
   return (
-    <div className="mt-3 overflow-x-auto">
-      <table className="w-full border-collapse text-left text-sm">
+    <div className="mt-3 w-full min-w-0 overflow-x-auto">
+      <table className="w-full min-w-[680px] border-collapse text-left text-sm">
         <thead>
-          <tr className="border-b border-tactical-border text-tactical-muted">
+          <tr className="whitespace-nowrap border-b border-tactical-border text-tactical-muted">
             <th scope="col" className="py-2 pr-4">
               赛段
             </th>
@@ -773,13 +773,13 @@ export function SplitMatrixTable({
     );
   }
   return (
-    <div className="mt-3 overflow-x-auto">
+    <div className="mt-3 w-full min-w-0 overflow-x-auto">
       <table
         data-testid="split-matrix-table"
         className="w-full border-collapse text-left text-sm"
       >
         <thead>
-          <tr className="border-b border-tactical-border text-tactical-muted">
+          <tr className="whitespace-nowrap border-b border-tactical-border text-tactical-muted">
             <th scope="col" className="py-2 pr-4">
               选手
             </th>
@@ -805,13 +805,13 @@ export function SplitMatrixTable({
         <tbody>
           {matrix.rows.map((row) => (
             <tr key={row.runId} className="border-b border-tactical-divider last:border-b-0">
-              <th scope="row" className="py-3 pr-4 text-left align-top font-bold">
+              <th scope="row" className="whitespace-nowrap py-3 pr-4 text-left align-top font-bold">
                 <span className="tabular-nums text-tactical-muted">#{row.bib}</span> {row.playerName}
                 {row.rank != null ? (
                   <span className="ml-2 text-xs font-normal text-tactical-muted">第 {row.rank} 名</span>
                 ) : null}
               </th>
-              <td className="py-3 pr-4 align-top tabular-nums">
+              <td className="whitespace-nowrap py-3 pr-4 align-top tabular-nums">
                 {formatDurationMs(row.effectiveDurationMs)}
               </td>
               {row.cells.map((cell, index) => (
@@ -1052,7 +1052,7 @@ export function MistakeRadar({
         <div className="grid gap-3">
           <dl
             data-testid="mistake-radar-summary"
-            className="grid gap-2 sm:grid-cols-2"
+            className="grid grid-cols-2 gap-2"
           >
             <div className="rounded-lg border border-tactical-divider tac-control-surface p-2.5">
               <dt className="text-xs text-tactical-muted">Lost Time（相对最快基准）</dt>
@@ -1169,10 +1169,10 @@ export function PaceCard({
           暂无分段用时统计，无法生成配速参考卡。
         </p>
       ) : (
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full border-collapse text-left text-sm">
+        <div className="mt-3 w-full min-w-0 overflow-x-auto">
+          <table className="w-full min-w-[700px] border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-tactical-border text-tactical-muted">
+              <tr className="whitespace-nowrap border-b border-tactical-border text-tactical-muted">
                 <th scope="col" className="py-2 pr-4">
                   赛段
                 </th>
@@ -1198,7 +1198,7 @@ export function PaceCard({
             </thead>
             <tbody>
               {legStats.map((leg) => (
-                <tr key={leg.leg_index} className="border-b border-tactical-divider last:border-b-0">
+                <tr key={leg.leg_index} className="whitespace-nowrap border-b border-tactical-divider last:border-b-0">
                   <td className="py-2 pr-4 tabular-nums">{leg.leg_index}</td>
                   <td className="py-2 pr-4">{formatLegInterval(leg, history.control_count)}</td>
                   <td className="py-2 pr-4 tabular-nums">{formatMeters(leg.distance_m)}</td>
@@ -1334,20 +1334,20 @@ export function SeasonChronicleStrip({ events }: { events: readonly AdminEventSu
   const seasons = buildSeasonChronicles(events);
   if (seasons.length === 0) return null;
   return (
-    <section aria-label="赛季编年史高光横轴" className="mt-4 grid gap-3">
-      <header className="flex items-center gap-3">
+    <section aria-label="赛季编年史高光横轴" className="mt-4 grid min-w-0 gap-3">
+      <header className="flex min-w-0 items-center gap-3">
         <h2 className="shrink-0 text-base font-bold text-tactical-ink">赛季编年史高光</h2>
         <span aria-hidden="true" className="h-px min-w-6 flex-1 bg-tactical-divider" />
         <span className="shrink-0 text-xs text-tactical-muted">共 {seasons.length} 个赛季</span>
       </header>
       <ol
         data-testid="season-chronicle-strip"
-        className="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-3 pt-2"
+        className="-mx-1 flex w-full min-w-0 snap-x gap-3 overflow-x-auto px-1 pb-3 pt-2"
       >
         {seasons.map((season) => (
           <li
             key={season.year}
-            className="tac-float-card min-w-[260px] snap-start rounded-xl border border-tactical-border tac-glass-nested p-4"
+            className="tac-float-card min-w-[268px] shrink-0 snap-start rounded-xl border border-tactical-border tac-glass-nested p-4 sm:min-w-[280px]"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-lg font-extrabold text-tactical-accent">
@@ -1355,18 +1355,18 @@ export function SeasonChronicleStrip({ events }: { events: readonly AdminEventSu
               </span>
               <Badge tone="neutral">{season.eventCount} 场</Badge>
             </div>
-            <dl className="mt-3 grid grid-cols-3 gap-x-3 text-xs">
+            <dl className="mt-3 grid grid-cols-[repeat(3,minmax(0,auto))] gap-x-3 text-xs">
               <div>
                 <dt className="text-tactical-muted">完赛人次</dt>
-                <dd className="text-xl font-bold tabular-nums">{season.finishedCount}</dd>
+                <dd className="whitespace-nowrap text-lg font-bold tabular-nums sm:text-xl">{season.finishedCount}</dd>
               </div>
               <div>
                 <dt className="text-tactical-muted">有效成绩</dt>
-                <dd className="text-xl font-bold tabular-nums">{season.validCount}</dd>
+                <dd className="whitespace-nowrap text-lg font-bold tabular-nums sm:text-xl">{season.validCount}</dd>
               </div>
               <div>
                 <dt className="text-tactical-muted">累计里程</dt>
-                <dd className="text-xl font-bold tabular-nums">{formatMeters(season.totalDistanceM)}</dd>
+                <dd className="whitespace-nowrap text-lg font-bold tabular-nums sm:text-xl">{formatMeters(season.totalDistanceM)}</dd>
               </div>
             </dl>
             {season.longestEvent ? (
@@ -1518,101 +1518,181 @@ export function HistoryPage() {
   );
 
   const renderHistoryTable = (items: readonly AdminEventSummary[]) => (
-    <div className="overflow-x-auto rounded-xl border border-tactical-divider tac-glass-nested">
-      <table className="w-full border-collapse text-left text-sm">
-        <thead>
-          <tr className="border-b border-tactical-border text-tactical-muted">
-            <th scope="col" className="px-3 py-2 pr-4">
-              赛事名称
-            </th>
-            <th scope="col" className="px-3 py-2 pr-4">
-              状态
-            </th>
-            <th scope="col" className="px-3 py-2 pr-4">
-              赛制
-            </th>
-            <th scope="col" className="px-3 py-2 pr-4">
-              打卡点
-            </th>
-            <th scope="col" className="px-3 py-2 pr-4">
-              路线总长
-            </th>
-            <th scope="col" className="px-3 py-2 pr-4">
-              累计报名 / 候赛取消 / 当前占位
-            </th>
-            <th scope="col" className="px-3 py-2 pr-4">
-              完赛 / 有效
-            </th>
-            <th scope="col" className="px-3 py-2 pr-4">
-              {basisLabel}
-            </th>
-            <th scope="col" className="px-3 py-2 pr-4">
-              操作
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((event) => (
-            <tr
-              key={event.id}
-              data-history-event-id={event.id}
-              className="border-b border-tactical-divider last:border-b-0"
-            >
-              <th scope="row" className="px-3 py-3 pr-4 text-left align-top text-base font-bold">
-                <Link
-                  className="text-tactical-ink underline decoration-tactical-border underline-offset-4 transition-colors hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
-                  to={historyDetailPath(event.id)}
-                >
-                  {event.name}
-                </Link>
-                <span className="ml-2 font-mono text-xs font-normal text-tactical-muted">
-                  #{event.id}
-                </span>
-              </th>
-              <td className="px-3 py-3 pr-4 align-top">
-                <Badge tone={statusTone(event.status)}>{STATUS_LABELS[event.status]}</Badge>
-              </td>
-              <td className="px-3 py-3 pr-4 align-top">
-                <FormatTagBadge tag={event.format_tag} />
-              </td>
-              <td className="px-3 py-3 pr-4 align-top tabular-nums">{event.control_count}</td>
-              <td className="px-3 py-3 pr-4 align-top tabular-nums">
-                {formatMeters(event.total_distance_m)}
-              </td>
-              <td className="px-3 py-3 pr-4 align-top tabular-nums">
-                {event.registered_count} / {event.registration_cancelled_count} /{' '}
-                {event.occupied_count}
-              </td>
-              <td className="px-3 py-3 pr-4 align-top tabular-nums">
-                {event.finished_count} / {event.valid_count}
-              </td>
-              <td className="px-3 py-3 pr-4 align-top tabular-nums">
-                {formatTimestamp(historyBasisTimestamp(event, timeRange.basis))}
-              </td>
-              <td className="px-3 py-3 pr-4 align-top">
-                <div className="flex flex-wrap items-center gap-2">
+    <>
+      <div className="grid gap-3 md:hidden" data-testid="history-mobile-list">
+        {items.map((event) => (
+          <article
+            key={event.id}
+            data-history-card-id={event.id}
+            className="grid gap-3 rounded-xl border border-tactical-border tac-glass-nested p-3.5"
+          >
+            <div className="grid gap-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
                   <Link
-                    className="inline-flex min-h-8 items-center rounded-lg border border-tactical-border px-2 py-1 text-xs font-bold text-tactical-accent transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                    className="text-sm font-bold leading-5 text-tactical-ink underline decoration-tactical-border underline-offset-4 transition-colors hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
                     to={historyDetailPath(event.id)}
                   >
-                    查看详情
+                    {event.name}
                   </Link>
-                  <Button
-                    variant="secondary"
-                    className="min-h-8 px-2 py-1 text-xs"
-                    disabled={cloningId !== null}
-                    onClick={() => void handleClone(event)}
-                  >
-                    <Copy size={14} aria-hidden="true" />
-                    {cloningId === event.id ? '正在克隆…' : '克隆为草稿'}
-                  </Button>
+                  <span className="ml-1.5 whitespace-nowrap font-mono text-xs font-normal text-tactical-muted">
+                    #{event.id}
+                  </span>
                 </div>
-              </td>
+                <Badge tone={statusTone(event.status)}>{STATUS_LABELS[event.status]}</Badge>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-tactical-muted">
+                <span className="shrink-0 whitespace-nowrap">
+                  <FormatTagBadge tag={event.format_tag} />
+                </span>
+                <span className="whitespace-nowrap tabular-nums">
+                  {formatTimestamp(historyBasisTimestamp(event, timeRange.basis))}
+                </span>
+              </div>
+            </div>
+
+            <dl className="grid grid-cols-3 gap-2 rounded-lg border border-tactical-divider/70 bg-black/10 px-3 py-2 text-xs">
+              <div>
+                <dt className="text-tactical-muted">打卡点</dt>
+                <dd className="mt-0.5 text-sm font-bold tabular-nums text-tactical-ink">
+                  {event.control_count}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-tactical-muted">路线总长</dt>
+                <dd className="mt-0.5 whitespace-nowrap text-sm font-bold tabular-nums text-tactical-ink">
+                  {formatMeters(event.total_distance_m)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-tactical-muted">完赛 / 有效</dt>
+                <dd className="mt-0.5 whitespace-nowrap text-sm font-bold tabular-nums text-tactical-ink">
+                  {event.finished_count} / {event.valid_count}
+                </dd>
+              </div>
+            </dl>
+
+            <p className="text-xs text-tactical-muted tabular-nums">
+              报名 {event.registered_count} · 候赛取消 {event.registration_cancelled_count} · 当前占位 {event.occupied_count}
+            </p>
+
+            <div className="grid grid-cols-2 gap-2 border-t border-tactical-divider pt-2.5">
+              <Link
+                className="inline-flex min-h-10 w-full items-center justify-center whitespace-nowrap rounded-lg border border-tactical-border px-3 py-1.5 text-xs font-bold text-tactical-accent transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                to={historyDetailPath(event.id)}
+              >
+                查看详情
+              </Link>
+              <Button
+                variant="secondary"
+                className="min-h-10 w-full justify-center whitespace-nowrap px-3 py-1.5 text-xs"
+                disabled={cloningId !== null}
+                onClick={() => void handleClone(event)}
+              >
+                <Copy size={14} aria-hidden="true" />
+                {cloningId === event.id ? '正在克隆…' : '克隆为草稿'}
+              </Button>
+            </div>
+          </article>
+        ))}
+      </div>
+
+      <div className="hidden w-full min-w-0 overflow-x-auto rounded-xl border border-tactical-divider tac-glass-nested md:block">
+        <table className="w-full min-w-[980px] border-collapse text-left text-sm">
+          <thead>
+            <tr className="whitespace-nowrap border-b border-tactical-border text-tactical-muted">
+              <th scope="col" className="px-3 py-2 pr-4">
+                赛事名称
+              </th>
+              <th scope="col" className="px-3 py-2 pr-4">
+                状态
+              </th>
+              <th scope="col" className="px-3 py-2 pr-4">
+                赛制
+              </th>
+              <th scope="col" className="px-3 py-2 pr-4">
+                打卡点
+              </th>
+              <th scope="col" className="px-3 py-2 pr-4">
+                路线总长
+              </th>
+              <th scope="col" className="px-3 py-2 pr-4">
+                累计报名 / 候赛取消 / 当前占位
+              </th>
+              <th scope="col" className="px-3 py-2 pr-4">
+                完赛 / 有效
+              </th>
+              <th scope="col" className="px-3 py-2 pr-4">
+                {basisLabel}
+              </th>
+              <th scope="col" className="px-3 py-2 pr-4">
+                操作
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {items.map((event) => (
+              <tr
+                key={event.id}
+                data-history-event-id={event.id}
+                className="border-b border-tactical-divider last:border-b-0"
+              >
+                <th scope="row" className="px-3 py-3 pr-4 text-left align-top text-base font-bold">
+                  <Link
+                    className="text-tactical-ink underline decoration-tactical-border underline-offset-4 transition-colors hover:text-tactical-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                    to={historyDetailPath(event.id)}
+                  >
+                    {event.name}
+                  </Link>
+                  <span className="ml-2 font-mono text-xs font-normal text-tactical-muted">
+                    #{event.id}
+                  </span>
+                </th>
+                <td className="whitespace-nowrap px-3 py-3 pr-4 align-top">
+                  <Badge tone={statusTone(event.status)}>{STATUS_LABELS[event.status]}</Badge>
+                </td>
+                <td className="whitespace-nowrap px-3 py-3 pr-4 align-top">
+                  <FormatTagBadge tag={event.format_tag} />
+                </td>
+                <td className="whitespace-nowrap px-3 py-3 pr-4 align-top tabular-nums">{event.control_count}</td>
+                <td className="whitespace-nowrap px-3 py-3 pr-4 align-top tabular-nums">
+                  {formatMeters(event.total_distance_m)}
+                </td>
+                <td className="whitespace-nowrap px-3 py-3 pr-4 align-top tabular-nums">
+                  {event.registered_count} / {event.registration_cancelled_count} /{' '}
+                  {event.occupied_count}
+                </td>
+                <td className="whitespace-nowrap px-3 py-3 pr-4 align-top tabular-nums">
+                  {event.finished_count} / {event.valid_count}
+                </td>
+                <td className="whitespace-nowrap px-3 py-3 pr-4 align-top tabular-nums">
+                  {formatTimestamp(historyBasisTimestamp(event, timeRange.basis))}
+                </td>
+                <td className="px-3 py-3 pr-4 align-top">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      className="inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-tactical-border px-2 py-1 text-xs font-bold text-tactical-accent transition-colors hover:border-tactical-border-strong hover:text-tactical-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tactical-focus"
+                      to={historyDetailPath(event.id)}
+                    >
+                      查看详情
+                    </Link>
+                    <Button
+                      variant="secondary"
+                      className="min-h-8 shrink-0 whitespace-nowrap px-2 py-1 text-xs"
+                      disabled={cloningId !== null}
+                      onClick={() => void handleClone(event)}
+                    >
+                      <Copy size={14} aria-hidden="true" />
+                      {cloningId === event.id ? '正在克隆…' : '克隆为草稿'}
+                    </Button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 
   return (
@@ -1633,11 +1713,11 @@ export function HistoryPage() {
       }
     >
       <MotionGrid>
-        <MotionGridItem>
-          <SpotlightCard interactive={false} className="grid gap-4 p-6">
-            <div className="flex items-start gap-2 rounded-xl border border-tactical-border tac-glass-nested p-4 text-sm leading-6 text-tactical-muted">
+        <MotionGridItem className="min-w-0">
+          <SpotlightCard interactive={false} className="grid min-w-0 gap-4 p-4 sm:p-6">
+            <div className="flex min-w-0 items-start gap-2 rounded-xl border border-tactical-border tac-glass-nested p-3.5 text-sm leading-6 text-tactical-muted sm:p-4">
               <History size={18} className="mt-0.5 shrink-0 text-tactical-accent" aria-hidden="true" />
-              <p>
+              <p className="min-w-0 break-words">
                 网页历史为只读聚合视图：展示全员参赛明细、点位通过率与分段统计，支持导出 CSV、生成战报长图并由管理员清理本场全部原片；现场仲裁仍在 App 管理员端完成。
               </p>
             </div>
@@ -1976,7 +2056,7 @@ export function HistoryDetailPage() {
                   {isPurged ? <Badge tone="success">原片已清理</Badge> : null}
                 </div>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
                 <MetricTile label="打卡点" value={history.control_count} unit="个" tone="magenta" />
                 <MetricTile label="路线总长" value={formatMeters(history.total_distance_m)} tone="default" />
                 <MetricTile
@@ -1993,7 +2073,7 @@ export function HistoryDetailPage() {
                   tone="amber"
                 />
               </div>
-              <dl className="grid gap-3 rounded-xl border border-tactical-divider tac-glass-nested p-4 text-sm sm:grid-cols-2 xl:grid-cols-4">
+              <dl className="grid grid-cols-2 gap-3 rounded-xl border border-tactical-divider tac-glass-nested p-4 text-sm xl:grid-cols-4">
                 <div>
                   <dt className="text-tactical-muted">发布时间</dt>
                   <dd className="mt-0.5 font-bold">{formatTimestamp(history.published_at)}</dd>
@@ -2116,10 +2196,10 @@ export function HistoryDetailPage() {
                     : '当前筛选下没有可计入榜单的有效成绩。'}
                 </p>
               ) : (
-                <div className="mt-3 overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-sm">
+                <div className="mt-3 w-full min-w-0 overflow-x-auto">
+                  <table className="w-full min-w-[720px] border-collapse text-left text-sm">
                     <thead>
-                      <tr className="border-b border-tactical-border text-tactical-muted">
+                      <tr className="whitespace-nowrap border-b border-tactical-border text-tactical-muted">
                         <th scope="col" className="py-2 pr-4">
                           名次
                         </th>

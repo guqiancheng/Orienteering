@@ -77,7 +77,7 @@ export function AdminLayout({
   const backgroundMoving = !backgroundPaused && !reducedMotion;
   return (
     <div
-      className="web-tactical relative isolate min-h-screen bg-tactical-bg font-tactical text-tactical-ink"
+      className="web-tactical relative isolate min-h-screen overflow-x-clip bg-tactical-bg font-tactical text-tactical-ink"
       data-bg-variant={backgroundVariant}
       data-web-theme={theme}
     >
@@ -91,7 +91,7 @@ export function AdminLayout({
             <span className="flex size-9 shrink-0 items-center justify-center rounded-full border border-tactical-border-strong bg-tactical-surface-2 text-tactical-accent">
               <Compass size={18} aria-hidden="true" />
             </span>
-            <span className="text-xs font-bold tracking-[0.14em] text-tactical-ink">ORIENTEERING</span>
+            <span className="hidden text-xs font-bold tracking-[0.14em] text-tactical-ink sm:inline">ORIENTEERING</span>
           </div>
 
           <AnimatedTabs label="主导航" activeIndex={activeIndex} count={navItems.length}>
@@ -168,7 +168,7 @@ export function AdminLayout({
         </header>
       </div>
 
-      <main className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">
+      <main className="relative mx-auto w-full min-w-0 max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-tactical-divider pb-4">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-tactical-ink sm:text-3xl">{title}</h1>

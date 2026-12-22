@@ -14,7 +14,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
 export const Card = React.forwardRef<HTMLElement, React.HTMLAttributes<HTMLElement>>(function Card(
   { className = "", ...props }, ref,
 ) {
-  return <section ref={ref} className={`ui-card ${className}`} {...props} />;
+  return <section ref={ref} className={`ui-card min-w-0 max-w-full ${className}`} {...props} />;
 });
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(function Input(
   { className = "", ...props }, ref,

@@ -7,12 +7,10 @@ import {
   getAdminEvent,
   hasValidAdminToken,
   isDraftEventStatus,
-  listMapLibraryAssets,
   normalizeRenderMode,
   saveMapLibraryAsset,
   uploadEventBaseImage,
   type AdminEventDetail,
-  type MapLibraryAsset,
   type RenderMode,
 } from '../pages/adminApi';
 import { useAdminFailure } from '../pages/useAdminFailure';
@@ -81,6 +79,8 @@ const INITIAL_UI: StudioUiState = {
   docLabel: '空白画布',
   collapsedGroups: {},
   controlNumber: null,
+  handMode: false,
+  draftPointCount: 0,
 };
 
 const TOOL_BUTTONS: Array<{
@@ -312,6 +312,8 @@ function StudioWorkbench() {
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState<number>(readSidebarWidth);
   const [resizing, setResizing] = useState(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const applySidebarWidth = useCallback((next: number, persist: boolean) => {
     const width = clampSidebarWidth(next);
     setSidebarWidth(width);
@@ -365,9 +367,6 @@ function StudioWorkbench() {
   const [pngScale, setPngScale] = useState<'2' | '3'>('2');
   const [savingBaseMap, setSavingBaseMap] = useState(false);
   const [controlInput, setControlInput] = useState('');
-  const [libraryItems, setLibraryItems] = useState<MapLibraryAsset[] | null>(null);
-  const [libraryLoading, setLibraryLoading] = useState(false);
-  const [libraryError, setLibraryError] = useState('');
   const [librarySaveOpen, setLibrarySaveOpen] = useState(false);
   const [libraryName, setLibraryName] = useState('');
   const [libraryType, setLibraryType] = useState<RenderMode>('BASE_MAP');
@@ -433,31 +432,6 @@ function StudioWorkbench() {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [modal, librarySaveOpen, librarySaveBusy]);
 
-  const refreshLibrary = useCallback(() => {
-    let cancelled = false;
-    setLibraryLoading(true);
-    setLibraryError('');
-    listMapLibraryAssets()
-      .then((items) => {
-        if (!cancelled) setLibraryItems(items);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setLibraryItems(null);
-          const message = reportFailure(err);
-          if (message) setLibraryError(message);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLibraryLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [reportFailure]);
-
-  useEffect(() => refreshLibrary(), [refreshLibrary]);
-
   const openLibrarySaveModal = () => {
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, '0');
@@ -491,7 +465,6 @@ function StudioWorkbench() {
         `已保存到线上底图库：「${saved.name}」（${saved.render_mode === 'BASE_MAP' ? '纯净底图' : '成品图'}，${saved.width_px}×${saved.height_px}px）`,
         'ok',
       );
-      refreshLibrary();
     } catch (err) {
       const message = reportFailure(err) || errorText(err);
       setLibrarySaveError(message);
@@ -657,7 +630,165 @@ function StudioWorkbench() {
   const engine = engineRef.current;
 
   return (
-    <div className="ms-root web-tactical" data-testid="map-studio-root">
+    <div
+      className={`ms-root web-tactical${mobileSheetOpen ? ' ms-sheet-open' : ''}`}
+      data-testid="map-studio-root"
+    >
+      {/* 移动端精简顶栏（< 1024px 生效，桌面端隐藏） */}
+      <header className="ms-mobile-topbar" aria-label="移动端制图顶栏">
+        <button
+          type="button"
+          className="ms-m-icon-btn"
+          aria-label="返回"
+          onClick={handleBack}
+        >
+          ←
+        </button>
+        <select
+          aria-label="地图比例尺"
+          className="ms-m-scale"
+          value={String(ui.mapScale)}
+          onChange={(e) => engine?.changeMapScale(Number(e.target.value) || 4000)}
+        >
+          <option value="4000">1:4000</option>
+          <option value="5000">1:5000</option>
+        </select>
+        <div className="ms-m-spacer" />
+        <button
+          type="button"
+          className="ms-m-icon-btn"
+          aria-label="撤销"
+          disabled={!ui.canUndo}
+          onClick={() => engine?.undo()}
+        >
+          ↶
+        </button>
+        <button
+          type="button"
+          className="ms-m-icon-btn"
+          aria-label="重做"
+          disabled={!ui.canRedo}
+          onClick={() => engine?.redo()}
+        >
+          ↷
+        </button>
+        <button
+          type="button"
+          className={`ms-m-icon-btn${mobileMenuOpen ? ' active' : ''}`}
+          aria-label="更多操作"
+          aria-expanded={mobileMenuOpen}
+          onClick={() => {
+            setMobileMenuOpen((v) => !v);
+            setMobileSheetOpen(false);
+          }}
+        >
+          ⋯
+        </button>
+      </header>
+
+      {mobileMenuOpen ? (
+        <>
+          <div
+            className="ms-mobile-menu-backdrop"
+            aria-hidden="true"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <div className="ms-mobile-menu" role="menu" aria-label="制图操作菜单">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                handleNewBlank();
+              }}
+            >
+              新建空白画布
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                handleLoadDemo();
+              }}
+            >
+              加载示范校园
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                imageInputRef.current?.click();
+              }}
+            >
+              导入底图
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                gpxInputRef.current?.click();
+              }}
+            >
+              导入 GPX 轨迹
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                engine?.toggleGrid();
+              }}
+            >
+              {ui.showGrid ? '隐藏网格' : '显示网格'}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                engine?.fitToContent();
+              }}
+            >
+              适配画布
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="primary"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                openLibrarySaveModal();
+              }}
+            >
+              存至线上底图库
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                void handleExportPng();
+              }}
+            >
+              导出 PNG
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                handleExportSvg();
+              }}
+            >
+              导出 SVG
+            </button>
+          </div>
+        </>
+      ) : null}
+
       <header className="topbar">
         <div className="topbar-row topbar-main">
           <button
@@ -1284,50 +1415,6 @@ function StudioWorkbench() {
             </div>
           </div>
 
-          <section className="ms-library" aria-labelledby="ms-library-title">
-            <div className="ms-library-head">
-              <span id="ms-library-title" className="ms-library-title">
-                线上底图库（{libraryItems?.length ?? 0}）
-              </span>
-              <button
-                type="button"
-                className="mini-btn"
-                disabled={libraryLoading}
-                title="刷新线上底图库列表"
-                onClick={() => refreshLibrary()}
-              >
-                {libraryLoading ? '读取中…' : '刷新'}
-              </button>
-            </div>
-            {libraryError ? (
-              <p role="alert" className="ms-library-empty text-tactical-danger">
-                {libraryError}
-              </p>
-            ) : libraryItems === null ? (
-              <p className="ms-library-empty">{libraryLoading ? '正在读取线上底图库…' : '尚未读取'}</p>
-            ) : libraryItems.length === 0 ? (
-              <p className="ms-library-empty">暂无底图，画好后点击上方「保存到线上底图库」。</p>
-            ) : (
-              <ul className="ms-library-list">
-                {libraryItems.slice(0, 8).map((item) => (
-                  <li key={item.id} className="ms-library-item">
-                    <div className="ms-library-item-top">
-                      <span className="ms-library-name" title={item.name}>
-                        {item.name}
-                      </span>
-                      <span className="ms-library-tag">
-                        {item.render_mode === 'BASE_MAP' ? '纯净底图' : '成品图'}
-                      </span>
-                    </div>
-                    <div className="ms-library-meta tabular-nums">
-                      {item.width_px} × {item.height_px} px
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
           <div className="symbol-list">
             {SYMBOL_GROUPS.map((group) => {
               const collapsed = !!ui.collapsedGroups[group.id];
@@ -1372,7 +1459,11 @@ function StudioWorkbench() {
                           }`}
                           data-symbol={id}
                           title={`${sym.code} ${sym.name} · ${kindLabel(sym)} · ${sym.desc || ''}`}
-                          onClick={() => engine?.setActiveSymbol(id)}
+                          onClick={() => {
+                            engine?.setActiveSymbol(id);
+                            engine?.setHandMode(false);
+                            setMobileSheetOpen(false);
+                          }}
                         >
                           <span
                             className="sym-icon"
@@ -1579,6 +1670,75 @@ function StudioWorkbench() {
           </div>
         </div>
       ) : null}
+
+      {/* 移动端：符号抽屉遮罩 + 绘制完成操作条 + 底部拇指工具坞（< 1024px） */}
+      {mobileSheetOpen ? (
+        <div
+          className="ms-mobile-sheet-backdrop"
+          aria-hidden="true"
+          onClick={() => setMobileSheetOpen(false)}
+        />
+      ) : null}
+
+      {ui.draftPointCount > 0 ? (
+        <div className="ms-mobile-draft-bar" role="toolbar" aria-label="当前绘制操作">
+          <button type="button" onClick={() => engine?.undoActiveDraftPoint()}>
+            撤一点
+          </button>
+          <button type="button" className="primary" onClick={() => engine?.finishActiveDraft()}>
+            ✓ 完成 ({ui.draftPointCount})
+          </button>
+          <button type="button" className="danger" onClick={() => engine?.cancelActiveDraft()}>
+            取消
+          </button>
+        </div>
+      ) : null}
+
+      <nav className="ms-mobile-dock" aria-label="移动端绘图工具坞">
+        {(
+          [
+            { id: 'select', label: '选择' },
+            { id: 'pen', label: '曲线' },
+            { id: 'ortho', label: '直角' },
+            { id: 'polygon', label: '多边形' },
+            { id: 'circle', label: '圆形' },
+          ] as Array<{ id: StudioTool; label: string }>
+        ).map((item) => {
+          const disabled = toolDisabledFor(item.id, SYMBOLS[ui.activeSymbolId]);
+          const active = !ui.handMode && ui.tool === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              disabled={disabled}
+              className={`ms-dock-btn${active ? ' active' : ''}`}
+              onClick={() => {
+                engine?.setHandMode(false);
+                engine?.setTool(item.id);
+              }}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          className={`ms-dock-btn${ui.handMode ? ' active' : ''}`}
+          onClick={() => engine?.toggleHandMode()}
+        >
+          平移
+        </button>
+        <button
+          type="button"
+          className={`ms-dock-btn accent${mobileSheetOpen ? ' active' : ''}`}
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setMobileSheetOpen((v) => !v);
+          }}
+        >
+          符号
+        </button>
+      </nav>
     </div>
   );
 }

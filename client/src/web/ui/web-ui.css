@@ -49,6 +49,8 @@
   isolation: isolate;
   overflow: hidden;
   box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--tactical-border, rgba(148, 226, 213, 0.14));
   border-radius: var(--tactical-radius-card, 14px);
   background: var(--tactical-glass, rgba(11, 20, 25, 0.30));
@@ -128,6 +130,8 @@
 .tac-spotlight__content {
   position: relative;
   z-index: 1;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .tac-topo {

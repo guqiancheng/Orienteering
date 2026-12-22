@@ -184,7 +184,7 @@ export function EventDetailPage() {
             eventId={event.id}
             onPendingAppealsChange={setPendingAppealsCount}
           />
-          <MotionGrid aria-label="赛事指标" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 lg:col-span-12">
+          <MotionGrid aria-label="赛事指标" className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4 lg:col-span-12">
             <MotionGridItem><MetricTile label="累计报名" value={event.registered_count} unit="人" /></MotionGridItem>
             <MotionGridItem><MetricTile label="当前占位" value={event.occupied_count} unit="人" /></MotionGridItem>
             <MotionGridItem><MetricTile label="打卡点" value={controlCount} unit="个" /></MotionGridItem>
@@ -206,7 +206,7 @@ export function EventDetailPage() {
                 </h2>
                 <Badge tone={statusTone(event.status)}>{STATUS_LABELS[event.status]}</Badge>
               </div>
-              <dl className="grid gap-x-8 gap-y-3 text-sm sm:grid-cols-2">
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:gap-x-8">
                 <div>
                   <dt className="text-tactical-muted">赛事编号</dt>
                   <dd className="tabular-nums">{event.id}</dd>

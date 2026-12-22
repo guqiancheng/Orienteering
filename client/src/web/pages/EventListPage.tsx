@@ -497,10 +497,10 @@ export function EventListPage() {
   };
 
   const renderEventTable = (items: readonly AdminEventSummary[]) => (
-    <div className="overflow-x-auto rounded-xl border border-tactical-divider tac-glass-nested">
-      <table className="w-full border-collapse text-left text-sm">
+    <div className="w-full min-w-0 overflow-x-auto rounded-xl border border-tactical-divider tac-glass-nested">
+      <table className="w-full min-w-[880px] border-collapse text-left text-sm">
         <thead>
-          <tr className="border-b border-tactical-border text-tactical-muted">
+          <tr className="whitespace-nowrap border-b border-tactical-border text-tactical-muted">
             <th scope="col" className="px-3 py-2 pr-4">
               赛事名称
             </th>
@@ -694,7 +694,7 @@ export function EventListPage() {
         }
       >
         <div className="grid gap-6">
-          <MotionGrid aria-label="赛事态势" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <MotionGrid aria-label="赛事态势" className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4">
             <MotionGridItem>
               <button
                 type="button"
@@ -782,7 +782,7 @@ export function EventListPage() {
           </MotionGrid>
 
           <SpotlightCard interactive={false} className="p-4">
-            <div className="grid gap-4">
+            <div className="grid min-w-0 gap-4">
             <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
               <div className="grid gap-1 text-sm font-bold text-tactical-ink">
                 <label htmlFor="event-status-filter">状态筛选</label>

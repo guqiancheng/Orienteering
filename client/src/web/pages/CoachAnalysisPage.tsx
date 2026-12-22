@@ -312,7 +312,7 @@ export function CoachAnalysisPage() {
 
         {analysis ? (
           <>
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
               <MetricTile label="轨迹数" value={analysis.track_count} unit="条" tone="magenta" />
               <MetricTile label="分段数" value={analysis.segment_count} unit="段" tone="green" />
               <MetricTile label="轨迹点数" value={analysis.point_count} unit="点" tone="amber" />
