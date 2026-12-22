@@ -2,13 +2,22 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ImageUp, Library, MapPin } from 'lucide-react';
 import { Badge, Button, Dialog, Field } from '../../shared/ui';
-import { MotionGrid, MotionGridItem, SpotlightCard } from '../ui';
+import {
+  CommandPalette,
+  FORMAT_TAG_OPTIONS,
+  MotionGrid,
+  MotionGridItem,
+  SpotlightCard,
+  buildEventCommandItems,
+  type EventFormatTagValue,
+} from '../ui';
 import { WEB_ROUTES, eventCoursePath, eventDetailPath } from '../paths';
 import {
   clearImageDraftIntent,
   createAdminEvent,
   fetchMapLibraryAssetImage,
   importEventBaseImageFromLibrary,
+  listAdminEventsResponse,
   listMapLibraryAssets,
   saveImageDraftIntent,
   uploadEventBaseImage,
@@ -98,6 +107,11 @@ const LIBRARY_FILTERS: Array<{ value: LibraryFilter; label: string }> = [
   { value: 'FINISHED_MAP', label: '成品图' },
 ];
 
+async function loadEventNewCommandItems() {
+  const response = await listAdminEventsResponse();
+  return buildEventCommandItems(response.items);
+}
+
 const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/png'];
 
 function isAcceptedImage(file: File): boolean {
@@ -183,6 +197,7 @@ export function EventNewPage() {
   const [gpsRadius, setGpsRadius] = useState('25');
   const [adminPin, setAdminPin] = useState('');
   const [maxRunners, setMaxRunners] = useState('50');
+  const [formatTag, setFormatTag] = useState<EventFormatTagValue>('STANDARD');
   const [mapMode, setMapMode] = useState<MapModeChoice>('ONLINE');
   const [activePreset, setActivePreset] = useState<string | null>(null);
   const [renderMode, setRenderMode] = useState<RenderModeChoice>('BASE_MAP');
@@ -313,6 +328,7 @@ export function EventNewPage() {
         admin_pin: adminPin,
         max_runners: runners,
         map_mode: mapMode,
+        format_tag: formatTag,
       });
       if (mapMode === 'ONLINE') {
         // ONLINE goes straight to AMap point picking; no detail stopover.
@@ -425,6 +441,45 @@ export function EventNewPage() {
                     error={errors.maxRunners}
                     hint="单场最多 50 名选手。"
                   />
+                  <fieldset className="grid gap-2">
+                    <legend className="text-sm font-bold text-tactical-ink">赛制标签 *</legend>
+                    <p className="text-xs leading-5 text-tactical-muted">
+                      用于列表徽章展示与筛选维度，不改变核心计分与判卡规则。
+                    </p>
+                    <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="赛制标签">
+                      {FORMAT_TAG_OPTIONS.map((option) => {
+                        const selected = formatTag === option.value;
+                        return (
+                          <label
+                            key={option.value}
+                            className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-tactical-focus ${
+                              selected
+                                ? 'border-tactical-accent tac-control-surface'
+                                : 'border-tactical-border tac-glass-nested'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="format-tag"
+                              value={option.value}
+                              aria-label={option.label}
+                              checked={selected}
+                              onChange={() => setFormatTag(option.value)}
+                              className="mt-1 h-4 w-4 accent-[var(--tactical-accent)]"
+                            />
+                            <span>
+                              <span className="block text-sm font-bold text-tactical-ink">
+                                {option.label}
+                              </span>
+                              <span className="block text-xs leading-5 text-tactical-muted">
+                                {option.hint}
+                              </span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
                 </div>
 
                 {failure ? (
@@ -764,6 +819,11 @@ export function EventNewPage() {
           )}
         </div>
       </Dialog>
+
+      <CommandPalette
+        onNavigate={(path) => navigate(path)}
+        loadSearchItems={loadEventNewCommandItems}
+      />
     </AdminLayout>
   );
 }
