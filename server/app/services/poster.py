@@ -877,8 +877,96 @@ def _draw_analytics_section(
 
 def _podium_height(row_count: int) -> int:
     if row_count >= 3:
-        return 248 + 18 + 276
+        return 364
     return 248
+
+
+def _draw_pyramid_step(
+    draw: ImageDraw.ImageDraw,
+    box: tuple[int, int, int, int],
+    row: PosterRow,
+    *,
+    accent: tuple[int, int, int],
+    rank_label: str,
+    best_ms: int | None,
+    total_distance_m: float | None = None,
+    is_champion: bool = False,
+) -> None:
+    """Draw one step of the classic 2-1-3 pyramid podium with mobile-legible typography."""
+
+    x0, y0, x1, y1 = box
+    card_w = x1 - x0
+    card_h = y1 - y0
+    cx = (x0 + x1) / 2.0
+
+    fill = _blend_rgb(CARD, accent, 0.10 if is_champion else 0.04)
+    draw.rounded_rectangle(
+        box,
+        radius=26,
+        fill=fill,
+        outline=accent,
+        width=3 if is_champion else 2,
+    )
+    bar_h = 9 if is_champion else 6
+    draw.rounded_rectangle((x0 + 24, y0, x1 - 24, y0 + bar_h), radius=bar_h // 2, fill=accent)
+
+    # Top rank pill
+    pill_font = _font(24 if is_champion else 22)
+    pw = pill_font.getlength(rank_label) + 32
+    ph = 38 if is_champion else 34
+    py0 = y0 + (26 if is_champion else 22)
+    draw.rounded_rectangle(
+        (cx - pw / 2.0, py0, cx + pw / 2.0, py0 + ph),
+        radius=ph / 2.0,
+        fill=_blend_rgb(CARD, accent, 0.22),
+    )
+    draw.text((cx, py0 + ph / 2.0 - 1), rank_label, font=pill_font, fill=accent, anchor="mm")
+
+    # Athlete name + meta centered in upper half
+    name_font = _font(44 if is_champion else 36)
+    name_y = y0 + (116 if is_champion else 98 if card_h >= 305 else 90)
+    draw.text(
+        (cx, name_y),
+        primitives._ellipsize(name_font, row.player_name, card_w - 24),
+        font=name_font,
+        fill=TEXT,
+        anchor="mm",
+    )
+
+    meta_parts = [f"#{row.bib}"]
+    if row.group_name:
+        meta_parts.append(row.group_name)
+    meta_font = _font(23 if is_champion else 22)
+    meta_y = name_y + (48 if is_champion else 40)
+    draw.text(
+        (cx, meta_y),
+        primitives._ellipsize(meta_font, " · ".join(meta_parts), card_w - 24),
+        font=meta_font,
+        fill=MUTED,
+        anchor="mm",
+    )
+
+    # Hairline divider anchored from bottom so times line up rhythmically across the pyramid
+    div_y = y1 - (132 if is_champion else 118)
+    draw.line((x0 + 26, div_y, x1 - 26, div_y), fill=_blend_rgb(DIVIDER, accent, 0.28), width=1)
+
+    # Bold finish time + gap/pace
+    time_font = _font(44 if is_champion else 36)
+    time_y = y1 - (86 if is_champion else 76)
+    draw.text((cx, time_y), _format_duration(row.time_ms), font=time_font, fill=TEXT, anchor="mm")
+
+    gap_str = _format_gap(row.time_ms, best_ms)
+    pace_str = _format_pace(row.time_ms, total_distance_m)
+    base_tag = "领跑" if (is_champion and row.time_ms == best_ms) else gap_str
+    sub_txt = f"{base_tag} · {pace_str}" if pace_str != "—" else base_tag
+    sub_font = _font(22 if is_champion else 21)
+    draw.text(
+        (cx, y1 - (34 if is_champion else 30)),
+        primitives._ellipsize(sub_font, sub_txt, card_w - 20),
+        font=sub_font,
+        fill=PASS_COLOR if row.time_ms == best_ms else MUTED,
+        anchor="mm",
+    )
 
 
 def _draw_podium(
@@ -889,94 +977,66 @@ def _draw_podium(
     best_ms: int | None,
     total_distance_m: float | None = None,
 ) -> int:
-    """Draw a mobile-first hero Champion banner + wide 2nd/3rd cards below."""
+    """Draw a classic 2nd-1st-3rd pyramid podium (or 1st-2nd banner when only 2 rows)."""
 
     podium_rows = list(rows[:3])
-    champ = podium_rows[0]
+    if len(podium_rows) >= 3:
+        total_h = 364
+        gap = 14
+        center_w = 340
+        side_w = (CONTENT_WIDTH - center_w - 2 * gap) // 2
+        bottom_y = top_y + total_h
 
-    # Full-width Champion Hero Card
-    champ_h = 248
-    cx0, cy0, cx1, cy1 = PAD, top_y, POSTER_WIDTH - PAD, top_y + champ_h
-    champ_fill = _blend_rgb(CARD, GOLD, 0.10)
-    draw.rounded_rectangle((cx0, cy0, cx1, cy1), radius=28, fill=champ_fill, outline=GOLD, width=3)
-    draw.rounded_rectangle((cx0 + 36, cy0, cx1 - 36, cy0 + 8), radius=4, fill=GOLD)
+        # Classic stepped pyramid: 2nd (312px) < 1st (364px) > 3rd (288px)
+        slots = (
+            (podium_rows[1], SILVER, "02 · 亚军", (PAD, bottom_y - 312, PAD + side_w, bottom_y), False),
+            (
+                podium_rows[0],
+                GOLD,
+                "01 · 冠军",
+                (PAD + side_w + gap, top_y, PAD + side_w + gap + center_w, bottom_y),
+                True,
+            ),
+            (
+                podium_rows[2],
+                BRONZE,
+                "03 · 季军",
+                (POSTER_WIDTH - PAD - side_w, bottom_y - 288, POSTER_WIDTH - PAD, bottom_y),
+                False,
+            ),
+        )
+        for row, accent, label, box, is_champ in slots:
+            _draw_pyramid_step(
+                draw,
+                box,
+                row,
+                accent=accent,
+                rank_label=label,
+                best_ms=best_ms,
+                total_distance_m=total_distance_m,
+                is_champion=is_champ,
+            )
+        return bottom_y
 
-    # Left side: badge + huge name + meta
-    pill_font = _font(26)
-    pill_text = "01 · 冠军"
-    pw = pill_font.getlength(pill_text) + 38
-    px0, py0 = cx0 + 36, cy0 + 32
-    draw.rounded_rectangle((px0, py0, px0 + pw, py0 + 44), radius=22, fill=_blend_rgb(CARD, GOLD, 0.24))
-    draw.text((px0 + pw / 2.0, py0 + 21), pill_text, font=pill_font, fill=GOLD, anchor="mm")
-
-    champ_name_font = _font(54)
-    champ_name = primitives._ellipsize(champ_name_font, champ.player_name, 520)
-    draw.text((cx0 + 36, cy0 + 128), champ_name, font=champ_name_font, fill=TEXT, anchor="lm")
-
-    meta_parts = [f"#{champ.bib}"]
-    if champ.group_name:
-        meta_parts.append(champ.group_name)
-    meta_parts.append(MODE_LABELS.get(champ.entry_mode, "轻量"))
-    meta_font = _font(28)
-    draw.text(
-        (cx0 + 36, cy0 + 194),
-        primitives._ellipsize(meta_font, " · ".join(meta_parts), 540),
-        font=meta_font,
-        fill=MUTED,
-        anchor="lm",
-    )
-
-    # Right side: massive finish time + pace
-    draw.text((cx1 - 36, cy0 + 110), _format_duration(champ.time_ms), font=_font(58), fill=TEXT, anchor="rm")
-    pace_str = _format_pace(champ.time_ms, total_distance_m)
-    champ_tag = f"领跑 · {pace_str}" if pace_str != "—" else "领跑"
-    draw.text((cx1 - 36, cy0 + 174), champ_tag, font=_font(28), fill=PASS_COLOR, anchor="rm")
-
-    if len(podium_rows) < 3:
-        return top_y + champ_h
-
-    # Wide 2nd & 3rd cards side-by-side (each ~491px wide!)
-    gap = 18
-    side_y0 = cy1 + gap
-    side_h = 276
-    side_w = (CONTENT_WIDTH - gap) // 2
-    runner_specs = (
-        (podium_rows[1], SILVER, "02 · 亚军", PAD),
-        (podium_rows[2], BRONZE, "03 · 季军", PAD + side_w + gap),
-    )
-    for row, accent, label, sx0 in runner_specs:
-        sx1 = sx0 + side_w
-        sy1 = side_y0 + side_h
-        scx = (sx0 + sx1) / 2.0
-        fill = _blend_rgb(CARD, accent, 0.05)
-        draw.rounded_rectangle((sx0, side_y0, sx1, sy1), radius=26, fill=fill, outline=accent, width=2)
-        draw.rounded_rectangle((sx0 + 32, side_y0, sx1 - 32, side_y0 + 6), radius=3, fill=accent)
-
-        rf = _font(25)
-        rw = rf.getlength(label) + 34
-        ry0 = side_y0 + 24
-        draw.rounded_rectangle((scx - rw / 2.0, ry0, scx + rw / 2.0, ry0 + 40), radius=20, fill=_blend_rgb(CARD, accent, 0.18))
-        draw.text((scx, ry0 + 19), label, font=rf, fill=accent, anchor="mm")
-
-        nf = _font(42)
-        draw.text((scx, side_y0 + 100), primitives._ellipsize(nf, row.player_name, side_w - 40), font=nf, fill=TEXT, anchor="mm")
-
-        rmeta = f"#{row.bib}" + (f" · {row.group_name}" if row.group_name else "")
-        mf = _font(26)
-        draw.text((scx, side_y0 + 144), primitives._ellipsize(mf, rmeta, side_w - 40), font=mf, fill=MUTED, anchor="mm")
-
-        draw.line((sx0 + 34, side_y0 + 168, sx1 - 34, side_y0 + 168), fill=_blend_rgb(DIVIDER, accent, 0.25), width=1)
-
-        tf = _font(44)
-        draw.text((scx, side_y0 + 206), _format_duration(row.time_ms), font=tf, fill=TEXT, anchor="mm")
-
-        gap_str = _format_gap(row.time_ms, best_ms)
-        rpace = _format_pace(row.time_ms, total_distance_m)
-        sub_txt = f"{gap_str} · {rpace}" if rpace != "—" else gap_str
-        sf = _font(25)
-        draw.text((scx, side_y0 + 248), primitives._ellipsize(sf, sub_txt, side_w - 30), font=sf, fill=MUTED, anchor="mm")
-
-    return side_y0 + side_h
+    # Fallback: 2-row wide side-by-side when only 2 runners exist
+    gap = 16
+    card_h = 248
+    card_w = (CONTENT_WIDTH - gap) // 2
+    for idx, (row, accent, label) in enumerate(
+        zip(podium_rows, (GOLD, SILVER), ("01 · 冠军", "02 · 亚军"))
+    ):
+        x0 = PAD + idx * (card_w + gap)
+        _draw_pyramid_step(
+            draw,
+            (x0, top_y, x0 + card_w, top_y + card_h),
+            row,
+            accent=accent,
+            rank_label=label,
+            best_ms=best_ms,
+            total_distance_m=total_distance_m,
+            is_champion=(idx == 0),
+        )
+    return top_y + card_h
 
 
 def render_event_poster(
