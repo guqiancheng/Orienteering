@@ -49,6 +49,7 @@ from app.services.poster import (
     PosterRow,
     render_event_poster,
 )
+from tests.heavy.sim_pc import evidence as poster_evidence
 from app.services.run_tokens import derive_run_token, token_digest
 from app.services.training import issue_training_upload_token
 
@@ -1319,6 +1320,41 @@ def test_g28_analysis_90k_points_query_count_memory_and_grid_bounds(tmp_path: Pa
         assert preview.point_count == point_count_per_owner
         assert preview.decimation_step == math.ceil(point_count_per_owner / PREVIEW_MAX_POINTS)
         assert len(preview.points) <= PREVIEW_MAX_POINTS
+
+
+@pytest.mark.parametrize("count", [0, 1, 2, 3, 20, 5000])
+def test_event_poster_participant_boundaries(count: int) -> None:
+    rows = [
+        PosterRow(rank=i + 1, player_name=f"选手{i}", bib=f"{i}", time_ms=120_000 + i)
+        for i in range(count)
+    ]
+    data = render_event_poster(event_name="赛事", status="ENDED", rows=rows,
+                               registered_count=count, finished_count=count, valid_count=count)
+    with Image.open(io.BytesIO(data)) as image:
+        image.load()
+        assert image.format == "PNG"
+        assert image.width == POSTER_WIDTH
+        assert 500 < image.height <= MAX_POSTER_PIXELS // POSTER_WIDTH
+
+
+@pytest.mark.parametrize("count", [3, 20])
+def test_event_poster_heat_evidence_tracks_dynamic_layout(count: int) -> None:
+    rows = [PosterRow(rank=i + 1, player_name=f"选手{i}", bib=f"{i}",
+                      group_name=f"组{i % 3}", time_ms=120_000 + i * 1000)
+            for i in range(count)]
+    common = dict(event_name="赛事", status="ENDED", rows=rows,
+                  registered_count=count, finished_count=count, valid_count=count,
+                  outcome_counts={"VALID": count})
+    heatmap = PosterHeatmap(cols=2, rows=2, values=[1.0, 0.0, 0.5, 0.0], max_value=1.0)
+    with (Image.open(io.BytesIO(render_event_poster(**common))) as plain,
+          Image.open(io.BytesIO(render_event_poster(**common, track_heatmap=heatmap))) as heat):
+        plain.load()
+        heat.load()
+        band = poster_evidence._heat_band(heat)
+        assert heat.height >= plain.height + poster_evidence.HEAT_DELTA
+        assert plain.height > band[3]
+        assert poster_evidence._heat_pixels(plain, band) == 0
+        assert poster_evidence._heat_pixels(heat, band) > 0
 
 
 def test_p6_poster_heat_thumbnail_is_compatible_and_bounded() -> None:

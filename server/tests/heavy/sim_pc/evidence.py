@@ -27,25 +27,37 @@ def rows(root, sql, params=()):
         con.close()
 
 
-# Poster layout constants mirrored from app.services.poster.render_event_poster;
-# the heat thumbnail card sits between the summary tiles and the leaderboard.
-POSTER_PAD = 56
-TILE_HEIGHT = 118
-HEATMAP_HEIGHT = 300
-HEATMAP_CARD_PAD = 22
+# The heat card follows variable-height title, metrics, podium and analytics sections.
+POSTER_PAD = 40
+HEATMAP_HEIGHT = 360
+HEATMAP_CARD_PAD = 24
+HEAT_DELTA = 48 + 72 + HEATMAP_HEIGHT
+CARD_BORDER = (38, 52, 78)
 
 
-def _heat_band():
-    tiles_y = POSTER_PAD + 44 + 74 + 66
-    heat_box_top = tiles_y + TILE_HEIGHT + 34 + 60
-    return (POSTER_PAD + HEATMAP_CARD_PAD, heat_box_top + HEATMAP_CARD_PAD,
-            1080 - POSTER_PAD - HEATMAP_CARD_PAD, heat_box_top + HEATMAP_HEIGHT - HEATMAP_CARD_PAD)
+def _heat_band(image):
+    # Locate the 360px card by its straight top/bottom and side borders. Other
+    # purple elements (hero, podium and legend) must not become the sample area.
+    pixels = image.load()
+    x = image.width // 2
+    candidates = []
+    for top in range(image.height - HEATMAP_HEIGHT):
+        bottom = top + HEATMAP_HEIGHT
+        if (pixels[x, top] == CARD_BORDER and pixels[x, bottom] == CARD_BORDER
+                and pixels[POSTER_PAD, top + HEATMAP_HEIGHT // 2] == CARD_BORDER
+                and pixels[image.width - POSTER_PAD, top + HEATMAP_HEIGHT // 2] == CARD_BORDER):
+            band = (POSTER_PAD + HEATMAP_CARD_PAD, top + HEATMAP_CARD_PAD,
+                    image.width - POSTER_PAD - HEATMAP_CARD_PAD, bottom - HEATMAP_CARD_PAD)
+            if _heat_pixels(image, band):
+                candidates.append(band)
+    assert len(candidates) == 1, f"expected one heat card, found {len(candidates)}"
+    return candidates[0]
 
 
-def _heat_pixels(image):
-    band = image.crop(_heat_band())
-    # Heat cells blend card fill (17, 26, 46) toward the accent colour (166, 38, 170).
-    return sum(1 for r, g, b in band.getdata() if r > g + 20 and b > g + 40)
+def _heat_pixels(image, band):
+    # Cells interpolate CARD (16, 24, 40) towards ACCENT (166, 38, 170).
+    return sum(1 for r, g, b in image.crop(band).getdata()
+               if r > g + 20 and b > g + 40)
 
 
 def downloads(root):
@@ -68,10 +80,11 @@ def downloads(root):
             assert max(ImageStat.Stat(rgb).stddev) > 10
             heights.append(image.height)
             images[name] = rgb
-    assert heights[1] >= heights[0] + 300, heights
-    assert heights[0] > _heat_band()[3], heights
-    assert _heat_pixels(images["heat.png"]) > 0, "heat poster must draw heat cells"
-    assert _heat_pixels(images["plain.png"]) == 0, "plain poster must not draw heat cells"
+    band = _heat_band(images["heat.png"])
+    assert heights[1] >= heights[0] + HEAT_DELTA, heights
+    assert heights[0] > band[3], heights
+    assert _heat_pixels(images["heat.png"], band) > 0, "heat poster must draw heat cells"
+    assert _heat_pixels(images["plain.png"], band) == 0, "plain poster must not draw heat cells"
 
 
 def snapshot(root, event, purged):
