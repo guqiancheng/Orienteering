@@ -1,7 +1,7 @@
 # Orienteering 技术实现方案（TECH_PLAN）
 
 > 基准需求：[`docs/PRD.md`](./PRD.md)；协作与测试规范：[`AGENTS.md`](../AGENTS.md)。
-> 本文以 MVP v1 编码实现为基线，并持续同步 v1.2–v1.8 已落地能力；v2 架构增补见 §4.9，不包含业务代码。
+> 本文以 MVP v1 编码实现为基线，并持续同步 v1.2–v1.8 与 v2.0–v2.2 已落地能力；v2 架构增补见 §4.9，v2.1 UI 与功能同步见 §4.10，不包含业务代码。
 
 ---
 
@@ -35,7 +35,8 @@ Orienteering/
 │  └─ user-guides/            管理员指南 admin.md、选手指南 player.md 与截图
 ├─ scripts/                   run_v2_acceptance.ps1（分项验收入口）/ run_pre_device_gates.ps1（G01–G31）/
 │                             run_sim_pc.ps1 / run_sim_device.ps1 / sim-gate/（staged.py、manifest.json、report.py、
-│                             release_audit.py）/ sim-device/ / sync_tasks_xlsx.py / seed_demo.py / simulate_runners.py
+│                             release_audit.py）/ sim-device/ / sync_tasks_xlsx.py / seed_demo.py / simulate_runners.py /
+│                             seed_demo_rich.py / generate_demo_maps.py / assets/demo_maps/（10 份离线演示底图）
 ├─ fixtures/
 │  └─ geo_cases.json          TS 与 Python 共用的测距/坐标转换测试向量
 ├─ client/                    共享前端（Web 管理端 + Android App）
@@ -60,11 +61,13 @@ Orienteering/
 │  │  │  ├─ image-editor/     无高德图片制图编辑器（按 map_mode 懒加载）
 │  │  │  ├─ map-studio/       制图台 Web-OCAD Lite（Paper.js 引擎、符号与 PNG/SVG/.omap 导出）
 │  │  │  ├─ analysis/         教练分析台（热力网格、分段绕行、停顿热点与分段回放）
-│  │  │  ├─ ui/               Web 动效原语（SpotlightCard、MotionGrid、MetricTile 等）
+│  │  │  ├─ ui/               Web 动效原语与交互原语（SpotlightCard、MotionGrid、MetricTile、TacticalSelect、
+│  │  │  │                     TimeRangeFilter、MonthGroupSection、CommandPalette、FormatTagBadge、Pagination 等）
 │  │  │  └─ pages/            赛事列表/详情、历史、队员与战绩复盘、页面路由与管理员页面
 │  │  └─ mobile/
 │  │     ├─ routes.tsx / paths.ts   App 路由表与路径常量
-│  │     ├─ native/           camera.ts、location.ts、files.ts、scanner.ts、compass.ts（只封装原生能力）
+│  │     ├─ native/           camera.ts、location.ts、files.ts、scanner.ts、compass.ts、batteryOptimization.ts（只封装原生能力）
+│  │     ├─ components/       共享组件（含 BatteryOptimizationCard 电池优化引导卡）
 │  │     ├─ compass/          指南针会话、表盘、锁定与转向提示、全屏表盘、页面状态矩阵
 │  │     ├─ survey/           草稿采点二维码解析、写入流与幂等上传
 │  │     ├─ race/             raceStore、uploadQueue、trackRecorder、trackSegments、trackUploadQueue、exitRun/exitNotifyQueue
@@ -74,7 +77,7 @@ Orienteering/
 │  └─ tests/                  unit/（vitest）、e2e/（playwright、sim-pc/、sim-device/，重型）
 └─ server/
    ├─ pyproject.toml          uv 管理依赖（ruff 配置）
-   ├─ alembic/versions/       0001–0008 增量迁移
+   ├─ alembic/versions/       0001–0009 增量迁移（0009_event_soft_delete_format_clone：赛事软删除、format_tag 与克隆来源）
    ├─ app/
    │  ├─ main.py              挂载路由、CORS、静态托管 client/dist-web
    │  ├─ config.py            环境变量（见 1.3）
@@ -88,7 +91,7 @@ Orienteering/
    │  │                       tracks.py、training.py、verification.py、analysis.py、athlete_auth.py、athlete_history.py
    │  └─ assets/fonts/        打包字体（如 DejaVu Sans Bold），不依赖系统字体路径
    ├─ data/                   gitignore：app.db、media/、artifacts/（运行时数据目录）
-   ├─ scripts/                spike_amap.py / spike_ocr.py（Gate 0 探针）
+   ├─ scripts/                spike_amap.py / spike_ocr.py（Gate 0 探针）/ seed_demo.py（读取 Settings 的全场景命令台演示数据）
    └─ tests/                  unit/、heavy/（含 sim_pc/）、fixtures/（实拍点标照片样本）
 ```
 
@@ -129,7 +132,7 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 
 - 开发：`vite dev`（Web，5173）+ `uvicorn --host 0.0.0.0 --port 8000`。
 - 演示：`vite build --mode web` 输出到 `client/dist-web`，由 FastAPI 在 `/` 托管，单端口 8000；LAN 调试包的服务器地址取自二维码，设置页可修改。
-- 演示数据：`scripts/seed_demo.py` 向显式隔离的 `DATA_DIR`/`DATABASE_URL` 写入可重复的【演示】赛事（拒绝仓库默认 `server/data`，只触碰演示前缀行，幂等，`--reset` 仅清演示数据）。用法与安全约定见[部署指南 · 演示数据](deployment.md#演示数据)。
+- 演示数据：四个工具分工不同——`scripts/seed_demo.py` 向显式隔离的 `DATA_DIR`/`DATABASE_URL` 写入 3 场可重复的【演示】基础赛事（拒绝仓库默认 `server/data`，只触碰【演示】前缀行，幂等，`--reset` 仅清演示数据）；`server/scripts/seed_demo.py` 读取 `Settings()` 写入 71 场 `[DEMO] ` 命令台全场景数据（含已删除草稿与队员，`--reset-demo` 仅删 `[DEMO] ` 赛事与 `DEMO_` 队员）；`scripts/seed_demo_rich.py` 追加 28 名演示队员、10 张线上底图库素材（离线读取 `scripts/assets/demo_maps/`）、图片赛事与轨迹训练数据（必须显式传仓库外目录，`--reset` 清【演示】赛事 / 队员 / 地图库）；`scripts/generate_demo_maps.py` 可联网从 AWS Terrarium 重新生成 10 份演示底图。用法与安全约定见[部署指南 · 演示数据](deployment.md#演示数据)。
 - 私人部署可复用局域网 PC，数据目录使用持久化存储。公网访问使用可信 HTTPS，release 包只访问固定可信 HTTPS 服务。
 
 ---
@@ -158,6 +161,9 @@ FastAPI、uvicorn、SQLAlchemy 2.0、Alembic、pydantic v2、httpx、Pillow、`r
 | artifacts_meta | json NULL | 整套 `map_player` / `map_staff` / `cards` 的路径、状态与版本 |
 | state_version | int DEFAULT 0 | 影响关赛预览的变动在同一事务内递增，见 §5.3 |
 | max_runners | int DEFAULT 50 | 参赛容量 |
+| deleted_at | bigint NULL | v2.1（迁移 `0009_event_soft_delete_format_clone`）：草稿软删除时间（UTC ms），非空时从正常列表、详情、历史与分析中隐藏；索引 `ix_events_deleted_at` |
+| format_tag | varchar(32) NOT NULL DEFAULT `'STANDARD'` | v2.1（迁移 `0009`）：赛制分类标签，约束 `ck_events_format_tag` 仅允许 `STANDARD / MICRO / SCORE / NIGHT`；仅作展示与分类元数据，不参与计分或判卡 |
+| cloned_from_event_id | int NULL FK → `events.id` | v2.1（迁移 `0009`）：克隆来源赛事自引用外键 `fk_events_cloned_from_event_id`，`ON DELETE SET NULL`；当前无物理删除入口 |
 | created_at / published_at / ended_at | int | |
 
 ### 2.2 `checkpoints` 点位
@@ -438,7 +444,7 @@ stateDiagram-v2
 
 ### 4.9 v2 架构增补摘要（v1.5–v1.8、v2.0–v2.2）
 
-> 本节汇总 v1.5 之后已落地的结构性增补，v1–v1.4 的坐标、出图、判分与收件设计继续有效；迁移 `0007`（线上底图库与点位坐标绑定）与 `0008`（队员、参与模式、训练与轨迹契约）均为增量迁移。
+> 本节汇总 v1.5 之后已落地的结构性增补，v1–v1.4 的坐标、出图、判分与收件设计继续有效；迁移 `0007`（线上底图库与点位坐标绑定）、`0008`（队员、参与模式、训练与轨迹契约）与 `0009`（赛事软删除、赛制标签与克隆来源，见 §4.10）均为增量迁移。
 
 - **前端分层与视觉主题（v1.5–v1.8）**：`client/src/index.css` 定义 `.web-tactical` / `.mobile-outdoor` / `.mobile-night` 三套隔离主题，`client/tailwind.config.ts` 暴露 `tactical` / `mobile` 色板；Web 动效原语位于 `client/src/web/ui/`，共享控件位于 `client/src/shared/ui/`；制图台（`client/src/web/map-studio/`，Paper.js 矢量引擎与 `exporters.ts`）导出 PNG、SVG 与 `.omap`；实时遥测由只读接口 `GET /api/v1/admin/events/{event_id}/telemetry/summary` 与 `/feed` 提供，不新增写路径。
 - **线上底图库与底图绑定（v1.7，迁移 0007）**：`map_library_assets` 存储纯净底图/成品图素材；赛事底图仍由 `base_images` 绑定单张当前底图，从底图库导入时复制到赛事；图片点位通过 `survey_point_id` 与 `checkpoints` 绑定真实 GCJ-02 坐标，出图与发布前强制校验全部点位已绑定且已标圆心。
@@ -447,6 +453,24 @@ stateDiagram-v2
 - **赛后复用训练（v2.2）**：`events.allow_post_event_training` 在 `ENDED` 赛事开放「赛后复用训练」，`training_runs` 独立保存训练记录与两步幂等提交，固定窗口约束且与正式赛物理隔离，不写入正式榜单、不占参赛名额、不改正式赛事 `state_version`。
 - **IMAGE 像素配准（v2.2，`services/image_registration.py`）**：控制点为同时具备归一化圆心（乘以 `BaseImage` 实际像素宽高得到像素平面）与 GCJ-02 坐标的点位，投影到局部东/北米平面后拟合 2×3 矩阵；不足 3 点或近共线等不可用情形返回 `DEGRADED`（仅展示底图与点位，不叠轨迹）；恰 3 点拟合 4 参数相似变换（同时尝试正向与反射，取残差更小者，兼容北向朝上的非正方形底图）；4 点及以上拟合 6 参数仿射变换并做秩、条件数与覆盖率检查，输出残差 RMS 与每像素米数供教练分析台与复盘叠图。
 - **在线/图片链路隔离与测试边界**：`ONLINE` 与 `IMAGE` 赛事创建后固定 `map_mode`，图片制图全流程不加载高德；统计与导出（CSV BOM、公式前缀中和、战报 PNG）保持只读；自动化验收按同一候选与固定构建的 46 项分项批次签收（见 §6.3 与 [验收指南](./testing/v2-acceptance-guide.md)）。
+
+### 4.10 v2.1 UI 与功能升级（文档同步基线）
+
+> 本节对应 v2.1 UI / 交互升级波次已合入的实现（`5c6a09e` 及之前的非文档提交），仅记录事实与契约边界，不改变 §3 状态机与既有验收口径。
+
+- **迁移 `0009_event_soft_delete_format_clone`**：`down_revision = 0008_v2_contracts_and_member_mode`。通过 SQLite `batch_alter_table("events")` 增加：① 可空 `deleted_at BIGINT` 与索引 `ix_events_deleted_at`；② 非空 `format_tag VARCHAR(32) DEFAULT 'STANDARD'`，检查约束 `ck_events_format_tag`（`format_tag IN ('STANDARD','MICRO','SCORE','NIGHT')`）；③ 可空自引用外键 `cloned_from_event_id → events.id`（`fk_events_cloned_from_event_id`，`ON DELETE SET NULL`）。升级与降级后执行 `PRAGMA foreign_key_check`，有违例即抛错阻断；降级按相反顺序移除索引、外键、检查约束与三列。
+- **软删除与恢复语义**：`DELETE /api/v1/admin/events/{id}` 仅对活跃 `DRAFT` 执行，写入 `deleted_at` 并返回 `DeleteEventResponse(deleted=True, event_id)`，不删除点位、底图、产物或关联行；`GET /admin/events?deleted_only=true` 仅返回已软删除草稿（忽略 `status`），默认列表过滤 `deleted_at IS NULL`；`_get_event` 默认排除已删除赛事，因此详情、编辑、路线、发布、历史、分析、选手报名与训练复用均不可见已删除草稿；`POST /admin/events/{id}/restore` 仅允许恢复已软删除的 `DRAFT`（未删除或非草稿返回 `409`），清空 `deleted_at`；当前**不提供彻底删除接口**。统计 `_event_status_counts` 同步区分活跃与已删除数量。
+- **一键克隆与摩擦度体检**：`POST /admin/events/{id}/clone` 以任一未删除赛事为源创建新 `DRAFT`：复制 `rule_version / gps_radius_m / admin_pin_hash / map_mode / format_tag / basemap_meta / distance_style / total_distance_m / max_runners / allow_post_event_training`，名称截断后追加「（副本）」，`cloned_from_event_id` 指向源赛事，`course_revision=1`、`artifact_revision=None`、`artifacts_meta=None`、`state_version=0`，不复制 `join_code / published_at / ended_at / photo_purged_at`；复制全部点位（含 `image_x/image_y`、标签偏移、`survey_point_id`，但 `bound_survey_point_id=None`）与源 `BaseImage` 元数据（共享 `storage_key`）。`GET /admin/events/{id}/checkpoint-friction` 仅对存在 `cloned_from_event_id` 的赛事返回源赛事各 CONTROL 的只读聚合：`total_attempts`、`gps_fail_rate`、`retake_count`、`missing_rate`、`appeal_count`、`level`（`OK / WARNING / HIGH`）与 `advice`；非克隆赛事返回空列表。级别阈值为 HIGH（`missing_rate ≥ 0.25` 或 `gps_fail_rate ≥ 0.4` 或 `appeal_count ≥ 3`）、WARNING（`missing_rate ≥ 0.15` 或 `gps_fail_rate ≥ 0.25` 或 `appeal_count ≥ 2`），建议文案基于上次 GPS 失败率、缺卡率与重拍次数生成，仅作提示不改路线数据。
+- **路线态势预览接口**：`GET /admin/events/{id}/route-preview-map?basemap_only=` 仅支持 `ONLINE` 且至少 1 个带坐标点位的赛事（否则 `404 PREVIEW_UNAVAILABLE / PREVIEW_EMPTY`），未配置 `AMAP_WEB_SERVICE_KEY` 返回 `503 AMAP_KEY_MISSING`；按 `course_revision` 在 `DATA_DIR/.tmp/preview_cache/` 缓存底图与叠线 PNG，`basemap_only=true` 额外通过响应头 `X-Map-Center-Lng / X-Map-Center-Lat / X-Map-Wm-Zoom / X-Map-Width / X-Map-Height` 暴露 Web 墨卡托对齐参数，供教练分析热力叠图对齐；响应为 `image/png` 且 `Cache-Control: private, max-age=300`。
+- **既有接口契约变更**：`POST /admin/events` 请求新增可选 `format_tag`（默认 `STANDARD`，非法值 `422`）；`PATCH /admin/events/{id}` 允许修改草稿 `format_tag`（不改 `course_revision`）；`GET /admin/events/{id}/history` 响应新增 `per_run_splits` 逐选手分段行（仅聚合未删除赛事）；`GET /admin/events/{id}/analysis` 新增可选 `start_at / end_at`（UTC ms，闭区间，`start_at > end_at` 返回 `422`）并纳入分析范围与缓存键；`DELETE /admin/athletes/{id}/tracks` 新增必填请求头 `X-Admin-Password`，与 `ADMIN_PASSWORD` 恒定时间比较，缺失或不匹配返回 `403 ADMIN_PASSWORD_INVALID`（“管理员密码错误或未填写，已取消删除轨迹”）；`GET /admin/athletes/leaderboard` 新增（见下）；选手报名、训练复用、教练分析、排行榜与历史统计统一过滤 `events.deleted_at IS NULL`，已软删除草稿不可见。上述路由均已纳入 `test_openapi_contract.py` 冻结清单并由 `openapi-typescript` 生成 `schema.d.ts`。
+- **新增 5 条网页管理员路由**（均挂载于 `/api/v1`，Bearer 网页管理员鉴权，已纳入 OpenAPI 契约冻结清单）：
+  1. `POST /admin/events/{id}/restore`（`restoreAdminEvent`）— 恢复已软删除草稿，返回 `EventDetailResponse`。
+  2. `POST /admin/events/{id}/clone`（`cloneAdminEvent`，`201`）— 克隆未删除赛事为新草稿，返回 `EventDetailResponse`。
+  3. `GET /admin/events/{id}/checkpoint-friction`（`getEventCheckpointFriction`）— 克隆源检查点摩擦度只读聚合，返回 `CheckpointFrictionResponse`。
+  4. `GET /admin/events/{id}/route-preview-map`（`getEventRoutePreviewMap`）— 在线赛事路线态势预览 PNG（带缓存与对齐响应头）。
+  5. `GET /admin/athletes/leaderboard`（`getAdminAthletesLeaderboard`）— 赛季积分榜、荣誉勋章与战术风格画像，查询参数 `start_at`、`end_at`（UTC ms，闭区间，倒置返回 `422`）、`group_name`；积分规则第 1–7 名依次 10/8/6/5/4/3/2 分、其余有效完赛 1 分，仅统计未删除赛事的有效正式赛与训练记录；有效正式赛 ≥ 3 场才输出勋章与战术风格。
+- **前端生成导出（无后端下载接口）**：历史详情的「导出分段 CSV」与教练分析台的「导出 GPX」均在浏览器内由前端生成并触发下载——分段 CSV 为 UTF-8 BOM、中和公式注入前缀，列为 `run_id,bib,player_name,rank,leg_index,from_seq,to_seq,duration_ms`；GPX 为标准 GPX 1.1（`http://www.topografix.com/GPX/1/1`，WGS-84，按分段保留 `trkseg` 断档）。二者不新增后端导出路由，也不修改既有导出权限。
+- **Web 交互与响应式（v2.1）**：`client/src/web/ui/` 新增 `TacticalSelect`、`TimeRangeFilter`、`MonthGroupSection`、`CommandPalette`、`FormatTagBadge`、`Pagination`（`usePagination` + `PaginationBar`，默认每页 10 条 + 显示全部 / 恢复分页，纯前端分页）；`AdminLayout` 顶栏三栏居中导航 + 主题拨杆（`role="switch"`、`aria-checked`，持久化 `orienteering.web-theme`）+ `overflow-x-clip`；`TacticalCanvasField` 新增 `trails` 与 `blueprint` 变体；`RoutePreview` 支持「完整适应 / 铺满视口」及 Pointer Events 拖动平移；制图台 `< 1024px` 切换移动触控布局（底部工具坞、符号抽屉、双指缩放平移与单指绘制），侧栏分隔条支持拖拽调宽（280–560 px）；教练分析台热力叠图在 `ONLINE` 赛事按 `route-preview-map` 的高德静态底图与 Web 墨卡托参数对齐，失败时回退等距示意。App 端新增 `BatteryOptimizationCard`（`mobile/components/` + `batteryOptimizationPrompt.ts` + `native/batteryOptimization.ts` + `NativeBatteryPromptPlugin.java`），在选手中心与训练库按电池优化检测结果展示，仅跳转系统设置并在回前台时重检，不申请系统豁免权限、不自动改系统设置。
 
 ---
 
@@ -463,9 +487,16 @@ stateDiagram-v2
 | 方法 | 路径 | 允许状态与行为 |
 | --- | --- | --- |
 | POST | `/admin/login` | `{password}` → `{token}` |
-| GET | `/admin/events?status=` | 管理列表及 `registered_count / registration_cancelled_count / occupied_count / finished_count / valid_count` 统计（v1.4 增加候赛取消与当前占位；`occupied_count` 按当前占位口径） |
-| POST | `/admin/events` | `{name, gps_radius_m, admin_pin}` → 新建草稿 |
-| GET / PATCH / DELETE | `/admin/events/{id}` | 修改和删除限 DRAFT，打印内容变更递增 `course_revision` |
+| GET | `/admin/events?status=&deleted_only=` | 管理列表及 `registered_count / registration_cancelled_count / occupied_count / finished_count / valid_count` 统计（v1.4 增加候赛取消与当前占位；`occupied_count` 按当前占位口径）。v2.1：默认只列 `deleted_at IS NULL` 赛事；`deleted_only=true` 仅列已软删除草稿（忽略 `status`）；`counts` 为 `active_total / published / draft / ended / deleted` |
+| POST | `/admin/events` | `{name, gps_radius_m, admin_pin, map_mode?, max_runners?, format_tag?}` → 新建草稿；v2.1 `format_tag` 默认 `STANDARD`（`STANDARD / MICRO / SCORE / NIGHT`），非法值 `422` |
+| GET / PATCH / DELETE | `/admin/events/{id}` | 修改和删除限 DRAFT，打印内容变更递增 `course_revision`。v2.1：已软删除赛事默认不可见（404）；PATCH 可改 `format_tag`（不改 `course_revision`）；DELETE 为软删除，写入 `deleted_at` 并返回 `DeleteEventResponse`，不物理移除点位/底图/产物 |
+| POST | `/admin/events/{id}/restore` | v2.1。仅恢复已软删除的 DRAFT，清空 `deleted_at` 并返回 `EventDetailResponse`；未删除或非草稿返回 `409` |
+| POST | `/admin/events/{id}/clone` | v2.1。以未删除赛事为源克隆新草稿（`201`，返回 `EventDetailResponse`），复制设置、`format_tag`、底图绑定、点位与检查点，名称追加「（副本）」并记录 `cloned_from_event_id`；不复制报名、成绩、产物、赛事码与发布状态 |
+| GET | `/admin/events/{id}/checkpoint-friction` | v2.1。克隆草稿的源检查点摩擦度只读聚合（`CheckpointFrictionResponse`），非克隆赛事返回空 `items`；仅提示不修改路线 |
+| GET | `/admin/events/{id}/route-preview-map?basemap_only=` | v2.1。仅 ONLINE 赛事且至少 1 个带坐标点位；返回按 `course_revision` 缓存的高德静态路线预览 PNG（`404 PREVIEW_UNAVAILABLE / PREVIEW_EMPTY`、缺 Key `503 AMAP_KEY_MISSING`）；`basemap_only=true` 额外返回 `X-Map-Center-Lng / X-Map-Center-Lat / X-Map-Wm-Zoom / X-Map-Width / X-Map-Height` 响应头 |
+| GET | `/admin/athletes/leaderboard?start_at=&end_at=&group_name=` | v2.1。赛季积分榜、荣誉勋章与战术风格画像（`AthleteLeaderboardResponse`）；`start_at / end_at` 为 UTC ms 闭区间，倒置返回 `422`；仅统计未删除赛事的有效正式赛与训练；有效正式赛 ≥ 3 场才输出勋章与战术风格 |
+| GET | `/admin/events/{id}/analysis?scope=&start_at=&end_at=` | 教练分析聚合（热力、配准、绕行、停顿与预览）；v2.1 新增可选 `start_at / end_at`（UTC ms 闭区间，倒置 `422`）并纳入范围过滤与缓存键 |
+| DELETE | `/admin/athletes/{id}/tracks` | 删除该队员全部 RACE 与 TRAINING 连续轨迹分段，成绩/名次/原片/赛事记录保持不变；v2.1 必填请求头 `X-Admin-Password` 与 `ADMIN_PASSWORD` 恒定时间比较，缺失或错误返回 `403 ADMIN_PASSWORD_INVALID` |
 | PUT | `/admin/events/{id}/course` | 限 DRAFT。校验 `{start?, controls:[{lng,lat,code}], finish?}`，返回 `total_distance_m` 与 `course_revision` |
 | POST | `/admin/events/{id}/base-image` | 限 DRAFT（v1.3）。上传/替换 JPG 或 PNG 底图或切换 `render_mode`（`BASE_MAP`/`FINISHED_MAP`），校验真实格式与 EXIF 归一化，切为 `IMAGE` 模式并递增 `course_revision` |
 | PUT | `/admin/events/{id}/course/image-markers` | 限 DRAFT 且 `IMAGE` 模式（v1.3）。保存点位归一化圆心 `image_x/image_y` 与标签偏移 `label_dx_mm/label_dy_mm`，递增 `course_revision` |
@@ -475,7 +506,7 @@ stateDiagram-v2
 | POST | `/admin/events/{id}/publish` | DRAFT 且 `artifact_revision == course_revision`、三件齐全才发布，生成 `join_code` 和二维码。同一已发布版本重试返回原发布结果 |
 | POST | `/admin/events/{id}/unpublish` | 仅从 PUBLISHED 撤回到 DRAFT，且尚无报名 |
 | GET | `/admin/events/{id}/artifacts/{name}` | 下载 `map_player.png/pdf`、`map_staff.png/pdf`、`cards.pdf`、`join_qr.png`。工作人员图及卡片限本赛事授权管理人员 |
-| GET | `/admin/events/{id}/history` | 已结束赛事的最终排行榜摘要，返回 `registered_count / registration_cancelled_count / occupied_count / finished_count / valid_count` 及 `leaderboard`（条目含 `started_at_device`、`server_started_at`）。网页历史列表使用 `/admin/events?status=ENDED`，逐点统计列入 P2 |
+| GET | `/admin/events/{id}/history` | 已结束赛事的最终排行榜摘要，返回 `registered_count / registration_cancelled_count / occupied_count / finished_count / valid_count`、`leaderboard`（条目含 `started_at_device`、`server_started_at`）与 v2.1 新增的 `per_run_splits`（逐选手分段矩阵行，仅聚合未删除赛事）。网页历史列表使用 `/admin/events?status=ENDED`（v2.1 起默认排除已软删除草稿）；分段 CSV 与 GPX 1.1 由前端生成，无后端下载路由 |
 
 ### 5.2 App 选手
 

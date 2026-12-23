@@ -8,7 +8,7 @@
 
 ## v2.0.1（当前源码版本，待发布）
 
-Android 源码为 **2.0.1**（[构建配置](client/android/app/build.gradle) 中 `versionName "2.0.1"`、`versionCode 3`）。截至 2026-12-20，本地 Git 标签 `v2.0.0`、`v2.0.1` 分别指向 `0628cd9`、`541fbd6`。GitHub 最新公开发布仍为 [v1.8.1](https://github.com/guqiancheng/Orienteering/releases/tag/v1.8.1)，附件为该版调试包。V2 尚无公开 Release 或正式 APK。
+Android 源码为 **2.0.1**（[构建配置](client/android/app/build.gradle) 中 `versionName "2.0.1"`、`versionCode 3`）。截至 2026-12-23，本地 Git 标签 `v2.0.0`、`v2.0.1` 分别指向 `0628cd9`、`541fbd6`；v2.1 UI 与功能升级已合入至 `5c6a09e`（其后为文档同步提交，未改源码版本）。GitHub 最新公开发布仍为 [v1.8.1](https://github.com/guqiancheng/Orienteering/releases/tag/v1.8.1)，附件为该版调试包。V2 尚无公开 Release 或正式 APK。
 
 ### 变更摘要（`v2.0.0..v2.0.1`，共 31 条提交）
 
@@ -19,16 +19,43 @@ Android 源码为 **2.0.1**（[构建配置](client/android/app/build.gradle) �
 - **`V2-ATHLETE-RECORD-DETAIL-BE` / `V2-ATHLETE-RECORD-DETAIL-WEB`**：新增队员单场复盘详情与单人战报只读接口（`GET /api/v1/admin/athletes/{athlete_id}/records/{kind}/{record_id}` 及 `poster.png`，同步 OpenAPI 与 `schema.d.ts`），以及 Web 队员单场复盘页（个人轨迹画布与回放、横向对比、逐点拆解、战报预览下载）。
 - **`V2-ATHLETE-TRACK-PACE`**：个人轨迹配速色阶、实时配速与累计里程读数、迷你配速条；R2 修复长轨迹配速色阶间断并统一图例阈值。
 
-### 已合入但未发版的非文档提交（`v2.0.1..HEAD`）
+### 已合入但未发版的非文档提交（`v2.0.1..5c6a09e`）
 
-以下 4 个非文档提交已合入 master，但尚未随任何正式版本发布：
+截至 2026-12-23，`v2.0.1..5c6a09e` 之间共有 **32 个非文档提交**（4 个既有提交 + 28 个 v2.1 UI / 功能升级提交；其余为 `docs(...)` 文档提交与文档工具提交，不在此列）已合入 master，但尚未随任何正式版本发布，源码版本仍为 `2.0.1` / `versionCode 3`：
+
+**既有 4 个（v2.0.1 之后、v2.1 UI 波次之前）**
 
 - `f359660`：`V2-ATHLETE-TRACK-AUTOLOAD`，打开队员单场复盘页自动加载个人轨迹分段。
 - `ed2b08d`：`V2-ATHLETE-TRACK-REALMAP`，在个人复盘轨迹上叠加真实赛事底图（图片配准或在线高德视口，底图不可用时回退）。
 - `7e75839`：`SEED-DEMO-FIX`，修复 `scripts/seed_demo.py` 的结果详情导入路径（改从 `app.services.run_results` 导入 `build_result_detail`），演示数据脚本恢复可用。
 - `11b6276`：`V2-APP-BATTERY-PROMPT`，新增电池优化检测与设置跳转引导卡片（队员主页与训练课程页，不新增权限）。
 
-以上合入未发版；`client/package.json` 与 `server/pyproject.toml` 的 `version` 仍为 `0.1.0`。
+**v2.1 UI 与功能升级 28 个**
+
+- `10deb91`：`UI-FOUNDATION-POLISH`，升级深曜石四色 Token 与共享控件交互节奏（玻璃透明度、按钮按压缩放与焦点样式）。
+- `bcde9f8` / `4b9a418`：`UI-WEB-CANVAS-ENGINE`，升级 `TacticalCanvasField` 2D 背景引擎并接入四变体页面映射（R2 重建 xray 透视镜外环路径并补充单测）。
+- `a55d1a8`：`UI-WEB-MAPSTUDIO-POLISH`，制图台静默画布、SVG 无障碍与深曜石 Token 对齐。
+- `98ed532`：`UI-MOBILE-POLISH-AND-MOTION`，修复移动端主题变量与 GPU 合成动画（扫光改纯 `transform`），落地非赛中页轻量微动。
+- `2cf1d8b` / `fef00a2`：`UI-WEB-GLASS-TRANSPARENCY`，Web 卡片透明度两档玻璃方案（R2 同步令牌测试断言与 Tailwind 兜底值）。
+- `1d50d402`：`UI-WEB-BLUEPRINT-LIGHT-THEME`，新增 Web「瑞士图纸白」双主题与赤霞红图 X-Ray 亮色显影。
+- `dcf1d72`：`UI-WEB-GLASS-AND-FLOAT-UNIFY`，统一 Web 玻璃层、高对比控件保护并实现小卡片悬停上浮分级。
+- `0814182`：master，将顶栏双主题切换按钮改为物理滑动拨杆开关（`role="switch"`、`aria-checked`）。
+- `7bd8c7d` / `b1d6642`：`UI-WEB-5IN1-CHROME-AND-SELECT`，满屏地形背景、顶栏居中、`trails` / `blueprint` 动效与 `TacticalSelect`（R2 修复 Portal 脱离 `.web-tactical` 主题作用域）。
+- `ca9c9ea`：`UI-WEB-EVENT-NEW-ONE-STEP`，新建赛事左右分栏一步直达整合（赛制标签、底图本地暂存 / 线上底图库导入）与 `blueprint` 背景。
+- `8fe57bd`：master，优化路线编辑顶栏工具栏（保存并入顶栏、工具分组）并新增高德底图路线预览。
+- `05be42f`：master，优化指标卡筛选交互、教练分析热力叠图高德底图对齐，并为删除队员轨迹增加 `X-Admin-Password` 口令二次校验。
+- `fa5c40b`：test(web-ui)，补齐 `MetricTile` 交互态与激活态单元测试。
+- `db52509` / `8941d81`：`WEB-UPGRADE-W1-BASE`，完成战术升级 Wave 1 数据底座与态势卡片补齐（迁移 `0009_event_soft_delete_format_clone`、软删除恢复、克隆、赛制标签、摩擦度体检、分段矩阵、赛季积分榜与 1v1 对决、分段 CSV 与 GPX 1.1 前端导出等；R2 再生成 `schema.d.ts` 并修复契约与迁移测试）。
+- `43e1163`：`WEB-UPGRADE-W2-LIST-NAV`，完成 Web 战术升级 W2 列表导航（三视图、时间筛选、按月折叠、已删除草稿面板、全局指令面板、顶栏调整与移动端卡片）。
+- `e6b7950`：`WEB-UPGRADE-W4-COURSE-TELEMETRY`，完成选点难度诊断（克隆源检查点摩擦度）与实时态势大屏演练。
+- `65742a1`：`WEB-UPGRADE-W3-ANALYSIS-ATHLETE`，补齐分析分段矩阵、2–4 人 Ghost Replay 与 GPX 导出，以及队员战绩升级（365 天热力日历、勋章与战术风格、按月明细、分页）。
+- `d691952` / `31edde5`：`WEB-POLISH-AND-DEMO-RICH`，Web 体验修复与演示库扩充（`server/scripts/seed_demo.py`、`scripts/seed_demo_rich.py`；R2 修正符号栏拖拽宽度偏移并统一文案与无障碍标签）。
+- `1561ecd` / `777f6df`：`WEB-POLISH-ROUND2`，二轮 Web 体验精修与分段失误雷达重设计（R2 统一 Ghost Replay 受控选中态并补齐真实入口交互测试）。
+- `cad0afc`：master，优化队员列表排版、新增 10 份真实地形演示底图（`scripts/generate_demo_maps.py` 与 `scripts/assets/demo_maps/`）并修正失误雷达文案。
+- `3269089`：master，支持路线态势预览在「铺满视口」模式下拖动平移。
+- `5c6a09e`：master，全面优化手机浏览器排版（双排指标卡、横向滚动、卡片布局），新增制图台 `< 1024px` 触控绘制并移除侧栏只读底图列表。
+
+以上合入均未发版；`client/package.json` 与 `server/pyproject.toml` 的 `version` 仍为 `0.1.0`，正式发布仍按 `AGENTS.md` 统一 `v2.0.0` Release 口径执行。
 
 ## v2.0.0（研发记录，未正式发布）
 

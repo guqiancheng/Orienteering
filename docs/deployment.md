@@ -72,7 +72,7 @@ cd client && pnpm install && pnpm dev:web --host 127.0.0.1
 
 1. 访问 `http://127.0.0.1:8000/health`，应收到后端健康响应。
 2. 打开 Vite 输出的地址，默认 `http://127.0.0.1:5173`。用刚才设置的网页口令登录，确认进入赛事列表。空列表正常。
-3. 选择新建赛事、图片制图，创建草稿。应进入赛事详情，无需申请地图 Key。
+3. 选择新建赛事、图片底图模式，在右侧暂存一张本地底图后创建草稿，应直达一体化布点编辑页；未暂存底图时进入赛事详情，可在底图素材面板再导入。图片制图无需申请地图 Key。
 4. 停止开发服务时，在两个终端分别按 Ctrl+C。比赛期间不要关闭服务。
 
 Vite 把 `/api` 和 `/health` 转到 `http://127.0.0.1:8000`。后端改端口时，在启动前端的终端先设置进程环境变量，例如 PowerShell 用 `$env:VITE_API_PROXY_TARGET='http://127.0.0.1:8100'`，Bash 用 `export VITE_API_PROXY_TARGET=http://127.0.0.1:8100`。多实例还要分开前端端口、`DATA_DIR` 和 `DATABASE_URL`。
@@ -106,9 +106,16 @@ App 管理员登录用赛事 ID 或赛事码加该场 PIN。网页允许 4–32 
 
 ## 演示数据
 
-[seed_demo.py](../scripts/seed_demo.py) 已修复可用（`SEED-DEMO-FIX` R1 `7e75839`，合入 `b30560a`，2026-12-21），可在隔离目录生成 3 场带「【演示】」前缀的基础演示赛事。
+仓库提供四个演示 / 素材工具，用途、数据前缀与安全边界各不相同，请勿混用：
 
-以下为脚本用法与隔离要求。没有预置比赛也可先用[空库体验路线](getting-started.md#a-先看看系统)或自行创建草稿。
+| 工具 | 写入内容 | 配置来源与隔离要求 |
+| --- | --- | --- |
+| [scripts/seed_demo.py](../scripts/seed_demo.py) | 3 场带「【演示】」前缀的基础演示赛事（百米定向进行中、短距离冲刺已结束、中距离草稿），合成占位图片 | 必须显式传 `--data-dir` 与 `--database-url`；SQLite 文件须位于 `--data-dir` 内，路径逐级向上检查，命中仓库或 `server/data`（含主目录与各 worktree）即拒绝；`--reset` 仅清除「【演示】」前缀赛事及关联文件 |
+| [server/scripts/seed_demo.py](../server/scripts/seed_demo.py) | Web 命令台全场景演示：共 71 场赛事（1 场今日已发布、50 场已结束、14 场活跃草稿、6 场已软删除草稿）、18 名队员（3 组，含 1 名停用边界队员）、10 场精装样板已结束赛事（多选手成绩、点位、高摩擦打卡、轨迹与 4 场赛后训练）及 40 场轻量已结束赛事 | 通过 `Settings()` 读取仓库根 `.env` / 进程环境中的 `DATABASE_URL` 与 `DATA_DIR`，**不提供仓库外路径强校验**；只创建 / 删除 `[DEMO] ` 前缀赛事及 `DEMO_` 前缀队员；`--reset-demo` 会先删除既有 `[DEMO] ` 赛事（含其关联行）与 `DEMO_` 队员再重建，仅可在指向隔离演示库的配置下使用 |
+| [scripts/seed_demo_rich.py](../scripts/seed_demo_rich.py) | 丰富全场景数据：复用 `scripts/seed_demo.py` 基础演示，追加 28 名演示队员（`M001` 等编号，默认口令 `demo1234`）、10 张「【演示】」线上底图库素材（读取已提交的 `scripts/assets/demo_maps/` 离线复用，不联网）、图片赛事、采集集合、轨迹热力与课后训练 | 必须显式传仓库外 `--data-dir`、`--database-url` 与 `--public-base-url`；`--reset` 清除已有「【演示】」赛事、演示队员与演示地图库后重建；`--admin-pin` 默认 `246810` |
+| [scripts/generate_demo_maps.py](../scripts/generate_demo_maps.py) | 重新生成 `scripts/assets/demo_maps/` 下 10 份 IOF 风格地形演示底图（6 份纯净底图 + 4 份含示范路线成品图） | 需联网从公开 AWS Terrarium 高程瓦片渲染；日常演示无需运行，仓库已提交 10 份离线 PNG 可直接复用。来源与署名见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) |
+
+以下为 `scripts/seed_demo.py` 的用法示例（没有预置比赛也可先用[空库体验路线](getting-started.md#a-先看看系统)或自行创建草稿）：
 
 ```bash
 uv run --project server python scripts/seed_demo.py --data-dir /tmp/orienteering-demo/data --database-url sqlite:////tmp/orienteering-demo/data/app.db --public-base-url http://127.0.0.1:8100
@@ -119,10 +126,10 @@ uv run --project server python scripts/seed_demo.py --data-dir "$env:TEMP\orient
 ```
 
 - 示例仅适用于本机。实际选用全新、独占、仓库外的目录和端口。SQLite 文件必须位于 `--data-dir` 下。不得使用主仓库、其他 worktree 或其数据目录。手机报名时替换成手机可达的地址。
-- 脚本以固定随机种子生成三场带「【演示】」前缀的赛事。百米定向为进行中，含报名二维码与占位物料；短距离冲刺为已结束，含 6 个点标、8 条不同成绩状态的记录；中距离为草稿，含 9 个点标。图片均为合成占位素材，不请求真实高德底图。脚本只含基础演示数据，不包含 V2 轨迹、队员与教练分析数据。
-- `--admin-pin` 指定演示赛事 PIN，未指定时默认 `246810`（`scripts/seed_demo.py` 的合成演示默认值，非真实赛事凭据）；网页仍用 `ADMIN_PASSWORD`。启动时将 `DATA_DIR`、`DATABASE_URL` 和服务端口指向同一隔离环境。
-- 脚本设计为已有演示赛事时跳过，写入异常时回滚并清理本次文件。`--reset` 会删除演示赛事及关联文件后重建，不是清空。不要在含真实数据的库上使用。
-- 演示库通过 `Base.metadata.create_all` 建表，没有 Alembic 版本记录。**不要对这种库执行 `alembic upgrade head`**。彻底清理前，先停止实例并确认整个隔离目录仅有可丢弃数据。
+- `scripts/seed_demo.py` 以固定随机种子生成三场带「【演示】」前缀的赛事：百米定向为进行中，含报名二维码与占位物料；短距离冲刺为已结束，含 6 个点标、8 条不同成绩状态的记录；中距离为草稿，含 9 个点标。图片均为合成占位素材，不请求真实高德底图。
+- `--admin-pin` 指定演示赛事 PIN，未指定时默认 `246810`（合成演示默认值，非真实赛事凭据）；网页仍用 `ADMIN_PASSWORD`。启动时将 `DATA_DIR`、`DATABASE_URL` 和服务端口指向同一隔离环境。
+- `scripts/seed_demo.py` 设计为已有演示赛事时跳过，写入异常时回滚并清理本次文件。`--reset` 会删除演示赛事及关联文件后重建，不是清空。不要在含真实数据的库上使用。
+- `scripts/seed_demo.py` 与 `scripts/seed_demo_rich.py` 通过 `Base.metadata.create_all` 建表，没有 Alembic 版本记录，**不要对这种库执行 `alembic upgrade head`**；`server/scripts/seed_demo.py` 使用配置指向的既有数据库连接，需先在该隔离库执行 `alembic upgrade head` 建好表结构，且务必确认 `.env` / 环境变量指向隔离演示库后再运行。彻底清理前，先停止实例并确认整个隔离目录仅有可丢弃数据。
 
 ## 单端口托管与局域网
 
@@ -185,7 +192,7 @@ powershell -ExecutionPolicy Bypass -File scripts/windows-deploy/build-private-pa
 1. 避开进行中的赛事，确认待上传记录和仲裁状态。记录服务端提交、客户端版本、实际数据库路径及配置来源。
 2. 停止写入并关闭所有访问数据库的进程。备份完整 `DATA_DIR`、外置数据库及配套文件、配置和密钥。SQLite 使用 WAL，不要在写入时只复制 `app.db`。备份与公开文件分开保管。
 3. 先在独立目录、数据库和端口恢复副本，确认记录与媒体可读。核对目标版本变更、签名、迁移要求和客户端兼容性。
-4. 对正常迁移管理的数据库，在目标版本 `server/` 执行 `uv sync` 和 `uv run alembic upgrade head`，在 `client/` 安装依赖并重建网页。确认启动时指向同一套数据。
+4. 对正常迁移管理的数据库，在目标版本 `server/` 执行 `uv sync` 和 `uv run alembic upgrade head`，在 `client/` 安装依赖并重建网页。确认启动时指向同一套数据。当前 Alembic head 为 `0009_event_soft_delete_format_clone`（`down_revision = 0008_v2_contracts_and_member_mode`），升级会通过 SQLite `batch_alter_table` 为 `events` 增加可空 `deleted_at`（并建索引 `ix_events_deleted_at`）、非空 `format_tag`（默认 `'STANDARD'`，约束 `ck_events_format_tag` 仅允许 `STANDARD / MICRO / SCORE / NIGHT`）与可空自引用外键 `cloned_from_event_id`（`ON DELETE SET NULL`），并在升级与降级后执行 `PRAGMA foreign_key_check` 校验；升级前按第 2 步完整备份，已有赛事会自动获得 `STANDARD` 标签且 `deleted_at` 为空。
 5. 核对健康响应、登录、历史榜单与地图。升级异常时停止服务，保留现场，恢复相匹配的旧版本、配置、数据库及媒体备份。不要直接用旧程序写入迁移后的库。
 
 ## 隐私与不可恢复操作
@@ -193,7 +200,7 @@ powershell -ExecutionPolicy Bypass -File scripts/windows-deploy/build-private-pa
 默认赛后 7 天内由管理员组织清理原片、逐点定位及含这些资料的导出副本，通知并核实工作人员、选手设备上的照片、缓存、下载与分享副本。备份也受同一保留期限约束。
 
 - 确认赛事已结束、核时及申诉处理完成，再按[管理员清理步骤](user-guides/admin.md#13-赛后清理)操作。网页历史详情的「清理本场过期原片」处理该场原片和逐点定位，保留成绩摘要、榜单、物料、合成底图、地图素材库与连续轨迹。
-- 需要清除某队员连续轨迹时，在队员管理查看战绩并选择删除个人轨迹。注意跨场范围。两种清理均不可恢复，先核对对象。选手另见[赛后清理](user-guides/player.md#9-赛后清理)。
+- 需要清除某队员连续轨迹时，在队员管理查看战绩并选择删除个人轨迹，并在弹窗中输入管理员密码（网页管理端登录口令）二次校验（`X-Admin-Password`）。注意跨场范围。两种清理均不可恢复，先核对对象。选手另见[赛后清理](user-guides/player.md#9-赛后清理)。
 - 网页不可用时先停写并备份，在隔离副本核对目标赛事 ID、关联参赛记录和媒体引用。人工维护仅限该场 `media/events/<赛事ID>/` 原片、对应 `punch_attempts` 与 `runs.result_detail` 逐点快照。保留汇总字段，勿误删 `media/map-library/` 或共享底图。无法确认范围时先恢复网页入口。
 - 清理后复核历史榜单。回收含原片、位置或轨迹热力信息的导出文件。仅含公开点位的比赛地图和点标卡可保留。
 
