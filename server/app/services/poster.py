@@ -9,6 +9,7 @@ badges; the track heat thumbnail is layered in by P6.
 from __future__ import annotations
 
 import io
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -22,37 +23,47 @@ POSTER_WIDTH = 1080
 MAX_POSTER_PIXELS = 12_000_000
 MAX_POSTER_HEIGHT = MAX_POSTER_PIXELS // POSTER_WIDTH
 
-PAD = 56
+PAD = 52
 CONTENT_WIDTH = POSTER_WIDTH - 2 * PAD
-ROW_HEIGHT = 66
-ROW_STEP = 78
-TILE_HEIGHT = 118
+ROW_HEIGHT = 76
+ROW_STEP = 76
+TABLE_HEADER_HEIGHT = 48
+TILE_HEIGHT = 124
 TILE_GAP = 16
 EMPTY_AREA_HEIGHT = 120
-OVERFLOW_NOTE_HEIGHT = 42
-FOOTER_HEIGHT = 86
+OVERFLOW_NOTE_HEIGHT = 46
+FOOTER_HEIGHT = 96
 HEATMAP_HEIGHT = 300
 HEATMAP_CARD_PAD = 22
 HEATMAP_MAX_COLS = 128
 HEATMAP_MAX_ROWS = 128
 
-BACKGROUND = (11, 18, 32)
-CARD = (17, 26, 46)
-CARD_BORDER = (36, 48, 74)
+BACKGROUND = (9, 14, 24)
+CARD = (16, 24, 40)
+CARD_ALT = (20, 30, 49)
+CARD_ELEVATED = (22, 33, 54)
+CARD_BORDER = (38, 52, 78)
+DIVIDER = (30, 42, 64)
 TEXT = (226, 232, 240)
 MUTED = (148, 163, 184)
+SUBTLE = (100, 116, 139)
 ACCENT = (166, 38, 170)
-GOLD = (245, 158, 11)
+GOLD = (245, 190, 65)
 SILVER = (203, 213, 225)
-BRONZE = (217, 119, 6)
+BRONZE = (196, 120, 74)
 
 STATUS_LABELS = {"DRAFT": "草稿", "PUBLISHED": "进行中", "ENDED": "已结束"}
+STATUS_COLORS = {
+    "DRAFT": (245, 158, 11),
+    "PUBLISHED": (34, 197, 94),
+    "ENDED": (148, 163, 184),
+}
 MODE_LABELS = {"MEMBER": "队员", "LIGHTWEIGHT": "轻量"}
 MODE_BADGE_COLORS = {
     "MEMBER": (56, 189, 248),
     "LIGHTWEIGHT": (148, 163, 184),
 }
-BADGE_TEXT = (11, 18, 32)
+BADGE_TEXT = (9, 14, 24)
 PASS_COLOR = (34, 197, 94)
 FAIL_COLOR = (248, 113, 113)
 
@@ -179,22 +190,24 @@ def _draw_badge(
     xy: tuple[float, float],
     *,
     fill: tuple[int, int, int],
-    font_size: int = 22,
+    font_size: int = 20,
+    align_right: bool = False,
 ) -> float:
-    """Draw a rounded mode badge anchored at its left-middle point; return width."""
+    """Draw a rounded mode badge anchored at its left-middle (or right-middle) point."""
 
     font = _font(font_size)
     text_width = font.getlength(text)
     width = text_width + 26
     height = font_size + 14
-    left = xy[0]
+    left = (xy[0] - width) if align_right else xy[0]
     top = xy[1] - height / 2.0
     draw.rounded_rectangle(
         [left, top, left + width, top + height],
         radius=height / 2.0,
         fill=fill,
     )
-    draw.text((left + width / 2.0, xy[1]), text, font=font, fill=BADGE_TEXT, anchor="mm")
+    # Optical vertical tweak for NotoSansSC-Bold anchor="mm" (+3px baseline shift at 40px)
+    draw.text((left + width / 2.0, xy[1] - 1.5), text, font=font, fill=BADGE_TEXT, anchor="mm")
     return width
 
 
@@ -204,11 +217,16 @@ def _draw_tile(
     label: str,
     value: str,
 ) -> None:
+    """Draw a compact metric tile with guaranteed non-overlapping vertical rhythm."""
+
     draw.rounded_rectangle(box, radius=20, fill=CARD, outline=CARD_BORDER, width=2)
     left, top, right, bottom = box
     center_x = (left + right) / 2.0
-    draw.text((center_x, top + 66), value, font=_font(38), fill=TEXT, anchor="mm")
-    draw.text((center_x, bottom - 26), label, font=_font(22), fill=MUTED, anchor="mm")
+    value_font = _font(36)
+    label_font = _font(21)
+    safe_value = primitives._ellipsize(value_font, value, right - left - 24)
+    draw.text((center_x, top + 44), safe_value, font=value_font, fill=TEXT, anchor="mm")
+    draw.text((center_x, bottom - 30), label, font=label_font, fill=MUTED, anchor="mm")
 
 
 def _row_plan(row: PosterRow) -> tuple[tuple[int, int, int], str, str, str]:
@@ -231,7 +249,7 @@ def _rank_color(rank: int) -> tuple[int, int, int]:
         return SILVER
     if rank == 3:
         return BRONZE
-    return TEXT
+    return SUBTLE
 
 
 def _format_gap(ms: int | None, best_ms: int | None) -> str:
@@ -243,112 +261,416 @@ def _format_gap(ms: int | None, best_ms: int | None) -> str:
     return f"+{_format_duration(diff)}"
 
 
-def _draw_overview_cards(
+def _blend_rgb(
+    base: tuple[int, int, int],
+    target: tuple[int, int, int],
+    alpha: float,
+) -> tuple[int, int, int]:
+    a = max(0.0, min(1.0, alpha))
+    return (
+        int(round(base[0] + (target[0] - base[0]) * a)),
+        int(round(base[1] + (target[1] - base[1]) * a)),
+        int(round(base[2] + (target[2] - base[2]) * a)),
+    )
+
+
+def _draw_dashed_line(
     draw: ImageDraw.ImageDraw,
-    box_y: int,
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    *,
+    fill: tuple[int, int, int, int],
+    width: int = 2,
+    dash: float = 10.0,
+    gap: float = 8.0,
+) -> None:
+    dx = p1[0] - p0[0]
+    dy = p1[1] - p0[1]
+    dist = math.hypot(dx, dy)
+    if dist < 1e-3:
+        return
+    ux, uy = dx / dist, dy / dist
+    pos = 0.0
+    while pos < dist:
+        end = min(dist, pos + dash)
+        draw.line(
+            (p0[0] + ux * pos, p0[1] + uy * pos, p0[0] + ux * end, p0[1] + uy * end),
+            fill=fill,
+            width=width,
+        )
+        pos += dash + gap
+
+
+def _draw_hero_backdrop(image: Image.Image, hero_height: int) -> None:
+    """Layer a subtle ambient glow, topographic contours and an orienteering route motif."""
+
+    # 1. Soft vertical gradient tint behind the hero header
+    glow_top = _blend_rgb(BACKGROUND, ACCENT, 0.14)
+    glow_mid = _blend_rgb(BACKGROUND, (30, 58, 110), 0.16)
+    strip = ImageDraw.Draw(image)
+    for y in range(hero_height):
+        t = y / max(1, hero_height - 1)
+        if t < 0.45:
+            color = _blend_rgb(glow_top, glow_mid, t / 0.45)
+        else:
+            color = _blend_rgb(glow_mid, BACKGROUND, (t - 0.45) / 0.55)
+        strip.line((0, y, POSTER_WIDTH, y), fill=color)
+
+    # 2. Translucent topographic contour overlay
+    overlay = Image.new("RGBA", (POSTER_WIDTH, hero_height), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+
+    # Organic concentric contour rings centered near top-right
+    cx, cy = 890.0, 96.0
+    for ring in range(1, 9):
+        rx = ring * 68.0
+        ry = ring * 38.0
+        pts: list[tuple[float, float]] = []
+        steps = 72
+        for i in range(steps + 1):
+            ang = (2.0 * math.pi * i) / steps
+            wobble = (
+                1.0
+                + 0.11 * math.sin(ang * 2.0 + ring * 0.4)
+                + 0.06 * math.cos(ang * 3.0 - ring * 0.3)
+            )
+            px = cx + math.cos(ang) * rx * wobble
+            py = cy + math.sin(ang) * ry * wobble
+            pts.append((px, py))
+        alpha = max(12, 40 - ring * 3)
+        od.line(pts, fill=(166, 38, 170, alpha) if ring <= 3 else (148, 163, 184, alpha), width=2)
+
+    # Secondary gentle terrain contour arcs on bottom-left of hero
+    for i in range(4):
+        pts = []
+        base_y = hero_height - 26 + i * 16
+        for x in range(-20, 620, 24):
+            y = base_y - 24 * math.sin(x / 170.0 + i * 0.55) - 10 * math.cos(x / 95.0)
+            pts.append((float(x), float(y)))
+        od.line(pts, fill=(148, 163, 184, 22 - i * 3), width=1)
+
+    # 3. Subtle orienteering course motif on the right: Start triangle -> Controls -> Finish
+    # Positioned cleanly below the status pill so nothing collides visually.
+    start_pt = (786.0, 202.0)
+    ctrl_1 = (856.0, 138.0)
+    ctrl_2 = (942.0, 174.0)
+    finish_pt = (1004.0, 118.0)
+    route_color = (196, 98, 200, 92)
+    route_dim = (196, 98, 200, 64)
+
+    _draw_dashed_line(od, start_pt, ctrl_1, fill=route_dim, width=2, dash=8, gap=6)
+    _draw_dashed_line(od, ctrl_1, ctrl_2, fill=route_dim, width=2, dash=8, gap=6)
+    _draw_dashed_line(od, ctrl_2, finish_pt, fill=route_dim, width=2, dash=8, gap=6)
+
+    # Start triangle
+    sr = 13.0
+    tri = [
+        (start_pt[0], start_pt[1] - sr),
+        (start_pt[0] - sr * 0.88, start_pt[1] + sr * 0.68),
+        (start_pt[0] + sr * 0.88, start_pt[1] + sr * 0.68),
+    ]
+    od.polygon(tri, outline=route_color, width=2)
+
+    # Control circles
+    for pt in (ctrl_1, ctrl_2):
+        r = 12.0
+        od.ellipse((pt[0] - r, pt[1] - r, pt[0] + r, pt[1] + r), outline=route_color, width=2)
+        od.ellipse((pt[0] - 3, pt[1] - 3, pt[0] + 3, pt[1] + 3), fill=route_color)
+
+    # Finish double circle
+    for r in (14.0, 9.0):
+        od.ellipse(
+            (finish_pt[0] - r, finish_pt[1] - r, finish_pt[0] + r, finish_pt[1] + r),
+            outline=route_color,
+            width=2,
+        )
+
+    # Top overprint hairline bar
+    od.rectangle((0, 0, POSTER_WIDTH, 8), fill=(*ACCENT, 255))
+
+    hero_region = image.crop((0, 0, POSTER_WIDTH, hero_height)).convert("RGBA")
+    image.paste(Image.alpha_composite(hero_region, overlay).convert("RGB"), (0, 0))
+
+
+def _draw_section_header(
+    draw: ImageDraw.ImageDraw,
+    y: int,
+    title: str,
+    kicker: str = "",
+) -> None:
+    """Draw a clean editorial section title with a vertical overprint accent bar."""
+
+    bar_h = 26
+    draw.rounded_rectangle((PAD, y + 6, PAD + 6, y + 6 + bar_h), radius=3, fill=ACCENT)
+    title_font = _font(30)
+    draw.text((PAD + 18, y + 18), title, font=title_font, fill=TEXT, anchor="lm")
+    if kicker:
+        title_w = title_font.getlength(title)
+        draw.text(
+            (PAD + 30 + title_w, y + 20),
+            kicker,
+            font=_font(18),
+            fill=SUBTLE,
+            anchor="lm",
+        )
+
+
+def _draw_diamond(
+    draw: ImageDraw.ImageDraw,
+    cx: float,
+    cy: float,
+    radius: float,
+    fill: tuple[int, int, int],
+) -> None:
+    """Small orienteering control prism / diamond emblem."""
+
+    draw.polygon(
+        [(cx, cy - radius), (cx + radius, cy), (cx, cy + radius), (cx - radius, cy)],
+        fill=fill,
+    )
+
+
+def _draw_metrics_panel(
+    draw: ImageDraw.ImageDraw,
+    top_y: int,
     *,
     registered_count: int,
     finished_count: int,
     valid_count: int,
+    control_count: int,
     member_count: int,
     lightweight_count: int,
     best_ms: int | None,
     avg_ms: int | None,
 ) -> int:
-    """Draw two side-by-side overview cards (rates/times + mode distribution)."""
-    card_height = 176
-    half_gap = 16
-    card_w = (CONTENT_WIDTH - half_gap) // 2
-    left_box = (PAD, box_y, PAD + card_w, box_y + card_height)
-    right_box = (PAD + card_w + half_gap, box_y, POSTER_WIDTH - PAD, box_y + card_height)
+    """Draw one unified, airy architectural summary card (KPIs + rates + mode bar)."""
 
-    draw.rounded_rectangle(left_box, radius=20, fill=CARD, outline=CARD_BORDER, width=2)
-    draw.rounded_rectangle(right_box, radius=20, fill=CARD, outline=CARD_BORDER, width=2)
+    panel_h = 312
+    box = (PAD, top_y, POSTER_WIDTH - PAD, top_y + panel_h)
+    draw.rounded_rectangle(box, radius=24, fill=CARD, outline=CARD_BORDER, width=2)
+    # Subtle inner top specular hairline
+    draw.line((PAD + 28, top_y + 1, POSTER_WIDTH - PAD - 28, top_y + 1), fill=(62, 82, 118), width=1)
 
-    title_font = _font(22)
-    stat_label_font = _font(20)
-    stat_val_font = _font(28)
+    # Tier 1: 4 primary hero stats with generous vertical separation (zero overlap)
+    kpis = (
+        ("累计报名", str(registered_count), TEXT),
+        ("完赛人数", str(finished_count), TEXT),
+        ("有效成绩", str(valid_count), PASS_COLOR if valid_count > 0 else TEXT),
+        ("打卡点数", str(control_count), TEXT),
+    )
+    col_w = CONTENT_WIDTH / 4.0
+    val_font = _font(44)
+    lbl_font = _font(20)
+    kpi_top = top_y + 22
+    for i, (label, val, val_color) in enumerate(kpis):
+        cx = PAD + col_w * (i + 0.5)
+        draw.text((cx, kpi_top + 28), val, font=val_font, fill=val_color, anchor="mm")
+        draw.text((cx, kpi_top + 74), label, font=lbl_font, fill=MUTED, anchor="mm")
+        if i > 0:
+            vx = PAD + col_w * i
+            draw.line((vx, kpi_top + 14, vx, kpi_top + 84), fill=DIVIDER, width=1)
 
+    # Hairline between Tier 1 & Tier 2
+    div1_y = top_y + 124
+    draw.line((PAD + 28, div1_y, POSTER_WIDTH - PAD - 28, div1_y), fill=DIVIDER, width=1)
+
+    # Tier 2: 4 secondary performance stats in a balanced horizontal band
     finish_rate = f"{round(finished_count * 100 / registered_count)}%" if registered_count > 0 else "—"
     valid_rate = f"{round(valid_count * 100 / registered_count)}%" if registered_count > 0 else "—"
-
-    lx, ly = left_box[0] + 24, left_box[1] + 20
-    draw.text((lx, ly), "核心指标", font=title_font, fill=MUTED, anchor="la")
-    metrics = (
+    sub_stats = (
         ("完赛率", finish_rate),
         ("有效率", valid_rate),
         ("最快用时", _format_duration(best_ms)),
         ("平均用时", _format_duration(avg_ms)),
     )
-    col_w = (card_w - 48) // 2
-    for i, (label, val) in enumerate(metrics):
-        cx = lx + (i % 2) * col_w
-        cy = ly + 42 + (i // 2) * 52
-        draw.text((cx, cy), label, font=stat_label_font, fill=MUTED, anchor="la")
-        draw.text((cx + 96, cy - 3), val, font=stat_val_font, fill=TEXT, anchor="la")
+    sub_val_font = _font(26)
+    sub_lbl_font = _font(18)
+    for i, (label, val) in enumerate(sub_stats):
+        cx = PAD + col_w * (i + 0.5)
+        draw.text((cx, div1_y + 26), label, font=sub_lbl_font, fill=SUBTLE, anchor="mm")
+        draw.text((cx, div1_y + 60), val, font=sub_val_font, fill=TEXT, anchor="mm")
 
-    rx, ry = right_box[0] + 24, right_box[1] + 20
-    draw.text((rx, ry), "参赛模式分布", font=title_font, fill=MUTED, anchor="la")
-    total_mode = max(1, member_count + lightweight_count)
-    member_ratio = member_count / total_mode
-    bar_x0, bar_x1 = rx, right_box[2] - 24
+    # Hairline between Tier 2 & Tier 3
+    div2_y = top_y + 214
+    draw.line((PAD + 28, div2_y, POSTER_WIDTH - PAD - 28, div2_y), fill=DIVIDER, width=1)
+
+    # Tier 3: Sleek mode distribution bar + inline legend
+    pad_x = PAD + 32
+    bar_x0 = pad_x
+    bar_x1 = POSTER_WIDTH - PAD - 32
     bar_w = bar_x1 - bar_x0
-    bar_y0, bar_y1 = ry + 56, ry + 84
-    draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=10, fill=(30, 41, 59))
-    if member_count > 0:
-        mw = max(16, int(round(bar_w * member_ratio)))
-        draw.rounded_rectangle((bar_x0, bar_y0, bar_x0 + mw, bar_y1), radius=10, fill=MODE_BADGE_COLORS["MEMBER"])
-    if lightweight_count > 0 and member_count < total_mode:
-        lw_x0 = bar_x0 + (int(round(bar_w * member_ratio)) if member_count > 0 else 0)
-        if lw_x0 < bar_x1:
-            draw.rounded_rectangle((lw_x0, bar_y0, bar_x1, bar_y1), radius=10, fill=MODE_BADGE_COLORS["LIGHTWEIGHT"])
+    bar_y0 = div2_y + 56
+    bar_y1 = bar_y0 + 14
 
+    total_mode = member_count + lightweight_count
+    member_pct = round(member_count * 100 / total_mode) if total_mode > 0 else 0
+    lw_pct = 100 - member_pct if total_mode > 0 else 0
+
+    draw.text((bar_x0, div2_y + 28), "参赛模式分布", font=_font(20), fill=MUTED, anchor="lm")
+
+    # Legend on the right of the header line
+    legend_right = bar_x1
+    lw_text = f"轻量模式 {lightweight_count} 人 ({lw_pct}%)" if total_mode > 0 else "轻量模式 0 人"
+    mem_text = f"队员模式 {member_count} 人 ({member_pct}%)" if total_mode > 0 else "队员模式 0 人"
+    leg_font = _font(19)
+    lw_w = leg_font.getlength(lw_text)
+    draw.text((legend_right, div2_y + 28), lw_text, font=leg_font, fill=MODE_BADGE_COLORS["LIGHTWEIGHT"], anchor="rm")
+    dot_x = legend_right - lw_w - 14
+    draw.ellipse((dot_x - 5, div2_y + 23, dot_x + 5, div2_y + 33), fill=MODE_BADGE_COLORS["LIGHTWEIGHT"])
+
+    mem_right = dot_x - 28
+    mem_w = leg_font.getlength(mem_text)
+    draw.text((mem_right, div2_y + 28), mem_text, font=leg_font, fill=MODE_BADGE_COLORS["MEMBER"], anchor="rm")
+    mdot_x = mem_right - mem_w - 14
+    draw.ellipse((mdot_x - 5, div2_y + 23, mdot_x + 5, div2_y + 33), fill=MODE_BADGE_COLORS["MEMBER"])
+
+    # Segmented track bar with clean 4px gap
+    draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=7, fill=(28, 39, 60))
+    if total_mode > 0:
+        member_ratio = member_count / total_mode
+        if member_count > 0 and lightweight_count > 0:
+            mw = max(20, min(bar_w - 24, int(round(bar_w * member_ratio))))
+            draw.rounded_rectangle((bar_x0, bar_y0, bar_x0 + mw - 2, bar_y1), radius=7, fill=MODE_BADGE_COLORS["MEMBER"])
+            draw.rounded_rectangle((bar_x0 + mw + 2, bar_y0, bar_x1, bar_y1), radius=7, fill=MODE_BADGE_COLORS["LIGHTWEIGHT"])
+        elif member_count > 0:
+            draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=7, fill=MODE_BADGE_COLORS["MEMBER"])
+        else:
+            draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=7, fill=MODE_BADGE_COLORS["LIGHTWEIGHT"])
+
+    return top_y + panel_h
+
+
+def _draw_podium_card(
+    draw: ImageDraw.ImageDraw,
+    box: tuple[int, int, int, int],
+    row: PosterRow,
+    *,
+    accent: tuple[int, int, int],
+    rank_label: str,
+    best_ms: int | None,
+    is_champion: bool = False,
+) -> None:
+    x0, y0, x1, y1 = box
+    card_w = x1 - x0
+    cx = (x0 + x1) / 2.0
+
+    fill = _blend_rgb(CARD, accent, 0.08 if is_champion else 0.03)
+    draw.rounded_rectangle(box, radius=22, fill=fill, outline=accent, width=2 if is_champion else 1)
+    # Top metallic crown accent strip
+    bar_h = 8 if is_champion else 5
+    draw.rounded_rectangle((x0 + 20, y0, x1 - 20, y0 + bar_h), radius=bar_h // 2, fill=accent)
+
+    # Rank badge pill
+    badge_font = _font(19 if is_champion else 18)
+    bw = badge_font.getlength(rank_label) + 26
+    bh = 30 if is_champion else 28
+    by = y0 + (34 if is_champion else 30)
+    pill_fill = _blend_rgb(CARD, accent, 0.18)
+    draw.rounded_rectangle((cx - bw / 2.0, by - bh / 2.0, cx + bw / 2.0, by + bh / 2.0), radius=bh / 2.0, fill=pill_fill)
+    draw.text((cx, by - 1), rank_label, font=badge_font, fill=accent, anchor="mm")
+
+    # Athlete name
+    name_font = _font(32 if is_champion else 28)
+    name_y = y0 + (86 if is_champion else 76)
+    draw.text((cx, name_y), primitives._ellipsize(name_font, row.player_name, card_w - 28), font=name_font, fill=TEXT, anchor="mm")
+
+    # Meta (#bib · group)
+    meta_parts = [f"#{row.bib}"]
+    if row.group_name:
+        meta_parts.append(row.group_name)
+    meta_font = _font(18)
+    meta_y = y0 + (122 if is_champion else 109)
     draw.text(
-        (bar_x0, ry + 106),
-        f"队员模式 {member_count} 人 ({round(member_count * 100 / total_mode)}%)",
-        font=stat_label_font,
-        fill=MODE_BADGE_COLORS["MEMBER"],
-        anchor="la",
+        (cx, meta_y),
+        primitives._ellipsize(meta_font, " · ".join(meta_parts), card_w - 28),
+        font=meta_font,
+        fill=MUTED,
+        anchor="mm",
     )
-    draw.text(
-        (bar_x1, ry + 106),
-        f"轻量模式 {lightweight_count} 人",
-        font=stat_label_font,
-        fill=MODE_BADGE_COLORS["LIGHTWEIGHT"],
-        anchor="ra",
-    )
-    return box_y + card_height
+
+    # Subtle internal divider
+    div_y = y0 + (146 if is_champion else 131)
+    draw.line((x0 + 28, div_y, x1 - 28, div_y), fill=_blend_rgb(DIVIDER, accent, 0.25), width=1)
+
+    # Time + gap
+    time_font = _font(34 if is_champion else 29)
+    time_y = y0 + (182 if is_champion else 160)
+    draw.text((cx, time_y), _format_duration(row.time_ms), font=time_font, fill=TEXT, anchor="mm")
+
+    gap_str = _format_gap(row.time_ms, best_ms)
+    gap_label = "冠军成绩" if (is_champion and row.time_ms == best_ms) else gap_str
+    gap_color = PASS_COLOR if row.time_ms == best_ms else MUTED
+    draw.text((cx, y1 - 24), gap_label, font=_font(18), fill=gap_color, anchor="mm")
 
 
 def _draw_podium(
     draw: ImageDraw.ImageDraw,
     top_y: int,
     rows: Sequence[PosterRow],
+    *,
+    best_ms: int | None,
 ) -> int:
-    """Draw a 3-column podium card strip for the top finishers."""
-    podium_rows = list(rows[:3])
-    card_h = 188
-    gap = 16
-    card_w = (CONTENT_WIDTH - 2 * gap) // 3
-    rank_colors = {1: GOLD, 2: SILVER, 3: BRONZE}
-    rank_titles = {1: "冠军 · 1ST", 2: "亚军 · 2ND", 3: "季军 · 3RD"}
+    """Draw an Olympic 2nd-1st-3rd podium when ≥3 runners, or 2-up when 2 runners."""
 
+    podium_rows = list(rows[:3])
+    rank_colors = {1: GOLD, 2: SILVER, 3: BRONZE}
+    rank_labels = {1: "01 · 冠军", 2: "02 · 亚军", 3: "03 · 季军"}
+    gap = 16
+
+    if len(podium_rows) >= 3:
+        total_h = 242
+        side_h = 212
+        center_w = 328
+        side_w = (CONTENT_WIDTH - center_w - 2 * gap) // 2
+        slots = (
+            (podium_rows[1], (PAD, top_y + (total_h - side_h), PAD + side_w, top_y + total_h), False),
+            (
+                podium_rows[0],
+                (PAD + side_w + gap, top_y, PAD + side_w + gap + center_w, top_y + total_h),
+                True,
+            ),
+            (
+                podium_rows[2],
+                (
+                    POSTER_WIDTH - PAD - side_w,
+                    top_y + (total_h - side_h),
+                    POSTER_WIDTH - PAD,
+                    top_y + total_h,
+                ),
+                False,
+            ),
+        )
+        for row, box, is_champ in slots:
+            accent = rank_colors.get(row.rank, ACCENT)
+            label = rank_labels.get(row.rank, f"第 {row.rank} 名")
+            _draw_podium_card(
+                draw,
+                box,
+                row,
+                accent=accent,
+                rank_label=label,
+                best_ms=best_ms,
+                is_champion=is_champ,
+            )
+        return top_y + total_h
+
+    # Fallback: 2-column balanced podium
+    card_h = 214
+    card_w = (CONTENT_WIDTH - gap) // 2
     for idx, row in enumerate(podium_rows):
         x0 = PAD + idx * (card_w + gap)
-        x1 = x0 + card_w
-        y0 = top_y
-        y1 = top_y + card_h
+        box = (x0, top_y, x0 + card_w, top_y + card_h)
         accent = rank_colors.get(row.rank, ACCENT)
-        draw.rounded_rectangle((x0, y0, x1, y1), radius=20, fill=CARD, outline=accent, width=2)
-        draw.rounded_rectangle((x0 + 2, y0 + 2, x1 - 2, y0 + 10), radius=6, fill=accent)
-
-        cx = (x0 + x1) / 2.0
-        draw.text((cx, y0 + 38), rank_titles.get(row.rank, f"第 {row.rank} 名"), font=_font(20), fill=accent, anchor="mm")
-        name_text = primitives._ellipsize(_font(30), row.player_name, card_w - 28)
-        draw.text((cx, y0 + 84), name_text, font=_font(30), fill=TEXT, anchor="mm")
-        meta = f"#{row.bib}" + (f" · {row.group_name}" if row.group_name else "")
-        draw.text((cx, y0 + 118), primitives._ellipsize(_font(19), meta, card_w - 28), font=_font(19), fill=MUTED, anchor="mm")
-        draw.text((cx, y0 + 156), _format_duration(row.time_ms), font=_font(30), fill=TEXT, anchor="mm")
+        label = rank_labels.get(row.rank, f"第 {row.rank} 名")
+        _draw_podium_card(
+            draw,
+            box,
+            row,
+            accent=accent,
+            rank_label=label,
+            best_ms=best_ms,
+            is_champion=(row.rank == 1),
+        )
     return top_y + card_h
 
 
@@ -368,14 +690,15 @@ def render_event_poster(
 ) -> bytes:
     """Render the event summary and leaderboard as one 1080px wide PNG."""
 
-    title_font = _font(52)
-    label_font = _font(26)
-    subtitle_font = _font(24)
-    section_font = _font(32)
-    name_font = _font(28)
-    rank_font = _font(32)
-    bib_font = _font(22)
+    title_font = _font(50)
+    kicker_font = _font(21)
+    subtitle_font = _font(22)
+    name_font = _font(27)
+    meta_font = _font(19)
+    rank_font = _font(28)
     time_font = _font(28)
+    gap_font = _font(20)
+    th_font = _font(19)
     note_font = _font(21)
 
     member_count = sum(1 for r in rows if r.entry_mode == "MEMBER")
@@ -386,34 +709,33 @@ def render_event_poster(
 
     heatmap = _normalise_heatmap(track_heatmap)
     has_podium = len(rows) >= 2
+    podium_height = 242 if len(rows) >= 3 else 214
 
-    label_y = PAD + 14
-    title_y = label_y + 44
-    subtitle_y = title_y + 74
-    tiles_y = subtitle_y + 66
-    overview_y = tiles_y + TILE_HEIGHT + 24
-    overview_bottom = overview_y + 176
+    hero_height = 248
+    metrics_y = hero_height + 24
+    cursor_y = metrics_y + 312
 
-    cursor_y = overview_bottom
     if has_podium:
-        podium_title_y = cursor_y + 34
-        podium_top_y = podium_title_y + 52
-        cursor_y = podium_top_y + 188
+        podium_section_y = cursor_y + 36
+        podium_top_y = podium_section_y + 52
+        cursor_y = podium_top_y + podium_height
     else:
-        podium_title_y = 0
+        podium_section_y = 0
         podium_top_y = 0
 
     if heatmap is not None:
-        heat_title_y = cursor_y + 34
-        heat_box_top = heat_title_y + 54
+        heat_section_y = cursor_y + 36
+        heat_box_top = heat_section_y + 52
         heat_box_bottom = heat_box_top + HEATMAP_HEIGHT
-        section_y = heat_box_bottom + 34
+        cursor_y = heat_box_bottom
     else:
-        heat_title_y = 0
+        heat_section_y = 0
         heat_box_top = 0
         heat_box_bottom = 0
-        section_y = cursor_y + 34
-    rows_top = section_y + 60
+
+    section_y = cursor_y + 38
+    table_top = section_y + 52
+    rows_top = table_top + TABLE_HEADER_HEIGHT
 
     fixed_height = rows_top + FOOTER_HEIGHT
     if rows:
@@ -425,166 +747,224 @@ def render_event_poster(
         shown = []
         overflow = 0
 
-    cursor = rows_top
     if shown:
-        cursor += len(shown) * ROW_STEP
+        table_bottom = rows_top + len(shown) * ROW_STEP
     else:
-        cursor += 8 + EMPTY_AREA_HEIGHT
+        table_bottom = table_top + EMPTY_AREA_HEIGHT
+
+    cursor = table_bottom
     if overflow > 0:
         cursor += OVERFLOW_NOTE_HEIGHT
-    total_height = cursor + FOOTER_HEIGHT
-    if total_height > MAX_POSTER_HEIGHT:
-        total_height = MAX_POSTER_HEIGHT
+    total_height = min(cursor + FOOTER_HEIGHT, MAX_POSTER_HEIGHT)
     if POSTER_WIDTH * total_height > MAX_POSTER_PIXELS:
         raise ValueError("Poster exceeds the configured pixel cap")
 
     image = Image.new("RGB", (POSTER_WIDTH, total_height), BACKGROUND)
+    _draw_hero_backdrop(image, hero_height)
     draw = ImageDraw.Draw(image)
 
-    # Top accent bar
-    draw.rectangle((0, 0, POSTER_WIDTH, 12), fill=ACCENT)
+    # ---- Hero Header ----
+    eyebrow_y = 58
+    _draw_diamond(draw, PAD + 8, eyebrow_y, 7.5, ACCENT)
+    draw.text(
+        (PAD + 24, eyebrow_y - 1),
+        "EVENT REPORT  ·  赛事战报",
+        font=kicker_font,
+        fill=_blend_rgb(ACCENT, TEXT, 0.35),
+        anchor="lm",
+    )
 
-    # Header block
-    draw.text((PAD, label_y), "赛事战报 · EVENT REPORT", font=label_font, fill=ACCENT, anchor="la")
-    title = primitives._ellipsize(title_font, event_name or "未命名赛事", CONTENT_WIDTH)
-    draw.text((PAD, title_y), title, font=title_font, fill=TEXT, anchor="la")
-
+    # Status pill on the right
     status_label = STATUS_LABELS.get(status, status)
+    status_color = STATUS_COLORS.get(status, MUTED)
+    sp_font = _font(19)
+    sp_text_w = sp_font.getlength(status_label)
+    sp_w = sp_text_w + 46
+    sp_h = 34
+    sp_x1 = POSTER_WIDTH - PAD
+    sp_x0 = sp_x1 - sp_w
+    sp_y0 = eyebrow_y - sp_h / 2.0
+    draw.rounded_rectangle(
+        (sp_x0, sp_y0, sp_x1, sp_y0 + sp_h),
+        radius=sp_h / 2.0,
+        fill=_blend_rgb(CARD, status_color, 0.14),
+        outline=_blend_rgb(CARD_BORDER, status_color, 0.45),
+        width=1,
+    )
+    draw.ellipse((sp_x0 + 14, eyebrow_y - 4.5, sp_x0 + 23, eyebrow_y + 4.5), fill=status_color)
+    draw.text((sp_x0 + 31, eyebrow_y - 1), status_label, font=sp_font, fill=TEXT, anchor="lm")
+
+    # Main Event Title
+    clean_title = (event_name or "未命名赛事").strip()
+    title = primitives._ellipsize(title_font, clean_title, CONTENT_WIDTH - 12)
+    draw.text((PAD, 128), title, font=title_font, fill=TEXT, anchor="lm")
+
+    # Clean Metadata Line
     time_source = ended_at if ended_at is not None else published_at
-    subtitle = (
-        f"{status_label} · 路线总长 {_format_distance(total_distance_m)} · "
-        f"时间 {_format_timestamp(time_source)}"
-    )
-    subtitle = primitives._ellipsize(subtitle_font, subtitle, CONTENT_WIDTH)
-    draw.text((PAD, subtitle_y), subtitle, font=subtitle_font, fill=MUTED, anchor="la")
+    meta_parts = [
+        f"路线总长 {_format_distance(total_distance_m)}",
+        f"打卡点 {control_count} 个",
+        _format_timestamp(time_source),
+    ]
+    subtitle = primitives._ellipsize(subtitle_font, "   |   ".join(meta_parts), CONTENT_WIDTH)
+    draw.text((PAD, 192), subtitle, font=subtitle_font, fill=MUTED, anchor="lm")
 
-    # Summary tiles
-    tile_width = (CONTENT_WIDTH - 3 * TILE_GAP) // 4
-    tiles = (
-        ("累计报名", str(registered_count)),
-        ("完赛人数", str(finished_count)),
-        ("有效成绩", str(valid_count)),
-        ("打卡点", str(control_count)),
-    )
-    for index, (label, value) in enumerate(tiles):
-        left = PAD + index * (tile_width + TILE_GAP)
-        _draw_tile(
-            draw,
-            (left, tiles_y, left + tile_width, tiles_y + TILE_HEIGHT),
-            label,
-            value,
-        )
-
-    # Overview cards (rates/times + mode breakdown)
-    _draw_overview_cards(
+    # ---- Unified Metrics Panel ----
+    _draw_metrics_panel(
         draw,
-        overview_y,
+        metrics_y,
         registered_count=registered_count,
         finished_count=finished_count,
         valid_count=valid_count,
+        control_count=control_count,
         member_count=member_count,
         lightweight_count=lightweight_count,
         best_ms=best_ms,
         avg_ms=avg_ms,
     )
 
+    # ---- Olympic Podium ----
     if has_podium:
-        draw.text((PAD, podium_title_y + 2), "领奖台 · TOP FINISHERS", font=section_font, fill=TEXT, anchor="la")
-        _draw_podium(draw, podium_top_y, rows)
+        _draw_section_header(draw, podium_section_y, "领奖台", "TOP FINISHERS")
+        _draw_podium(draw, podium_top_y, rows, best_ms=best_ms)
 
+    # ---- Optional Track Heatmap ----
     if heatmap is not None:
-        draw.text(
-            (PAD, heat_title_y + 2),
-            "轨迹热力缩略图",
-            font=section_font,
-            fill=TEXT,
-            anchor="la",
-        )
+        _draw_section_header(draw, heat_section_y, "轨迹热力分布", "HEATMAP")
+        # Compact intensity legend on the right
+        leg_x1 = POSTER_WIDTH - PAD
+        leg_y = heat_section_y + 18
+        leg_font = _font(17)
+        draw.text((leg_x1, leg_y), "高", font=leg_font, fill=MUTED, anchor="rm")
+        grad_x1 = leg_x1 - 28
+        grad_w = 88
+        grad_x0 = grad_x1 - grad_w
+        for gx in range(grad_w):
+            t = gx / max(1, grad_w - 1)
+            c = _blend_rgb(CARD_ELEVATED, ACCENT, t)
+            draw.line((grad_x0 + gx, leg_y - 5, grad_x0 + gx, leg_y + 5), fill=c, width=1)
+        draw.rounded_rectangle((grad_x0, leg_y - 5, grad_x1, leg_y + 5), radius=4, outline=CARD_BORDER, width=1)
+        draw.text((grad_x0 - 10, leg_y), "低", font=leg_font, fill=MUTED, anchor="rm")
         _draw_heatmap(
             draw,
             (PAD, heat_box_top, POSTER_WIDTH - PAD, heat_box_bottom),
             heatmap,
         )
 
-    # Section title + badge legend
-    draw.text((PAD, section_y + 4), "最终排行榜", font=section_font, fill=TEXT, anchor="la")
+    # ---- Editorial Leaderboard ----
+    _draw_section_header(draw, section_y, "最终排行榜", "LEADERBOARD")
     legend_x = POSTER_WIDTH - PAD
     for mode in ("LIGHTWEIGHT", "MEMBER"):
-        text = MODE_LABELS[mode]
-        font = _font(20)
-        width = font.getlength(text) + 22
-        legend_x -= width
-        _draw_badge(
+        w = _draw_badge(
             draw,
-            text,
-            (legend_x, section_y + 24),
+            MODE_LABELS[mode],
+            (legend_x, section_y + 18),
             fill=MODE_BADGE_COLORS[mode],
-            font_size=20,
+            font_size=18,
+            align_right=True,
         )
-        legend_x -= 12
+        legend_x -= w + 10
 
-    # Leaderboard rows
+    # Single rounded table surface card
+    table_box = (PAD, table_top, POSTER_WIDTH - PAD, table_bottom)
+    draw.rounded_rectangle(table_box, radius=24, fill=CARD, outline=CARD_BORDER, width=2)
+
     if not shown:
-        box = (PAD, rows_top + 8, POSTER_WIDTH - PAD, rows_top + 8 + EMPTY_AREA_HEIGHT)
-        draw.rounded_rectangle(box, radius=20, fill=CARD, outline=CARD_BORDER, width=2)
         draw.text(
-            (POSTER_WIDTH / 2.0, (box[1] + box[3]) / 2.0),
+            (POSTER_WIDTH / 2.0, (table_top + table_bottom) / 2.0),
             "暂无有效成绩",
-            font=_font(28),
+            font=_font(26),
             fill=MUTED,
             anchor="mm",
         )
-    for index, row in enumerate(shown):
-        top = rows_top + index * ROW_STEP
-        bottom = top + ROW_HEIGHT
-        middle = (top + bottom) / 2.0
-        draw.rounded_rectangle(
-            (PAD, top, POSTER_WIDTH - PAD, bottom),
-            radius=18,
-            fill=CARD,
-            outline=CARD_BORDER,
-            width=1,
-        )
-        rank_text = str(row.rank)
-        draw.text(
-            (PAD + 30, middle), rank_text, font=rank_font, fill=_rank_color(row.rank), anchor="lm"
-        )
-        name = primitives._ellipsize(name_font, row.player_name, 250)
-        draw.text((PAD + 82, middle), name, font=name_font, fill=TEXT, anchor="lm")
+    else:
+        # Column header row
+        th_y = table_top + TABLE_HEADER_HEIGHT / 2.0
+        col_rank_cx = PAD + 48
+        col_info_x = PAD + 98
+        col_mode_x = PAD + 528
+        col_gap_rx = POSTER_WIDTH - PAD - 178
+        col_time_rx = POSTER_WIDTH - PAD - 32
 
-        badge_color, badge_text, notes, time_text = _row_plan(row)
-        _draw_badge(draw, badge_text, (PAD + 346, middle), fill=badge_color, font_size=20)
-        if notes:
-            note = primitives._ellipsize(note_font, notes, 170)
-            draw.text((PAD + 440, middle), note, font=note_font, fill=MUTED, anchor="lm")
-        draw.text((PAD + 618, middle), f"#{row.bib}", font=bib_font, fill=MUTED, anchor="lm")
-        gap_text = _format_gap(row.time_ms, best_ms)
-        gap_color = PASS_COLOR if row.time_ms == best_ms else MUTED
-        draw.text((POSTER_WIDTH - PAD - 170, middle), gap_text, font=note_font, fill=gap_color, anchor="rm")
-        draw.text(
-            (POSTER_WIDTH - PAD - 24, middle),
-            time_text,
-            font=time_font,
-            fill=TEXT,
-            anchor="rm",
-        )
+        draw.text((col_rank_cx, th_y), "名次", font=th_font, fill=SUBTLE, anchor="mm")
+        draw.text((col_info_x, th_y), "选手 / 组别", font=th_font, fill=SUBTLE, anchor="lm")
+        draw.text((col_mode_x + 34, th_y), "模式", font=th_font, fill=SUBTLE, anchor="mm")
+        draw.text((col_gap_rx, th_y), "差距", font=th_font, fill=SUBTLE, anchor="rm")
+        draw.text((col_time_rx, th_y), "用时", font=th_font, fill=SUBTLE, anchor="rm")
+        draw.line((PAD + 20, table_top + TABLE_HEADER_HEIGHT, POSTER_WIDTH - PAD - 20, table_top + TABLE_HEADER_HEIGHT), fill=CARD_BORDER, width=1)
+
+        for index, row in enumerate(shown):
+            top = rows_top + index * ROW_STEP
+            bottom = top + ROW_HEIGHT
+            middle = (top + bottom) / 2.0
+            is_last = index == len(shown) - 1
+
+            # Subtle zebra fill on odd rows (clip bottom corners gracefully)
+            if index % 2 == 1:
+                if is_last:
+                    draw.rounded_rectangle((PAD + 2, top, POSTER_WIDTH - PAD - 2, bottom - 2), radius=22, fill=CARD_ALT)
+                    draw.rectangle((PAD + 2, top, POSTER_WIDTH - PAD - 2, top + 22), fill=CARD_ALT)
+                else:
+                    draw.rectangle((PAD + 2, top, POSTER_WIDTH - PAD - 2, bottom), fill=CARD_ALT)
+
+            # Left edge accent bar for top 3
+            if row.rank in (1, 2, 3):
+                bar_col = _rank_color(row.rank)
+                draw.rounded_rectangle((PAD + 2, top + 16, PAD + 7, bottom - 16), radius=2, fill=bar_col)
+
+            # Rank number
+            draw.text(
+                (col_rank_cx, middle),
+                str(row.rank),
+                font=rank_font,
+                fill=_rank_color(row.rank) if row.rank <= 3 else TEXT,
+                anchor="mm",
+            )
+
+            # 2-line player info (zero harsh truncation!)
+            badge_color, badge_text, notes, time_text = _row_plan(row)
+            name = primitives._ellipsize(name_font, row.player_name, 396)
+            draw.text((col_info_x, middle - 13), name, font=name_font, fill=TEXT, anchor="lm")
+
+            sub_parts = [f"#{row.bib}"]
+            if notes:
+                sub_parts.append(notes)
+            sub_line = primitives._ellipsize(meta_font, " · ".join(sub_parts), 396)
+            draw.text((col_info_x, middle + 17), sub_line, font=meta_font, fill=MUTED, anchor="lm")
+
+            # Mode badge
+            _draw_badge(draw, badge_text, (col_mode_x, middle), fill=badge_color, font_size=19)
+
+            # Gap & time
+            gap_text = _format_gap(row.time_ms, best_ms)
+            gap_color = PASS_COLOR if (row.time_ms is not None and row.time_ms == best_ms) else MUTED
+            draw.text((col_gap_rx, middle), gap_text, font=gap_font, fill=gap_color, anchor="rm")
+            draw.text((col_time_rx, middle), time_text, font=time_font, fill=TEXT, anchor="rm")
+
+            if not is_last:
+                draw.line((PAD + 24, bottom, POSTER_WIDTH - PAD - 24, bottom), fill=DIVIDER, width=1)
 
     if overflow > 0:
         draw.text(
-            (PAD, rows_top + len(shown) * ROW_STEP + 8),
+            (POSTER_WIDTH / 2.0, table_bottom + 24),
             f"另有 {overflow} 名选手未列入本图",
             font=note_font,
             fill=MUTED,
-            anchor="la",
+            anchor="mm",
         )
 
+    # ---- Polished Footer ----
     footer_y = cursor
-    draw.line((PAD, footer_y + 18, POSTER_WIDTH - PAD, footer_y + 18), fill=CARD_BORDER, width=1)
+    mid_x = POSTER_WIDTH / 2.0
+    line_y = footer_y + 24
+    draw.line((PAD, line_y, mid_x - 24, line_y), fill=CARD_BORDER, width=1)
+    _draw_diamond(draw, mid_x, line_y, 6, ACCENT)
+    draw.line((mid_x + 24, line_y, POSTER_WIDTH - PAD, line_y), fill=CARD_BORDER, width=1)
     draw.text(
-        (POSTER_WIDTH / 2.0, footer_y + 48),
-        f"定向越野 · 赛事战报长图 · 生成时间 {_format_timestamp(time_source)}",
-        font=_font(21),
-        fill=MUTED,
+        (mid_x, footer_y + 58),
+        f"定向越野  ·  赛事战报长图  ·  生成时间 {_format_timestamp(time_source)}",
+        font=_font(20),
+        fill=SUBTLE,
         anchor="mm",
     )
 
