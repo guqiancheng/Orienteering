@@ -877,6 +877,10 @@ def generate_admin_event_poster(
                     values=heat_grid.values,
                     max_value=heat_grid.max_value,
                 )
+        outcome_counts: dict[str, int] = {}
+        for run in runs:
+            if run.outcome:
+                outcome_counts[run.outcome] = outcome_counts.get(run.outcome, 0) + 1
         png = render_event_poster(
             event_name=event.name,
             status=event.status,
@@ -889,6 +893,7 @@ def generate_admin_event_poster(
             valid_count=sum(run.outcome == "VALID" for run in runs),
             rows=_poster_rows(entries),
             track_heatmap=track_heatmap,
+            outcome_counts=outcome_counts,
         )
     return Response(content=png, media_type="image/png")
 
