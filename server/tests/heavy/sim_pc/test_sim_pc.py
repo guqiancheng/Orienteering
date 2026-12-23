@@ -40,40 +40,45 @@ def _write_csv(root: Path, rows: list[str] | None = None) -> None:
     (root / "results.csv").write_bytes(("\ufeff" + "\n".join(rows or CSV_ROWS) + "\n").encode("utf-8"))
 
 
-def _heat_banner(path: Path, width: int, height: int, offset: int) -> None:
+def _heat_banner(path: Path, width: int, height: int, offset: int, *, cells: bool = True) -> None:
     _chart_png(path, width, height, offset)
     with Image.open(path) as image:
         draw = ImageDraw.Draw(image)
-        left, top, right, bottom = evidence._heat_band()
-        draw.rectangle([left + 120, top + 60, right - 120, bottom - 60], fill=(166, 38, 170))
+        # Independent fixture matching the current 360px card and 24px inset.
+        draw.rounded_rectangle((40, 900, 1040, 1260), radius=20,
+                               fill=(16, 24, 40), outline=(38, 52, 78), width=2)
+        if cells:
+            draw.rectangle((184, 984, 896, 1176), fill=(166, 38, 170))
         image.save(path)
 
 
 def test_downloads_accepts_valid_bundle_and_rejects_tampering(tmp_path: Path) -> None:
     _write_csv(tmp_path)
-    _chart_png(tmp_path / "plain.png", 1080, 850, 40)
-    _heat_banner(tmp_path / "heat.png", 1080, 1250, 70)
+    _chart_png(tmp_path / "plain.png", 1080, 1800, 40)
+    _heat_banner(tmp_path / "heat.png", 1080, 2280, 70)
     evidence.downloads(tmp_path)
 
     _write_csv(tmp_path, [row.replace("180000", "180001") for row in CSV_ROWS])
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError) as failure:
         evidence.downloads(tmp_path)
+    assert 'row["effective_duration_ms"] == "180000"' in str(failure.traceback[-1].statement)
 
 
 def test_downloads_requires_heat_cells_only_in_heat_poster(tmp_path: Path) -> None:
     _write_csv(tmp_path)
-    _chart_png(tmp_path / "plain.png", 1080, 850, 40)
-    _heat_banner(tmp_path / "heat.png", 1080, 1250, 70)
+    _chart_png(tmp_path / "plain.png", 1080, 1800, 40)
+    _heat_banner(tmp_path / "heat.png", 1080, 2280, 70)
     evidence.downloads(tmp_path)
 
     # Heat poster without any heat cell in the card band is rejected.
-    _chart_png(tmp_path / "heat.png", 1080, 1250, 70)
-    with pytest.raises(AssertionError):
+    _heat_banner(tmp_path / "heat.png", 1080, 2280, 70, cells=False)
+    with pytest.raises(AssertionError, match="expected one heat card, found 0"):
         evidence.downloads(tmp_path)
 
     # Plain poster carrying heat cells must not pass either.
-    _heat_banner(tmp_path / "plain.png", 1080, 850, 40)
-    with pytest.raises(AssertionError):
+    _heat_banner(tmp_path / "heat.png", 1080, 2280, 70)
+    _heat_banner(tmp_path / "plain.png", 1080, 1800, 40)
+    with pytest.raises(AssertionError, match="plain poster must not draw heat cells"):
         evidence.downloads(tmp_path)
 
 
