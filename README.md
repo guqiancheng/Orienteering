@@ -25,7 +25,7 @@
 
 | 01 · 赛前布点 | 02 · 途中打卡 |
 | --- | --- |
-| ![图片制图编辑器中的校园底图与赛道](docs/images/showcase/08-image-course-editor.png) | ![Android 选手端的比赛界面](docs/images/showcase/09-mobile-race.png) |
+| ![图片制图编辑器中的成品图底图与待绑定路线点位](docs/images/showcase/08-image-course-editor.png) | ![Android 选手端的比赛界面](docs/images/showcase/09-mobile-race.png) |
 | **03 · 现场指挥** | **04 · 教练复盘** |
 | ![现场看板的赛事指标与冲线动态](docs/images/showcase/05-bento-telemetry.png) | ![教练分析台的多人轨迹、热区与分段数据](docs/images/showcase/03-coach-analysis.png) |
 
