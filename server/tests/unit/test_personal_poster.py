@@ -104,3 +104,63 @@ def test_training_poster_distinguishes_members_with_long_group():
     first = render_training_run_poster(**common, member_code="M108")
     second = render_training_run_poster(**common, member_code="M109")
     assert first != second
+
+
+@pytest.mark.parametrize("training", [False, True])
+@pytest.mark.parametrize("member_code", ["CLUB-ORIENTEERING-2026-001", "W" * 63 + "1"])
+def test_personal_poster_draws_full_long_member_code(monkeypatch, training, member_code):
+    drawn = []
+    original = ImageDraw.ImageDraw.text
+
+    def record(draw, xy, text, *args, **kwargs):
+        if text:
+            drawn.append((text, draw.textbbox(xy, text, font=kwargs.get("font"), anchor=kwargs.get("anchor"))))
+        return original(draw, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", record)
+    common = dict(event_name="赛事", player_name="选手", group_name="长" * 31, member_code=member_code)
+    if training:
+        data = render_training_run_poster(**common)
+        expected_detail = "纸质图 · GPS"
+    else:
+        data = render_athlete_run_poster(**common, status="ENDED", bib="12")
+        expected_detail = "#12"
+    texts = [text for text, _ in drawn]
+    start = next(i for i, text in enumerate(texts) if text.startswith("队员编号"))
+    target = "队员编号" + member_code
+    combined = ""
+    for text in texts[start:]:
+        combined += text.replace(" ", "")
+        if len(combined) >= len(target):
+            break
+    assert combined == target
+    assert expected_detail in texts
+    with Image.open(io.BytesIO(data)) as image:
+        image.load()
+        assert image.format == "PNG"
+        assert image.width == POSTER_WIDTH and image.height <= MAX_POSTER_HEIGHT
+        for left, top, right, bottom in (box for _, box in drawn):
+            assert 0 <= left <= right <= image.width
+            assert 0 <= top <= bottom <= image.height
+    for i, (_, (left, top, right, bottom)) in enumerate(drawn):
+        for _, (other_left, other_top, other_right, other_bottom) in drawn[i + 1 :]:
+            assert right <= other_left or other_right <= left or bottom <= other_top or other_bottom <= top
+
+
+@pytest.mark.parametrize("training", [False, True])
+def test_personal_poster_long_member_codes_remain_distinct_and_bounded(training):
+    common = dict(
+        event_name="赛事", player_name="选手", group_name="长" * 31,
+        controls=[PosterControlRow(i, "31", True) for i in range(200)], control_count=200,
+    )
+    render = render_training_run_poster if training else render_athlete_run_poster
+    if not training:
+        common.update(status="ENDED", bib="12")
+    first = render(**common, member_code="W" * 63 + "1")
+    second = render(**common, member_code="W" * 63 + "2")
+    assert first != second
+    for data in (first, second):
+        with Image.open(io.BytesIO(data)) as image:
+            image.load()
+            assert image.format == "PNG"
+            assert image.width == POSTER_WIDTH and image.height <= MAX_POSTER_HEIGHT
