@@ -11,7 +11,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.errors import ApiError
+from app.errors import ApiError
 from app.models import BaseImage, Checkpoint, Event
 from app.schemas import EventStatus, ImageMapMeta
 

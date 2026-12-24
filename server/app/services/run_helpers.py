@@ -11,7 +11,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import ColumnElement
 
-from app.api.errors import ApiError
+from app.errors import ApiError
 from app.models import Checkpoint, Event, PunchAttempt, Run
 
 #: A record counts as active for takeover while the player may still work on it.
