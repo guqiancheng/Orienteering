@@ -1,5 +1,6 @@
 ---
 name: better-motion
+disable-model-invocation: true
 description: Decides what should animate and builds it, with exact values for duration, easing, scale and distance and recipes for enters, exits, icon swaps, shared layout animation and drag.
 ---
 

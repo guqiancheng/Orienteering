@@ -1,5 +1,6 @@
 ---
 name: better-accessibility
+disable-model-invocation: true
 description: Reviews and fixes keyboard and focus behavior, ARIA, accessible names, forms, screen-reader announcements, motion and zoom against WCAG 2.2.
 ---
 

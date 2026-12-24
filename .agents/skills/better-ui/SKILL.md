@@ -1,5 +1,6 @@
 ---
 name: better-ui
+disable-model-invocation: true
 description: Polishes surfaces and icons with exact values for border radius, optical alignment, shadows and icon states.
 ---
 
