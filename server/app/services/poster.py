@@ -1397,7 +1397,9 @@ def _render_personal_poster(
     eyebrow: str,
     badge: str,
     badge_color: tuple[int, int, int],
-    metadata: str,
+    group_name: str | None,
+    identity_left: str,
+    identity_right: str,
     subtitle: str,
     tiles: Sequence[tuple[str, str]],
     controls: Sequence[PosterControlRow],
@@ -1412,7 +1414,7 @@ def _render_personal_poster(
     title_lines = _wrap_text(title_font, clean(event_name) or "未命名赛事", CONTENT_WIDTH - 16)
     hero_height = 128 + len(title_lines) * 86 + 96
     profile_y = hero_height + 24
-    tiles_y = profile_y + 166
+    tiles_y = profile_y + 220
     section_y = tiles_y + 360 + 48
     rows_top = section_y + 74
     row_step = 108
@@ -1438,7 +1440,7 @@ def _render_personal_poster(
     )
 
     draw.rounded_rectangle(
-        (PAD, profile_y, POSTER_WIDTH - PAD, profile_y + 142), radius=26, fill=CARD, outline=CARD_BORDER, width=2
+        (PAD, profile_y, POSTER_WIDTH - PAD, profile_y + 196), radius=26, fill=CARD, outline=CARD_BORDER, width=2
     )
     name_font = _font(40)
     name = primitives._ellipsize(name_font, clean(player_name) or "—", 700)
@@ -1449,11 +1451,21 @@ def _render_personal_poster(
     meta_font = _font(28)
     draw.text(
         (PAD + 28, profile_y + 105),
-        primitives._ellipsize(meta_font, clean(metadata), CONTENT_WIDTH - 56),
+        primitives._ellipsize(meta_font, clean(group_name or ""), CONTENT_WIDTH - 56),
         font=meta_font,
         fill=MUTED,
         anchor="lm",
     )
+    identity_width = (CONTENT_WIDTH - 88) / 2
+    for x, value in ((PAD + 28, identity_left), (POSTER_WIDTH / 2 + 16, identity_right)):
+        if value:
+            draw.text(
+                (x, profile_y + 159),
+                primitives._ellipsize(meta_font, clean(value), identity_width),
+                font=meta_font,
+                fill=MUTED,
+                anchor="lm",
+            )
 
     tile_width = (CONTENT_WIDTH - TILE_GAP) // 2
     value_font, label_font = _font(74), _font(30)
@@ -1553,9 +1565,9 @@ def render_athlete_run_poster(
         eyebrow="ATHLETE REPORT · 个人战报",
         badge=MODE_LABELS[mode],
         badge_color=MODE_BADGE_COLORS[mode],
-        metadata=" · ".join(
-            part for part in (f"#{bib}", group_name, f"队员编号 {member_code}" if member_code else None) if part
-        ),
+        group_name=group_name,
+        identity_left=f"#{bib}",
+        identity_right=f"队员编号 {member_code}" if member_code else "",
         subtitle=f"{STATUS_LABELS.get(status, status)} · 结束时间 {_format_timestamp(ended_at)}",
         tiles=(
             ("成绩", OUTCOME_LABELS.get(outcome or "", outcome or "未出分")),
@@ -1603,9 +1615,9 @@ def render_training_run_poster(
         eyebrow="TRAINING REPORT · 赛后训练战报",
         badge="训练",
         badge_color=MODE_BADGE_COLORS["MEMBER"],
-        metadata=" · ".join(
-            part for part in (group_name, f"队员编号 {member_code}" if member_code else None, "纸质图 · GPS") if part
-        ),
+        group_name=group_name,
+        identity_left=f"队员编号 {member_code}" if member_code else "",
+        identity_right="纸质图 · GPS",
         subtitle=f"{status_label} · 时间 {_format_timestamp(time_source)}",
         tiles=(
             ("结果", outcome_label),
