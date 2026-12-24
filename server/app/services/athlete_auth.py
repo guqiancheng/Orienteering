@@ -23,9 +23,9 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.errors import ApiError
 from app.config import Settings
 from app.db import utc_now_ms
+from app.errors import ApiError
 from app.models import Athlete
 from app.schemas import AthleteAdminResponse, AthleteResponse
 

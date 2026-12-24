@@ -25,7 +25,6 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.errors import ApiError
 from app.config import Settings
 from app.db import utc_now_ms
 from app.domain.geo import distance_wgs84_to_gcj02_m
@@ -36,6 +35,7 @@ from app.domain.scoring import (
     _evaluate_clock,
     score_run,
 )
+from app.errors import ApiError
 from app.models import Athlete, Checkpoint, Event, RunTrack, TrainingRun
 from app.schemas import (
     TrainingFinishRequest,
