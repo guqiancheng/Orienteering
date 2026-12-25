@@ -197,12 +197,14 @@ function Start-SimBackend {
         [string]$DbPath,
         [string]$PublicBaseUrl,
         [string]$AdminPassword,
+        [string]$AppSecretKey = '',
         [string]$LogPrefix
     )
+    $effectiveSecretKey = if ($AppSecretKey) { $AppSecretKey } else { [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N') }
     $envMap = @{
         DATA_DIR = $DataDir
         DATABASE_URL = 'sqlite:///' + ($DbPath -replace '\\', '/')
-        APP_SECRET_KEY = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+        APP_SECRET_KEY = $effectiveSecretKey
         CORS_ORIGINS = '*'
         ADMIN_PASSWORD = $AdminPassword
         PUBLIC_BASE_URL = $PublicBaseUrl
@@ -736,6 +738,7 @@ try {
     $baseUrl = "http://${lanIp}:18663"
 
     $chainAdminPassword = [guid]::NewGuid().ToString('N')
+    $chainSecretKey = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
     if ($chainMode) {
         if ($ChainPhase -eq 'A1') {
             if (-not $serialA) { throw 'D02 chain phase A1 requires device A serial' }
@@ -747,6 +750,7 @@ try {
                 commit = $commit
                 mode = $Mode
                 admin_password = $chainAdminPassword
+                app_secret_key = $chainSecretKey
                 base_url = $baseUrl
                 serial_a = $serialA
                 serial_b = $serialB
@@ -775,6 +779,8 @@ try {
                 if ([string]$chainState.serial_b -eq [string]$chainState.serial_a) { throw 'D02 chain devices A/B must be distinct' }
             }
             $chainAdminPassword = [string]$chainState.admin_password
+            if (-not [string]$chainState.app_secret_key) { throw 'D02 chain state missing app_secret_key; restart chain from A1' }
+            $chainSecretKey = [string]$chainState.app_secret_key
         }
     }
 
@@ -818,7 +824,7 @@ try {
                     $null = Save-SimDeviceState -Serial $roleSerial -Role $role -Path $roleState
                 }
             }
-            $backend = Start-SimBackend -Python $python -ServerDir $serverDir -DataDir $dataDir -DbPath $dbPath -PublicBaseUrl $baseUrl -AdminPassword $adminPassword -LogPrefix (Join-Path $scenarioDir ('backend-' + $(if ($ChainPhase) { $ChainPhase } else { 'run' })))
+            $backend = Start-SimBackend -Python $python -ServerDir $serverDir -DataDir $dataDir -DbPath $dbPath -PublicBaseUrl $baseUrl -AdminPassword $adminPassword -AppSecretKey $(if ($chainMode) { $chainSecretKey } else { '' }) -LogPrefix (Join-Path $scenarioDir ('backend-' + $(if ($ChainPhase) { $ChainPhase } else { 'run' })))
             if (-not (Wait-BackendHealth -Url "http://127.0.0.1:18663" -TimeoutSec 45)) {
                 throw 'Backend did not become healthy'
             }
