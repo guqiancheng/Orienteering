@@ -1257,7 +1257,10 @@ async function scenarioD02Phase(
       chain_id: chainId, eventId: seed.eventId, eventName: seed.eventName, runId, originalName, originalBib,
       code, oldSegmentKey: oldUpload.segmentKey, oldSegmentSha: oldUpload.sha256, oldAttemptId: oldState.attempts[0].id, state1,
     };
-    writeJson(statePath, chainState);
+    // Keep the one-time takeover code unredacted only in the internal A1->B handoff file;
+    // phase B overwrites chain-state.json via writeJson after redemption so it is redacted at rest.
+    mkdirSync(path.dirname(statePath), { recursive: true });
+    writeFileSync(statePath, JSON.stringify(chainState, null, 2) + '\n', 'utf8');
     stopLocationFeed(device.serial);
     await collectDeviceEvidence(device.serial, 'A', ctx.dir, 'd02-phase-A1');
     ctx.completed.push('M12');
@@ -1276,6 +1279,7 @@ async function scenarioD02Phase(
   const state = JSON.parse(readFileSync(statePath, 'utf8')) as D02ChainState;
   assertTrue(state.chain_id === chainId && state.state1 && Number(state.runId) > 0, 'D02 chain state invalid');
   if (phase === 'B') {
+    assertTrue(/^\d{6}$/.test(String(state.code ?? '')), 'D02 chain takeover code missing or redacted before phase B');
     const photo1 = photoFixture(ctx, 'A7');
     const photo2 = photoFixture(ctx, 'T4');
     await redeemTakeoverCode(device.handle.page, state.code);
