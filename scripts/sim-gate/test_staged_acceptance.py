@@ -1587,6 +1587,46 @@ class StagedAcceptanceTests(StagedFixture):
                 self.assertEqual(dup["capabilities"]["real_device"]["status"], "BLOCKED_ENV")
                 self.assertTrue(any("serials must be distinct" in b for b in dup["capabilities"]["real_device"]["blockers"]))
 
+    def test_business_feasibility_build_binding_validation(self):
+        base_checks = {k: True for k in ("real_mobile_client", "scan", "location", "takeover", "isolation")}
+        # schema_version=2 without verified build_binding must stay BLOCKED_ENV.
+        missing_bb = {
+            "android_emulator": {
+                "schema_version": 2,
+                "evidence_kind": "business_feasibility",
+                "status": "PASS",
+                "candidate_commit": COMMIT,
+                "checks": base_checks,
+            }
+        }
+        res_missing = staged._evaluate_business_feasibility("android_emulator", missing_bb["android_emulator"], COMMIT)
+        self.assertEqual(res_missing["status"], "BLOCKED_ENV")
+        self.assertTrue(any("build_binding" in b for b in res_missing["blockers"]))
+
+        # Commit mismatch inside build_binding must stay BLOCKED_ENV.
+        wrong_bb = {
+            "schema_version": 2,
+            "evidence_kind": "business_feasibility",
+            "status": "PASS",
+            "candidate_commit": COMMIT,
+            "checks": base_checks,
+            "build_binding": {
+                "verified": True,
+                "candidate_commit": OTHER_COMMIT,
+                "sim_debug_apk_sha256": "1" * 64,
+                "location_apk_sha256": "2" * 64,
+            },
+        }
+        res_wrong = staged._evaluate_business_feasibility("android_emulator", wrong_bb, COMMIT)
+        self.assertEqual(res_wrong["status"], "BLOCKED_ENV")
+        self.assertTrue(any("build_binding commit" in b for b in res_wrong["blockers"]))
+
+        # Verified matching build_binding passes.
+        good_bb = copy.deepcopy(wrong_bb)
+        good_bb["build_binding"]["candidate_commit"] = COMMIT
+        res_good = staged._evaluate_business_feasibility("android_emulator", good_bb, COMMIT)
+        self.assertEqual(res_good["status"], "PASS")
+
     def test_cli_exit_codes_and_legacy_command(self):
         self.make_batch()
         self.submit_all()

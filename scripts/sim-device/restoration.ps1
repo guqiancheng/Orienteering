@@ -17,6 +17,38 @@ function Normalize-SimAppOpMode {
     return $Mode
 }
 
+function Get-SimSsruVipState {
+    param([Parameter(Mandatory = $true)][string]$Serial)
+    $ssruProbe = (Invoke-SimAdbShell $Serial 'cmd ssru help' -AllowFail).Output
+    $supported = ($ssruProbe -match 'set-vip')
+    $state = [ordered]@{ supported = [bool]$supported; sim = $null; location = $null; parse_ok = $true; raw = '' }
+    if (-not $supported) { return $state }
+    $dumpRes = Invoke-SimAdbShell $Serial 'cmd ssru dump' -AllowFail
+    $dumpText = $dumpRes.Output
+    $state.raw = $dumpText
+    if ($dumpRes.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($dumpText)) {
+        $state.parse_ok = $false
+        $state.sim = 'unknown'
+        $state.location = 'unknown'
+        return $state
+    }
+    $hasVipSection = ($dumpText -match '(?im)\bvip\b\s*[:\[]|vip\s+list|vip\s+apps|vip\s+packages')
+    foreach ($key in @('sim', 'location')) {
+        $pkg = if ($key -eq 'sim') { $script:SimPackageName } else { $script:SimLocationPackageName }
+        if ($dumpText -match "(?i)$([regex]::Escape($pkg)).{0,80}\bvip\b\s*[:=]\s*(true|false|1|0)") {
+            $state[$key] = ($Matches[1] -in @('true', '1'))
+        } elseif ($dumpText -match "(?i)\bvip\b.{0,40}$([regex]::Escape($pkg))") {
+            $state[$key] = $true
+        } elseif ($hasVipSection) {
+            $state[$key] = $false
+        } else {
+            $state[$key] = 'unknown'
+            $state.parse_ok = $false
+        }
+    }
+    return $state
+}
+
 function Save-SimDeviceState {
     param([string]$Serial, [string]$Role, [string]$Path)
     $apps = @{}
@@ -61,24 +93,18 @@ function Save-SimDeviceState {
             }
         }
     }
-    $ssruProbe = (Invoke-SimAdbShell $Serial 'cmd ssru help' -AllowFail).Output
-    $ssruSupported = ($ssruProbe -match 'set-vip')
-    $ssruState = [ordered]@{ supported = [bool]$ssruSupported; sim = $null; location = $null }
-    if ($ssruSupported) {
-        $ssruDump = (Invoke-SimAdbShell $Serial 'cmd ssru dump' -AllowFail).Output
+    $ssruState = Get-SimSsruVipState -Serial $Serial
+    $state.ssru_vip = $ssruState
+    $ssruUnknown = $false
+    if ($ssruState.supported -eq $true) {
         foreach ($key in @('sim', 'location')) {
             $pkg = if ($key -eq 'sim') { $script:SimPackageName } else { $script:SimLocationPackageName }
-            if ($ssruDump -match "(?i)$([regex]::Escape($pkg)).{0,80}\bvip\b\s*[:=]\s*(true|false|1|0)") {
-                $ssruState[$key] = ($Matches[1] -in @('true', '1'))
-            } elseif ($ssruDump -match "(?i)\bvip\b.{0,40}$([regex]::Escape($pkg))") {
-                $ssruState[$key] = $true
-            } else {
-                $ssruState[$key] = $false
+            if ($apps[$pkg] -eq $true -and $ssruState[$key] -notin @($true, $false)) {
+                $ssruUnknown = $true
             }
         }
     }
-    $state.ssru_vip = $ssruState
-    if ($state.appops.Values -contains 'unknown' -or $state.location_enabled -notin @('true','false') -or
+    if ($ssruUnknown -or $state.appops.Values -contains 'unknown' -or $state.location_enabled -notin @('true','false') -or
         $null -eq $state.network.mobile_data -or $null -eq $state.network.airplane_mode_on -or $null -eq $state.network.wifi_on -or
         $null -eq $state.power.battery.usb_powered -or $state.power.battery.raw -match 'UPDATES STOPPED') {
         throw "Incomplete or simulated baseline for $Role"
@@ -282,11 +308,20 @@ function Restore-SimDeviceState {
         foreach ($key in @('sim', 'location')) {
             $pkg = if ($key -eq 'sim') { $script:SimPackageName } else { $script:SimLocationPackageName }
             if ($state.installed.$pkg -eq $false) { continue }
-            $wantVip = [bool]$state.ssru_vip.$key
+            $wantRaw = $state.ssru_vip.$key
+            if ($wantRaw -notin @($true, $false)) {
+                $steps += [ordered]@{ step = "ssru_vip:$key"; ok = $false; expected = $wantRaw; actual = 'unknown'; detail = 'saved ssru VIP baseline is unknown' }
+                $blockers += "ssru_vip_restore_failed:$key"
+                continue
+            }
+            $wantVip = [bool]$wantRaw
             $valStr = if ($wantVip) { 'true' } else { 'false' }
             $ssruRes = Invoke-SimAdbShell -Serial $Serial -Command "cmd ssru set-vip 0 $pkg $valStr" -AllowFail
-            $ssruOk = ($ssruRes.ExitCode -eq 0 -and $ssruRes.Output -match "VIP status set to $valStr")
-            $steps += [ordered]@{ step = "ssru_vip:$key"; ok = $ssruOk; expected = $wantVip; detail = $ssruRes.Output.Trim() }
+            Start-Sleep -Milliseconds 200
+            $afterVipState = Get-SimSsruVipState -Serial $Serial
+            $actualVip = $afterVipState.$key
+            $ssruOk = ($ssruRes.ExitCode -eq 0 -and $actualVip -is [bool] -and $actualVip -eq $wantVip)
+            $steps += [ordered]@{ step = "ssru_vip:$key"; ok = $ssruOk; expected = $wantVip; actual = $actualVip; cmd_exit = $ssruRes.ExitCode; detail = $ssruRes.Output.Trim() }
             if (-not $ssruOk) { $blockers += "ssru_vip_restore_failed:$key" }
         }
     }

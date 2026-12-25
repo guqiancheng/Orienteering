@@ -3178,6 +3178,19 @@ def _evaluate_business_feasibility(
         missing = [key for key in required_checks if raw_checks.get(key) is not True]
         if missing:
             blockers.append("business feasibility checks not passed: " + ", ".join(missing))
+        build_binding = evidence.get("build_binding")
+        require_binding = isinstance(build_binding, dict) or int(evidence.get("schema_version") or 0) >= 2
+        if require_binding:
+            if not isinstance(build_binding, dict) or build_binding.get("verified") is not True:
+                blockers.append("business feasibility build_binding is missing or not verified")
+            else:
+                bb_commit = str(build_binding.get("candidate_commit", "")).strip()
+                if not _SHA_RE.match(bb_commit) or (candidate_commit and bb_commit != candidate_commit):
+                    blockers.append(f"business feasibility build_binding commit {bb_commit!r} does not match candidate {candidate_commit!r}")
+                for key in ("sim_debug_apk_sha256", "location_apk_sha256"):
+                    val = str(build_binding.get(key, "")).lower()
+                    if not _SHA256_RE.match(val):
+                        blockers.append(f"business feasibility build_binding {key} must be a sha256")
     return {
         "status": "PASS" if not blockers else "BLOCKED_ENV",
         "evidence_kind": "business_feasibility",

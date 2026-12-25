@@ -417,9 +417,14 @@ async function scenarioD01(
   assertTrue(scanned === seed.joinCode, `scanned code ${scanned} != ${seed.joinCode}`);
   await completeJoin(a.handle.page);
 
-  // B: lightweight registration through the same join UI.
-  await b.handle.page.goto(`${ctx.baseUrl ? 'http://localhost' : 'http://localhost'}/join`);
-  await joinLightweight(b.handle.page, seed.joinCode, '轻量乙');
+  // B: real QR scan + lightweight registration through the same join UI so endpoint B
+  // directly proves its own scan capability (not only device A).
+  await b.handle.page.goto('http://localhost/join');
+  const scannedB = await scanJoinQr(b.handle.page, qrDataUrl);
+  assertTrue(scannedB === seed.joinCode, `B scanned code ${scannedB} != ${seed.joinCode}`);
+  const bScanCounters = await mediaCounters(b.handle.page);
+  assertTrue(bScanCounters.scans >= 1, `B scan counter expected >= 1, got ${bScanCounters.scans}`);
+  await completeJoin(b.handle.page, '轻量乙');
 
   const runs0 = await waitDb(db, 'two registered runs', 'SELECT * FROM runs WHERE event_id = ? ORDER BY id', [seed.eventId], (rows) => (rows.length === 2 ? rows : null));
   const runA = runs0.find((row) => row.entry_mode === 'MEMBER')!;
@@ -520,10 +525,15 @@ async function scenarioD01(
   const endpointA = process.env.SIM_ENDPOINT_TYPE_A || 'real_device';
   const endpointB = process.env.SIM_ENDPOINT_TYPE_B || 'real_device';
   const realBInstallVerified = endpointB === 'real_device';
+  const endpointBChecks = {
+    real_mobile_client: true,
+    scan: scannedB === seed.joinCode && bScanCounters.scans >= 1,
+    location: attemptsB.length === 2 && attemptsB.every((row) => row.gps_pass === 1),
+  };
   return {
     assertion_ids: ['F01', 'F02', 'M03', 'M04', 'M05'],
     checks: [
-      { id: 'F01', ok: true, evidence: `dual-endpoint business driven over CDP (A=${endpointA}, B=${endpointB}); real_b_install_verified=${realBInstallVerified}` },
+      { id: 'F01', ok: true, evidence: `dual-endpoint business driven over CDP (A=${endpointA}, B=${endpointB}); real_b_install_verified=${realBInstallVerified}; b_scan=${endpointBChecks.scan}` },
       { id: 'F02', ok: true, evidence: `A TrackRecorderService active, segment ${segA}` },
       { id: 'M03', ok: true, evidence: `both runs uploaded/ready: ${runA.id}, ${runB.id}` },
       { id: 'M04', ok: true, evidence: `bibs ${runA.bib}/${runB.bib}; member group ${runA.group_name_snapshot}` },
@@ -531,6 +541,7 @@ async function scenarioD01(
     ],
     details: {
       endpoints: { A: endpointA, B: endpointB, real_b_install_verified: realBInstallVerified },
+      endpoint_b_checks: endpointBChecks,
       leaderboard: board.entries, notificationId: 21586, eventEnd: ended,
       eventId: seed.eventId,
       runA: finalA,
@@ -651,6 +662,10 @@ async function scenarioD02(
   await stopLocationFeed(b.serial);
 
   await verifyD02AccountIsolation(ctx, a, seed.eventName, originalName);
+  const endpointBChecks = {
+    takeover: Number(runAfter.token_version) >= 2 && attempts.length === 2 && tracks.length === 2 && firstPrefix !== secondPrefix,
+    isolation: true,
+  };
 
   return {
     assertion_ids: ['M08', 'M09', 'M12', 'M13', 'M14'],
@@ -661,7 +676,7 @@ async function scenarioD02(
       { id: 'M08', ok: true, evidence: 'logout cleared active credentials; return-home/resume verified separately' },
       { id: 'M09', ok: true, evidence: 'owner history visible after re-login; other account cannot see owner history' },
     ],
-    details: { eventId: seed.eventId, runId, offlineProof, onlineProof, segB, oldSegmentKey, oldSegmentSha, attempts: attempts.length, tracks: tracks.length },
+    details: { eventId: seed.eventId, runId, offlineProof, onlineProof, segB, oldSegmentKey, oldSegmentSha, attempts: attempts.length, tracks: tracks.length, endpoint_b_checks: endpointBChecks },
   };
 }
 
@@ -1603,7 +1618,7 @@ async function scenarioD05(
   const pidCold = launchSimApp(a.serial);
   await deviceDelay(1500);
   await a.handle.close();
-  const aCold = await openSimDevice('A');
+  const aCold = await openSimDevice(a.role);
   await installMediaInput(aCold.page);
   // App restores the same race view and starts a new segment.
   await aCold.page.getByRole('heading', { name: /第 \d+ 点/ }).waitFor({ state: 'visible', timeout: 30_000 });
@@ -1623,7 +1638,7 @@ async function scenarioD05(
   ctx.completed.push('F10');
   await aCold.close();
   const candidateId = await removeRecentTask(a.serial);
-  const reopened = await openSimDevice('A');
+  const reopened = await openSimDevice(a.role);
   const connectionTimeline: Record<string, unknown>[] = [];
   let firstPageCloseRecorded = false;
   const connectionEvent = (event: string, extra: Record<string, unknown> = {}) => {
@@ -1761,7 +1776,7 @@ async function scenarioD05(
   const merged = tracks.length >= 2 && oldInReplay && expected.length > 1;
 
   await stopLocationFeed(a.serial);
-  await collectDeviceEvidence(a.serial, 'A', ctx.dir, 'd05-end');
+  await collectDeviceEvidence(a.serial, a.role, ctx.dir, 'd05-end');
   return {
     assertion_ids: ['F10', 'F11', 'F12', 'F20'],
     checks: [

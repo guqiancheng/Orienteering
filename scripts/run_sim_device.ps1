@@ -415,11 +415,35 @@ try {
         $apkLocation = Join-Path $src 'tools\sim-location\app\build\outputs\apk\debug\app-debug.apk'
     }
     if (-not (Test-Path $apkSim) -or -not (Test-Path $apkLocation)) { throw 'Built APKs not found' }
+    $actualSimSha = (Get-SimFileSha256 -Path $apkSim).ToLowerInvariant()
+    $actualLocSha = (Get-SimFileSha256 -Path $apkLocation).ToLowerInvariant()
+    $verifiedAgainstBatch = $false
+    $bindingSource = ''
+    if ($usingFixedApks -and $BatchDir) {
+        $batchBindPath = Join-Path ([IO.Path]::GetFullPath($BatchDir)) 'batch.json'
+        if (Test-Path -LiteralPath $batchBindPath) {
+            $batchBind = Get-Content -LiteralPath $batchBindPath -Encoding UTF8 -Raw | ConvertFrom-Json
+            if ($batchBind.candidate -and $batchBind.candidate.commit -and ([string]$batchBind.candidate.commit -ne $commit)) {
+                throw "Fixed APK batch candidate mismatch: batch=$($batchBind.candidate.commit) != run=$commit"
+            }
+            if ($batchBind.build -and $batchBind.build.status -eq 'fixed' -and $batchBind.build.test_build) {
+                $expSim = ([string]$batchBind.build.test_build.sim_debug_apk_sha256).ToLowerInvariant()
+                $expLoc = ([string]$batchBind.build.test_build.location_apk_sha256).ToLowerInvariant()
+                if (-not $expSim -or -not $expLoc -or $actualSimSha -ne $expSim -or $actualLocSha -ne $expLoc) {
+                    throw "Fixed APK SHA-256 mismatch against batch binding: sim=$actualSimSha(exp $expSim) loc=$actualLocSha(exp $expLoc)"
+                }
+                $verifiedAgainstBatch = $true
+                $bindingSource = $batchBindPath
+            }
+        }
+    }
     $summary.build = [ordered]@{
         source = $(if ($usingFixedApks) { 'fixed_binding' } else { 'built_from_commit' })
-        sim_debug_apk_sha256 = (Get-SimFileSha256 -Path $apkSim).ToLowerInvariant()
-        location_apk_sha256 = (Get-SimFileSha256 -Path $apkLocation).ToLowerInvariant()
+        sim_debug_apk_sha256 = $actualSimSha
+        location_apk_sha256 = $actualLocSha
         commit = $commit
+        verified_against_batch = $verifiedAgainstBatch
+        binding_source = $bindingSource
     }
     $python = Join-Path $serverDir '.venv\Scripts\python.exe'
 
