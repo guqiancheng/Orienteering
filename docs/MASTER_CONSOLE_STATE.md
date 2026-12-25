@@ -27,6 +27,7 @@
   27. `ARCH-SERVICE-IMPORT` R1 — worktree `C:/Users/Administrator/.codex/worktrees/arch-service-import/Orienteering`（HEAD `c7e6430`，clean）、分支 `codex/arch-service-import`、收件箱 `docs/reviews/inbox/ARCH-SERVICE-IMPORT-R1-Helium-025946.md`（快速合入 `1fbb15d`，待清理）。
   28. `ARCH-HISTORY-REUSE` R1 — worktree `C:/Users/Administrator/.codex/worktrees/arch-history-reuse/Orienteering`（HEAD `9956aa4`，clean）、分支 `codex/arch-history-reuse`、收件箱 `docs/reviews/inbox/ARCH-HISTORY-REUSE-R1-Neon-124710.md`（快速合入 `56a135c`，待清理）。
   29. `ARCH-TEST-BE-GAPS` R2 — worktree `C:/Users/Administrator/.codex/worktrees/arch-test-be-gaps/Orienteering`（HEAD `45b25a0`，clean）、分支 `codex/arch-test-be-gaps`、收件箱 `docs/reviews/inbox/ARCH-TEST-BE-GAPS-R2-Codex-134315.md`（快速合入 `76e857e`，待清理）。
+  30. `ARCH-WEB-HISTORY-CALC` R1 — worktree `C:/Users/Administrator/.codex/worktrees/arch-web-history-calc/Orienteering`（HEAD `604856f`，clean）、分支 `codex/arch-web-history-calc`、收件箱 `docs/reviews/inbox/ARCH-WEB-HISTORY-CALC-R1-Helium-143509.md`（快速合入 `cc4eb7b`，待清理）。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
