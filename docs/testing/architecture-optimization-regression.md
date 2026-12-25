@@ -62,3 +62,76 @@
 - 对 `56a135c`，在隔离副本恢复候选的历史测试和恢复接口，再仅逆向 `event_admin.py` 的该任务补丁，保留后续历史补测和 `db.refresh(event)`；运行 `test_web_upgrade_w3_backend.py`、`test_v2_history_backend.py`、`test_v21_events_lifecycle.py`：23 passed、1 failed。失败为保留的复用测试要求排名函数调用 1 次，旧实现实际调用 3 次；保留的并发快照和恢复测试位于通过项。因原任务自身测试同时断言其优化行为，完整单项回退必须处理测试依赖；本次未改断言、未联动撤回，不能宣称独立回退通过。R1 记录的先逆向后续补测再逆向历史任务仍只是文本演练，不能代替该结果。
 - 空闲于本任务其他测试后再次顺序运行 `pytest tests/heavy/test_g28_analysis_perf.py` 三次：p95 分别 1172.02、1173.65、1169.88 ms，SQLite 原生峰值均 8.55 MiB，三次退出 0；原始样本见 `g28-1 .log` 至 `g28-3 .log`。未控制机器上其他进程，此为候选观察，不是前后对照或正式 Gate。
 - **仍未完成**：时间/随机、ZIP、XML、PNG 归一化产品输出对照，完整权限矩阵和前后并发快照对照、浏览器场景、旧状态回读、典型及近 50 人历史详情冷/热对照、首屏网络/交互采样、兼容 JDK 下 Android 构建，以及各回退的完整行为验证。当前 56a135c 保留测试后的依赖失败和删除旧测试失败需在正式回退决策中处理；不可借本报告修改断言或联动撤回。上述缺口及全量测试、ruff 失败继续阻断收口。
+
+
+## R3 补充核验与证据矩阵（2026-12-25）
+
+- **轮次与授权**：ARCH-REGRESSION / R3 修复（采纳报告 `ARCH-REGRESSION-R2-Codex-150559.md`，前序开发 `c71b70827a4719222901c290d29eaddc2bad30e1`）。仅获批方案 **A1–A4**，写入范围仅限本文件；方案 **B1–B6 未批准**，未修改产品实现、CSS、测试、断言、Ruff/Gradle 配置、共享契约或任务表。
+- **固定对照**：优化前基线 `7d7dc88dd70f54ca9d3e7343993e52adbb73339f`；集成产品候选 `94ce73a6416fa5bd5d0aeb4bc1296d299845aa17`。R1、R2 文档提交不作为产品输入。
+- **隔离根目录**：`C:/Users/Administrator/.codex/tmp/arch-regression-r3/`（复用 R1/R2 锁依赖与归档副本，临时 DB、数据目录与输出均位于仓库外，未触碰真实数据或凭据）。
+- **当前结论：阻断收口**，`formal_signoff=false`，不替代任何正式 Gate。
+
+### A1. 构建、既有问题与退出码复核
+
+| 检查项 | 环境 / 命令摘要 | 实际结果与退出码 | 归属与阻断状态 |
+| --- | --- | --- | --- |
+| Android `cap sync` | JDK 21 (`C:\Users\Administrator\.jdks\ms-21.0.10`，本机无 JDK 17；Gradle 8.7 兼容) + `pnpm exec cap sync android` | `SYNC_EXIT=0`（4 个插件同步完成） | 已打通同步步骤，无代码改动 |
+| Android `assembleDebug` | JDK 21 + Android SDK + `GRADLE_USER_HOME` 复用 R2 Gradle 8.7，`.\gradlew.bat assembleDebug --no-daemon` | `BUILD_EXIT=1`（9 actionable tasks executed）；在 `:app:checkDebugAarMetadata` 失败：`Dependency verification failed for configuration ':app:debugRuntimeClasspath' — One artifact failed verification: kotlin-bom-1.8.22.pom (org.jetbrains.kotlin:kotlin-bom:1.8.22) from repository MavenRepo` | 切换 JDK 21 已消除 R2 的 class 69 报错；新暴露 `gradle/verification-metadata.xml` 校验缺口（属既有配置问题，本次未改）。**G29 仍阻断** |
+| 前端全量 `pnpm test` | 沿用 R1/R2 同环境日志（未改源码） | 基线 `967 passed / 1 failed`（EXIT 1）；候选 `979 passed / 1 failed`（EXIT 1）；同一 `webUiPrimitives.test.tsx` 悬停断言（期望 `translateY(-2px)`，实际 `-1px`） | 基线既有问题，本次不改实现或断言；**阻断收口** |
+| 后端 `ruff check .` | 沿用 R2 JSON 归一化比对 | 基线与候选各 **13 项**（相对路径、规则与消息完全相同，EXIT 1） | 基线既有问题；**阻断收口** |
+
+### A2. 归一化基线 vs 候选对照矩阵
+
+脚本 `arch-regression-r3/run_matrix.py` 与 `check_poster_restore.py` 在相同解释器、依赖与确定性夹具下分别运行两版（原始输出留于 `cmp-baseline.json`、`cmp-candidate.json`、`poster-restore-base.log`、`poster-restore-cand.log`）。
+
+**归一化规则**：对 `generated_at` / `server_time` / `created_at` / `updated_at` / `published_at` / `ended_at` / `deleted_at` / `exported_at` / `token` / `access_token` / `expires_at` 统一置为 `<NORM_TS_OR_TOKEN>`；对 UUID 字段置为 `<NORM_UUID>`；浮点数 `round(x, 6)`；JSON 对象键排序并保留数组次序。
+
+| 对照维度 | 基线 `7d7dc88` | 候选 `94ce73a` | 判定与首个差异 / 影响 |
+| --- | --- | --- | --- |
+| 服务逐进程独立导入（26 个模块） | **6 失败**（`analysis`、`athlete_auth`、`event_helpers`、`run_helpers`、`training`、`verification`） | **0 失败**（26/26 通过） | 预期结构修复（1B 解除循环导入） |
+| OpenAPI 规范（键排序语义对照） | 80 paths，SHA-256 `f153ef8b12791b1b933722a12228f26715d93ab815095dd0cde8e7f6a82a2408` | 80 paths，同 SHA-256 | **EQUAL**（无公开契约漂移） |
+| 历史详情 JSON（空赛） | HTTP 200 | HTTP 200，归一化全文相等 | **EQUAL** |
+| 历史详情 JSON（12 人 6 点：并列、核准用时、弃权、DNF、无开机信息、缺点、部分分段） | HTTP 200，`17,996 B` | HTTP 200，`17,996 B`，归一化全文相等 | **EQUAL** |
+| 全员 CSV 导出（`/history/export.csv`，含中文/引号/换行/`=+-@` 公式前缀） | HTTP 200，BOM=True，`2,043 B`，SHA-256 `652b898338e3380362fed381ba41cf3c6592e9429017631bcf86c9dbc9378032` | 完全一致 | **EQUAL**（含 BOM 与转义逐字节一致） |
+| 战报 PNG（无热力图 / 含热力图，`POST /poster`） | 均为 `200`，`1080×1876 RGB`，`141,640 B`，像素 SHA-256 `d08a5ad540a818e5c7bfd2800f33d564180d7d9cdf134a2c18cdf86d1cd63e63` | 完全一致 | **EQUAL**（像素级等价） |
+| 权限与错误码矩阵（历史 401/403/`409 EVENT_NOT_ENDED`/404；删除轨迹 401/`403 ADMIN_PASSWORD_INVALID`/200 幂等/404） | 全部匹配 | 全部匹配 | **EQUAL** |
+| 并发读快照与后续请求可见性 | 请求间更新事件名：`海报快照测试` → `海报快照测试-已改` | 完全一致 | **EQUAL** |
+| 软删除草稿恢复生命周期（`DELETE` → `POST /restore` → `GET`） | `del:200` / **`res:404`** / `match:false` | `del:200` / **`res:200`** / `deleted_at:null` / `match:true` | **预期行为修复（`76e857e`）**：基线缺 `db.refresh(event)` 导致恢复后读回 404；候选修复一致 |
+| 产物 ZIP 时间戳/XML 结构、真实浏览器 GPX/场景与旧客户端持久状态回读 | 未执行完整真实端到端 | 未执行完整真实端到端 | **未完成（阻断综合等价签收）**：隔离环境无 Playwright/CDP 自动化驱动；仅完成 GPX jsdom 解析与 `run_matrix.py` 内存演示 |
+
+### A3. 方案 §9 性能与字节交替采样
+
+历史详情使用 `run_perf.py`（`perf/summary.json`），在同机、同 SQLite 库与同依赖下按奇偶轮次交替运行基线与候选：每组 **10 轮冷请求（每轮独立新进程首次请求）× 每轮 30 次热请求（合计 300 热样本，预热 3 次后采样）**。
+
+| 场景 | 版本 | 响应字节 | SQL 次数 | 排名调用 (`state.rank_leaderboard`) | 分段解析 (`run_leg_durations`) | 冷请求 median / p95 (ms) | 热请求 median / p95 (ms) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 典型 12 人 / 6 点 | 基线 `7d7dc88` | 17,996 | 5 | 3 | 24 | 99.966 / 103.877 | 4.319 / 5.010 |
+| 典型 12 人 / 6 点 | 候选 `94ce73a` | 17,996 | 5 | **1** | **12** | 99.243 / 114.492 | 4.178 / 4.808 (-3.3% / -4.0%) |
+| 近 50 人（48 人 / 10 点） | 基线 `7d7dc88` | 83,398 | 5 | 3 | 96 | 104.114 / 108.663 | 8.166 / 8.697 |
+| 近 50 人（48 人 / 10 点） | 候选 `94ce73a` | 83,398 | 5 | **1** | **48** | 103.728 / 108.553 | 7.596 / 8.186 (-7.0% / -5.9%) |
+
+- **判断口径**：行为等价、响应字节一致、SQL 次数无新增（恒为 5），重复调用确定性消除（排名 `3→1`，分段 `2N→N`）。冷请求受进程与首次连接开销主导，小样本尾部分位波动在噪声内；热请求中位数呈现小幅一致下降（12 人 `-3.3%`，48 人 `-7.0%`），不宣称达成 20% 假设。
+- **Web 生产构建 `dist-web` 压缩字节对照**（`web-bundle-diff.log`，`gzip` level 6）：基线总计 `1,874,684 B raw / 565,630 B gzip` → 候选 `1,874,732 B raw / 565,731 B gzip`（**`+48 B raw / +101 B gzip`**，仅 `MapStudioPage` +48/+77、`routes` 0/+22，其余 11 个分包原始字节完全一致）。真实浏览器登录后首屏请求清单与可交互时间（TTI）因缺浏览器自动化驱动**未测**，不得以构建总量替代。
+- **G28 原冻结判据不变**：沿用 R2 三次顺序采样观察（p95 `1172.02 / 1173.65 / 1169.88 ms`，SQLite 原生峰值 `8.55 MiB`，阈值 `<1500 ms / <64 MiB`），非正式 Gate 签收。
+
+### A4. 六项合入独立回退演练矩阵
+
+均在仓库外从固定候选 `94ce73a` 建立的独立副本验证，不修改主线。
+
+| 合入提交 | 回退方式 | 补丁可逆性 | 实测结果与日志 | 业务等价性 / 优化指标变化 / 测试依赖 |
+| --- | --- | --- | --- | --- |
+| `1fbb15d`（服务导入） | 完整逆向该合入 | 可逆 | R2 选测 17 passed；R3 逐进程导入 26 模块 **`TOTAL=26 FAIL=6`**（`rb-1fbb15d-imports.log`） | 精准复现 `analysis`/`athlete_auth`/`event_helpers`/`run_helpers`/`training`/`verification` 6 个循环导入；结构依赖回归，业务入口 `app.api`/`app.main` 仍可导入 |
+| `56a135c`（历史复用） | 仅逆向 `event_admin.py` 实现，保留下游补测与 `db.refresh(event)` | 文本与 `76e857e` 共享测试文件，不能整提交盲撤 | R2 `rollback-history.log`：**`1 failed, 23 passed`**（EXIT 1），失败为 `test_history_per_run_splits_reuses_leg_stats_parsing` | 业务结果与并发快照通过；失败源于保留的复用测试断言排名调用 1 次、旧实现实际调用 3 次（优化指标与测试依赖） |
+| `76e857e`（后端补测+恢复修复） | R3 新建副本仅逆向 `server/app/api/admin_events.py`，保留 `test_v21_events_lifecycle.py` 等补测 | `APPLY_REVERSE_EXIT=0` | R3 `rb-76e857e-lifecycle.log`：**`1 failed, 8 passed`**（EXIT 1），失败为 `test_restore_requires_admin_and_a_deleted_draft` | 撤销 `db.refresh(event)` 后 `POST /restore` 返回 **`404`**（预期 `200`）；证实该恢复修复为行为关键项，独立回退会复现缺陷 |
+| `cc4eb7b`（Web 历史计算） | 完整逆向该合入 | 可逆 | R2 门控及页面 17 passed；R3 `rb-cc4eb7b-calc.log`：`historySplits.ts` 已移除，`HistoryPage` 兼容导出 `buildSplitMatrix`/`buildMistakeRadar` 可正常调用（`1 passed`，EXIT 0） | 行为等价，无下游测试阻断 |
+| `cd4c41e`（轨迹删除测试） | 完整逆向该合入 | 可逆 | R2 `rollback-delete.log`：**`1 failed, 9 passed`**（EXIT 1），失败为 `test_delete_athlete_tracks_scoped_and_idempotent` | 旧正例未传 `X-Admin-Password` 被现行鉴权拒收（预期 `200`，实际 `403`）；属测试与既有鉴权要求失配，非产品回归 |
+| `f3e85df`（GPX 解析提取） | 完整逆向该合入 | 可逆 | R2 `exporters.test.ts` 9 passed；R3 `rb-f3e85df-gpx.log`（jsdom + 真实 `DOMParser` 直接调用回退后 `MapStudioEngine.prototype.parseGpxText`）：**`2 passed`**（EXIT 0） | 多段轨迹、航点默认名、包围盒及空文档/坏坐标/非法 XML 错误语义均保留 |
+
+### 剩余未完成项与阻断裁决
+
+1. **既有阻断（需另行立项授权，本次禁止修改）**：全量前端 `webUiPrimitives.test.tsx` 悬停断言失败（1 项）、全仓 Ruff 13 项诊断、Android `gradle/verification-metadata.xml` 对 `kotlin-bom-1.8.22.pom` 的依赖校验失败（阻断 G29）。
+2. **环境缺口（需补齐自动化浏览器/端到端环境）**：真实浏览器 GPX 导入成功/失败保留场景、Web 登录后首屏实际请求清单与可交互时间（TTI）双版本交替采样、完整服务端产物 ZIP/XML/PNG 归档对照与旧客户端持久状态回读。
+3. **回退决策注意**：`56a135c` 存在与自身复用测试及下游 `76e857e` 测试文件的依赖，`76e857e` 含恢复接口 `404` 修复，`cd4c41e` 含二次校验测试同步；正式回退须按批准范围联动处理测试与修复。
+4. **临时文件说明**：`C:/Users/Administrator/.codex/tmp/arch-regression-r3/` 仅保留脱敏摘要 JSON 与日志，临时 `rb-76e857e-only-impl`、`rb-76e857e-tmp`、`perf/*/data` 等运行副本已清理；所有原始临时数据不入库。
+
+**综合判定：继续阻断收口，`formal_signoff=false`，不替代正式 Gate；本轮为 R3 独立修复，若 R3 检验仍未 PASS，按 AGENTS.md 执行架构熔断。**
