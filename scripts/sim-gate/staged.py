@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import socket
@@ -3187,6 +3188,40 @@ def _evaluate_business_feasibility(
     }
 
 
+def _device_specs(manifest: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    defaults: dict[str, dict[str, Any]] = {
+        "A": {"label": "Xiaomi 17 Ultra", "models": ["25128PNA1C"], "products": ["nezha"]},
+        "B": {"label": "Xiaomi 12 Ultra", "models": ["2203121C"], "products": ["thor"]},
+    }
+    if not isinstance(manifest, dict):
+        return defaults
+    cfg = ((manifest.get("staged_acceptance") or {}).get("device_specs")) or {}
+    if not isinstance(cfg, dict):
+        return defaults
+    specs: dict[str, dict[str, Any]] = {}
+    for role in ("A", "B"):
+        raw = cfg.get(role) if isinstance(cfg.get(role), dict) else {}
+        fallback = defaults[role]
+        models = [str(m) for m in (raw.get("models") or []) if m] or list(fallback["models"])
+        products = [str(p) for p in (raw.get("products") or []) if p] or list(fallback["products"])
+        label = str(raw.get("label") or fallback["label"])
+        specs[role] = {"label": label, "models": models, "products": products}
+    return specs
+
+
+def _match_real_role_devices(
+    real_online: list[dict[str, Any]],
+    role: str,
+    spec: dict[str, Any],
+    override_serial: str = "",
+) -> list[dict[str, Any]]:
+    if override_serial:
+        return [d for d in real_online if d.get("serial") == override_serial]
+    models = set(spec.get("models") or [])
+    products = set(spec.get("products") or [])
+    return [d for d in real_online if d.get("model") in models or d.get("product") in products]
+
+
 def run_probe(
     *,
     scope: str = "all",
@@ -3208,11 +3243,13 @@ def run_probe(
     if scope not in ("all", "emulator", "real-site"):
         raise StagedError(f"invalid probe scope: {scope}")
     generated_at = now_iso(now_ts)
+    manifest_obj: dict[str, Any] | None = None
     if manifest_path is not None:
-        manifest, _ = _load_manifest(manifest_path)
-        ports_cfg = (manifest.get("staged_acceptance") or {}).get("ports") or {}
+        manifest_obj, _ = _load_manifest(manifest_path)
+        ports_cfg = (manifest_obj.get("staged_acceptance") or {}).get("ports") or {}
     else:
         ports_cfg = {"device_backend": 18663, "pc_backend": 15663, "gates_backend": 18543, "gates_frontend": 15543}
+    specs = _device_specs(manifest_obj)
     biz_map: dict[str, Any] = {}
     if isinstance(business_evidence, (str, Path)):
         biz_path = Path(business_evidence)
@@ -3287,12 +3324,14 @@ def run_probe(
     online = [device for device in devices if device.get("state") == "device"]
     real_online = [device for device in online if device.get("endpoint_type") == "real_device"]
     emulator_online = [device for device in online if device.get("endpoint_type") == "android_emulator"]
-    role_a = [d for d in real_online if d.get("model") == "25128PNA1C" or d.get("product") == "nezha"]
-    role_b = [d for d in real_online if d.get("model") == "2203121C" or d.get("product") == "thor"]
+    override_a = os.environ.get("SIM_DEVICE_SERIAL_A", "").strip()
+    override_b = os.environ.get("SIM_DEVICE_SERIAL_B", "").strip()
+    role_a = _match_real_role_devices(real_online, "A", specs["A"], override_a)
+    role_b = _match_real_role_devices(real_online, "B", specs["B"], override_b)
     if len(role_a) > 1:
-        real_static_blockers.append(f"real device A (Xiaomi 17 Ultra) online count={len(role_a)}")
+        real_static_blockers.append(f"real device A ({specs['A']['label']}) online count={len(role_a)}")
     if len(role_b) > 1:
-        real_static_blockers.append(f"real device B (Xiaomi 12 Ultra) online count={len(role_b)}")
+        real_static_blockers.append(f"real device B ({specs['B']['label']}) online count={len(role_b)}")
     if not role_a and not role_b:
         real_static_blockers.append("no real device online (role A or role B required; stages may connect one role at a time)")
     if role_a and role_b and role_a[0]["serial"] == role_b[0]["serial"]:
@@ -3332,7 +3371,10 @@ def run_probe(
         },
         "business_feasibility": real_biz,
         "checks": {
-            "required_pair": {"A": "25128PNA1C/nezha", "B": "2203121C/thor"},
+            "required_pair": {
+                "A": f"{specs['A']['models'][0]}/{specs['A']['products'][0]}",
+                "B": f"{specs['B']['models'][0]}/{specs['B']['products'][0]}",
+            },
             "real_online": [{"serial": d["serial"], "model": d.get("model", ""), "product": d.get("product", "")} for d in real_online],
             "staged_online_roles": [role for role, rows in (("A", role_a), ("B", role_b)) if rows],
             "staged_single_role_online": (bool(role_a) != bool(role_b)),

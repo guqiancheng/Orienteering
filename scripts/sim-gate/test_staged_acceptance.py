@@ -1528,6 +1528,65 @@ class StagedAcceptanceTests(StagedFixture):
         self.assertTrue(any(item["code"] == "PROBE_COMMIT_MISMATCH" for item in issues2.items))
         self.assertEqual(issues2.status, "INVALID_EVIDENCE")
 
+    def test_device_specs_and_serial_override(self):
+        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf8"))
+        specs = staged._device_specs(manifest)
+        self.assertEqual(specs["A"]["models"], ["25128PNA1C"])
+        self.assertEqual(specs["B"]["products"], ["thor"])
+
+        custom_manifest = copy.deepcopy(manifest)
+        custom_manifest["staged_acceptance"]["device_specs"] = {
+            "A": {"label": "Alt A", "models": ["ALT-A1"], "products": ["alta"]},
+            "B": {"label": "Alt B", "models": ["ALT-B1"], "products": ["altb"]},
+        }
+        custom_path = self.root / "custom-manifest.json"
+        custom_path.write_text(json.dumps(custom_manifest), encoding="utf8")
+
+        alt_devices = [
+            {"serial": "SUB-A", "state": "device", "model": "ALT-A1", "product": "alta", "endpoint_type": "real_device"},
+            {"serial": "SUB-B", "state": "device", "model": "OTHER-M", "product": "otherp", "endpoint_type": "real_device"},
+        ]
+
+        def fake_run(cmd, timeout=30):
+            if "-list-avds" in cmd:
+                return 0, "AVD1\n"
+            if "-accel-check" in cmd:
+                return 0, "accel:\n0\nWHPX usable\n"
+            return 0, "mWakefulness=Awake"
+
+        biz_ok = {
+            "android_emulator": {
+                "evidence_kind": "business_feasibility",
+                "status": "PASS",
+                "candidate_commit": COMMIT,
+                "checks": {k: True for k in ("real_mobile_client", "scan", "location", "takeover", "isolation")},
+            },
+            "real_device": {
+                "evidence_kind": "business_feasibility",
+                "status": "PASS",
+                "candidate_commit": COMMIT,
+                "checks": {k: True for k in ("staged_a_b_a_continuity", "natural_token_ttl", "non_concurrent_roles")},
+            },
+        }
+        with mock.patch.object(staged, "_find_adb", return_value="adb"), \
+                mock.patch.object(staged, "_find_emulator", return_value="emulator"), \
+                mock.patch.object(staged, "_adb_device_inventory", return_value=alt_devices), \
+                mock.patch.object(staged, "_run_command", side_effect=fake_run), \
+                mock.patch.object(staged, "_port_free", return_value=(True, "free")):
+            with mock.patch.dict("os.environ", {"SIM_DEVICE_SERIAL_B": "SUB-B"}, clear=False):
+                probe = staged.run_probe(
+                    scope="real-site", manifest_path=custom_path, business_evidence=biz_ok, candidate_commit=COMMIT
+                )
+                self.assertEqual(probe["capabilities"]["real_device"]["status"], "PASS")
+                self.assertEqual(probe["capabilities"]["real_device"]["static_checks"]["staged_online_roles"], ["A", "B"])
+                self.assertEqual(probe["capabilities"]["real_device"]["checks"]["required_pair"]["A"], "ALT-A1/alta")
+            with mock.patch.dict("os.environ", {"SIM_DEVICE_SERIAL_A": "SUB-A", "SIM_DEVICE_SERIAL_B": "SUB-A"}, clear=False):
+                dup = staged.run_probe(
+                    scope="real-site", manifest_path=custom_path, business_evidence=biz_ok, candidate_commit=COMMIT
+                )
+                self.assertEqual(dup["capabilities"]["real_device"]["status"], "BLOCKED_ENV")
+                self.assertTrue(any("serials must be distinct" in b for b in dup["capabilities"]["real_device"]["blockers"]))
+
     def test_cli_exit_codes_and_legacy_command(self):
         self.make_batch()
         self.submit_all()

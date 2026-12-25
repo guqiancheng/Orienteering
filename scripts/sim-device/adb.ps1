@@ -225,9 +225,23 @@ function Get-SimRoleDevice {
     $inventory = @(Get-SimDeviceInventory)
     $online = @($inventory | Where-Object { $_.AdbState -eq 'device' })
     $desc = ($inventory | ForEach-Object { "$($_.Serial):$($_.Model)[$($_.AdbState)]" }) -join ', '
+    $overrideSerial = if ($Role -eq 'A') { [string]$env:SIM_DEVICE_SERIAL_A } else { [string]$env:SIM_DEVICE_SERIAL_B }
+    $spec = $script:SimDeviceSpecs | Where-Object { $_.Role -eq $Role } | Select-Object -First 1
+    $specLabel = if ($spec -and $spec.Label) { [string]$spec.Label } else { "role $Role" }
     if ($Role -eq 'A') {
         $roleA = @($online | Where-Object { $_.Role -eq 'A' -and $_.EndpointType -eq 'real_device' })
-        if ($roleA.Count -ne 1) { throw "Expected exactly one real Xiaomi 17 Ultra (role A) online; found: $desc" }
+        if ($overrideSerial) {
+            $bySerial = @($online | Where-Object { $_.Serial -eq $overrideSerial -and $_.EndpointType -eq 'real_device' })
+            if ($bySerial.Count -ne 1) { throw "SIM_DEVICE_SERIAL_A=$overrideSerial is not an online real device; found: $desc" }
+            $chosenA = $bySerial[0]
+            $chosenA.Role = 'A'
+            if (-not $chosenA.Label) { $chosenA.Label = $specLabel }
+            if ($ExpectedSerial -and $chosenA.Serial -ne $ExpectedSerial) {
+                throw "Device A serial mismatch: expected $ExpectedSerial, got $($chosenA.Serial)"
+            }
+            return $chosenA
+        }
+        if ($roleA.Count -ne 1) { throw "Expected exactly one real $specLabel (role A) online; found: $desc" }
         if ($ExpectedSerial -and $roleA[0].Serial -ne $ExpectedSerial) {
             throw "Device A serial mismatch: expected $ExpectedSerial, got $($roleA[0].Serial)"
         }
@@ -242,8 +256,14 @@ function Get-SimRoleDevice {
         $chosenB = $emulators[0]
         $chosenB.Role = 'B'
         $chosenB.Label = 'Android Emulator'
+    } elseif ($overrideSerial -and ($EndpointRoleB -ne 'emulator')) {
+        $bySerial = @($online | Where-Object { $_.Serial -eq $overrideSerial -and $_.EndpointType -eq 'real_device' })
+        if ($bySerial.Count -ne 1) { throw "SIM_DEVICE_SERIAL_B=$overrideSerial is not an online real device; found: $desc" }
+        $chosenB = $bySerial[0]
+        $chosenB.Role = 'B'
+        if (-not $chosenB.Label) { $chosenB.Label = $specLabel }
     } elseif ($EndpointRoleB -eq 'real' -or (-not $AllowEmulatorB)) {
-        if ($roleB.Count -ne 1) { throw "Expected exactly one real Xiaomi 12 Ultra (role B) online; found: $desc" }
+        if ($roleB.Count -ne 1) { throw "Expected exactly one real $specLabel (role B) online; found: $desc" }
         $chosenB = $roleB[0]
     } else {
         if ($roleB.Count -eq 1) {
@@ -272,6 +292,9 @@ function Get-SimDevicePair {
     )
     $roleA = Get-SimRoleDevice -Role 'A' -ExpectedSerial $ExpectedSerialA
     $roleB = Get-SimRoleDevice -Role 'B' -ExpectedSerial $ExpectedSerialB -AllowEmulatorB:$AllowEmulatorB -EndpointRoleB $EndpointRoleB
+    if ($roleA.Serial -eq $roleB.Serial) {
+        throw "Device A and B must be distinct; both resolved to $($roleA.Serial)"
+    }
     return @($roleA, $roleB)
 }
 

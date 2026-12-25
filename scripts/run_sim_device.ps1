@@ -490,10 +490,11 @@ try {
         if ($otherSerial -and ($otherSerial -eq [string]$activeDevice.Serial)) {
             throw "Device identity mismatch: role $role and role $otherRole share serial $otherSerial"
         }
+        $otherSpec = $script:SimDeviceSpecs | Where-Object { $_.Role -eq $otherRole } | Select-Object -First 1
         $otherEntry = [pscustomobject]@{
             Serial = $otherSerial
             Role = $otherRole
-            Label = $(if ($otherRole -eq 'A') { 'Xiaomi 17 Ultra' } else { 'Xiaomi 12 Ultra' })
+            Label = $(if ($otherSpec -and $otherSpec.Label) { [string]$otherSpec.Label } else { "role $otherRole" })
             Model = $otherModel
             Product = ''
             AndroidRelease = $otherRelease
