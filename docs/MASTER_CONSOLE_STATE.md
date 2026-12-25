@@ -24,13 +24,6 @@
   11. `V2-ATHLETE-TRACK-AUTOLOAD` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-autoload` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-autoload/Orienteering` 仍存在，归属及清理由主控台复核。
   12. `V2-ATHLETE-TRACK-REALMAP` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-realmap` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-realmap/Orienteering` 仍存在，归属及清理由主控台复核。
   13. `V2-APP-BATTERY-PROMPT` R1 — 已注销 Git 工作树、分支 `codex/v2-app-battery-prompt` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-app-battery-prompt/Orienteering` 因 Windows 长路径残留，归属及清理由主控台复核。
-  27. `ARCH-SERVICE-IMPORT` R1 — worktree `C:/Users/Administrator/.codex/worktrees/arch-service-import/Orienteering`（HEAD `c7e6430`，clean）、分支 `codex/arch-service-import`、收件箱 `docs/reviews/inbox/ARCH-SERVICE-IMPORT-R1-Helium-025946.md`（快速合入 `1fbb15d`，待清理）。
-  28. `ARCH-HISTORY-REUSE` R1 — worktree `C:/Users/Administrator/.codex/worktrees/arch-history-reuse/Orienteering`（HEAD `9956aa4`，clean）、分支 `codex/arch-history-reuse`、收件箱 `docs/reviews/inbox/ARCH-HISTORY-REUSE-R1-Neon-124710.md`（快速合入 `56a135c`，待清理）。
-  29. `ARCH-TEST-BE-GAPS` R2 — worktree `C:/Users/Administrator/.codex/worktrees/arch-test-be-gaps/Orienteering`（HEAD `45b25a0`，clean）、分支 `codex/arch-test-be-gaps`、收件箱 `docs/reviews/inbox/ARCH-TEST-BE-GAPS-R2-Codex-134315.md`（快速合入 `76e857e`，待清理）。
-  30. `ARCH-WEB-HISTORY-CALC` R1 — worktree `C:/Users/Administrator/.codex/worktrees/arch-web-history-calc/Orienteering`（HEAD `604856f`，clean）、分支 `codex/arch-web-history-calc`、收件箱 `docs/reviews/inbox/ARCH-WEB-HISTORY-CALC-R1-Helium-143509.md`（快速合入 `cc4eb7b`，待清理）。
-  31. `ARCH-TRACK-DELETE-TEST` R1 — worktree `C:/Users/Administrator/.codex/worktrees/arch-track-delete-test/Orienteering`（HEAD `4dd741d`，clean）、分支 `codex/arch-track-delete-test`、收件箱 `docs/reviews/inbox/ARCH-TRACK-DELETE-TEST-R1-Codex-144114.md`（快速合入 `cd4c41e`，待清理）。
-  32. `ARCH-WEB-GPX-PARSE` R1 — worktree `C:/Users/Administrator/.codex/worktrees/arch-web-gpx-parse/Orienteering`（HEAD `f69b9b2`，clean）、分支 `codex/arch-web-gpx-parse`、收件箱 `docs/reviews/inbox/ARCH-WEB-GPX-PARSE-R1-Codex-144426.md`（快速合入 `f3e85df`，待清理）。
-  33. `ARCH-REGRESSION` R3 — worktree `C:/Users/Administrator/.codex/worktrees/arch-regression/Orienteering`（HEAD `0efdf62`，clean）、分支 `codex/arch-regression`、收件箱 `docs/reviews/inbox/ARCH-REGRESSION-R3-Antigravity-155139.md`（快速合入 `cce0555`，待清理）。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
