@@ -34,7 +34,13 @@ function Get-SimSsruVipState {
     param([Parameter(Mandatory = $true)][string]$Serial)
     $ssruProbe = (Invoke-SimAdbShell $Serial 'cmd ssru help' -AllowFail).Output
     $supported = ($ssruProbe -match 'set-vip')
-    $dump = if ($supported) { Invoke-SimAdbShell $Serial 'cmd ssru dump' -AllowFail }
+    $dump = $null
+    if ($supported) {
+        $dump = Invoke-SimAdbShell $Serial 'cmd ssru dump' -AllowFail
+        if ($dump.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($dump.Output) -or $dump.Output -match '(?i)Unknown command') {
+            $dump = Invoke-SimAdbShell $Serial 'dumpsys ssru' -AllowFail
+        }
+    }
     return ConvertFrom-SimVipDump $supported $dump
 }
 
@@ -50,11 +56,19 @@ function ConvertFrom-SimVipDump {
         $state.location = 'unknown'
         return $state
     }
+    $hasTempVips = ($dumpText -match '(?im)^\s*TempVIPs\s*:\s*\{([^\}]*)\}')
+    $tempVipsBody = if ($hasTempVips) { [string]$Matches[1] } else { '' }
     $hasVipSection = ($dumpText -match '(?im)\bvip\b\s*[:\[]|vip\s+list|vip\s+apps|vip\s+packages')
     foreach ($key in @('sim', 'location')) {
         $pkg = if ($key -eq 'sim') { $script:SimPackageName } else { $script:SimLocationPackageName }
         if ($dumpText -match "(?i)$([regex]::Escape($pkg)).{0,80}\bvip\b\s*[:=]\s*(true|false|1|0)\b") {
             $state[$key] = ($Matches[1] -in @('true', '1'))
+        } elseif ($hasTempVips) {
+            if ($tempVipsBody -match "(?i)$([regex]::Escape($pkg))(?![\w.])\s*[:=]\s*(true|false|1|0)\b") {
+                $state[$key] = ($Matches[1] -in @('true', '1'))
+            } else {
+                $state[$key] = ($tempVipsBody -match "(?i)$([regex]::Escape($pkg))(?![\w.])")
+            }
         } elseif ($dumpText -match "(?im)^\s*vip(?:\s+(?:list|apps|packages))?\s*[:\[].*\b$([regex]::Escape($pkg))(?![\w.])") {
             $state[$key] = $true
         } elseif ($hasVipSection -and $dumpText -notmatch [regex]::Escape($pkg)) {

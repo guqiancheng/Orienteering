@@ -1687,6 +1687,12 @@ class StagedAcceptanceTests(StagedFixture):
         $dump = @{ExitCode=0;Output="com.orienteering.app.sim vip=false`ncom.orienteering.sim.location vip=true"}
         $parsed = ConvertFrom-SimVipDump $true $dump
         if (-not (Test-SimVipValue $parsed sim $false) -or (Test-SimVipValue $parsed location $false)) { throw 'VIP reread mismatch' }
+        $dumpTemp = @{ExitCode=0;Output="SSRU Resource Ledger`n  u:0 pkg:com.orienteering.app.sim (0u)`n  TempVIPs: {}`n  u:0 pkg:com.orienteering.sim.location (16000u)"}
+        $parsedTemp = ConvertFrom-SimVipDump $true $dumpTemp
+        if (-not (Test-SimVipValue $parsedTemp sim $false) -or -not (Test-SimVipValue $parsedTemp location $false)) { throw 'TempVIPs empty mismatch' }
+        $dumpTempSet = @{ExitCode=0;Output="  TempVIPs: {0:com.orienteering.sim.location}"}
+        $parsedTempSet = ConvertFrom-SimVipDump $true $dumpTempSet
+        if (-not (Test-SimVipValue $parsedTempSet sim $false) -or -not (Test-SimVipValue $parsedTempSet location $true)) { throw 'TempVIPs active mismatch' }
         $baseline = @{installed=@{'app.sim'=$false};ssru_vip=$vip}
         if (-not (Test-SimVipBaseline $baseline sim 'app.sim')) { throw 'originally absent' }
         $baseline.installed['app.sim'] = $true
