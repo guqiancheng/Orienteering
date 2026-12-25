@@ -1693,6 +1693,9 @@ class StagedAcceptanceTests(StagedFixture):
         $dumpTempSet = @{ExitCode=0;Output="  TempVIPs: {0:com.orienteering.sim.location}"}
         $parsedTempSet = ConvertFrom-SimVipDump $true $dumpTempSet
         if (-not (Test-SimVipValue $parsedTempSet sim $false) -or -not (Test-SimVipValue $parsedTempSet location $true)) { throw 'TempVIPs active mismatch' }
+        $dumpTempProtected = @{ExitCode=0;Output="Switch: 0`nTempProtectedAppArray: {}`nSSRU Switch: False"}
+        $parsedTempProtected = ConvertFrom-SimVipDump $true $dumpTempProtected
+        if (-not (Test-SimVipValue $parsedTempProtected sim $false) -or -not (Test-SimVipValue $parsedTempProtected location $false)) { throw 'TempProtectedAppArray empty mismatch' }
         $baseline = @{installed=@{'app.sim'=$false};ssru_vip=$vip}
         if (-not (Test-SimVipBaseline $baseline sim 'app.sim')) { throw 'originally absent' }
         $baseline.installed['app.sim'] = $true

@@ -56,7 +56,7 @@ function ConvertFrom-SimVipDump {
         $state.location = 'unknown'
         return $state
     }
-    $hasTempVips = ($dumpText -match '(?im)^\s*TempVIPs\s*:\s*\{([^\}]*)\}')
+    $hasTempVips = ($dumpText -match '(?im)^\s*(?:TempVIPs|TempProtectedAppArray)\s*:\s*\{([^\}]*)\}')
     $tempVipsBody = if ($hasTempVips) { [string]$Matches[1] } else { '' }
     $hasVipSection = ($dumpText -match '(?im)\bvip\b\s*[:\[]|vip\s+list|vip\s+apps|vip\s+packages')
     foreach ($key in @('sim', 'location')) {
