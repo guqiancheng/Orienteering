@@ -108,8 +108,8 @@ if ($RestoreOnly) {
     }
     if (-not (Test-Path -LiteralPath $chainRoot)) { New-Item -ItemType Directory -Path $chainRoot -Force | Out-Null }
 }
-if ($DeviceRole -and $Scenario.Trim().ToUpperInvariant() -ne 'D04' -and -not $chainMode) {
-    Write-Host 'BLOCKED_ENV: -DeviceRole single-device staged mode is only supported for staged D04 or D02 chain phases'
+if ($DeviceRole -and ($Scenario.Trim().ToUpperInvariant() -notin @('D03', 'D04', 'D05', 'D06')) -and -not $chainMode) {
+    Write-Host 'BLOCKED_ENV: -DeviceRole single-device staged mode is only supported for staged D03/D04/D05/D06 or D02 chain phases'
     exit 2
 }
 $summary = [ordered]@{
@@ -649,6 +649,7 @@ try {
     if ($AllowEmulatorB) { $preflightArgs += '-AllowEmulatorB' }
     if ($EndpointRoleB) { $preflightArgs += @('-EndpointRoleB', $EndpointRoleB) }
     if ($preflightOnlyRole) { $preflightArgs += @('-OnlyRole', $preflightOnlyRole) }
+    if ($ChainPhase -eq 'A2') { $preflightArgs += '-PreserveNetworkState' }
     & powershell @preflightArgs | Out-Null
     $preflightCode = $LASTEXITCODE
     $preflightJsonPath = Join-Path $preflightDir 'preflight.json'
@@ -767,10 +768,12 @@ try {
                 throw 'Backend did not become healthy'
             }
             $probeSerials = @($activeRoles | ForEach-Object { if ($_ -eq 'A') { $serialA } else { $serialB } })
-            foreach ($serial in $probeSerials) {
-                $lanProbe = Invoke-SimAdbShell -Serial $serial -Command "curl -s -m 5 '$baseUrl/health'" -AllowFail
-                if ($lanProbe.ExitCode -ne 0 -or $lanProbe.Output -notmatch '"status":"ok"') {
-                    throw "Device $serial cannot reach LAN backend $baseUrl; check TCP 18663 and LAN isolation"
+            if ($ChainPhase -ne 'A2') {
+                foreach ($serial in $probeSerials) {
+                    $lanProbe = Invoke-SimAdbShell -Serial $serial -Command "curl -s -m 5 '$baseUrl/health'" -AllowFail
+                    if ($lanProbe.ExitCode -ne 0 -or $lanProbe.Output -notmatch '"status":"ok"') {
+                        throw "Device $serial cannot reach LAN backend $baseUrl; check TCP 18663 and LAN isolation"
+                    }
                 }
             }
             $env:VITE_TARGET = 'web'

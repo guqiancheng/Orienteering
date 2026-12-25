@@ -328,7 +328,10 @@ export async function runScenario(ctx: ScenarioContext): Promise<ScenarioResult>
     const handle = await openSimDevice(role);
     try {
       await ensureScreenAwake(handle.serial);
-      await configureServer(handle.page, ctx.baseUrl);
+      // In A2, A intentionally stays in its offline race state before goOnline().
+      if (ctx.chainPhase !== 'A2') {
+        await configureServer(handle.page, ctx.baseUrl);
+      }
       const session: DeviceSession = { handle, serial: handle.serial, role };
       const db = prepareRunDb(ctx);
       try {
@@ -340,7 +343,7 @@ export async function runScenario(ctx: ScenarioContext): Promise<ScenarioResult>
       await closeSimHandles();
     }
   }
-  if (ctx.scenario === 'D04' && ctx.stageRole) {
+  if (ctx.stageRole && ['D03', 'D04', 'D05', 'D06'].includes(ctx.scenario)) {
     const role = ctx.stageRole;
     const handle = await openSimDevice(role);
     try {
@@ -349,7 +352,10 @@ export async function runScenario(ctx: ScenarioContext): Promise<ScenarioResult>
       const session: DeviceSession = { handle, serial: handle.serial, role };
       const db = prepareRunDb(ctx);
       try {
-        return await scenarioD04Staged(ctx, session, role, db);
+        if (ctx.scenario === 'D04') return await scenarioD04Staged(ctx, session, role, db);
+        if (ctx.scenario === 'D03') return await scenarioD03(ctx, session, { handle, serial: handle.serial, role }, db);
+        if (ctx.scenario === 'D05') return await scenarioD05(ctx, session, session, db);
+        if (ctx.scenario === 'D06') return await scenarioD06(ctx, session, { handle, serial: handle.serial, role }, db);
       } finally {
         db.close();
       }
@@ -511,16 +517,20 @@ async function scenarioD01(
   await collectDeviceEvidence(a.serial, 'A', ctx.dir, 'd01-end');
   await collectDeviceEvidence(b.serial, 'B', ctx.dir, 'd01-end');
 
+  const endpointA = process.env.SIM_ENDPOINT_TYPE_A || 'real_device';
+  const endpointB = process.env.SIM_ENDPOINT_TYPE_B || 'real_device';
+  const realBInstallVerified = endpointB === 'real_device';
   return {
     assertion_ids: ['F01', 'F02', 'M03', 'M04', 'M05'],
     checks: [
-      { id: 'F01', ok: true, evidence: 'both Xiaomi devices matched by preflight; simDebug installed and UI driven over CDP' },
+      { id: 'F01', ok: true, evidence: `dual-endpoint business driven over CDP (A=${endpointA}, B=${endpointB}); real_b_install_verified=${realBInstallVerified}` },
       { id: 'F02', ok: true, evidence: `A TrackRecorderService active, segment ${segA}` },
       { id: 'M03', ok: true, evidence: `both runs uploaded/ready: ${runA.id}, ${runB.id}` },
       { id: 'M04', ok: true, evidence: `bibs ${runA.bib}/${runB.bib}; member group ${runA.group_name_snapshot}` },
       { id: 'M05', ok: true, evidence: `lightweight run ${runB.id} had zero track rows and outcome VALID` },
     ],
     details: {
+      endpoints: { A: endpointA, B: endpointB, real_b_install_verified: realBInstallVerified },
       leaderboard: board.entries, notificationId: 21586, eventEnd: ended,
       eventId: seed.eventId,
       runA: finalA,
@@ -734,8 +744,18 @@ async function scenarioD03(
   evidence.phase1 = { off: off1, on: on1, run: db.get('SELECT phase, outcome, finish_type FROM runs WHERE id = ?', run1.id) };
   await stopLocationFeed(a.serial);
 
-  // Phase 2: mid-race offline with member mode (photo + track catch-up, device B).
+  // Phase 2: mid-race offline with member mode (photo + track catch-up, device B or reused single device).
   ctx.completed.push('F07');
+  const singleDeviceD03 = a.serial === b.serial;
+  if (singleDeviceD03) {
+    resetTestApps(b.serial);
+    await a.handle.close();
+    const bReused = await openSimDevice(b.role);
+    await configureServer(bReused.page, ctx.baseUrl);
+    await installMediaInput(bReused.page);
+    b.handle = bReused;
+    a.handle = bReused;
+  }
   const seed2 = await seedPublishedEvent(ctx.baseUrl, {
     name: 'D03 赛中失联',
     members: [{ member_code: 'D03001', name: '赛中甲', group_name: 'A组', pin: '2468' }],
@@ -807,7 +827,7 @@ async function scenarioD03(
   // Phase 3: finish offline (lightweight, device A) with online check-ins first.
   await resetTestApps(a.serial);
   await a.handle.close();
-  const aFresh = await openSimDevice('A');
+  const aFresh = await openSimDevice(a.role);
   await configureServer(aFresh.page, ctx.baseUrl);
   await installMediaInput(aFresh.page);
   const seed3 = await seedPublishedEvent(ctx.baseUrl, { name: 'D03 终点断网' });
@@ -842,7 +862,7 @@ async function scenarioD03(
   const seed4 = await seedPublishedEvent(ctx.baseUrl, { name: 'D03 退赛补发' });
   await resetTestApps(a.serial);
   await aFresh.close();
-  const aFresh2 = await openSimDevice('A');
+  const aFresh2 = await openSimDevice(a.role);
   await configureServer(aFresh2.page, ctx.baseUrl);
   await installMediaInput(aFresh2.page);
   await joinLightweight(aFresh2.page, seed4.joinCode, '断网弃权');
@@ -863,7 +883,7 @@ async function scenarioD03(
   evidence.phase4 = { off: off4, on: on4, run: final4 };
   await aFresh2.close();
 
-  await collectDeviceEvidence(b.serial, 'B', ctx.dir, 'd03-end');
+  await collectDeviceEvidence(b.serial, b.role, ctx.dir, 'd03-end');
   return {
     assertion_ids: ['F07', 'F08', 'F09', 'F21', 'M10', 'M11'],
     checks: [
@@ -1549,6 +1569,17 @@ async function scenarioD04Staged(
   };
 }
 
+async function swipeUnlockDynamic(serial: string, durationMs = 180): Promise<void> {
+  const out = shellResult(serial, 'wm size').stdout;
+  const match = out.match(/Override size:\s*(\d+)x(\d+)/) || out.match(/Physical size:\s*(\d+)x(\d+)/);
+  const width = match ? Number(match[1]) : 1080;
+  const height = match ? Number(match[2]) : 2400;
+  const x = Math.round(width * 0.5);
+  const y1 = Math.round(height * 0.8);
+  const y2 = Math.round(height * 0.22);
+  shell(serial, `input swipe ${x} ${y1} ${x} ${y2} ${durationMs}`);
+}
+
 async function wakeAndUnlockNonSecure(serial: string): Promise<void> {
   // 小米机型解锁动画与安全锁重绘存在数秒延迟，单轮 wake+swipe 偶发仍显示锁屏；限次重试后再判定。
   const keyguardShowing = () => /^\s*showing=true\b/m.test(
@@ -1562,7 +1593,7 @@ async function wakeAndUnlockNonSecure(serial: string): Promise<void> {
     }
     if (!asleep() && !keyguardShowing()) return;
     if (keyguardShowing()) {
-      shell(serial, 'input swipe 600 2300 600 400 120');
+      await swipeUnlockDynamic(serial, 180);
       await deviceDelay(1000);
     }
     if (keyguardShowing()) {
@@ -1886,7 +1917,7 @@ async function scenarioD06(
   // Revoking a runtime permission kills the app process: relaunch and reconnect CDP.
   await a.handle.close();
   launchSimApp(a.serial);
-  const aReconnected = await openSimDevice('A');
+  const aReconnected = await openSimDevice(a.role);
   await configureServer(aReconnected.page, ctx.baseUrl);
   await installMediaInput(aReconnected.page);
   a.handle = aReconnected;
@@ -1952,6 +1983,16 @@ async function scenarioD06(
   ctx.completed.push('F13','F14','F15','F16','F17');
   assertTrue(shell(a.serial, `dumpsys package ${SIM_PACKAGE} | grep 'android.permission.CAMERA: granted='`).includes('granted=false'), 'camera permission changed');
 
+  const singleDeviceD06 = a.serial === b.serial;
+  if (singleDeviceD06) {
+    resetTestApps(b.serial);
+    await a.handle.close();
+    const bReused = await openSimDevice(b.role);
+    await configureServer(bReused.page, ctx.baseUrl);
+    await installMediaInput(bReused.page);
+    b.handle = bReused;
+    a.handle = bReused;
+  }
   const providerB = [];
   for (const permission of ['ACCESS_FINE_LOCATION', 'POST_NOTIFICATIONS']) {
     const coarseOnly = permission === 'ACCESS_FINE_LOCATION';
@@ -1960,7 +2001,7 @@ async function scenarioD06(
     await deviceDelay(700);
     await b.handle.close();
     launchSimApp(b.serial);
-    const bReconnected = await openSimDevice('B');
+    const bReconnected = await openSimDevice(b.role);
     await configureServer(bReconnected.page, ctx.baseUrl);
     await installMediaInput(bReconnected.page);
     b.handle = bReconnected;
@@ -1983,7 +2024,7 @@ async function scenarioD06(
       'wrong denial for ' + permission + ': ' + gate.errorCode);
     assertTrue((await readBridge(b.handle.page)).trackStatus.recording === false &&
       JSON.stringify(readNativeTrackFiles(b.serial).map(file => file.name)) === JSON.stringify(baseline), 'denied probe created a track');
-    collectDeviceEvidence(b.serial, 'B', ctx.dir, 'denied-' + permission);
+    collectDeviceEvidence(b.serial, b.role, ctx.dir, 'denied-' + permission);
     providerB.push(gate);
     let restoredStatus: { hasFinePermission: boolean; hasNotificationPermission: boolean } = {
       hasFinePermission: false,
@@ -1996,7 +2037,7 @@ async function scenarioD06(
       if (getPid(b.serial, SIM_PACKAGE) === 0) {
         await b.handle.close();
         launchSimApp(b.serial);
-        const again = await openSimDevice('B');
+        const again = await openSimDevice(b.role);
         await configureServer(again.page, ctx.baseUrl);
         await installMediaInput(again.page);
         b.handle = again;
@@ -2020,7 +2061,7 @@ async function scenarioD06(
   });
   await resetTestApps(b.serial);
   await b.handle.close();
-  const bFresh = await openSimDevice('B');
+  const bFresh = await openSimDevice(b.role);
   await configureServer(bFresh.page, ctx.baseUrl);
   await installMediaInput(bFresh.page);
   await loginAthlete(bFresh.page, 'D06002', '2468');
@@ -2056,7 +2097,7 @@ async function scenarioD06(
   const pidRecovered = launchSimApp(b.serial);
   await deviceDelay(1500);
   await bFresh.close();
-  const bRecovered = await openSimDevice('B');
+  const bRecovered = await openSimDevice(b.role);
   await installMediaInput(bRecovered.page);
   await bRecovered.page.getByRole('heading', { name: /第 \d+ 点/ }).waitFor({ state: 'visible', timeout: 30_000 });
   await deviceDelay(5000);
@@ -2071,7 +2112,7 @@ async function scenarioD06(
   assertTrue(pidRecovered > 0, 'recovered pid recorded');
   await bRecovered.close();
 
-  await collectDeviceEvidence(a.serial, 'A', ctx.dir, 'd06-end');
+  await collectDeviceEvidence(a.serial, a.role, ctx.dir, 'd06-end');
   return {
     assertion_ids: ['F03', 'F13', 'F14', 'F15', 'F16', 'F17'],
     checks: [

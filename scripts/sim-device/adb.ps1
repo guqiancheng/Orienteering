@@ -3,10 +3,67 @@
 #   . (Join-Path $PSScriptRoot 'adb.ps1')
 # All helpers are read-mostly and never modify the formal package data.
 
-$script:SimDeviceSpecs = @(
-    @{ Role = 'A'; Label = 'Xiaomi 17 Ultra'; Models = @('25128PNA1C'); Products = @('nezha') },
-    @{ Role = 'B'; Label = 'Xiaomi 12 Ultra'; Models = @('2203121C'); Products = @('thor') }
-)
+function Get-SimDeviceSpecs {
+    $defaults = @(
+        @{ Role = 'A'; Label = 'Xiaomi 17 Ultra'; Models = @('25128PNA1C'); Products = @('nezha') },
+        @{ Role = 'B'; Label = 'Xiaomi 12 Ultra'; Models = @('2203121C'); Products = @('thor') }
+    )
+    $manifestPath = Join-Path $PSScriptRoot '..\sim-gate\manifest.json'
+    if (-not (Test-Path -LiteralPath $manifestPath)) { return $defaults }
+    try {
+        $manifest = Get-Content -LiteralPath $manifestPath -Encoding UTF8 -Raw | ConvertFrom-Json
+        $cfg = $manifest.staged_acceptance.device_specs
+        if (-not $cfg) { return $defaults }
+        $specs = @()
+        foreach ($role in @('A', 'B')) {
+            $entry = $cfg.$role
+            $fallback = $defaults | Where-Object { $_.Role -eq $role } | Select-Object -First 1
+            if ($entry) {
+                $models = @($entry.models | Where-Object { $_ })
+                $products = @($entry.products | Where-Object { $_ })
+                $label = if ($entry.label) { [string]$entry.label } else { $fallback.Label }
+                $specs += @{
+                    Role = $role
+                    Label = $label
+                    Models = $(if ($models.Count) { $models } else { $fallback.Models })
+                    Products = $(if ($products.Count) { $products } else { $fallback.Products })
+                }
+            } else {
+                $specs += $fallback
+            }
+        }
+        return $specs
+    } catch {
+        return $defaults
+    }
+}
+
+$script:SimDeviceSpecs = @(Get-SimDeviceSpecs)
+
+function Get-SimScreenSize {
+    param([Parameter(Mandatory = $true)][string]$Serial)
+    $res = Invoke-SimAdbShell -Serial $Serial -Command 'wm size' -AllowFail
+    $text = $res.StdOut
+    if ($text -match 'Override size:\s*(\d+)x(\d+)') {
+        return @{ Width = [int]$Matches[1]; Height = [int]$Matches[2] }
+    }
+    if ($text -match 'Physical size:\s*(\d+)x(\d+)') {
+        return @{ Width = [int]$Matches[1]; Height = [int]$Matches[2] }
+    }
+    return @{ Width = 1080; Height = 2400 }
+}
+
+function Invoke-SimSwipeUnlock {
+    param(
+        [Parameter(Mandatory = $true)][string]$Serial,
+        [int]$DurationMs = 250
+    )
+    $size = Get-SimScreenSize -Serial $Serial
+    $x = [int][Math]::Round($size.Width * 0.5)
+    $y1 = [int][Math]::Round($size.Height * 0.8)
+    $y2 = [int][Math]::Round($size.Height * 0.22)
+    [void](Invoke-SimAdbShell -Serial $Serial -Command "input swipe $x $y1 $x $y2 $DurationMs" -AllowFail)
+}
 
 function Resolve-SimAdb {
     if ($env:SIM_ADB -and (Test-Path -LiteralPath $env:SIM_ADB)) { return $env:SIM_ADB }

@@ -45,6 +45,7 @@ function Save-SimDeviceState {
             sim = [bool]((Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output -match "(?m)^(?:user,)?$([regex]::Escape($script:SimPackageName)),")
             location = [bool]((Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output -match "(?m)^(?:user,)?$([regex]::Escape($script:SimLocationPackageName)),")
         }
+        ssru_vip = $null
         notification_wake = (Invoke-SimAdbShell $Serial 'settings get system wakeup_for_keyguard_notification' -AllowFail).StdOut.Trim()
         network = Get-SimNetworkSnapshot -Serial $Serial
         power = Get-SimPowerSnapshot -Serial $Serial
@@ -60,6 +61,23 @@ function Save-SimDeviceState {
             }
         }
     }
+    $ssruProbe = (Invoke-SimAdbShell $Serial 'cmd ssru help' -AllowFail).Output
+    $ssruSupported = ($ssruProbe -match 'set-vip')
+    $ssruState = [ordered]@{ supported = [bool]$ssruSupported; sim = $null; location = $null }
+    if ($ssruSupported) {
+        $ssruDump = (Invoke-SimAdbShell $Serial 'cmd ssru dump' -AllowFail).Output
+        foreach ($key in @('sim', 'location')) {
+            $pkg = if ($key -eq 'sim') { $script:SimPackageName } else { $script:SimLocationPackageName }
+            if ($ssruDump -match "(?i)$([regex]::Escape($pkg)).{0,80}\bvip\b\s*[:=]\s*(true|false|1|0)") {
+                $ssruState[$key] = ($Matches[1] -in @('true', '1'))
+            } elseif ($ssruDump -match "(?i)\bvip\b.{0,40}$([regex]::Escape($pkg))") {
+                $ssruState[$key] = $true
+            } else {
+                $ssruState[$key] = $false
+            }
+        }
+    }
+    $state.ssru_vip = $ssruState
     if ($state.appops.Values -contains 'unknown' -or $state.location_enabled -notin @('true','false') -or
         $null -eq $state.network.mobile_data -or $null -eq $state.network.airplane_mode_on -or $null -eq $state.network.wifi_on -or
         $null -eq $state.power.battery.usb_powered -or $state.power.battery.raw -match 'UPDATES STOPPED') {
@@ -259,6 +277,18 @@ function Restore-SimDeviceState {
         $isAfter = [bool]($wlAfter -match "(?m)^(?:user,)?$([regex]::Escape($pkg)),")
         $steps += [ordered]@{ step = "deviceidle_whitelist:$key"; ok = ($isAfter -eq $wantWhitelisted); expected = $wantWhitelisted; actual = $isAfter }
         if ($isAfter -ne $wantWhitelisted) { $blockers += "deviceidle_whitelist_restore_failed:$key" }
+    }
+    if ($null -ne $state.ssru_vip -and $state.ssru_vip.supported -eq $true) {
+        foreach ($key in @('sim', 'location')) {
+            $pkg = if ($key -eq 'sim') { $script:SimPackageName } else { $script:SimLocationPackageName }
+            if ($state.installed.$pkg -eq $false) { continue }
+            $wantVip = [bool]$state.ssru_vip.$key
+            $valStr = if ($wantVip) { 'true' } else { 'false' }
+            $ssruRes = Invoke-SimAdbShell -Serial $Serial -Command "cmd ssru set-vip 0 $pkg $valStr" -AllowFail
+            $ssruOk = ($ssruRes.ExitCode -eq 0 -and $ssruRes.Output -match "VIP status set to $valStr")
+            $steps += [ordered]@{ step = "ssru_vip:$key"; ok = $ssruOk; expected = $wantVip; detail = $ssruRes.Output.Trim() }
+            if (-not $ssruOk) { $blockers += "ssru_vip_restore_failed:$key" }
+        }
     }
     if ($state.notification_wake -match '^[01]$') {
         [void](Invoke-SimAdbShell $Serial "settings put system wakeup_for_keyguard_notification $($state.notification_wake)" -AllowFail)
