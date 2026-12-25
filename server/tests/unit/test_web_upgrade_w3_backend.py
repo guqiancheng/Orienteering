@@ -11,11 +11,14 @@ from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event as sqlalchemy_event
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.api import event_admin
 from app.api.admin_auth import issue_admin_token
 from app.api.admin_events import _hash_admin_pin
+from app.db import get_engine
 from app.domain.geo import gcj02_to_wgs84
 from app.models import Athlete, Checkpoint, Event, Run, RunTrack, TrainingRun
 from app.services.athlete_auth import hash_pin
@@ -329,6 +332,92 @@ def test_history_per_run_splits_reuses_leg_stats_parsing(
     db_session.commit()
     empty = read_history(no_controls.id, [])
     assert empty["leg_stats"] == empty["per_run_splits"] == []
+
+
+def test_history_tied_ranks_match_leaderboard_and_run_splits(
+    app_client, db_session: Session, test_settings
+) -> None:
+    event = _event(db_session, name="并列排名赛")
+    _course(db_session, event)
+    slower = _run(db_session, event, "1", duration_ms=45000, finished_elapsed_ms=47000)
+    first = _run(db_session, event, "2", duration_ms=40000)
+    tied = _run(
+        db_session, event, "3", duration_ms=42000, approved_duration_ms=40000,
+        clock_review_state="APPROVED", finished_elapsed_ms=44000,
+    )
+    db_session.commit()
+
+    response = app_client.get(f"{API}/admin/events/{event.id}/history", headers=web_headers(test_settings))
+    assert response.status_code == 200
+    history = response.json()
+    expected = {first.id: 1, tied.id: 1, slower.id: 3}
+    for field in ("leaderboard", "all_runs", "per_run_splits"):
+        assert {row["run_id"]: row["rank"] for row in history[field]} == expected, field
+    for field in ("leaderboard", "all_runs"):
+        assert {row["run_id"] for row in history[field] if row["tied"]} == {first.id, tied.id}
+    assert all(len(row["legs"]) == 3 for row in history["per_run_splits"])
+
+
+def test_history_keeps_read_snapshot_across_concurrent_commit(
+    app_client, db_session: Session, db_engine, test_settings
+) -> None:
+    single = _event(db_session, name="单人对照赛")
+    _course(db_session, single)
+    _run(db_session, single, "1")
+    event = _event(db_session, name="读快照赛")
+    _course(db_session, event)
+    changed = _run(db_session, event, "1")
+    others = [
+        _run(db_session, event, str(index), duration_ms=41000 + index)
+        for index in range(2, 6)
+    ]
+    db_session.commit()
+    changed_id = changed.id
+    headers = web_headers(test_settings)
+    read_engine = get_engine()
+    selects: list[str] = []
+    commit_during_read = False
+    committed = False
+
+    def before_cursor_execute(conn, _cursor, statement, _params, _context, _executemany):
+        nonlocal committed
+        sql = " ".join(statement.lower().split())
+        if sql.startswith("select "):
+            selects.append(sql)
+        if commit_during_read and not committed and " from runs " in sql:
+            # The request already read its event. Commit before it reads the runs.
+            assert any(" from events " in query for query in selects[:-1])
+            with db_engine.begin() as writer:
+                assert writer.connection.driver_connection is not conn.connection.driver_connection
+                result = writer.execute(update(Run).where(Run.id == changed_id).values(duration_ms=50000))
+                assert result.rowcount == 1
+            committed = True
+
+    def read_history(event_id: int) -> dict[str, Any]:
+        selects.clear()
+        response = app_client.get(f"{API}/admin/events/{event_id}/history", headers=headers)
+        assert response.status_code == 200
+        return response.json()
+
+    sqlalchemy_event.listen(read_engine, "before_cursor_execute", before_cursor_execute)
+    try:
+        assert len(read_history(single.id)["all_runs"]) == 1
+        one_runner_selects = len(selects)
+        commit_during_read = True
+        old = read_history(event.id)
+        assert committed
+        assert len(old["all_runs"]) == 1 + len(others)
+        assert len(selects) == one_runner_selects
+        new = read_history(event.id)
+        assert len(selects) == one_runner_selects
+    finally:
+        sqlalchemy_event.remove(read_engine, "before_cursor_execute", before_cursor_execute)
+
+    for field in ("leaderboard", "all_runs", "per_run_splits"):
+        old_row = next(row for row in old[field] if row["run_id"] == changed_id)
+        new_row = next(row for row in new[field] if row["run_id"] == changed_id)
+        assert (old_row["rank"], old_row["effective_duration_ms"]) == (1, 40000), field
+        assert (new_row["rank"], new_row["effective_duration_ms"]) == (5, 50000), field
 
 
 def test_analysis_time_filter_and_cache_key(
