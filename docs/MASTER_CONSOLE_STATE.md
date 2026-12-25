@@ -24,6 +24,7 @@
   11. `V2-ATHLETE-TRACK-AUTOLOAD` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-autoload` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-autoload/Orienteering` 仍存在，归属及清理由主控台复核。
   12. `V2-ATHLETE-TRACK-REALMAP` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-realmap` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-realmap/Orienteering` 仍存在，归属及清理由主控台复核。
   13. `V2-APP-BATTERY-PROMPT` R1 — 已注销 Git 工作树、分支 `codex/v2-app-battery-prompt` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-app-battery-prompt/Orienteering` 因 Windows 长路径残留，归属及清理由主控台复核。
+  34. `FIX-ANDROID-GRADLE-VERIFY` R1 — worktree `C:/Users/Administrator/.codex/worktrees/fix-android-gradle-verify/Orienteering`（HEAD `d95cd83`，clean）、分支 `codex/fix-android-gradle-verify`、收件箱 `docs/reviews/inbox/FIX-ANDROID-GRADLE-VERIFY-R1-Neon-160010.md`（快速合入 `4f86cf4`，待清理）。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
