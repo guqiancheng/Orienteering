@@ -3,10 +3,67 @@
 #   . (Join-Path $PSScriptRoot 'adb.ps1')
 # All helpers are read-mostly and never modify the formal package data.
 
-$script:SimDeviceSpecs = @(
-    @{ Role = 'A'; Label = 'Xiaomi 17 Ultra'; Models = @('25128PNA1C'); Products = @('nezha') },
-    @{ Role = 'B'; Label = 'Xiaomi 12 Ultra'; Models = @('2203121C'); Products = @('thor') }
-)
+function Get-SimDeviceSpecs {
+    $defaults = @(
+        @{ Role = 'A'; Label = 'Xiaomi 17 Ultra'; Models = @('25128PNA1C'); Products = @('nezha') },
+        @{ Role = 'B'; Label = 'Xiaomi 12 Ultra'; Models = @('2203121C'); Products = @('thor') }
+    )
+    $manifestPath = Join-Path $PSScriptRoot '..\sim-gate\manifest.json'
+    if (-not (Test-Path -LiteralPath $manifestPath)) { return $defaults }
+    try {
+        $manifest = Get-Content -LiteralPath $manifestPath -Encoding UTF8 -Raw | ConvertFrom-Json
+        $cfg = $manifest.staged_acceptance.device_specs
+        if (-not $cfg) { return $defaults }
+        $specs = @()
+        foreach ($role in @('A', 'B')) {
+            $entry = $cfg.$role
+            $fallback = $defaults | Where-Object { $_.Role -eq $role } | Select-Object -First 1
+            if ($entry) {
+                $models = @($entry.models | Where-Object { $_ })
+                $products = @($entry.products | Where-Object { $_ })
+                $label = if ($entry.label) { [string]$entry.label } else { $fallback.Label }
+                $specs += @{
+                    Role = $role
+                    Label = $label
+                    Models = $(if ($models.Count) { $models } else { $fallback.Models })
+                    Products = $(if ($products.Count) { $products } else { $fallback.Products })
+                }
+            } else {
+                $specs += $fallback
+            }
+        }
+        return $specs
+    } catch {
+        return $defaults
+    }
+}
+
+$script:SimDeviceSpecs = @(Get-SimDeviceSpecs)
+
+function Get-SimScreenSize {
+    param([Parameter(Mandatory = $true)][string]$Serial)
+    $res = Invoke-SimAdbShell -Serial $Serial -Command 'wm size' -AllowFail
+    $text = $res.StdOut
+    if ($text -match 'Override size:\s*(\d+)x(\d+)') {
+        return @{ Width = [int]$Matches[1]; Height = [int]$Matches[2] }
+    }
+    if ($text -match 'Physical size:\s*(\d+)x(\d+)') {
+        return @{ Width = [int]$Matches[1]; Height = [int]$Matches[2] }
+    }
+    return @{ Width = 1080; Height = 2400 }
+}
+
+function Invoke-SimSwipeUnlock {
+    param(
+        [Parameter(Mandatory = $true)][string]$Serial,
+        [int]$DurationMs = 250
+    )
+    $size = Get-SimScreenSize -Serial $Serial
+    $x = [int][Math]::Round($size.Width * 0.5)
+    $y1 = [int][Math]::Round($size.Height * 0.8)
+    $y2 = [int][Math]::Round($size.Height * 0.22)
+    [void](Invoke-SimAdbShell -Serial $Serial -Command "input swipe $x $y1 $x $y2 $DurationMs" -AllowFail)
+}
 
 function Resolve-SimAdb {
     if ($env:SIM_ADB -and (Test-Path -LiteralPath $env:SIM_ADB)) { return $env:SIM_ADB }
@@ -168,9 +225,23 @@ function Get-SimRoleDevice {
     $inventory = @(Get-SimDeviceInventory)
     $online = @($inventory | Where-Object { $_.AdbState -eq 'device' })
     $desc = ($inventory | ForEach-Object { "$($_.Serial):$($_.Model)[$($_.AdbState)]" }) -join ', '
+    $overrideSerial = if ($Role -eq 'A') { [string]$env:SIM_DEVICE_SERIAL_A } else { [string]$env:SIM_DEVICE_SERIAL_B }
+    $spec = $script:SimDeviceSpecs | Where-Object { $_.Role -eq $Role } | Select-Object -First 1
+    $specLabel = if ($spec -and $spec.Label) { [string]$spec.Label } else { "role $Role" }
     if ($Role -eq 'A') {
         $roleA = @($online | Where-Object { $_.Role -eq 'A' -and $_.EndpointType -eq 'real_device' })
-        if ($roleA.Count -ne 1) { throw "Expected exactly one real Xiaomi 17 Ultra (role A) online; found: $desc" }
+        if ($overrideSerial) {
+            $bySerial = @($online | Where-Object { $_.Serial -eq $overrideSerial -and $_.EndpointType -eq 'real_device' })
+            if ($bySerial.Count -ne 1) { throw "SIM_DEVICE_SERIAL_A=$overrideSerial is not an online real device; found: $desc" }
+            $chosenA = $bySerial[0]
+            $chosenA.Role = 'A'
+            if (-not $chosenA.Label) { $chosenA.Label = $specLabel }
+            if ($ExpectedSerial -and $chosenA.Serial -ne $ExpectedSerial) {
+                throw "Device A serial mismatch: expected $ExpectedSerial, got $($chosenA.Serial)"
+            }
+            return $chosenA
+        }
+        if ($roleA.Count -ne 1) { throw "Expected exactly one real $specLabel (role A) online; found: $desc" }
         if ($ExpectedSerial -and $roleA[0].Serial -ne $ExpectedSerial) {
             throw "Device A serial mismatch: expected $ExpectedSerial, got $($roleA[0].Serial)"
         }
@@ -185,8 +256,14 @@ function Get-SimRoleDevice {
         $chosenB = $emulators[0]
         $chosenB.Role = 'B'
         $chosenB.Label = 'Android Emulator'
+    } elseif ($overrideSerial -and ($EndpointRoleB -ne 'emulator')) {
+        $bySerial = @($online | Where-Object { $_.Serial -eq $overrideSerial -and $_.EndpointType -eq 'real_device' })
+        if ($bySerial.Count -ne 1) { throw "SIM_DEVICE_SERIAL_B=$overrideSerial is not an online real device; found: $desc" }
+        $chosenB = $bySerial[0]
+        $chosenB.Role = 'B'
+        if (-not $chosenB.Label) { $chosenB.Label = $specLabel }
     } elseif ($EndpointRoleB -eq 'real' -or (-not $AllowEmulatorB)) {
-        if ($roleB.Count -ne 1) { throw "Expected exactly one real Xiaomi 12 Ultra (role B) online; found: $desc" }
+        if ($roleB.Count -ne 1) { throw "Expected exactly one real $specLabel (role B) online; found: $desc" }
         $chosenB = $roleB[0]
     } else {
         if ($roleB.Count -eq 1) {
@@ -215,6 +292,9 @@ function Get-SimDevicePair {
     )
     $roleA = Get-SimRoleDevice -Role 'A' -ExpectedSerial $ExpectedSerialA
     $roleB = Get-SimRoleDevice -Role 'B' -ExpectedSerial $ExpectedSerialB -AllowEmulatorB:$AllowEmulatorB -EndpointRoleB $EndpointRoleB
+    if ($roleA.Serial -eq $roleB.Serial) {
+        throw "Device A and B must be distinct; both resolved to $($roleA.Serial)"
+    }
     return @($roleA, $roleB)
 }
 

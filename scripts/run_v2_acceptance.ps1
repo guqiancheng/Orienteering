@@ -41,6 +41,7 @@ param(
     [string]$BatchMode = 'Release',
     [string]$RuntimeDir = '',
     [string]$ProbeFile = '',
+    [string]$BusinessEvidence = '',
     [ValidateSet('all', 'emulator', 'real-site')]
     [string]$Scope = 'all',
     [string]$Reason = '',
@@ -253,6 +254,7 @@ function Get-StagePorts {
     param([string]$ItemId)
     if ($ItemId -match '^G') { return @(18543, 15543) }
     if ($ItemId -match '^S') { return @(15663, 15661, 15662, 18661, 18662) }
+    if ($ItemId -eq 'D01') { return @(18663, 15663) }
     if ($ItemId -match '^D') { return @(18663) }
     return @()
 }
@@ -287,9 +289,12 @@ if ($Action -eq 'Probe') {
     $out = Join-Path ([IO.Path]::GetFullPath($RuntimeDir)) 'probe.json'
     $arguments = @('probe', '--manifest', $Manifest, '--scope', $Scope, '--output', $out)
     if ($AndroidHome) { $arguments += @('--android-home', $AndroidHome) }
+    if ($BusinessEvidence) { $arguments += @('--business-evidence', ([IO.Path]::GetFullPath($BusinessEvidence))) }
+    if ($Commit) { $arguments += @('--commit', $Commit.Trim()) }
     $r = Invoke-StagedCli -Arguments $arguments
-    if (-not [string]::IsNullOrWhiteSpace($BatchDir) -and (Test-Path -LiteralPath (Join-Path ([IO.Path]::GetFullPath($BatchDir)) 'batch.json')) -and (Test-Path -LiteralPath $out)) {
-        [void](Invoke-StagedCli -Arguments @('set-probe', '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)), '--probe', $out) -Quiet)
+    if ($BatchDir -and $r.exit_code -eq 0) {
+        $attached = Invoke-StagedCli -Arguments @('set-probe', '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)), '--probe', $out) -Quiet
+        if ($attached.exit_code -ne 0) { Write-Host $attached.text; exit $attached.exit_code }
     }
     exit $r.exit_code
 }
@@ -844,6 +849,19 @@ if ($Item.StartsWith('D')) {
             if (-not $dualPortsOk) {
                 Write-SimGateJson -Path (Join-Path $scratch 'dual-ports.json') -Object ([ordered]@{ ports_recovered = $false; at = (Get-Date).ToString('o') })
             }
+            if ($dualRes.exit_code -ne 0) {
+                $dualRestoreOk = [bool]($dualPortsOk -and (-not $dualDeviceJson -or $dualDeviceJson.restore_complete -ne $false))
+                $dualMeta = [ordered]@{
+                    commit = $commit; mode = $mode; started_at = $startedAt; completed_at = (Get-Date).ToString('o')
+                    tool_version = [string]$batch.Json.tool_version
+                    build = [ordered]@{ candidate_commit = $commit; test_build = $fixedTest }
+                    device_endpoints = @(Get-DeviceEndpointsFromPreflight -Preflight $dualDeviceJson.preflight)
+                    recovery = [ordered]@{ complete = $dualRestoreOk; pending = $(if ($dualRestoreOk) { @() } else { @('D02 dual run failed or ports not released') }) }
+                }
+                $closeExit = Save-StageMetaAndComplete -Meta $dualMeta
+                Write-Host ("D02 dual run failed (exit={0}); aborting staged A1/B/A2 chain" -f $dualRes.exit_code)
+                exit $(if ($dualRes.exit_code -ne 0) { $dualRes.exit_code } else { $closeExit })
+            }
         }
         $phaseRole = if ($ChainPhase -eq 'B') { 'B' } else { 'A' }
         $phaseRun = Join-Path $scratch ('phase-' + $ChainPhase)
@@ -948,6 +966,8 @@ if ($Item.StartsWith('D')) {
         if ($AllowEmulatorB -or $EndpointRoleB -eq 'emulator') { $singleArgs += '-AllowEmulatorB' }
         if ($EndpointRoleB) { $singleArgs += @('-EndpointRoleB', $EndpointRoleB) }
         $singleArgs += @('-BatchDir', $batch.Root, '-StageId', $stageId, '-LockRoot', $StagedLockRoot)
+    } elseif ($DeviceRole -and $Item -in @('D03', 'D05', 'D06')) {
+        $singleArgs += @('-DeviceRole', $DeviceRole)
     }
     $dargs = $singleArgs + @('-Scenario', $Item, '-RuntimeDir', $runDir)
     $res = Invoke-ScriptFile -ScriptPath (Join-Path $RepoRoot 'scripts\run_sim_device.ps1') -ScriptArgs $dargs -LogPath (Join-Path $logsRoot ($Item + '.log'))

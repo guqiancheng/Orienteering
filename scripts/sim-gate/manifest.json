@@ -234,6 +234,18 @@
       "pc_backend": 15663,
       "gates_backend": 18543,
       "gates_frontend": 15543
+    },
+    "device_specs": {
+      "A": {
+        "label": "Xiaomi 17 Ultra",
+        "models": ["25128PNA1C"],
+        "products": ["nezha"]
+      },
+      "B": {
+        "label": "Xiaomi 12 Ultra",
+        "models": ["2203121C"],
+        "products": ["thor"]
+      }
     }
   }
 }

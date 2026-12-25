@@ -114,7 +114,8 @@ async function main(): Promise<number> {
   const chainPhaseRaw = (process.env.SIM_D02_PHASE || '').toUpperCase();
   const chainPhase = ['A1', 'B', 'A2'].includes(chainPhaseRaw) ? chainPhaseRaw : '';
   const chainDir = process.env.SIM_CHAIN_DIR || '';
-  const activeRoles: Array<'A' | 'B'> = scenario === 'D04' && stageRole
+  const singleRoleScenarios = ['D03', 'D04', 'D05', 'D06'];
+  const activeRoles: Array<'A' | 'B'> = singleRoleScenarios.includes(scenario) && stageRole
     ? [stageRole]
     : scenario === 'D02' && chainPhase
       ? [chainPhase === 'B' ? 'B' : 'A']

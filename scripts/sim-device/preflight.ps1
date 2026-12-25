@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
 SIM-DEVICE preflight: match both Xiaomi phones, install/verify the two test apps,
@@ -15,6 +15,7 @@ param(
     [string]$ApkLocation = '',
     [switch]$Install,
     [switch]$ForceInstall,
+    [string]$BaselineDir = '',
     [switch]$NoGrant,
     [string]$ExpectedSerialA = '',
     [string]$ExpectedSerialB = '',
@@ -23,11 +24,12 @@ param(
     [string]$EndpointRoleB = '',
     [ValidateSet('', 'A', 'B')]
     [string]$OnlyRole = '',
+    [switch]$PreserveNetworkState,
     [switch]$JsonOnly
 )
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'adb.ps1')
+. (Join-Path $PSScriptRoot 'restoration.ps1')
 # Standalone diagnostics must not change the devices. Single-role staged preflight only
 # requires the active role's expected serial; dual preflight keeps requiring both roles.
 $expectedSerials = @()
@@ -35,8 +37,8 @@ if ($OnlyRole -eq 'A') { $expectedSerials = @($ExpectedSerialA) }
 elseif ($OnlyRole -eq 'B') { $expectedSerials = @($ExpectedSerialB) }
 else { $expectedSerials = @($ExpectedSerialA, $ExpectedSerialB) }
 $expectedReady = (@($expectedSerials | Where-Object { [string]::IsNullOrWhiteSpace([string]$_) }).Count -eq 0)
-$managed = [bool]($Install -and $expectedReady -and
-    (Test-Path -LiteralPath (Join-Path $SimDir '../restore-manifest.json')))
+$managed = [bool]($Install -and $expectedReady -and $BaselineDir -and
+    (Test-Path -LiteralPath (Join-Path $BaselineDir 'restore-manifest.json')))
 if (-not $managed) {
     if ($Install -or $ForceInstall) { throw 'Use run_sim_device.ps1 for managed installation' }
     $NoGrant = $true
@@ -164,7 +166,7 @@ if ($null -ne $pair) {
                 $prePower = Get-SimDevicePowerState -Serial $device.Serial
             }
             if ($managed -and $prePower.Awake -and $prePower.KeyguardShowing) {
-                [void](Invoke-SimAdbShell -Serial $device.Serial -Command "input swipe 540 1900 540 600 250" -AllowFail)
+                Invoke-SimSwipeUnlock -Serial $device.Serial -DurationMs 250
                 Start-Sleep -Milliseconds 900
             }
 
@@ -341,6 +343,13 @@ if ($null -ne $pair) {
             if ($ssruProbe.Output -match 'set-vip') {
                 $ssru.supported = $true
                 if (-not $NoGrant) {
+                    $snapshot = Join-Path $BaselineDir "state-$($device.Role).json"
+                    $saved = Get-Content -LiteralPath $snapshot -Raw -Encoding UTF8 | ConvertFrom-Json
+                    if ($saved.serial -ne $device.Serial -or $saved.role -ne $device.Role -or
+                        -not (Test-SimVipBaseline $saved sim $SimPackage) -or
+                        -not (Test-SimVipBaseline $saved location $LocationPackage)) {
+                        throw 'SSRU VIP baseline unavailable for installed package'
+                    }
                     $simVip = Invoke-SimAdbShell -Serial $device.Serial -Command "cmd ssru set-vip 0 $SimPackage true" -AllowFail
                     $locVip = Invoke-SimAdbShell -Serial $device.Serial -Command "cmd ssru set-vip 0 $LocationPackage true" -AllowFail
                     $ssru.sim_vip = ($simVip.ExitCode -eq 0 -and $simVip.Output -match 'VIP status set to true')
@@ -367,7 +376,7 @@ if ($null -ne $pair) {
                 original = $wakeBefore
                 value = $wakeAfter
             }
-            if (-not $NoGrant -and $wakeAfter -ne '0') {
+            if (-not $NoGrant -and $wakeAfter -ne '0' -and $device.EndpointType -ne 'android_emulator') {
                 Add-PreflightBlocker $dev 'NOTIFICATION_WAKE_NOT_DISABLED' "Unable to disable lock-screen notification wake: wakeup_for_keyguard_notification=$wakeAfter"
             }
 
@@ -391,7 +400,7 @@ if ($null -ne $pair) {
                 } while (-not $power.Awake -and (Get-Date) -lt $wakeDeadline)
             }
             if ($managed -and $power.Awake -and $power.KeyguardShowing) {
-                [void](Invoke-SimAdbShell -Serial $device.Serial -Command "input swipe 540 1900 540 600 250" -AllowFail)
+                Invoke-SimSwipeUnlock -Serial $device.Serial -DurationMs 250
                 Start-Sleep -Milliseconds 900
                 $power = Get-SimDevicePowerState -Serial $device.Serial
                 if ($power.KeyguardShowing) {
@@ -411,19 +420,24 @@ if ($null -ne $pair) {
             }
 
             # Baseline network online on the same LAN subnet as the host (standard toggles only).
+            # In D02 A2 (-PreserveNetworkState), keep airplane mode / offline state intact.
             $net = Get-SimDeviceNetworkState -Serial $device.Serial
             $orig.network = $net
-            if ($net.AirplaneMode -eq $true) {
-                [void](Invoke-SimAdbShell -Serial $device.Serial -Command "cmd connectivity airplane-mode disable" -AllowFail)
-                Start-Sleep -Milliseconds 1200
+            if (-not $PreserveNetworkState) {
+                if ($net.AirplaneMode -eq $true) {
+                    [void](Invoke-SimAdbShell -Serial $device.Serial -Command "cmd connectivity airplane-mode disable" -AllowFail)
+                    Start-Sleep -Milliseconds 1200
+                }
+                if ($net.WifiOn -eq $false) {
+                    [void](Invoke-SimAdbShell -Serial $device.Serial -Command "svc wifi enable" -AllowFail)
+                    Start-Sleep -Milliseconds 2500
+                }
+                $net = Get-SimDeviceNetworkState -Serial $device.Serial
             }
-            if ($net.WifiOn -eq $false) {
-                [void](Invoke-SimAdbShell -Serial $device.Serial -Command "svc wifi enable" -AllowFail)
-                Start-Sleep -Milliseconds 2500
-            }
-            $net = Get-SimDeviceNetworkState -Serial $device.Serial
             $dev.network = $net
-            if ($net.AirplaneMode -eq $true -or $net.WifiOn -ne $true -or -not $net.WlanIp) {
+            if ($PreserveNetworkState) {
+                # Intentionally offline for chain continuity; online recovery is verified in scenario.
+            } elseif ($net.AirplaneMode -eq $true -or $net.WifiOn -ne $true -or ($device.EndpointType -ne 'android_emulator' -and -not $net.WlanIp)) {
                 Add-PreflightBlocker $dev 'NETWORK_NOT_READY' "Device $($device.Serial) baseline network is not ready (airplane=$($net.AirplaneMode), wifi=$($net.WifiOn), ip=$($net.WlanIp))"
             } elseif ($script:result.host_lan_ip -and $device.EndpointType -ne 'android_emulator') {
                 $hostParts = $script:result.host_lan_ip.Split('.')

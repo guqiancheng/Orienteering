@@ -65,6 +65,11 @@ R1 时工具曾保留在独立验收工作树；负责人已批准恢复并随 `
 - 探针拆分 `static_checks` 与 `business_feasibility`：缺同候选可追溯业务探针证据时，`android_emulator` 与 `real_device` 均保持 `BLOCKED_ENV`，`_probe_capability` 阻断仅静态或跨提交探针放行；同步单测与探针说明，不改变负责人裁决与冻结判据。
 
 
+- **D04 `ssru set-vip` 边界说明**：在 HyperOS 4 / Android 17 真机上，系统 GTO/Ssru 位置优化会在熄屏切入后台后丢弃 GPS/网络定位注册；`preflight.ps1` 在 D04 等真机验收阶段为测试包临时开启 `cmd ssru set-vip 0 <pkg> true` 以避免误杀独立模拟喂点与前台录迹，`restoration.ps1` 在 `Save/Restore-SimDeviceState` 中记录并按原值还原（失败报 `ssru_vip_restore_failed`）。**该行为与普通用户未获系统 VIP 白名单的实际运行环境存在差异**，正式使用须结合系统省电策略「无限制」提示引导用户完成设置，不以 VIP 白名单替代普通机型电源兼容评估。
+- **D03/D05/D06 单真机模式与业务可行性探针**：`run_sim_device.ps1` 与 `run_v2_acceptance.ps1` 支持对 `D03`/`D05`/`D06` 传入 `-DeviceRole A|B` 单真机分时执行（`D03` Phase 2 与 `D06` 权限撤回/恢复顺序复用当前活动设备并重置测试包重连 CDP，断言不变）。`run_v2_acceptance.ps1 -Action Probe` 支持 `-BusinessEvidence` 与 `-Commit` 透传至 `staged.py probe`；可先在仓库外运行根执行 `scripts/sim-device/business_probe.ps1` 生成同候选 `evidence_kind=business_feasibility` JSON（缺设备、缺固定测试包或检查失败时如实保持 `BLOCKED_ENV`）。
+- **业务探针与固定构建**。正式批次先执行 `CreateBatch`、`BuildBatch`，再用该批次的 `build-binding.json`、两份固定 APK 和完整提交执行 `business_probe.ps1`。各阶段保持相同的 `-RuntimeDir`、`-Commit`、`-BuildBinding`、`-ApkSim`、`-ApkLocation` 和批次、锁根参数。先以 `-Scope real-site` 依次执行 `-RealPhase A1`、`B`、`A2`、`RestoreB`、`Finalize`。A2 仅恢复 A。需要同时取证模拟器时，在真机链闭环后用同一运行根执行 `-Scope all`，省略 `-RealPhase`。随后用 `run_v2_acceptance.ps1 -Action Probe` 传入 `-Commit`、`-BusinessEvidence`、`-BatchDir` 和对应范围。保留构建来源文件供复核。业务证据和探针使用内部版本 3，旧格式仅供诊断，禁止拼接或重新标注旧结果。
+- **待续与恢复**。退出码 2 需读取结构化状态。`IN_PROGRESS` 表示等待下一阶段，`BLOCKED_ENV` 表示阻断。重复成功阶段复用原记录。中断且无法证明连续性时只允许按原链逐机恢复（`RestoreA`、`RestoreB` 或原链 `-RestoreOnly`），保留原始基线和待恢复日志。恢复失败返回 4，未全部恢复不得签收。原先已安装且支持 ssru 的测试包必须取得明确布尔原值才允许修改，恢复后独立重读，未知或不一致保留阻断。原先未安装的包按原有卸载流程恢复。
+
 ## 分项探针与覆盖映射
 
 ### 1. 技术探针与只读命令（R1）

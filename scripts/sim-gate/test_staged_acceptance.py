@@ -4,7 +4,9 @@ import copy
 import hashlib
 import io
 import json
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -54,7 +56,23 @@ class StagedFixture(unittest.TestCase):
         self.tmp.cleanup()
 
     # --- common fixtures -------------------------------------------------
+    def business_doc(self, commit=COMMIT):
+        source = self.root / "build-binding.json"
+        staged.write_json(source, {"candidate_commit": commit, "test_build": TEST_BUILD})
+        binding = {"candidate_commit": commit, "verified": True, "path": str(source),
+                   "sha256": staged.sha256_file(source), **TEST_BUILD}
+        common = {"schema_version": 3, "candidate_commit": commit, "build_binding": binding}
+        doc = {**common, "kind": "v2-business-feasibility-evidence"}
+        for name, checks in (
+            ("android_emulator", ("real_mobile_client", "scan", "location", "takeover", "isolation")),
+            ("real_device", ("staged_a_b_a_continuity", "natural_token_ttl", "non_concurrent_roles")),
+        ):
+            doc[name] = {**common, "status": "PASS", "evidence_kind": "business_feasibility",
+                         "checks": dict.fromkeys(checks, True)}
+        return doc
+
     def probe_doc(self, *, status="PASS", real="PASS", emulator="PASS", web="BLOCKED_ENV", commit=COMMIT, evidence_kind="business_feasibility"):
+        business = self.business_doc(commit)
         def _cap(cap_name, cap_status, reason):
             if cap_name == "web_browser":
                 return {"status": cap_status, "evidence_kind": "static_only", "reason": "" if cap_status == "PASS" else reason}
@@ -64,16 +82,17 @@ class StagedFixture(unittest.TestCase):
                 "reason": "" if cap_status == "PASS" else reason,
                 "static_checks": {"status": cap_status, "blockers": [] if cap_status == "PASS" else [reason]},
                 "business_feasibility": {
+                    **business[cap_name],
                     "status": cap_status if evidence_kind == "business_feasibility" else "BLOCKED_ENV",
                     "evidence_kind": "business_feasibility",
                     "candidate_commit": commit if cap_status == "PASS" and evidence_kind == "business_feasibility" else "",
-                    "checks": {},
                     "blockers": [] if (cap_status == "PASS" and evidence_kind == "business_feasibility") else [reason],
                 },
             }
 
         return {
-            "schema_version": 2,
+            "schema_version": 3,
+            "build_binding": business["build_binding"],
             "kind": staged.PROBE_KIND,
             "generated_at": iso(self.batch_ts),
             "scope": "all",
@@ -106,8 +125,9 @@ class StagedFixture(unittest.TestCase):
             now_ts=self.now,
             **kwargs,
         )
-        if fix_build is not None:
-            staged.fix_build(self.batch_dir, fix_build, now_ts=self.now)
+        fixed = fix_build or {"candidate_commit": COMMIT, "test_build": TEST_BUILD}
+        source = self.business_doc()["build_binding"]["sha256"]
+        staged.fix_build(self.batch_dir, {**fixed, "source_sha256": source}, now_ts=self.now)
         return self.batch_dir
 
     def base_meta(self, **extra):
@@ -1455,20 +1475,7 @@ class StagedAcceptanceTests(StagedFixture):
             self.assertTrue(out.is_file())
             self.assertFalse((self.root / "reports").exists())
             # Valid same-candidate business feasibility evidence allows PASS.
-            biz_ok = {
-                "android_emulator": {
-                    "evidence_kind": "business_feasibility",
-                    "status": "PASS",
-                    "candidate_commit": COMMIT,
-                    "checks": {"real_mobile_client": True, "scan": True, "location": True, "takeover": True, "isolation": True},
-                },
-                "real_device": {
-                    "evidence_kind": "business_feasibility",
-                    "status": "PASS",
-                    "candidate_commit": COMMIT,
-                    "checks": {"staged_a_b_a_continuity": True, "natural_token_ttl": True, "non_concurrent_roles": True},
-                },
-            }
+            biz_ok = self.business_doc()
             full_ok = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH, business_evidence=biz_ok, candidate_commit=COMMIT)
             self.assertEqual(full_ok["status"], "PASS")
             self.assertEqual(full_ok["capabilities"]["real_device"]["evidence_kind"], "business_feasibility")
@@ -1483,11 +1490,20 @@ class StagedAcceptanceTests(StagedFixture):
                 self.assertEqual(partial_static["status"], "BLOCKED_ENV")
                 self.assertEqual(partial_static["capabilities"]["real_device"]["static_checks"]["status"], "PASS")
                 self.assertEqual(partial_static["capabilities"]["real_device"]["status"], "BLOCKED_ENV")
+            for key in ("schema_version", "build_binding", "kind"):
+                old = dict(biz_ok)
+                old.pop(key)
+                blocked = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH, business_evidence=old, candidate_commit=COMMIT)
+                self.assertEqual(blocked["status"], "BLOCKED_ENV")
+            changed = copy.deepcopy(biz_ok)
+            changed["build_binding"]["location_apk_sha256"] = "7" * 64
+            blocked = staged.run_probe(scope="all", manifest_path=MANIFEST_PATH, business_evidence=changed, candidate_commit=COMMIT)
+            self.assertEqual(blocked["status"], "BLOCKED_ENV")
             # Missing required check or mismatched commit stays BLOCKED_ENV.
-            bad_commit = {"android_emulator": {**biz_ok["android_emulator"], "candidate_commit": "0" * 40}}
+            bad_commit = {**biz_ok, "android_emulator": {**biz_ok["android_emulator"], "candidate_commit": "0" * 40}}
             mismatch = staged.run_probe(scope="emulator", manifest_path=MANIFEST_PATH, business_evidence=bad_commit, candidate_commit=COMMIT)
             self.assertEqual(mismatch["status"], "BLOCKED_ENV")
-            missing_check = {"android_emulator": {**biz_ok["android_emulator"], "checks": {"real_mobile_client": True, "scan": True}}}
+            missing_check = {**biz_ok, "android_emulator": {**biz_ok["android_emulator"], "checks": {"real_mobile_client": True, "scan": True}}}
             incomplete = staged.run_probe(scope="emulator", manifest_path=MANIFEST_PATH, business_evidence=missing_check, candidate_commit=COMMIT)
             self.assertEqual(incomplete["status"], "BLOCKED_ENV")
             # No real device online blocks real-site static checks even with business evidence.
@@ -1527,6 +1543,234 @@ class StagedAcceptanceTests(StagedFixture):
         staged._probe_capability(batch2, "real_device", issues2, "D04")
         self.assertTrue(any(item["code"] == "PROBE_COMMIT_MISMATCH" for item in issues2.items))
         self.assertEqual(issues2.status, "INVALID_EVIDENCE")
+
+    def test_device_specs_and_serial_override(self):
+        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf8"))
+        specs = staged._device_specs(manifest)
+        self.assertEqual(specs["A"]["models"], ["25128PNA1C"])
+        self.assertEqual(specs["B"]["products"], ["thor"])
+
+        custom_manifest = copy.deepcopy(manifest)
+        custom_manifest["staged_acceptance"]["device_specs"] = {
+            "A": {"label": "Alt A", "models": ["ALT-A1"], "products": ["alta"]},
+            "B": {"label": "Alt B", "models": ["ALT-B1"], "products": ["altb"]},
+        }
+        custom_path = self.root / "custom-manifest.json"
+        custom_path.write_text(json.dumps(custom_manifest), encoding="utf8")
+
+        alt_devices = [
+            {"serial": "SUB-A", "state": "device", "model": "ALT-A1", "product": "alta", "endpoint_type": "real_device"},
+            {"serial": "SUB-B", "state": "device", "model": "OTHER-M", "product": "otherp", "endpoint_type": "real_device"},
+        ]
+
+        def fake_run(cmd, timeout=30):
+            if "-list-avds" in cmd:
+                return 0, "AVD1\n"
+            if "-accel-check" in cmd:
+                return 0, "accel:\n0\nWHPX usable\n"
+            return 0, "mWakefulness=Awake"
+
+        biz_ok = self.business_doc()
+        with mock.patch.object(staged, "_find_adb", return_value="adb"), \
+                mock.patch.object(staged, "_find_emulator", return_value="emulator"), \
+                mock.patch.object(staged, "_adb_device_inventory", return_value=alt_devices), \
+                mock.patch.object(staged, "_run_command", side_effect=fake_run), \
+                mock.patch.object(staged, "_port_free", return_value=(True, "free")):
+            with mock.patch.dict("os.environ", {"SIM_DEVICE_SERIAL_B": "SUB-B"}, clear=False):
+                probe = staged.run_probe(
+                    scope="real-site", manifest_path=custom_path, business_evidence=biz_ok, candidate_commit=COMMIT
+                )
+                self.assertEqual(probe["capabilities"]["real_device"]["status"], "PASS")
+                self.assertEqual(probe["capabilities"]["real_device"]["static_checks"]["staged_online_roles"], ["A", "B"])
+                self.assertEqual(probe["capabilities"]["real_device"]["checks"]["required_pair"]["A"], "ALT-A1/alta")
+            with mock.patch.dict("os.environ", {"SIM_DEVICE_SERIAL_A": "SUB-A", "SIM_DEVICE_SERIAL_B": "SUB-A"}, clear=False):
+                dup = staged.run_probe(
+                    scope="real-site", manifest_path=custom_path, business_evidence=biz_ok, candidate_commit=COMMIT
+                )
+                self.assertEqual(dup["capabilities"]["real_device"]["status"], "BLOCKED_ENV")
+                self.assertTrue(any("serials must be distinct" in b for b in dup["capabilities"]["real_device"]["blockers"]))
+
+    def test_business_feasibility_build_binding_validation(self):
+        base_checks = {k: True for k in ("real_mobile_client", "scan", "location", "takeover", "isolation")}
+        # schema_version=2 without verified build_binding must stay BLOCKED_ENV.
+        missing_bb = {
+            "android_emulator": {
+                "schema_version": 2,
+                "evidence_kind": "business_feasibility",
+                "status": "PASS",
+                "candidate_commit": COMMIT,
+                "checks": base_checks,
+            }
+        }
+        res_missing = staged._evaluate_business_feasibility("android_emulator", missing_bb["android_emulator"], COMMIT)
+        self.assertEqual(res_missing["status"], "BLOCKED_ENV")
+        self.assertTrue(any("build_binding" in b for b in res_missing["blockers"]))
+
+        # Commit mismatch inside build_binding must stay BLOCKED_ENV.
+        wrong_bb = {
+            "schema_version": 3,
+            "evidence_kind": "business_feasibility",
+            "status": "PASS",
+            "candidate_commit": COMMIT,
+            "checks": base_checks,
+            "build_binding": {
+                "verified": True,
+                "candidate_commit": OTHER_COMMIT,
+                "sha256": "3" * 64,
+                "sim_debug_apk_sha256": "1" * 64,
+                "location_apk_sha256": "2" * 64,
+            },
+        }
+        res_wrong = staged._evaluate_business_feasibility("android_emulator", wrong_bb, COMMIT)
+        self.assertEqual(res_wrong["status"], "BLOCKED_ENV")
+        self.assertTrue(any("build_binding commit" in b for b in res_wrong["blockers"]))
+
+        # Verified matching build_binding passes.
+        good_bb = copy.deepcopy(wrong_bb)
+        good_bb["build_binding"]["candidate_commit"] = COMMIT
+        res_good = staged._evaluate_business_feasibility("android_emulator", good_bb, COMMIT)
+        self.assertEqual(res_good["status"], "PASS")
+
+    def test_reject_legacy_or_mixed_probe_before_replacing_batch_file(self):
+        self.make_batch()
+        valid = self.probe_doc()
+        attached = staged.set_probe(self.batch_dir, valid)
+        target = self.batch_dir / attached["probe"]["path"]
+        original = target.read_bytes()
+        for field in ("schema_version", "build_binding"):
+            for version in (None, "3", 2, 4):
+                doc = copy.deepcopy(valid)
+                evidence = doc["capabilities"]["real_device"]["business_feasibility"]
+                if version is None:
+                    evidence.pop(field)
+                else:
+                    evidence[field] = version
+                with self.subTest(field=field, version=version), self.assertRaises(staged.StagedError):
+                    staged.set_probe(self.batch_dir, doc)
+        for key in ("sha256", *TEST_BUILD):
+            doc = copy.deepcopy(valid)
+            doc["build_binding"][key] = "9" * 64
+            with self.subTest(key=key), self.assertRaises(staged.StagedError):
+                staged.set_probe(self.batch_dir, doc)
+        self.assertEqual(target.read_bytes(), original)
+        batch = staged._load_batch(self.batch_dir)
+        batch["probe"]["capabilities"]["real_device"]["business_feasibility"].pop("build_binding")
+        issues = staged.Issues()
+        staged._probe_capability(batch, "real_device", issues, "D02")
+        self.assertIn("PROBE_BUILD_MISMATCH", {item["code"] for item in issues.items})
+
+    @unittest.skipUnless(shutil.which("powershell.exe"), "Windows PowerShell required")
+    def test_powershell_chain_and_baseline_guards(self):
+        # Exercise only pure checks and temporary journals. No ADB or Gate execution.
+        script = r"""
+        $ErrorActionPreference = 'Stop'
+        . (Join-Path $env:SIM_UNIT_DIR 'restoration.ps1')
+        $file = Join-Path $env:SIM_UNIT_DIR 'business_probe.ps1'
+        $ast = [Management.Automation.Language.Parser]::ParseFile($file,[ref]$null,[ref]$null)
+        foreach ($fn in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]}, $false)) {
+            . ([scriptblock]::Create($fn.Extent.Text))
+        }
+        function Expect-Rejection([scriptblock]$Action) {
+            try { & $Action } catch { return }
+            throw "Expected rejection: $Action"
+        }
+        foreach ($value in @($false,$true,'unknown','false','true',0,1,$null)) {
+            $vip = @{supported=$true;parse_ok=$true;sim=$value}
+            if ((Test-SimVipValue $vip sim) -ne ($value -is [bool])) { throw 'VIP coercion' }
+            $vip.parse_ok = $false
+            if (Test-SimVipValue $vip sim) { throw 'parse failed' }
+        }
+        foreach ($dump in @(@{ExitCode=1;Output=''},@{ExitCode=0;Output='unknown format'})) {
+            $parsed = ConvertFrom-SimVipDump $true $dump
+            if ($parsed.parse_ok -or (Test-SimVipValue $parsed sim)) { throw 'unreadable dump' }
+        }
+        $dump = @{ExitCode=0;Output="com.orienteering.app.sim vip=false`ncom.orienteering.sim.location vip=true"}
+        $parsed = ConvertFrom-SimVipDump $true $dump
+        if (-not (Test-SimVipValue $parsed sim $false) -or (Test-SimVipValue $parsed location $false)) { throw 'VIP reread mismatch' }
+        $baseline = @{installed=@{'app.sim'=$false};ssru_vip=$vip}
+        if (-not (Test-SimVipBaseline $baseline sim 'app.sim')) { throw 'originally absent' }
+        $baseline.installed['app.sim'] = $true
+        if (Test-SimVipBaseline $baseline sim 'app.sim') { throw 'unknown original value' }
+        $lease = Open-SimChainLock $PWD 'phase.lock'
+        try { Expect-Rejection { Open-SimChainLock $PWD 'phase.lock' } } finally { $lease.Dispose() }
+        (Open-SimChainLock $PWD 'phase.lock').Dispose()
+        $cursor = @{baselines=@{A='abc'}}
+        Expect-Rejection { Assert-SimBaseline $PWD $cursor A }
+        Write-SimJson 'state-A.json' @{serial='unit-A'}
+        $cursor.baselines.A = Get-SimFileSha256 'state-A.json'
+        Assert-SimBaseline $PWD $cursor A
+        Write-SimJson 'state-A.json' @{serial='changed'}
+        Expect-Rejection { Assert-SimBaseline $PWD $cursor A }
+        if ((Get-SimChainAction $null A1) -ne 'start') { throw 'missing A1' }
+        Expect-Rejection { Get-SimChainAction $null B }
+        $cursor = @{phase='A1';status='complete'}
+        if ((Get-SimChainAction $cursor A1) -ne 'replay') { throw 'A1 repeated' }
+        if ((Get-SimChainAction $cursor B) -ne 'start') { throw 'B blocked' }
+        Expect-Rejection { Get-SimChainAction $cursor A2 }
+        $cursor.status = 'running'
+        Expect-Rejection { Get-SimChainAction $cursor A1 }
+        Expect-Rejection { Get-SimChainAction $cursor B }
+        $Commit = 'a'*40
+        $binding = @{verified=$true;candidate_commit=$Commit;sha256='1'*64;sim_debug_apk_sha256='2'*64;location_apk_sha256='3'*64}
+        $state = [pscustomobject]@{candidate_commit=$Commit;build_binding=$binding;run_id='chain';batch_id='batch';stage_id='stage';phases=[pscustomobject]@{};restores=[pscustomobject]@{}}
+        Set-ProbeRecord $state $state.phases A1 @{}
+        Assert-ProbeBinding $state $binding
+        foreach ($field in @('sha256','sim_debug_apk_sha256','location_apk_sha256')) {
+            $other = $binding.Clone()
+            $other[$field] = '9'*64
+            Expect-Rejection { Assert-ProbeBinding $state $other }
+        }
+        $state.phases.A1.run_id = 'other'
+        Expect-Rejection { Assert-ProbeBinding $state $binding }
+        $state.phases.A1.run_id = 'chain'
+        $Commit = 'b'*40
+        Expect-Rejection { Assert-ProbeBinding $state $binding }
+        $Commit = $state.candidate_commit
+        $state | Add-Member -NotePropertyName chain_dir -NotePropertyValue $PWD.Path
+        $state | Add-Member -NotePropertyName batch_dir -NotePropertyValue $PWD.Path
+        $state | Add-Member -NotePropertyName lock_root -NotePropertyValue $PWD.Path
+        $cursor = @{run_id='chain';batch_id='batch';stage_id='stage';commit=$Commit;status='complete'
+                    sim=$binding.sim_debug_apk_sha256;location=$binding.location_apk_sha256;receipts=@{};baselines=@{}}
+        $previous = ''
+        foreach ($name in @('A1','B','A2')) {
+            $RealPhase = $name
+            $role = $name.Substring(0,1)
+            $serial = "unit-$role"
+            $time = (Get-Date).ToString('o')
+            $cursor.phase = $name
+            $cursor.receipts[$name] = "$name.json"
+            Write-SimJson "$name.json" @{run_id='chain';commit=$Commit;exit_code=0;chain_phase=$name;build=$binding;preflight=@{devices=@(@{serial=$serial})}}
+            Write-SimJson 'phase.json' $cursor
+            Set-ProbeRecord $state $state.phases $name @{started_at=$time;ended_at=$time;exit_code=0;status='PASS';other_role_offline=$true
+                role=$role;serial=$serial;input_state_digest=$previous;output_state_digest=$name}
+            $previous = $name
+            if ($name -eq 'A2') { Set-ProbeRecord $state $state.restores A @{exit_code=0;serial=$serial;restore_complete=$true} }
+            $ev = Evaluate-RealProbeState $state $binding
+            if ($ev.status -ne 'IN_PROGRESS') { throw ($ev.blockers -join ',') }
+        }
+        $RealPhase = 'Finalize'
+        if ((Evaluate-RealProbeState $state $binding).status -eq 'PASS') { throw 'missing restore B' }
+        $cursor.status = 'recovering'
+        foreach ($role in @('A','B')) {
+            $serial = "unit-$role"
+            Set-ProbeRecord $state $state.restores $role @{exit_code=0;serial=$serial;restore_complete=$true}
+            Write-SimJson "baseline/state-$role.json" @{role=$role;serial=$serial}
+            $cursor.baselines[$role] = Get-SimFileSha256 "baseline/state-$role.json"
+            Write-SimJson "baseline/restore-$role.json" @{role=$role;serial=$serial;ok=$true}
+            Write-SimJson "restore-$serial.json" @{serial=$serial;batch_id='batch';stage_id='stage';pending_restore=$false;restore_complete=$true}
+        }
+        Write-SimJson 'phase.json' $cursor
+        Write-SimJson 'batch.json' @{restore=@{complete=$true;pending=@()}}
+        Write-SimJson 'baseline/restore-manifest.json' @{complete=$true;pending=@()}
+        $ev = Evaluate-RealProbeState $state $binding
+        if ($ev.status -ne 'PASS') { throw ($ev.blockers -join ',') }
+        Write-SimJson 'restore-unit-B.json' @{pending_restore=$true}
+        if ((Evaluate-RealProbeState $state $binding).status -ne 'RESTORE_FAILED') { throw 'pending B' }
+        $state.phases.B.input_state_digest = 'discontinuous'
+        if ((Evaluate-RealProbeState $state $binding).status -ne 'BLOCKED_ENV') { throw 'mixed phases' }
+        """
+        subprocess.run(["powershell.exe", "-NoProfile", "-Command", script], cwd=self.root,
+                       env={**os.environ, "SIM_UNIT_DIR": str(HERE.parent / "sim-device")}, check=True)
 
     def test_cli_exit_codes_and_legacy_command(self):
         self.make_batch()

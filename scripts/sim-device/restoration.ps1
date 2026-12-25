@@ -17,6 +17,83 @@ function Normalize-SimAppOpMode {
     return $Mode
 }
 
+function Test-SimVipValue {
+    param($State, [string]$Key, $Expected = $null)
+    return ($State.supported -is [bool] -and $State.supported -and
+        $State.parse_ok -is [bool] -and $State.parse_ok -and $State.$Key -is [bool] -and
+        ($null -eq $Expected -or $State.$Key -eq $Expected))
+}
+
+function Test-SimVipBaseline {
+    param($State, [string]$Key, [string]$Package)
+    $installed = $State.installed.$Package
+    return ($installed -is [bool] -and (-not $installed -or (Test-SimVipValue $State.ssru_vip $Key)))
+}
+
+function Get-SimSsruVipState {
+    param([Parameter(Mandatory = $true)][string]$Serial)
+    $ssruProbe = (Invoke-SimAdbShell $Serial 'cmd ssru help' -AllowFail).Output
+    $supported = ($ssruProbe -match 'set-vip')
+    $dump = if ($supported) { Invoke-SimAdbShell $Serial 'cmd ssru dump' -AllowFail }
+    return ConvertFrom-SimVipDump $supported $dump
+}
+
+function ConvertFrom-SimVipDump {
+    param([bool]$Supported, $DumpRes)
+    $state = [ordered]@{ supported = $Supported; sim = $null; location = $null; parse_ok = $true; raw = '' }
+    if (-not $Supported) { return $state }
+    $dumpText = $dumpRes.Output
+    $state.raw = $dumpText
+    if ($dumpRes.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($dumpText)) {
+        $state.parse_ok = $false
+        $state.sim = 'unknown'
+        $state.location = 'unknown'
+        return $state
+    }
+    $hasVipSection = ($dumpText -match '(?im)\bvip\b\s*[:\[]|vip\s+list|vip\s+apps|vip\s+packages')
+    foreach ($key in @('sim', 'location')) {
+        $pkg = if ($key -eq 'sim') { $script:SimPackageName } else { $script:SimLocationPackageName }
+        if ($dumpText -match "(?i)$([regex]::Escape($pkg)).{0,80}\bvip\b\s*[:=]\s*(true|false|1|0)\b") {
+            $state[$key] = ($Matches[1] -in @('true', '1'))
+        } elseif ($dumpText -match "(?im)^\s*vip(?:\s+(?:list|apps|packages))?\s*[:\[].*\b$([regex]::Escape($pkg))(?![\w.])") {
+            $state[$key] = $true
+        } elseif ($hasVipSection -and $dumpText -notmatch [regex]::Escape($pkg)) {
+            $state[$key] = $false
+        } else {
+            $state[$key] = 'unknown'
+            $state.parse_ok = $false
+        }
+    }
+    return $state
+}
+
+function Open-SimChainLock {
+    param([string]$Directory, [string]$Name)
+    return [IO.File]::Open((Join-Path $Directory $Name), 'OpenOrCreate', 'ReadWrite', 'None')
+}
+
+function Assert-SimBaseline {
+    param([string]$Directory, $Cursor, [string]$Role)
+    $path = Join-Path $Directory "state-$Role.json"
+    if (-not $Cursor.baselines.$Role -or (Get-SimFileSha256 $path) -ne $Cursor.baselines.$Role) {
+        throw "D02 missing or changed baseline $Role"
+    }
+}
+
+# A chain owns one durable cursor. A started but uncommitted phase can only be recovered.
+function Get-SimChainAction {
+    param($Cursor, [string]$Phase)
+    if ($Cursor -and $Cursor.status -ne 'complete') { throw 'D02 interrupted or recovering; restore only' }
+    $order = @('A1', 'B', 'A2')
+    $done = if ($Cursor) { [array]::IndexOf($order, [string]$Cursor.phase) } else { -1 }
+    $requested = [array]::IndexOf($order, $Phase)
+    if (($Cursor -and $done -lt 0) -or $requested -lt 0 -or $requested -gt ($done + 1)) {
+        throw "D02 out of order: $Phase"
+    }
+    if ($requested -le $done) { return 'replay' }
+    return 'start'
+}
+
 function Save-SimDeviceState {
     param([string]$Serial, [string]$Role, [string]$Path)
     $apps = @{}
@@ -45,6 +122,7 @@ function Save-SimDeviceState {
             sim = [bool]((Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output -match "(?m)^(?:user,)?$([regex]::Escape($script:SimPackageName)),")
             location = [bool]((Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output -match "(?m)^(?:user,)?$([regex]::Escape($script:SimLocationPackageName)),")
         }
+        ssru_vip = $null
         notification_wake = (Invoke-SimAdbShell $Serial 'settings get system wakeup_for_keyguard_notification' -AllowFail).StdOut.Trim()
         network = Get-SimNetworkSnapshot -Serial $Serial
         power = Get-SimPowerSnapshot -Serial $Serial
@@ -60,7 +138,12 @@ function Save-SimDeviceState {
             }
         }
     }
-    if ($state.appops.Values -contains 'unknown' -or $state.location_enabled -notin @('true','false') -or
+    $ssruState = Get-SimSsruVipState -Serial $Serial
+    $state.ssru_vip = $ssruState
+    $ssruUnknown = $ssruState.supported -and (
+        -not (Test-SimVipBaseline $state sim $script:SimPackageName) -or
+        -not (Test-SimVipBaseline $state location $script:SimLocationPackageName))
+    if ($ssruUnknown -or $state.appops.Values -contains 'unknown' -or $state.location_enabled -notin @('true','false') -or
         $null -eq $state.network.mobile_data -or $null -eq $state.network.airplane_mode_on -or $null -eq $state.network.wifi_on -or
         $null -eq $state.power.battery.usb_powered -or $state.power.battery.raw -match 'UPDATES STOPPED') {
         throw "Incomplete or simulated baseline for $Role"
@@ -259,6 +342,26 @@ function Restore-SimDeviceState {
         $isAfter = [bool]($wlAfter -match "(?m)^(?:user,)?$([regex]::Escape($pkg)),")
         $steps += [ordered]@{ step = "deviceidle_whitelist:$key"; ok = ($isAfter -eq $wantWhitelisted); expected = $wantWhitelisted; actual = $isAfter }
         if ($isAfter -ne $wantWhitelisted) { $blockers += "deviceidle_whitelist_restore_failed:$key" }
+    }
+    if ($null -ne $state.ssru_vip -and $state.ssru_vip.supported -eq $true) {
+        foreach ($key in @('sim', 'location')) {
+            $pkg = if ($key -eq 'sim') { $script:SimPackageName } else { $script:SimLocationPackageName }
+            if ($state.installed.$pkg -is [bool] -and -not $state.installed.$pkg) { continue }
+            $wantRaw = $state.ssru_vip.$key
+            if (-not (Test-SimVipValue $state.ssru_vip $key)) {
+                $steps += [ordered]@{ step = "ssru_vip:$key"; ok = $false; expected = $wantRaw; actual = 'unknown'; detail = 'saved ssru VIP baseline is unknown' }
+                $blockers += "ssru_vip_restore_failed:$key"
+                continue
+            }
+            $valStr = if ($wantRaw) { 'true' } else { 'false' }
+            $ssruRes = Invoke-SimAdbShell -Serial $Serial -Command "cmd ssru set-vip 0 $pkg $valStr" -AllowFail
+            Start-Sleep -Milliseconds 200
+            $afterVipState = Get-SimSsruVipState -Serial $Serial
+            $actualVip = $afterVipState.$key
+            $ssruOk = ($ssruRes.ExitCode -eq 0 -and (Test-SimVipValue $afterVipState $key $wantRaw))
+            $steps += [ordered]@{ step = "ssru_vip:$key"; ok = $ssruOk; expected = $wantRaw; actual = $actualVip; cmd_exit = $ssruRes.ExitCode; detail = $ssruRes.Output.Trim() }
+            if (-not $ssruOk) { $blockers += "ssru_vip_restore_failed:$key" }
+        }
     }
     if ($state.notification_wake -match '^[01]$') {
         [void](Invoke-SimAdbShell $Serial "settings put system wakeup_for_keyguard_notification $($state.notification_wake)" -AllowFail)

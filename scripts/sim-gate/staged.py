@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import socket
@@ -265,16 +266,26 @@ def _save_batch(batch_dir: str | Path, batch: dict[str, Any], now_ts: float | No
     write_json(_batch_json(batch_dir), batch)
 
 
-def _initial_probe_projection(probe: dict[str, Any] | None) -> dict[str, Any]:
-    status = str((probe or {}).get("status", "MISSING")) if isinstance(probe, dict) else "MISSING"
-    capabilities = (probe or {}).get("capabilities") if isinstance(probe, dict) else {}
-    return {
-        "required": True,
-        "status": status,
-        "capabilities": capabilities if isinstance(capabilities, dict) else {},
-        "path": "probes/probe.json" if probe else "",
-        "sha256": "",
-    }
+def _store_probe(root: Path, source, commit: str, fixed=None) -> dict[str, Any]:
+    if source is None:
+        return {"required": True, "status": "MISSING", "capabilities": {}, "path": "", "sha256": ""}
+    try:
+        doc = load_json(source) if isinstance(source, (str, Path)) else source
+    except (OSError, ValueError) as exc:
+        raise StagedError(f"unreadable probe: {exc}") from exc
+    if not isinstance(doc, dict) or doc.get("kind") != PROBE_KIND:
+        raise StagedError("probe document has unexpected kind")
+    if doc.get("status") == "PASS":
+        _validate_probe_binding(doc, commit, fixed)
+    target = root / "probes" / "probe.json"
+    if isinstance(source, (str, Path)):
+        if Path(source).resolve() != target.resolve():
+            shutil.copyfile(source, target)
+    else:
+        write_json(target, doc)
+    fields = ("schema_version", "candidate_commit", "scope", "generated_at", "status", "capabilities", "build_binding")
+    return {**{key: doc.get(key) for key in fields}, "required": True,
+            "path": "probes/probe.json", "sha256": sha256_file(target)}
 
 
 def create_batch(
@@ -329,34 +340,7 @@ def create_batch(
                 "status": "planned",
             }
         )
-    probe_info = _initial_probe_projection(None)
-    if probe is not None:
-        if isinstance(probe, str):
-            probe_path = Path(probe)
-            if not probe_path.is_file():
-                raise StagedError(f"probe file missing: {probe_path}")
-            probe_data = load_json(probe_path)
-            target = root / "probes" / "probe.json"
-            shutil.copyfile(probe_path, target)
-            probe_info["sha256"] = sha256_file(target)
-        elif isinstance(probe, dict):
-            probe_data = probe
-            target = root / "probes" / "probe.json"
-            write_json(target, probe_data)
-            probe_info["sha256"] = sha256_file(target)
-        else:
-            raise StagedError("probe must be a path or object")
-        if not isinstance(probe_data, dict) or probe_data.get("kind") != PROBE_KIND:
-            raise StagedError("probe document has unexpected kind")
-        probe_info.update(
-            {
-                "status": str(probe_data.get("status", "MISSING")),
-                "capabilities": probe_data.get("capabilities", {}) if isinstance(probe_data.get("capabilities"), dict) else {},
-                "scope": probe_data.get("scope", "all"),
-                "generated_at": probe_data.get("generated_at", ""),
-                "path": "probes/probe.json",
-            }
-        )
+    probe_info = _store_probe(root, probe, commit)
     batch = {
         "schema_version": 2,
         "kind": BATCH_KIND,
@@ -423,7 +407,10 @@ def fix_build(
             raise StagedError("release build binding requires certificates_sha256")
         if not str(release.get("binding_digest", "")):
             raise StagedError("release build binding requires binding_digest")
+    if build.get("candidate_commit") != commit:
+        raise StagedError("fixed build candidate mismatch")
     fixed = {
+        "source_sha256": build.get("source_sha256"),
         "status": "fixed",
         "candidate_commit": commit,
         "fixed_at": now_iso(now_ts),
@@ -431,6 +418,8 @@ def fix_build(
         "release": release,
         "artifacts": build.get("artifacts", {}) if isinstance(build.get("artifacts"), dict) else {},
     }
+    if batch["probe"].get("status") == "PASS":
+        _validate_probe_binding(batch["probe"], commit, fixed)
     batch["build"] = fixed
     _save_batch(batch_dir, batch, now_ts)
     _append_event(batch_dir, {"type": "build_fixed", "at": fixed["fixed_at"], "batch_id": batch["batch_id"]})
@@ -456,31 +445,7 @@ def set_probe(
     """Attach or replace a probe report before stages are sealed."""
     batch = _load_batch(batch_dir)
     root = _batch_dir(batch_dir)
-    if isinstance(probe, str):
-        source = Path(probe)
-        if not source.is_file():
-            raise StagedError(f"probe file missing: {source}")
-        probe_data = load_json(source)
-        target = root / "probes" / "probe.json"
-        shutil.copyfile(source, target)
-    elif isinstance(probe, dict):
-        probe_data = probe
-        target = root / "probes" / "probe.json"
-        write_json(target, probe_data)
-    else:
-        raise StagedError("probe must be a path or object")
-    if not isinstance(probe_data, dict) or probe_data.get("kind") != PROBE_KIND:
-        raise StagedError("probe document has unexpected kind")
-    batch["probe"] = {
-        "required": True,
-        "status": str(probe_data.get("status", "MISSING")),
-        "capabilities": probe_data.get("capabilities", {}) if isinstance(probe_data.get("capabilities"), dict) else {},
-        "path": "probes/probe.json",
-        "sha256": sha256_file(target),
-        "scope": probe_data.get("scope", "all"),
-        "candidate_commit": str(probe_data.get("candidate_commit", "")),
-        "generated_at": probe_data.get("generated_at", ""),
-    }
+    batch["probe"] = _store_probe(root, probe, batch["candidate"]["commit"], batch["build"])
     _save_batch(batch_dir, batch, now_ts)
     _append_event(batch_dir, {"type": "probe_attached", "at": now_iso(now_ts), "status": batch["probe"]["status"]})
     return batch
@@ -1285,9 +1250,9 @@ def _validate_stage_content(
         if fixed.get("status") == "fixed":
             fixed_test = fixed.get("test_build")
             fixed_release = fixed.get("release")
-            if fixed_test and build.get("test_build") != fixed_test:
+            if fixed_test and (layer == "device" or "test_build" in build) and build.get("test_build") != fixed_test:
                 issues.add("INVALID_EVIDENCE", "MIXED_BUILD", "stage test build differs from fixed batch build")
-            if fixed_release and build.get("release") != fixed_release:
+            if fixed_release and (layer == "release" or "release" in build) and build.get("release") != fixed_release:
                 issues.add("INVALID_EVIDENCE", "MIXED_BUILD", "stage release build differs from fixed batch build")
     binding = {
         "commit": batch["candidate"]["commit"],
@@ -1657,6 +1622,36 @@ def _probe_capability(batch: dict[str, Any], endpoint_type: str, issues: Issues,
                 "PROBE_COMMIT_MISMATCH",
                 f"business feasibility probe commit {probe_commit!r} does not match candidate {expected_commit!r}",
             )
+            return
+        try:
+            _validate_probe_binding(probe, expected_commit, batch.get("build", {}))
+        except StagedError as exc:
+            issues.add("INVALID_EVIDENCE", "PROBE_BUILD_MISMATCH", str(exc))
+
+
+def _validate_probe_binding(probe, commit, fixed=None):
+    binding = probe.get("build_binding")
+    if probe.get("schema_version") != 3 or probe.get("candidate_commit") != commit or not isinstance(binding, dict):
+        raise StagedError("probe version, candidate or build binding missing/mismatched")
+    caps = probe.get("capabilities")
+    if not isinstance(caps, dict) or not any(
+        isinstance(caps.get(name), dict) and caps[name].get("status") == "PASS"
+        for name in ("android_emulator", "real_device")
+    ):
+        raise StagedError("missing probe capabilities")
+    for name in ("android_emulator", "real_device"):
+        cap = caps.get(name)
+        if not isinstance(cap, dict) or cap.get("status") != "PASS":
+            continue
+        result = _evaluate_business_feasibility(name, cap.get("business_feasibility"), commit)
+        if cap.get("evidence_kind") != "business_feasibility" or result["status"] != "PASS" or result["build_binding"] != binding:
+            raise StagedError(f"{name} business evidence is incomplete or inconsistent")
+    if fixed is not None:
+        expected = fixed.get("test_build") or {}
+        if (fixed.get("status") != "fixed" or fixed.get("candidate_commit") != commit
+                or binding.get("sha256") != fixed.get("source_sha256")
+                or any(binding.get(k) != expected.get(k) for k in ("sim_debug_apk_sha256", "location_apk_sha256"))):
+            raise StagedError("probe does not match fixed batch build")
 
 
 def _verify_probe_file(batch: dict[str, Any], batch_dir: Path, issues: Issues) -> None:
@@ -1673,6 +1668,10 @@ def _verify_probe_file(batch: dict[str, Any], batch_dir: Path, issues: Issues) -
         return
     if sha256_file(path) != expected:
         issues.add("INVALID_EVIDENCE", "PROBE_TAMPERED", "probe document hash differs from batch binding")
+        return
+    doc = load_json(path)
+    if not isinstance(doc, dict) or any(doc.get(key) != probe.get(key) for key in ("status", "candidate_commit", "capabilities", "build_binding", "schema_version")):
+        issues.add("INVALID_EVIDENCE", "PROBE_TAMPERED", "batch projection differs from probe file")
 
 
 def _validate_endpoint_policy(
@@ -2528,6 +2527,8 @@ def aggregate_batch(
     real_cap = capabilities.get("real_device") if isinstance(capabilities.get("real_device"), dict) else {}
     if probe.get("status") != "MISSING" and real_cap.get("status") != "PASS":
         issues.add("BLOCKED_ENV", "PROBE_REAL_SITE_BLOCKED", "probe does not prove real-device feasibility", detail=real_cap)
+    if probe.get("status") == "PASS":
+        _probe_capability(batch, "real_device", issues, "aggregate")
     restore_info = batch.get("restore") if isinstance(batch.get("restore"), dict) else {}
     if restore_info.get("complete") is not True or restore_info.get("pending"):
         issues.add("RESTORE_FAILED", "BATCH_RESTORE_INCOMPLETE", "batch has pending or failed device restoration", restore=restore_info)
@@ -2698,7 +2699,7 @@ def aggregate_batch(
             and (fixed_build.get("release") is None or canonical_digest(fixed_build["release"]) == canonical_digest(release_common))
         ))
     )
-    if fixed_build.get("status") == "fixed" and not build_fixed:
+    if fixed_build.get("status") == "fixed" and not build_fixed and len(adopted_stages) == len(required):
         issues.add("INVALID_EVIDENCE", "MIXED_BUILD", "fixed batch build incomplete or inconsistent with observed stages")
     # Assertions / W-M-F coverage
     assertion_sources: dict[str, list[dict[str, Any]]] = {}
@@ -3177,7 +3178,20 @@ def _evaluate_business_feasibility(
         missing = [key for key in required_checks if raw_checks.get(key) is not True]
         if missing:
             blockers.append("business feasibility checks not passed: " + ", ".join(missing))
+        build_binding = evidence.get("build_binding")
+        if evidence.get("schema_version") != 3:
+            blockers.append("unsupported business feasibility schema_version")
+        if not isinstance(build_binding, dict) or build_binding.get("verified") is not True:
+            blockers.append("business feasibility build_binding is missing or not verified")
+        else:
+            if build_binding.get("candidate_commit") != ev_commit:
+                blockers.append("business feasibility build_binding commit mismatch")
+            for key in ("sha256", "sim_debug_apk_sha256", "location_apk_sha256"):
+                if not isinstance(build_binding.get(key), str) or not _SHA256_RE.fullmatch(build_binding[key]):
+                    blockers.append(f"business feasibility build_binding {key} must be a sha256")
     return {
+        "schema_version": 3,
+        "build_binding": evidence.get("build_binding") if isinstance(evidence, dict) else None,
         "status": "PASS" if not blockers else "BLOCKED_ENV",
         "evidence_kind": "business_feasibility",
         "candidate_commit": ev_commit,
@@ -3185,6 +3199,40 @@ def _evaluate_business_feasibility(
         "blockers": blockers,
         "reason": "; ".join(blockers),
     }
+
+
+def _device_specs(manifest: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    defaults: dict[str, dict[str, Any]] = {
+        "A": {"label": "Xiaomi 17 Ultra", "models": ["25128PNA1C"], "products": ["nezha"]},
+        "B": {"label": "Xiaomi 12 Ultra", "models": ["2203121C"], "products": ["thor"]},
+    }
+    if not isinstance(manifest, dict):
+        return defaults
+    cfg = ((manifest.get("staged_acceptance") or {}).get("device_specs")) or {}
+    if not isinstance(cfg, dict):
+        return defaults
+    specs: dict[str, dict[str, Any]] = {}
+    for role in ("A", "B"):
+        raw = cfg.get(role) if isinstance(cfg.get(role), dict) else {}
+        fallback = defaults[role]
+        models = [str(m) for m in (raw.get("models") or []) if m] or list(fallback["models"])
+        products = [str(p) for p in (raw.get("products") or []) if p] or list(fallback["products"])
+        label = str(raw.get("label") or fallback["label"])
+        specs[role] = {"label": label, "models": models, "products": products}
+    return specs
+
+
+def _match_real_role_devices(
+    real_online: list[dict[str, Any]],
+    role: str,
+    spec: dict[str, Any],
+    override_serial: str = "",
+) -> list[dict[str, Any]]:
+    if override_serial:
+        return [d for d in real_online if d.get("serial") == override_serial]
+    models = set(spec.get("models") or [])
+    products = set(spec.get("products") or [])
+    return [d for d in real_online if d.get("model") in models or d.get("product") in products]
 
 
 def run_probe(
@@ -3208,11 +3256,13 @@ def run_probe(
     if scope not in ("all", "emulator", "real-site"):
         raise StagedError(f"invalid probe scope: {scope}")
     generated_at = now_iso(now_ts)
+    manifest_obj: dict[str, Any] | None = None
     if manifest_path is not None:
-        manifest, _ = _load_manifest(manifest_path)
-        ports_cfg = (manifest.get("staged_acceptance") or {}).get("ports") or {}
+        manifest_obj, _ = _load_manifest(manifest_path)
+        ports_cfg = (manifest_obj.get("staged_acceptance") or {}).get("ports") or {}
     else:
         ports_cfg = {"device_backend": 18663, "pc_backend": 15663, "gates_backend": 18543, "gates_frontend": 15543}
+    specs = _device_specs(manifest_obj)
     biz_map: dict[str, Any] = {}
     if isinstance(business_evidence, (str, Path)):
         biz_path = Path(business_evidence)
@@ -3224,6 +3274,24 @@ def run_probe(
         biz_map = loaded_biz
     elif isinstance(business_evidence, dict):
         biz_map = business_evidence
+    binding = biz_map.get("build_binding")
+    if (not _SHA_RE.fullmatch(candidate_commit) or biz_map.get("schema_version") != 3 or biz_map.get("kind") != "v2-business-feasibility-evidence"
+            or biz_map.get("candidate_commit") != candidate_commit or not isinstance(binding, dict)):
+        biz_map = {}
+    else:
+        try:
+            path = Path(binding["path"])
+            source = load_json(path)
+            if (not isinstance(source, dict) or sha256_file(path) != binding.get("sha256")
+                    or source.get("candidate_commit") != candidate_commit
+                    or source.get("test_build") != {k: binding.get(k) for k in ("sim_debug_apk_sha256", "location_apk_sha256")}):
+                biz_map = {}
+        except (KeyError, OSError, ValueError, TypeError):
+            biz_map = {}
+    for name in ("android_emulator", "real_device"):
+        cap = biz_map.get(name)
+        if isinstance(cap, dict) and cap.get("build_binding") != binding:
+            biz_map = {**biz_map, name: None}
     adb_path = _find_adb(adb, android_home)
     emulator_path = _find_emulator(android_home)
     devices = _adb_device_inventory(adb_path) if adb_path else []
@@ -3287,12 +3355,14 @@ def run_probe(
     online = [device for device in devices if device.get("state") == "device"]
     real_online = [device for device in online if device.get("endpoint_type") == "real_device"]
     emulator_online = [device for device in online if device.get("endpoint_type") == "android_emulator"]
-    role_a = [d for d in real_online if d.get("model") == "25128PNA1C" or d.get("product") == "nezha"]
-    role_b = [d for d in real_online if d.get("model") == "2203121C" or d.get("product") == "thor"]
+    override_a = os.environ.get("SIM_DEVICE_SERIAL_A", "").strip()
+    override_b = os.environ.get("SIM_DEVICE_SERIAL_B", "").strip()
+    role_a = _match_real_role_devices(real_online, "A", specs["A"], override_a)
+    role_b = _match_real_role_devices(real_online, "B", specs["B"], override_b)
     if len(role_a) > 1:
-        real_static_blockers.append(f"real device A (Xiaomi 17 Ultra) online count={len(role_a)}")
+        real_static_blockers.append(f"real device A ({specs['A']['label']}) online count={len(role_a)}")
     if len(role_b) > 1:
-        real_static_blockers.append(f"real device B (Xiaomi 12 Ultra) online count={len(role_b)}")
+        real_static_blockers.append(f"real device B ({specs['B']['label']}) online count={len(role_b)}")
     if not role_a and not role_b:
         real_static_blockers.append("no real device online (role A or role B required; stages may connect one role at a time)")
     if role_a and role_b and role_a[0]["serial"] == role_b[0]["serial"]:
@@ -3332,7 +3402,10 @@ def run_probe(
         },
         "business_feasibility": real_biz,
         "checks": {
-            "required_pair": {"A": "25128PNA1C/nezha", "B": "2203121C/thor"},
+            "required_pair": {
+                "A": f"{specs['A']['models'][0]}/{specs['A']['products'][0]}",
+                "B": f"{specs['B']['models'][0]}/{specs['B']['products'][0]}",
+            },
             "real_online": [{"serial": d["serial"], "model": d.get("model", ""), "product": d.get("product", "")} for d in real_online],
             "staged_online_roles": [role for role, rows in (("A", role_a), ("B", role_b)) if rows],
             "staged_single_role_online": (bool(role_a) != bool(role_b)),
@@ -3360,7 +3433,8 @@ def run_probe(
         except OSError:
             old_entries = []
     probe = {
-        "schema_version": 2,
+        "schema_version": 3,
+        "build_binding": binding,
         "kind": PROBE_KIND,
         "generated_at": generated_at,
         "scope": scope,
@@ -3585,6 +3659,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "fix-build":
             build = _read_json_arg(args.build_json, "build")
+            build["source_sha256"] = sha256_file(args.build_json) if Path(args.build_json).is_file() else canonical_digest(build)
             batch = fix_build(args.batch_dir, build, manifest_path=args.manifest or None)
             _print({"ok": True, "build": batch["build"]})
             return 0
