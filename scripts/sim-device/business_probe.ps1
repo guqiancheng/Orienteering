@@ -20,7 +20,7 @@ Design invariants:
 Never fabricates probe results: missing devices, APKs, build bindings, pending
 restores, or failed checks stay BLOCKED_ENV (exit code 2).
 
-Exit codes: 0 PASS, 2 BLOCKED_ENV.
+Exit codes: 0 PASS, 2 IN_PROGRESS/BLOCKED_ENV, 4 RESTORE_FAILED.
 #>
 [CmdletBinding()]
 param(
@@ -46,7 +46,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-. (Join-Path $PSScriptRoot 'adb.ps1')
+. (Join-Path $PSScriptRoot 'restoration.ps1')
 
 if ([string]::IsNullOrWhiteSpace($Commit)) {
     $Commit = (& git -C $RepoRoot rev-parse HEAD 2>$null | Out-String).Trim()
@@ -277,7 +277,7 @@ function Invoke-EmulatorBusinessProbe {
     }
     $ok = ($blockers.Count -eq 0 -and (@($checks.Values | Where-Object { $_ -ne $true }).Count -eq 0))
     return [ordered]@{
-        schema_version = 2
+        schema_version = 3
         evidence_kind = 'business_feasibility'
         status = $(if ($ok) { 'PASS' } else { 'BLOCKED_ENV' })
         candidate_commit = $Commit
@@ -292,24 +292,32 @@ function Load-RealProbeState {
     param($Binding, [string]$Python)
     if (Test-Path -LiteralPath $StatePath) {
         $loaded = Read-JsonSafe -Path $StatePath
-        if (-not $loaded -or $loaded.kind -ne 'v2-real-probe-state') {
-            throw "Unreadable real-probe-state.json: $StatePath"
+        if ($loaded.kind -ne 'v2-real-probe-state' -or $loaded.schema_version -ne 3 -or
+            -not $loaded.run_id -or -not $loaded.stage_id -or -not $loaded.batch_id -or
+            $loaded.chain_dir -ne (Join-Path $RuntimeDir 'real-d02-chain')) {
+            throw 'Invalid or legacy probe state; use RestoreOnly for legacy recovery'
         }
-        if ([string]$loaded.candidate_commit -ne $Commit) {
-            throw "real-probe-state.json candidate_commit mismatch: $($loaded.candidate_commit) != $Commit"
+        $batch = Read-JsonSafe (Join-Path $loaded.batch_dir 'batch.json')
+        if ($batch.batch_id -ne $loaded.batch_id -or $batch.candidate.commit -ne $loaded.candidate_commit -or
+            ($BatchDir -and $loaded.batch_dir -ne [IO.Path]::GetFullPath($BatchDir)) -or
+            ($StageId -and $loaded.stage_id -ne $StageId) -or $loaded.lock_root -ne $LockRoot) {
+            throw 'Probe batch, stage or lock root changed'
         }
+        if ($RealPhase -notin @('RestoreA','RestoreB')) { Assert-ProbeBinding $loaded $Binding }
         return $loaded
     }
+    if ($RealPhase -ne 'A1' -or -not $Binding.verified) { throw 'A verified A1 must start the probe' }
     $runId = 'bizprobe-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
     $stageIdVal = if ($StageId) { $StageId } else { $runId }
     $probeBatch = Ensure-ProbeBatchDir -TargetBatchDir $BatchDir -Python $Python
     $chainDir = Join-Path $RuntimeDir 'real-d02-chain'
     $initial = [ordered]@{
-        schema_version = 2
+        schema_version = 3
         kind = 'v2-real-probe-state'
         candidate_commit = $Commit
         run_id = $runId
         stage_id = $stageIdVal
+        batch_id = (Read-JsonSafe (Join-Path $probeBatch 'batch.json')).batch_id
         batch_dir = $probeBatch
         lock_root = $LockRoot
         chain_dir = $chainDir
@@ -322,6 +330,59 @@ function Load-RealProbeState {
     return (Read-JsonSafe -Path $StatePath)
 }
 
+function Assert-ProbeBinding {
+    param($State, $Binding)
+    if (-not $Binding.verified -or $State.build_binding.verified -isnot [bool] -or -not $State.build_binding.verified -or $State.candidate_commit -ne $Commit) { throw 'Probe candidate or build unavailable' }
+    foreach ($key in @('candidate_commit','sha256','sim_debug_apk_sha256','location_apk_sha256')) {
+        if ($State.build_binding.$key -ne $Binding.$key) { throw "Probe build mismatch: $key" }
+    }
+    foreach ($group in @($State.phases, $State.restores)) {
+        foreach ($property in $group.PSObject.Properties) {
+            $rec = $property.Value
+            if ($rec.run_id -ne $State.run_id -or $rec.batch_id -ne $State.batch_id -or
+                $rec.stage_id -ne $State.stage_id -or $rec.binding_sha256 -ne $Binding.sha256) {
+                throw 'Mixed probe chain records'
+            }
+        }
+    }
+}
+
+function Set-ProbeRecord {
+    param($State, $Group, $Name, $Record)
+    $Record.run_id = $State.run_id
+    $Record.stage_id = $State.stage_id
+    $Record.batch_id = $State.batch_id
+    $Record.binding_sha256 = $State.build_binding.sha256
+    $Group | Add-Member -NotePropertyName $Name -NotePropertyValue ([pscustomobject]$Record) -Force
+}
+
+function Assert-ProbeRecovery {
+    param($State, $Cursor)
+    $baseline = Join-Path $State.chain_dir 'baseline'
+    $manifest = Read-JsonSafe (Join-Path $baseline 'restore-manifest.json')
+    $batch = Read-JsonSafe (Join-Path $State.batch_dir 'batch.json')
+    if ($manifest.complete -ne $true -or $manifest.pending -or $batch.restore.complete -ne $true -or $batch.restore.pending) {
+        throw 'pending chain or batch restoration'
+    }
+    foreach ($role in @('A','B')) {
+        $rec = $State.restores.$role
+        $serial = if ($role -eq 'A') { $State.phases.A1.serial } else { $State.phases.B.serial }
+        $path = Join-Path $baseline "state-$role.json"
+        Assert-SimBaseline $baseline $Cursor $role
+        $saved = Read-JsonSafe $path
+        $report = Read-JsonSafe (Join-Path $baseline "restore-$role.json")
+        $safe = $serial -replace '[^A-Za-z0-9_.-]', '_'
+        $journal = Read-JsonSafe (Join-Path $State.lock_root "restore-$safe.json")
+        if ($rec.serial -ne $serial -or $rec.restore_complete -ne $true -or $rec.exit_code -ne 0 -or
+            $saved.role -ne $role -or $saved.serial -ne $serial -or
+            $report.serial -ne $serial -or $report.role -ne $role -or $report.ok -ne $true -or
+            $journal.serial -ne $serial -or $journal.batch_id -ne $State.batch_id -or $journal.stage_id -ne $State.stage_id -or
+            $journal.pending_restore -ne $false -or $journal.restore_complete -ne $true) {
+            throw "unverified device $role"
+        }
+    }
+}
+
 function Evaluate-RealProbeState {
     param($State, $Binding, [string[]]$ExtraBlockers = @())
     $checks = [ordered]@{
@@ -329,98 +390,78 @@ function Evaluate-RealProbeState {
         natural_token_ttl = $false
         non_concurrent_roles = $false
     }
-    $blockers = @($ExtraBlockers)
-    if (-not $Binding.verified) {
-        $blockers += "build_binding: $($Binding.error)"
+    $status = 'BLOCKED_ENV'
+    try {
+        if ($ExtraBlockers.Count) { throw ($ExtraBlockers -join '; ') }
+        Assert-ProbeBinding $State $Binding
+        $cursor = Read-JsonSafe (Join-Path $State.chain_dir 'phase.json')
+        if ($cursor.run_id -ne $State.run_id -or $cursor.stage_id -ne $State.stage_id -or $cursor.batch_id -ne $State.batch_id -or
+            $cursor.commit -ne $Commit -or $cursor.sim -ne $Binding.sim_debug_apk_sha256 -or $cursor.location -ne $Binding.location_apk_sha256) {
+            throw 'Probe execution identity mismatch'
+        }
+        $previous = $null
+        foreach ($name in @('A1','B','A2')) {
+            $rec = $State.phases.$name
+            if (-not $rec) { break }
+            $receipt = Read-JsonSafe $cursor.receipts.$name
+            if ($receipt.run_id -ne $State.run_id -or $receipt.commit -ne $Commit -or $receipt.exit_code -ne 0 -or
+                $receipt.chain_phase -ne $name -or $receipt.build.sim_debug_apk_sha256 -ne $cursor.sim -or
+                $receipt.build.location_apk_sha256 -ne $cursor.location -or -not $receipt.preflight.devices -or
+                $receipt.preflight.devices[0].serial -ne $rec.serial) { throw "Invalid execution receipt: $name" }
+            $expectedRole = if ($name -eq 'B') { 'B' } else { 'A' }
+            $start = [DateTimeOffset]::Parse($rec.started_at)
+            $end = [DateTimeOffset]::Parse($rec.ended_at)
+            if (-not $rec.serial -or $rec.role -ne $expectedRole -or $rec.status -ne 'PASS' -or $rec.exit_code -ne 0 -or
+                $rec.other_role_offline -ne $true -or $end -lt $start -or
+                ($previous -and ($start -lt [DateTimeOffset]::Parse($previous.ended_at) -or
+                    -not $previous.output_state_digest -or $previous.output_state_digest -ne $rec.input_state_digest))) {
+                throw "Invalid phase continuity: $name"
+            }
+            $previous = $rec
+        }
+        $a = $State.phases.A1
+        $b = $State.phases.B
+        $last = $State.phases.A2
+        if (-not $a -or ($b -and $a.serial -eq $b.serial) -or ($last -and (-not $b -or $last.serial -ne $a.serial))) {
+            throw 'Invalid A/B identities or missing predecessor'
+        }
+        if ($last -and $State.restores.A.restore_complete -ne $true) { throw 'RESTORE_FAILED: device A pending' }
+        if (-not $last -or -not $State.restores.B) {
+            if ($RealPhase -eq 'Finalize' -or -not $RealPhase -or $cursor.status -ne 'complete') { throw 'Incomplete probe chain' }
+            $status = 'IN_PROGRESS'
+        } else {
+            if ($cursor.phase -ne 'A2' -or $cursor.status -ne 'recovering') { throw 'Missing completed execution chain' }
+            try { Assert-ProbeRecovery $State $cursor } catch { throw "RESTORE_FAILED: $($_.Exception.Message)" }
+            foreach ($key in @($checks.Keys)) { $checks[$key] = $true }
+            $status = 'PASS'
+        }
+    } catch {
+        $ExtraBlockers = @($_.Exception.Message)
+        if ($ExtraBlockers[0] -like 'RESTORE_FAILED:*') { $status = 'RESTORE_FAILED' }
     }
-    if (-not $State) {
-        $blockers += 'real-site staged probe not started (run with -RealPhase A1, B, A2, RestoreA, RestoreB, Finalize)'
-    } else {
-        $pA1 = $State.phases.A1
-        $pB = $State.phases.B
-        $pA2 = $State.phases.A2
-        foreach ($pair in @(@('A1', $pA1), @('B', $pB), @('A2', $pA2))) {
-            $name = $pair[0]; $rec = $pair[1]
-            if (-not $rec) {
-                $blockers += "real-site probe phase $name not executed"
-            } elseif ([int]$rec.exit_code -ne 0 -or [string]$rec.status -ne 'PASS') {
-                $blockers += "real-site probe phase $name failed (exit=$($rec.exit_code), status=$($rec.status))"
-            }
-        }
-        if ($pA1 -and $pB -and $pA2) {
-            $distinctOk = ([string]$pA1.serial -eq [string]$pA2.serial) -and ([string]$pA1.serial -ne [string]$pB.serial) -and ([bool]$pA1.serial) -and ([bool]$pB.serial)
-            if (-not $distinctOk) {
-                $blockers += 'real-site probe A1/A2 must share one real device distinct from B'
-            }
-            $digestOk = ([bool]$pA1.output_state_digest) -and ([string]$pA1.output_state_digest -eq [string]$pB.input_state_digest) -and
-                ([bool]$pB.output_state_digest) -and ([string]$pB.output_state_digest -eq [string]$pA2.input_state_digest)
-            if (-not $digestOk) {
-                $blockers += 'real-site probe phase state digests are missing or discontinuous'
-            }
-            $allPassed = ([int]$pA1.exit_code -eq 0 -and [string]$pA1.status -eq 'PASS') -and
-                ([int]$pB.exit_code -eq 0 -and [string]$pB.status -eq 'PASS') -and
-                ([int]$pA2.exit_code -eq 0 -and [string]$pA2.status -eq 'PASS')
-            if ($allPassed -and $distinctOk -and $digestOk) {
-                $checks.staged_a_b_a_continuity = $true
-                $checks.natural_token_ttl = $true
-            }
-            $offlineOk = ($pA1.other_role_offline -eq $true) -and ($pB.other_role_offline -eq $true) -and ($pA2.other_role_offline -eq $true)
-            $nonOverlapOk = $false
-            try {
-                $e1 = [DateTimeOffset]::Parse([string]$pA1.ended_at)
-                $s2 = [DateTimeOffset]::Parse([string]$pB.started_at)
-                $e2 = [DateTimeOffset]::Parse([string]$pB.ended_at)
-                $s3 = [DateTimeOffset]::Parse([string]$pA2.started_at)
-                $nonOverlapOk = ($s2 -ge $e1) -and ($s3 -ge $e2)
-            } catch {
-                $nonOverlapOk = $false
-            }
-            if (-not $offlineOk) {
-                $blockers += 'real-site probe did not prove inactive role was offline during all phases'
-            }
-            if (-not $nonOverlapOk) {
-                $blockers += 'real-site probe phase timestamps are missing or overlapping'
-            }
-            if ($offlineOk -and $nonOverlapOk) {
-                $checks.non_concurrent_roles = $true
-            }
-        }
-        $rA = $State.restores.A
-        $rB = $State.restores.B
-        foreach ($rpair in @(@('A', $rA), @('B', $rB))) {
-            $rname = $rpair[0]; $rrec = $rpair[1]
-            if (-not $rrec -or $rrec.restore_complete -ne $true) {
-                $blockers += "real-site probe device $rname baseline restore is not verified complete"
-            }
-        }
-    }
-    $ok = ($blockers.Count -eq 0 -and (@($checks.Values | Where-Object { $_ -ne $true }).Count -eq 0))
     return [ordered]@{
-        schema_version = 2
+        schema_version = 3
         evidence_kind = 'business_feasibility'
-        status = $(if ($ok) { 'PASS' } else { 'BLOCKED_ENV' })
-        candidate_commit = $Commit
+        status = $status
+        candidate_commit = $State.candidate_commit
         generated_at = (Get-Date).ToString('o')
-        build_binding = $Binding
+        build_binding = $State.build_binding
         checks = $checks
-        blockers = $blockers
-        state_file = $(if (Test-Path -LiteralPath $StatePath) { $StatePath } else { '' })
+        blockers = $ExtraBlockers
+        state_file = $StatePath
     }
 }
 
 function Invoke-RealProbeAction {
     param($Binding, [string]$PhaseAction, [string]$Python)
-    if (-not $PhaseAction -or $PhaseAction -eq 'Finalize') {
-        $st = if (Test-Path -LiteralPath $StatePath) { Read-JsonSafe -Path $StatePath } else { $null }
-        return (Evaluate-RealProbeState -State $st -Binding $Binding)
-    }
     $extraBlockers = @()
-    if (-not $Binding.verified) {
-        return (Evaluate-RealProbeState -State $null -Binding $Binding -ExtraBlockers @("build_binding: $($Binding.error)"))
-    }
     $state = Load-RealProbeState -Binding $Binding -Python $Python
+    if (-not $PhaseAction -or $PhaseAction -eq 'Finalize') {
+        return (Evaluate-RealProbeState $state $Binding)
+    }
     if ($PhaseAction -in @('RestoreA', 'RestoreB')) {
         $role = if ($PhaseAction -eq 'RestoreA') { 'A' } else { 'B' }
+        if ($state.restores.$role.restore_complete -eq $true) { return (Evaluate-RealProbeState $state $Binding) }
         $restoreRun = Join-Path $RuntimeDir ("real-restore-$role-" + [guid]::NewGuid().ToString('N').Substring(0, 6))
         $rargs = @(
             '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $RunSimDevice,
@@ -437,22 +478,28 @@ function Invoke-RealProbeAction {
         if ($rjson -and $rjson.preflight -and $rjson.preflight.devices) {
             $rSerial = [string](@($rjson.preflight.devices)[0].serial)
         }
-        $pending = @()
-        if ($rjson -and $rjson.chain_pending_roles) { $pending = @($rjson.chain_pending_roles) }
-        $state.restores | Add-Member -NotePropertyName $role -NotePropertyValue ([pscustomobject]@{
+        Set-ProbeRecord $state $state.restores $role @{
             serial = $rSerial
             restored_at = (Get-Date).ToString('o')
             exit_code = $rcode
             restore_complete = [bool]$rOk
-            chain_pending_roles = $pending
-        }) -Force
+        }
         $state.updated_at = (Get-Date).ToString('o')
         Write-SimJson -Path $StatePath -Object $state
-        if (-not $rOk) { $extraBlockers += "real-site restore $role failed (exit=$rcode)" }
+        if (-not $rOk) { $extraBlockers += "RESTORE_FAILED: real-site restore $role failed (exit=$rcode)" }
         return (Evaluate-RealProbeState -State $state -Binding $Binding -ExtraBlockers $extraBlockers)
     }
 
-    # Chain phase A1 / B / A2
+    $cursor = Read-JsonSafe (Join-Path $state.chain_dir 'phase.json')
+    if ($state.phases.$PhaseAction -or (Get-SimChainAction $cursor $PhaseAction) -eq 'replay') {
+        return (Evaluate-RealProbeState $state $Binding)
+    }
+    if ($cursor) {
+        $prior = Evaluate-RealProbeState $state $Binding
+        if ($prior.status -ne 'IN_PROGRESS' -or $state.phases.($cursor.phase).status -ne 'PASS') {
+            throw 'Previous phase receipt missing or invalid'
+        }
+    }
     $role = if ($PhaseAction -eq 'B') { 'B' } else { 'A' }
     $knownOther = ''
     if ($PhaseAction -eq 'B' -and $state.phases.A1) { $knownOther = [string]$state.phases.A1.serial }
@@ -495,17 +542,11 @@ function Invoke-RealProbeAction {
     $phaseEnded = (Get-Date).ToString('o')
     $resJson = Read-JsonSafe -Path (Join-Path ([string]$state.chain_dir) 'scenario\result.json')
     $devJson = Read-JsonSafe -Path (Join-Path $phaseRun 'device.json')
-    $inDigest = ''
-    $outDigest = ''
     $pStatus = 'BLOCKED_ENV'
-    if ($resJson) {
+    if ($resJson.run_id -eq $state.run_id -and $resJson.commit -eq $Commit -and $resJson.details.chain_phase -eq $PhaseAction) {
         $pStatus = [string]$resJson.status
-        if ($resJson.details) {
-            if ($resJson.details.input_state_digest) { $inDigest = [string]$resJson.details.input_state_digest }
-            if ($resJson.details.output_state_digest) { $outDigest = [string]$resJson.details.output_state_digest }
-        }
     }
-    $state.phases | Add-Member -NotePropertyName $PhaseAction -NotePropertyValue ([pscustomobject]@{
+    Set-ProbeRecord $state $state.phases $PhaseAction @{
         role = $role
         serial = [string]$activeDevice.Serial
         started_at = $phaseStarted
@@ -514,30 +555,28 @@ function Invoke-RealProbeAction {
         status = $pStatus
         other_role_offline = [bool]$offlineCheck.offline
         other_role_online_serials = @($offlineCheck.online_serials)
-        input_state_digest = $inDigest
-        output_state_digest = $outDigest
-    }) -Force
+        input_state_digest = [string]$resJson.details.input_state_digest
+        output_state_digest = [string]$resJson.details.output_state_digest
+    }
     if ($PhaseAction -eq 'A2' -and $devJson) {
-        $pending = @()
-        if ($devJson.chain_pending_roles) { $pending = @($devJson.chain_pending_roles) }
-        $state.restores | Add-Member -NotePropertyName 'A' -NotePropertyValue ([pscustomobject]@{
+        Set-ProbeRecord $state $state.restores 'A' @{
             serial = [string]$activeDevice.Serial
             restored_at = $phaseEnded
             exit_code = $pcode
             restore_complete = [bool]($devJson.restore_complete -eq $true)
-            chain_pending_roles = $pending
-        }) -Force
+        }
     }
     $state.updated_at = $phaseEnded
     Write-SimJson -Path $StatePath -Object $state
-    if ($pcode -ne 0) { $extraBlockers += "real-site D02 chain phase $PhaseAction failed (exit=$pcode)" }
+    if ($pcode -eq 4) { $extraBlockers += "RESTORE_FAILED: phase $PhaseAction" }
+    elseif ($pcode -ne 0) { $extraBlockers += "real-site D02 chain phase $PhaseAction failed (exit=$pcode)" }
     return (Evaluate-RealProbeState -State $state -Binding $Binding -ExtraBlockers $extraBlockers)
 }
 
 $pythonResolved = Resolve-ProbePython
 $buildBindingObj = Test-VerifiedBuildBinding
 $doc = [ordered]@{
-    schema_version = 2
+    schema_version = 3
     kind = 'v2-business-feasibility-evidence'
     candidate_commit = $Commit
     scope = $Scope
@@ -550,17 +589,25 @@ if ($Scope -in @('all', 'emulator') -and (-not $RealPhase)) {
     $doc['android_emulator'] = Invoke-EmulatorBusinessProbe -Binding $buildBindingObj
 }
 if ($Scope -in @('all', 'real-site')) {
-    $doc['real_device'] = Invoke-RealProbeAction -Binding $buildBindingObj -PhaseAction $RealPhase -Python $pythonResolved
+    try {
+        $lease = Open-SimChainLock $RuntimeDir 'probe.lock'
+    } catch { Write-Host 'BLOCKED_ENV: probe in progress'; exit 2 }
+    try {
+        $doc['real_device'] = Invoke-RealProbeAction -Binding $buildBindingObj -PhaseAction $RealPhase -Python $pythonResolved
+    } catch {
+        $doc['real_device'] = Evaluate-RealProbeState $null $buildBindingObj @($_.Exception.Message)
+    }
 }
 
-Write-SimJson -Path $Output -Object $doc
+try { Write-SimJson -Path $Output -Object $doc } finally { if ($lease) { $lease.Dispose() } }
 $selected = @()
 if ($doc.Contains('android_emulator')) { $selected += $doc['android_emulator'] }
 if ($doc.Contains('real_device')) { $selected += $doc['real_device'] }
 $allPass = ($selected.Count -gt 0 -and (@($selected | Where-Object { $_.status -ne 'PASS' }).Count -eq 0))
+$status = if ($allPass) { 'PASS' } elseif ($doc.real_device.status -in @('RESTORE_FAILED','IN_PROGRESS')) { $doc.real_device.status } else { 'BLOCKED_ENV' }
 $summary = [ordered]@{
     ok = $allPass
-    status = $(if ($allPass) { 'PASS' } else { 'BLOCKED_ENV' })
+    status = $status
     candidate_commit = $Commit
     output = $Output
     build_binding_verified = [bool]$buildBindingObj.verified
@@ -568,4 +615,4 @@ $summary = [ordered]@{
     real_device = $(if ($doc.Contains('real_device')) { $doc['real_device'].status } else { 'SKIPPED' })
 }
 $summary | ConvertTo-Json -Depth 6
-exit $(if ($allPass) { 0 } else { 2 })
+exit $(if ($allPass) { 0 } elseif ($status -eq 'RESTORE_FAILED') { 4 } else { 2 })

@@ -15,6 +15,7 @@ param(
     [string]$ApkLocation = '',
     [switch]$Install,
     [switch]$ForceInstall,
+    [string]$BaselineDir = '',
     [switch]$NoGrant,
     [string]$ExpectedSerialA = '',
     [string]$ExpectedSerialB = '',
@@ -28,7 +29,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'adb.ps1')
+. (Join-Path $PSScriptRoot 'restoration.ps1')
 # Standalone diagnostics must not change the devices. Single-role staged preflight only
 # requires the active role's expected serial; dual preflight keeps requiring both roles.
 $expectedSerials = @()
@@ -36,8 +37,8 @@ if ($OnlyRole -eq 'A') { $expectedSerials = @($ExpectedSerialA) }
 elseif ($OnlyRole -eq 'B') { $expectedSerials = @($ExpectedSerialB) }
 else { $expectedSerials = @($ExpectedSerialA, $ExpectedSerialB) }
 $expectedReady = (@($expectedSerials | Where-Object { [string]::IsNullOrWhiteSpace([string]$_) }).Count -eq 0)
-$managed = [bool]($Install -and $expectedReady -and
-    (Test-Path -LiteralPath (Join-Path $SimDir '../restore-manifest.json')))
+$managed = [bool]($Install -and $expectedReady -and $BaselineDir -and
+    (Test-Path -LiteralPath (Join-Path $BaselineDir 'restore-manifest.json')))
 if (-not $managed) {
     if ($Install -or $ForceInstall) { throw 'Use run_sim_device.ps1 for managed installation' }
     $NoGrant = $true
@@ -342,6 +343,13 @@ if ($null -ne $pair) {
             if ($ssruProbe.Output -match 'set-vip') {
                 $ssru.supported = $true
                 if (-not $NoGrant) {
+                    $snapshot = Join-Path $BaselineDir "state-$($device.Role).json"
+                    $saved = Get-Content -LiteralPath $snapshot -Raw -Encoding UTF8 | ConvertFrom-Json
+                    if ($saved.serial -ne $device.Serial -or $saved.role -ne $device.Role -or
+                        -not (Test-SimVipBaseline $saved sim $SimPackage) -or
+                        -not (Test-SimVipBaseline $saved location $LocationPackage)) {
+                        throw 'SSRU VIP baseline unavailable for installed package'
+                    }
                     $simVip = Invoke-SimAdbShell -Serial $device.Serial -Command "cmd ssru set-vip 0 $SimPackage true" -AllowFail
                     $locVip = Invoke-SimAdbShell -Serial $device.Serial -Command "cmd ssru set-vip 0 $LocationPackage true" -AllowFail
                     $ssru.sim_vip = ($simVip.ExitCode -eq 0 -and $simVip.Output -match 'VIP status set to true')

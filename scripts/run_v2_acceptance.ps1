@@ -292,8 +292,9 @@ if ($Action -eq 'Probe') {
     if ($BusinessEvidence) { $arguments += @('--business-evidence', ([IO.Path]::GetFullPath($BusinessEvidence))) }
     if ($Commit) { $arguments += @('--commit', $Commit.Trim()) }
     $r = Invoke-StagedCli -Arguments $arguments
-    if (-not [string]::IsNullOrWhiteSpace($BatchDir) -and (Test-Path -LiteralPath (Join-Path ([IO.Path]::GetFullPath($BatchDir)) 'batch.json')) -and (Test-Path -LiteralPath $out)) {
-        [void](Invoke-StagedCli -Arguments @('set-probe', '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)), '--probe', $out) -Quiet)
+    if ($BatchDir -and $r.exit_code -eq 0) {
+        $attached = Invoke-StagedCli -Arguments @('set-probe', '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)), '--probe', $out) -Quiet
+        if ($attached.exit_code -ne 0) { Write-Host $attached.text; exit $attached.exit_code }
     }
     exit $r.exit_code
 }
