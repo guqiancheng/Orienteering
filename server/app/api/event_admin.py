@@ -405,15 +405,22 @@ def _apply_state(run: Run, updated: state.RunState) -> None:
         setattr(run, name, getattr(updated, name))
 
 
-def _leaderboard(runs: list[Run]) -> list[LeaderboardEntry]:
-    by_id = {run.id: run for run in runs}
-    ranked = state.rank_leaderboard(
+def _rank_runs(runs: list[Run]) -> tuple[state.LeaderboardRow, ...]:
+    return state.rank_leaderboard(
         state.LeaderboardCandidate(
             run_id=run.id, outcome=run.outcome, clock_review_state=run.clock_review_state,
             duration_ms=run.duration_ms, approved_duration_ms=run.approved_duration_ms, bib=run.bib,
         )
         for run in runs
     )
+
+
+def _leaderboard(
+    runs: list[Run], ranked: tuple[state.LeaderboardRow, ...] | None = None
+) -> list[LeaderboardEntry]:
+    by_id = {run.id: run for run in runs}
+    if ranked is None:
+        ranked = _rank_runs(runs)
     return [
         run_view(
             LeaderboardEntry, by_id[row.run_id], rank=row.rank,
@@ -423,19 +430,13 @@ def _leaderboard(runs: list[Run]) -> list[LeaderboardEntry]:
     ]
 
 
-def _history_run_items(runs: list[Run]) -> list[HistoryRunItem]:
+def _history_run_items(
+    runs: list[Run], ranked: dict[int, state.LeaderboardRow] | None = None
+) -> list[HistoryRunItem]:
     """Project every run (all outcomes) into the full participation table."""
 
-    ranked = {
-        row.run_id: row
-        for row in state.rank_leaderboard(
-            state.LeaderboardCandidate(
-                run_id=run.id, outcome=run.outcome, clock_review_state=run.clock_review_state,
-                duration_ms=run.duration_ms, approved_duration_ms=run.approved_duration_ms, bib=run.bib,
-            )
-            for run in runs
-        )
-    }
+    if ranked is None:
+        ranked = {row.run_id: row for row in _rank_runs(runs)}
     items: list[HistoryRunItem] = []
     for run in runs:
         uploaded_set = {attempt.client_attempt_id for attempt in run.attempts}
@@ -535,20 +536,8 @@ def _leg_distances(
 
 
 def _leg_stats(
-    runs: list[Run], control_count: int, checkpoints: list[Checkpoint]
+    samples: dict[int, list[int]], control_count: int, checkpoints: list[Checkpoint]
 ) -> list[LegStatItem]:
-    """Aggregate per-leg durations from adopted attempts in ``result_detail``."""
-
-    if control_count < 1:
-        return []
-    samples: dict[int, list[int]] = {leg: [] for leg in range(1, control_count + 2)}
-    for run in runs:
-        durations = run_leg_durations(run, control_count)
-        if durations is None:
-            continue
-        for leg, duration in durations.items():
-            samples[leg].append(duration)
-
     distances = _leg_distances(control_count, checkpoints)
     stats: list[LegStatItem] = []
     for leg in range(1, control_count + 2):
@@ -577,26 +566,24 @@ def _leg_stats(
     return stats
 
 
-def _per_run_splits(runs: list[Run], control_count: int) -> list[RunSplitRow]:
-    """Per-runner adopted leg splits reusing the same parsing as ``_leg_stats``."""
+def _history_splits(
+    runs: list[Run],
+    control_count: int,
+    checkpoints: list[Checkpoint],
+    ranked: dict[int, state.LeaderboardRow],
+) -> tuple[list[LegStatItem], list[RunSplitRow]]:
+    """Collect leg samples and runner rows from the same adopted splits."""
 
     if control_count < 1:
-        return []
-    ranked = {
-        row.run_id: row
-        for row in state.rank_leaderboard(
-            state.LeaderboardCandidate(
-                run_id=run.id, outcome=run.outcome, clock_review_state=run.clock_review_state,
-                duration_ms=run.duration_ms, approved_duration_ms=run.approved_duration_ms, bib=run.bib,
-            )
-            for run in runs
-        )
-    }
+        return [], []
+    samples: dict[int, list[int]] = {leg: [] for leg in range(1, control_count + 2)}
     rows: list[RunSplitRow] = []
     for run in runs:
         durations = run_leg_durations(run, control_count)
         if not durations:
             continue
+        for leg, duration in durations.items():
+            samples[leg].append(duration)
         rank_row = ranked.get(run.id)
         effective = (
             rank_row.effective_duration_ms
@@ -625,7 +612,7 @@ def _per_run_splits(runs: list[Run], control_count: int) -> list[RunSplitRow]:
                 ],
             )
         )
-    return rows
+    return _leg_stats(samples, control_count, checkpoints), rows
 
 
 def _event_history(db: Session, event: Event) -> EventHistoryResponse:
@@ -634,6 +621,9 @@ def _event_history(db: Session, event: Event) -> EventHistoryResponse:
     runs = _event_runs(db, event.id, with_attempts=True)
     checkpoints = _ordered_checkpoints(db, event.id)
     control_count = sum(1 for cp in checkpoints if cp.kind == "CONTROL")
+    ranked = _rank_runs(runs)
+    ranks_by_id = {row.run_id: row for row in ranked}
+    leg_stats, per_run_splits = _history_splits(runs, control_count, checkpoints, ranks_by_id)
     return EventHistoryResponse(
         event_id=event.id, name=event.name, status=event.status,
         total_distance_m=event.total_distance_m, control_count=control_count,
@@ -643,13 +633,13 @@ def _event_history(db: Session, event: Event) -> EventHistoryResponse:
         occupied_count=_occupied_count(runs),
         finished_count=sum(run.finish_type == "FINISHED" for run in runs),
         valid_count=sum(run.outcome == "VALID" for run in runs),
-        leaderboard=_leaderboard(runs),
+        leaderboard=_leaderboard(runs, ranked),
         photo_purged_at=event.photo_purged_at,
         allow_post_event_training=event.allow_post_event_training,
-        all_runs=_history_run_items(runs),
+        all_runs=_history_run_items(runs, ranks_by_id),
         control_stats=_control_stats(runs, checkpoints),
-        leg_stats=_leg_stats(runs, control_count, checkpoints),
-        per_run_splits=_per_run_splits(runs, control_count),
+        leg_stats=leg_stats,
+        per_run_splits=per_run_splits,
     )
 
 
