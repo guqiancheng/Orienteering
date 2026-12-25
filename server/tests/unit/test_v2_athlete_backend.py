@@ -528,14 +528,37 @@ def test_delete_athlete_tracks_scoped_and_idempotent(
         track_status="UPLOADED",
         expected_track_segments=["o1"],
     )
+    training_two = new_training(
+        db_session,
+        event,
+        other_athlete,
+        "client-2",
+        track_status="PARTIAL",
+        expected_track_segments=["o2"],
+    )
     new_track(db_session, run=run_one, segment_key="s1")
     new_track(db_session, training=training_one, segment_key="t1")
     new_track(db_session, run=run_two, segment_key="o1")
+    new_track(db_session, training=training_two, segment_key="o2")
     db_session.commit()
 
     url = f"{API}/admin/athletes/{athlete.id}/tracks"
+    original_tracks = db_session.execute(select(RunTrack.__table__).order_by(RunTrack.id)).all()
     assert app_client.delete(url).status_code == 401
-    response = app_client.delete(url, headers=web_headers(test_settings))
+    for headers in (
+        web_headers(test_settings),
+        {**web_headers(test_settings), "X-Admin-Password": "incorrect"},
+    ):
+        assert app_client.delete(url, headers=headers).status_code == 403
+        db_session.expire_all()
+        assert db_session.execute(select(RunTrack.__table__).order_by(RunTrack.id)).all() == original_tracks
+        assert db_session.get(Run, run_one.id).track_status == "UPLOADED"
+        assert db_session.get(Run, run_one.id).expected_track_segments == ["s1"]
+        assert db_session.get(TrainingRun, training_one.id).track_status == "PARTIAL"
+        assert db_session.get(TrainingRun, training_one.id).expected_track_segments == ["t1"]
+
+    headers = {**web_headers(test_settings), "X-Admin-Password": test_settings.admin_password}
+    response = app_client.delete(url, headers=headers)
     assert response.status_code == 200
     assert response.json() == {
         "athlete_id": athlete.id,
@@ -552,17 +575,24 @@ def test_delete_athlete_tracks_scoped_and_idempotent(
     assert refreshed_run.expected_track_segments is None
     assert refreshed_training.track_status == "NONE"
     assert refreshed_training.expected_track_segments is None
-    assert db_session.get(Run, run_two.id) is not None
-    remaining = db_session.scalar(
-        select(func.count(RunTrack.id)).where(RunTrack.run_id == run_two.id)
-    )
-    assert remaining == 1
+    assert db_session.scalar(select(func.count(RunTrack.id)).where(RunTrack.run_id == run_one.id)) == 0
+    assert db_session.scalar(
+        select(func.count(RunTrack.id)).where(RunTrack.training_run_id == training_one.id)
+    ) == 0
+    assert db_session.scalar(select(func.count(RunTrack.id)).where(RunTrack.run_id == run_two.id)) == 1
+    assert db_session.scalar(
+        select(func.count(RunTrack.id)).where(RunTrack.training_run_id == training_two.id)
+    ) == 1
+    assert db_session.get(Run, run_two.id).track_status == "UPLOADED"
+    assert db_session.get(Run, run_two.id).expected_track_segments == ["o1"]
+    assert db_session.get(TrainingRun, training_two.id).track_status == "PARTIAL"
+    assert db_session.get(TrainingRun, training_two.id).expected_track_segments == ["o2"]
 
-    repeat = app_client.delete(url, headers=web_headers(test_settings))
+    repeat = app_client.delete(url, headers=headers)
     assert repeat.status_code == 200
     assert repeat.json()["deleted_segments"] == 0
     assert app_client.delete(
-        f"{API}/admin/athletes/999999/tracks", headers=web_headers(test_settings)
+        f"{API}/admin/athletes/999999/tracks", headers=headers
     ).status_code == 404
 
 
