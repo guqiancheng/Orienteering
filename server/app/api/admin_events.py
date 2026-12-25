@@ -1215,7 +1215,9 @@ def get_event_route_preview_map(
                 media_type="image/png",
                 headers={
                     "Cache-Control": "private, max-age=300",
-                    "Access-Control-Expose-Headers": "X-Map-Center-Lng, X-Map-Center-Lat, X-Map-Wm-Zoom, X-Map-Width, X-Map-Height",
+                    "Access-Control-Expose-Headers": (
+                        "X-Map-Center-Lng, X-Map-Center-Lat, X-Map-Wm-Zoom, X-Map-Width, X-Map-Height"
+                    ),
                     "X-Map-Center-Lng": str(meta["center_lng"]),
                     "X-Map-Center-Lat": str(meta["center_lat"]),
                     "X-Map-Wm-Zoom": str(meta["wm_zoom"]),
@@ -1226,7 +1228,11 @@ def get_event_route_preview_map(
     else:
         cache_path = cache_dir / f"event_{event.id}_rev_{event.course_revision}.png"
         if cache_path.is_file():
-            return Response(content=cache_path.read_bytes(), media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+            return Response(
+                content=cache_path.read_bytes(),
+                media_type="image/png",
+                headers={"Cache-Control": "private, max-age=300"},
+            )
 
     if not settings.amap_web_service_key:
         raise ApiError(503, "AMAP_KEY_MISSING", "AMAP_WEB_SERVICE_KEY is not configured")
@@ -1244,8 +1250,12 @@ def get_event_route_preview_map(
     for z in range(17, 4, -1):
         level = wm_zoom(z, scale)
         cx, cy = lnglat_to_pixel(center_lng, center_lat, level)
-        max_dx = max(abs(lnglat_to_pixel(float(cp.lng_gcj02), float(cp.lat_gcj02), level)[0] - cx) for cp in checkpoints)
-        max_dy = max(abs(lnglat_to_pixel(float(cp.lng_gcj02), float(cp.lat_gcj02), level)[1] - cy) for cp in checkpoints)
+        max_dx = max(
+            abs(lnglat_to_pixel(float(cp.lng_gcj02), float(cp.lat_gcj02), level)[0] - cx) for cp in checkpoints
+        )
+        max_dy = max(
+            abs(lnglat_to_pixel(float(cp.lng_gcj02), float(cp.lat_gcj02), level)[1] - cy) for cp in checkpoints
+        )
         if max_dx <= target_px * 0.36 and max_dy <= target_px * 0.36:
             chosen_zoom = z
             break
@@ -1278,7 +1288,9 @@ def get_event_route_preview_map(
             media_type="image/png",
             headers={
                 "Cache-Control": "private, max-age=300",
-                "Access-Control-Expose-Headers": "X-Map-Center-Lng, X-Map-Center-Lat, X-Map-Wm-Zoom, X-Map-Width, X-Map-Height",
+                "Access-Control-Expose-Headers": (
+                    "X-Map-Center-Lng, X-Map-Center-Lat, X-Map-Wm-Zoom, X-Map-Width, X-Map-Height"
+                ),
                 "X-Map-Center-Lng": str(meta["center_lng"]),
                 "X-Map-Center-Lat": str(meta["center_lat"]),
                 "X-Map-Wm-Zoom": str(meta["wm_zoom"]),
