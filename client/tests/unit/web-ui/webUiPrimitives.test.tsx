@@ -329,12 +329,18 @@ describe('Web and App design tokens', () => {
     expect(blockFor(WEB_UI_CSS, '.tac-metric::before')).toContain(
       'transition: width 200ms ease, box-shadow 200ms ease',
     );
-    expect(WEB_UI_CSS).toMatch(/\.tac-metric:hover\s*\{[^}]*transform: translateY\(-2px\)/);
-    expect(WEB_UI_CSS).toMatch(/\.tac-metric:hover\s*\{[^}]*border-color: var\(--tactical-border-strong/);
-    expect(WEB_UI_CSS).toMatch(/\.tac-metric:hover::before\s*\{[^}]*width: 44px/);
+    expect(WEB_UI_CSS).toMatch(/\.tac-metric:hover\s*\{[^}]*transform: translateY\(-1px\)/);
     expect(WEB_UI_CSS).toMatch(
-      /\.tac-metric:hover::before\s*\{[^}]*box-shadow: 0 0 16px var\(--tac-metric-accent\)/,
+      /\.tac-metric:hover\s*\{[^}]*border-color: color-mix\(in srgb, var\(--tac-metric-accent\) 45%,/,
     );
+    expect(WEB_UI_CSS).toMatch(/\.tac-metric:hover::before\s*\{[^}]*width: 38px/);
+    expect(WEB_UI_CSS).toMatch(
+      /\.tac-metric:hover::before\s*\{[^}]*box-shadow: 0 0 12px color-mix\(in srgb, var\(--tac-metric-accent\) 70%, transparent\)/,
+    );
+    expect(WEB_UI_CSS).toMatch(
+      /\.tac-metric--interactive:hover\s*\{[^}]*transform: translateY\(-2px\)/,
+    );
+    expect(WEB_UI_CSS).toMatch(/\.tac-metric--interactive:hover::before\s*\{[^}]*width: 44px/);
     expect(WEB_UI_CSS).toMatch(
       /\.tac-spotlight--interactive:hover\s*\{[^}]*transform: translateY\(-2px\)/,
     );
