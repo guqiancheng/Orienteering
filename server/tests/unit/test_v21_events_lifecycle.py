@@ -20,10 +20,6 @@ from app.services import amap_client
 EVENTS = "/api/v1/admin/events"
 
 
-class _StaleRestoreResponse(AssertionError):
-    """The restore committed, but the request still sees the old tombstone."""
-
-
 @pytest.fixture
 def admin_headers(test_settings, monkeypatch):
     monkeypatch.setattr("app.main.player.start_background_verifier", lambda settings: None)
@@ -59,11 +55,6 @@ def test_deleted_only_list_keeps_global_status_counts(admin_headers, client, db_
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=_StaleRestoreResponse,
-    reason="Restore commits but its same-session lookup still returns 404 EVENT_NOT_FOUND",
-)
 def test_restore_requires_admin_and_a_deleted_draft(admin_headers, client, db_session: Session) -> None:
     draft = _event(db_session, "待恢复草稿")
     # A non-draft tombstone can only be represented here as persisted fixture data.
@@ -79,20 +70,17 @@ def test_restore_requires_admin_and_a_deleted_draft(admin_headers, client, db_se
     assert response.json()["code"] == "EVENT_NOT_DRAFT"
 
     restored = client.post(f"{draft_url}/restore", headers=admin_headers)
+    assert restored.status_code == 200
     fresh = client.get(draft_url, headers=admin_headers)
     assert fresh.status_code == 200
     detail = fresh.json()
+    assert restored.json() == detail
     assert (detail["id"], detail["status"], detail["deleted_at"]) == (draft.id, "DRAFT", None)
     assert [item["code"] for item in detail["checkpoints"]] == ["31"]
 
     repeated = client.post(f"{draft_url}/restore", headers=admin_headers)
     assert repeated.status_code == 409
     assert repeated.json()["code"] == "EVENT_NOT_DELETED"
-
-    if restored.status_code == 404 and restored.json()["code"] == "EVENT_NOT_FOUND":
-        raise _StaleRestoreResponse("Committed restore reported EVENT_NOT_FOUND")
-    assert restored.status_code == 200
-    assert restored.json() == detail
 
 
 def test_clone_copies_course_and_shares_base_image_without_publication_state(
