@@ -7,11 +7,13 @@ import hashlib
 import json
 import uuid
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.api import event_admin
 from app.api.admin_auth import issue_admin_token
 from app.api.admin_events import _hash_admin_pin
 from app.domain.geo import gcj02_to_wgs84
@@ -251,7 +253,7 @@ def _training(
 
 
 def test_history_per_run_splits_reuses_leg_stats_parsing(
-    app_client, db_session: Session, test_settings
+    app_client, db_session: Session, test_settings, monkeypatch
 ) -> None:
     event = _event(db_session, name="分段矩阵赛")
     _course(db_session, event)
@@ -269,11 +271,30 @@ def test_history_per_run_splits_reuses_leg_stats_parsing(
     )
     db_session.commit()
 
-    response = app_client.get(
-        f"{API}/admin/events/{event.id}/history", headers=web_headers(test_settings)
-    )
-    assert response.status_code == 200
-    history = response.json()
+    rank = Mock(wraps=event_admin.state.rank_leaderboard)
+    parse = event_admin.run_leg_durations
+    parsed_ids: list[int] = []
+
+    def record_parse(run: Run, control_count: int) -> dict[int, int] | None:
+        parsed_ids.append(run.id)
+        return parse(run, control_count)
+
+    monkeypatch.setattr(event_admin.state, "rank_leaderboard", rank)
+    monkeypatch.setattr(event_admin, "run_leg_durations", record_parse)
+
+    def read_history(event_id: int, expected_ids: list[int]) -> dict[str, Any]:
+        rank.reset_mock()
+        parsed_ids.clear()
+        response = app_client.get(
+            f"{API}/admin/events/{event_id}/history", headers=web_headers(test_settings)
+        )
+        assert response.status_code == 200
+        rank.assert_called_once()
+        assert parsed_ids == expected_ids
+        return response.json()
+
+    run_ids = [valid_run.id, partial.id]
+    history = read_history(event.id, run_ids)
     splits = history["per_run_splits"]
     assert len(splits) == 2
     by_bib = {row["bib"]: row for row in splits}
@@ -296,6 +317,18 @@ def test_history_per_run_splits_reuses_leg_stats_parsing(
     assert legs[1]["sample_count"] == 2
     assert legs[2]["sample_count"] == 1
     assert legs[3]["sample_count"] == 1
+
+    valid_run.duration_ms = 41000
+    db_session.commit()
+    updated = read_history(event.id, run_ids)
+    for field in ("leaderboard", "all_runs", "per_run_splits"):
+        assert updated[field][0]["effective_duration_ms"] == 41000
+
+    no_controls = _event(db_session, name="零控制点")
+    _run(db_session, no_controls, "3")
+    db_session.commit()
+    empty = read_history(no_controls.id, [])
+    assert empty["leg_stats"] == empty["per_run_splits"] == []
 
 
 def test_analysis_time_filter_and_cache_key(
