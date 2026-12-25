@@ -49,9 +49,9 @@ from app.services.poster import (
     PosterRow,
     render_event_poster,
 )
-from tests.heavy.sim_pc import evidence as poster_evidence
 from app.services.run_tokens import derive_run_token, token_digest
 from app.services.training import issue_training_upload_token
+from tests.heavy.sim_pc import evidence as poster_evidence
 
 API = "/api/v1"
 START_GCJ = (116.3960, 39.9070)

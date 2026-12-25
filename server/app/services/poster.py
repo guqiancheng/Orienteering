@@ -583,7 +583,12 @@ def _draw_metrics_panel(
     kpis = (
         ("累计报名", str(registered_count), TEXT, None),
         ("完赛人数", str(finished_count), TEXT, None),
-        ("有效成绩", str(valid_count), PASS_COLOR if valid_count > 0 else TEXT, PASS_COLOR if valid_count > 0 else None),
+        (
+            "有效成绩",
+            str(valid_count),
+            PASS_COLOR if valid_count > 0 else TEXT,
+            PASS_COLOR if valid_count > 0 else None,
+        ),
         ("打卡点数", str(control_count), TEXT, None),
     )
     kpi_val_font = _font(74)
@@ -659,8 +664,12 @@ def _draw_metrics_panel(
         member_ratio = member_count / total_mode
         if member_count > 0 and lightweight_count > 0:
             mw = max(30, min(bar_w - 34, int(round(bar_w * member_ratio))))
-            draw.rounded_rectangle((bar_x0, bar_y0, bar_x0 + mw - 4, bar_y1), radius=13, fill=MODE_BADGE_COLORS["MEMBER"])
-            draw.rounded_rectangle((bar_x0 + mw + 4, bar_y0, bar_x1, bar_y1), radius=13, fill=MODE_BADGE_COLORS["LIGHTWEIGHT"])
+            draw.rounded_rectangle(
+                (bar_x0, bar_y0, bar_x0 + mw - 4, bar_y1), radius=13, fill=MODE_BADGE_COLORS["MEMBER"]
+            )
+            draw.rounded_rectangle(
+                (bar_x0 + mw + 4, bar_y0, bar_x1, bar_y1), radius=13, fill=MODE_BADGE_COLORS["LIGHTWEIGHT"]
+            )
         elif member_count > 0:
             draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=13, fill=MODE_BADGE_COLORS["MEMBER"])
         else:
@@ -854,7 +863,9 @@ def _draw_analytics_section(
         for idx, (bucket_label, cnt) in enumerate(histogram):
             row_top = hy0 + 102 + idx * 86
             is_peak = cnt == max_bin and cnt > 0
-            draw.text((inner_x0, row_top + 20), bucket_label, font=range_font, fill=TEXT if is_peak else MUTED, anchor="lm")
+            draw.text(
+                (inner_x0, row_top + 20), bucket_label, font=range_font, fill=TEXT if is_peak else MUTED, anchor="lm"
+            )
             pct = round(cnt * 100 / max(1, total_rows))
             draw.text(
                 (inner_x1, row_top + 20),
@@ -868,7 +879,11 @@ def _draw_analytics_section(
             draw.rounded_rectangle((inner_x0, bar_y0, inner_x1, bar_y1), radius=10, fill=(28, 39, 60))
             if cnt > 0:
                 bw = max(24, int(round((inner_x1 - inner_x0) * (cnt / max(1, max_bin)))))
-                bar_col = MODE_BADGE_COLORS["MEMBER"] if is_peak else _blend_rgb(CARD_BORDER, MODE_BADGE_COLORS["MEMBER"], 0.45)
+                bar_col = (
+                    MODE_BADGE_COLORS["MEMBER"]
+                    if is_peak
+                    else _blend_rgb(CARD_BORDER, MODE_BADGE_COLORS["MEMBER"], 0.45)
+                )
                 draw.rounded_rectangle((inner_x0, bar_y0, inner_x0 + bw, bar_y1), radius=10, fill=bar_col)
         cursor_y += h_h
 
@@ -1023,7 +1038,7 @@ def _draw_podium(
     card_h = 248
     card_w = (CONTENT_WIDTH - gap) // 2
     for idx, (row, accent, label) in enumerate(
-        zip(podium_rows, (GOLD, SILVER), ("01 · 冠军", "02 · 亚军"))
+        zip(podium_rows, (GOLD, SILVER), ("01 · 冠军", "02 · 亚军"), strict=False)
     ):
         x0 = PAD + idx * (card_w + gap)
         _draw_pyramid_step(
@@ -1132,10 +1147,7 @@ def render_event_poster(
         shown = []
         overflow = 0
 
-    if shown:
-        table_bottom = rows_top + len(shown) * ROW_STEP
-    else:
-        table_bottom = table_top + EMPTY_AREA_HEIGHT
+    table_bottom = rows_top + len(shown) * ROW_STEP if shown else table_top + EMPTY_AREA_HEIGHT
 
     cursor = table_bottom
     if overflow > 0:
