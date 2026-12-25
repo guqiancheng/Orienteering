@@ -389,26 +389,32 @@ if ($Action -eq 'BuildBatch') {
         Copy-Item -LiteralPath $apkReleaseSrc -Destination $apkRelease -Force
         $buildMeta.build_steps = $steps
         $toolchain = [ordered]@{}
-        $gitVer = (& git --version 2>$null | Select-Object -First 1)
-        if ($gitVer) { $toolchain['git'] = ([string]$gitVer).Trim() }
-        $pyVer = (& $PythonExe --version 2>&1 | Select-Object -First 1)
-        if ($pyVer) { $toolchain['python'] = ([string]$pyVer).Trim() }
-        $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-        if ($nodeCmd) {
-            $nodeVer = (& $nodeCmd.Source --version 2>$null | Select-Object -First 1)
-            if ($nodeVer) { $toolchain['node'] = ([string]$nodeVer).Trim() }
-        }
-        $pnpmVer = (& $PnpmExe --version 2>$null | Select-Object -First 1)
-        if ($pnpmVer) { $toolchain['pnpm'] = ([string]$pnpmVer).Trim() }
-        $javaExe = Join-Path $JavaHome 'bin\java.exe'
-        if (Test-Path -LiteralPath $javaExe) {
-            $javaVer = (& $javaExe -version 2>&1 | Select-Object -First 1)
-            if ($javaVer) { $toolchain['java'] = ([string]$javaVer).Trim() }
-        }
-        $gradleProps = Join-Path $src 'client\android\gradle\wrapper\gradle-wrapper.properties'
-        if (Test-Path -LiteralPath $gradleProps) {
-            $gwLine = Get-Content -LiteralPath $gradleProps | Where-Object { $_ -match 'distributionUrl=' } | Select-Object -First 1
-            if ($gwLine -match 'gradle-([0-9][0-9A-Za-z._-]*)-') { $toolchain['gradle'] = $Matches[1] }
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $gitVer = (& git --version 2>$null | Select-Object -First 1)
+            if ($gitVer) { $toolchain['git'] = ([string]$gitVer).Trim() }
+            $pyVer = (& $PythonExe --version 2>&1 | Select-Object -First 1)
+            if ($pyVer) { $toolchain['python'] = ([string]$pyVer).Trim() }
+            $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+            if ($nodeCmd) {
+                $nodeVer = (& $nodeCmd.Source --version 2>$null | Select-Object -First 1)
+                if ($nodeVer) { $toolchain['node'] = ([string]$nodeVer).Trim() }
+            }
+            $pnpmVer = (& $PnpmExe --version 2>$null | Select-Object -First 1)
+            if ($pnpmVer) { $toolchain['pnpm'] = ([string]$pnpmVer).Trim() }
+            $javaExe = Join-Path $JavaHome 'bin\java.exe'
+            if (Test-Path -LiteralPath $javaExe) {
+                $javaVer = (& $javaExe -version 2>&1 | Select-Object -First 1)
+                if ($javaVer) { $toolchain['java'] = ([string]$javaVer).Trim() }
+            }
+            $gradleProps = Join-Path $src 'client\android\gradle\wrapper\gradle-wrapper.properties'
+            if (Test-Path -LiteralPath $gradleProps) {
+                $gwLine = Get-Content -LiteralPath $gradleProps | Where-Object { $_ -match 'distributionUrl=' } | Select-Object -First 1
+                if ($gwLine -match 'gradle-([0-9][0-9A-Za-z._-]*)-') { $toolchain['gradle'] = $Matches[1] }
+            }
+        } finally {
+            $ErrorActionPreference = $prevEap
         }
         $buildMeta.toolchain = $toolchain
         $buildMeta.generated_at = (Get-Date).ToString('o')
