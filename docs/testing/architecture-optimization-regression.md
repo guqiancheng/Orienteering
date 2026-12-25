@@ -50,3 +50,15 @@
 ## 未完成与阻断
 
 全量前端失败、ruff 13 项未解决；缺少上述归一化前后对照、权限及事务完整比较、真实浏览器和旧状态证据、回退后验证、历史详情与 Web 首屏性能对照，以及 Android 构建。不得以本记录、历史报告或本机采样替代正式 Gate；后续须在固定提交和隔离环境补证并独立检验。
+
+## R2 补充核验（2026-12-25）
+
+固定候选仍为 `94ce73a6416fa5bd5d0aeb4bc1296d299845aa17`，基线 `7d7dc88dd70f54ca9d3e7343993e52adbb73339f`；隔离根目录 `C:/Users/Administrator/.codex/tmp/arch-regression-r2/`，运行日志留于该目录，回退副本在 R1 隔离目录的 `rollback/`。两版锁文件哈希一致，使用 R1 记录的工具链。以下结果不改变阻断及 `formal_signoff=false`。
+
+- 基线 `pnpm install --frozen-lockfile` 后 `pnpm test`：967 passed、1 failed，退出 1，失败为与候选相同的 `webUiPrimitives.test.tsx` 卡片悬停断言。两版测试与 CSS 文件未在本批变更：断言要求 `translateY(-2px)`，样式实际为 `-1px`；不能据此调整产品或测试。基线与候选的 `ruff check --no-cache --output-format json .` 均 13 项，按相对路径、规则及消息比较完全相同；`admin_events.py` 诊断行号因本批增加一行而后移。原始基线及候选 JSON 在隔离目录。
+- Android `gradlew.bat assembleDebug --no-daemon`：首次无 JAVA_HOME 且 PATH 无 Java，退出 9009；指定本机 Android Studio JBR 25.0.4.1 和 Android SDK 后，Gradle 8.7 报 `Unsupported class file major version 69`、退出 1。未找到可用的兼容 JDK，未产出已验证 APK；G29 仍阻断。
+- 两版在同解释器、依赖下分别导出 `app.openapi()`；仅按 JSON 对象键排序并保留数组次序，解析后 80 个路径的完整 JSON 相等。生成过程采用各自隔离数据目录。此对照仅覆盖公开 OpenAPI，并不覆盖时间、随机值、ZIP 时间戳、XML、PNG 或业务响应。
+- 回退验证：在 R1 已单独逆向各合入的六个仓库外副本运行选测。`1fbb15d` 回退后训练和队员测试 17 passed；`76e857e` 回退后历史两文件 13 passed（被回退的新增生命周期文件和补测并未运行，恢复修复亦被撤掉）；`cc4eb7b` 回退后历史请求门控及关联页面 17 passed；`f3e85df` 回退后导出测试 9 passed，未覆盖原解析专项；`cd4c41e` 回退后队员测试 9 passed、1 failed：旧删除正例预期 200，实际 403，因其未提供二次校验。测试通过不证明完整回退安全。
+- 对 `56a135c`，在隔离副本恢复候选的历史测试和恢复接口，再仅逆向 `event_admin.py` 的该任务补丁，保留后续历史补测和 `db.refresh(event)`；运行 `test_web_upgrade_w3_backend.py`、`test_v2_history_backend.py`、`test_v21_events_lifecycle.py`：23 passed、1 failed。失败为保留的复用测试要求排名函数调用 1 次，旧实现实际调用 3 次；保留的并发快照和恢复测试位于通过项。因原任务自身测试同时断言其优化行为，完整单项回退必须处理测试依赖；本次未改断言、未联动撤回，不能宣称独立回退通过。R1 记录的先逆向后续补测再逆向历史任务仍只是文本演练，不能代替该结果。
+- 空闲于本任务其他测试后再次顺序运行 `pytest tests/heavy/test_g28_analysis_perf.py` 三次：p95 分别 1172.02、1173.65、1169.88 ms，SQLite 原生峰值均 8.55 MiB，三次退出 0；原始样本见 `g28-1 .log` 至 `g28-3 .log`。未控制机器上其他进程，此为候选观察，不是前后对照或正式 Gate。
+- **仍未完成**：时间/随机、ZIP、XML、PNG 归一化产品输出对照，完整权限矩阵和前后并发快照对照、浏览器场景、旧状态回读、典型及近 50 人历史详情冷/热对照、首屏网络/交互采样、兼容 JDK 下 Android 构建，以及各回退的完整行为验证。当前 56a135c 保留测试后的依赖失败和删除旧测试失败需在正式回退决策中处理；不可借本报告修改断言或联动撤回。上述缺口及全量测试、ruff 失败继续阻断收口。
