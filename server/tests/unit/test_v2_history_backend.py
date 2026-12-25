@@ -846,55 +846,56 @@ def test_history_all_runs_control_stats_and_leg_stats(
         )
 
 
-def test_leg_stats_without_distance_keeps_duration_samples(
+def test_leg_stats_without_distance_keeps_zero_duration_samples(
     app_client, db_session: Session, test_settings
 ) -> None:
     event = new_event(db_session, name="无坐标历史赛")
     add_checkpoint(db_session, event, "CONTROL", 1, code="31")
     add_checkpoint(db_session, event, "CONTROL", 2, code="32")
-    new_run(
-        db_session,
-        event,
-        "1",
-        phase="CLOSED",
-        outcome="VALID",
-        finish_type="FINISHED",
-        appeal_state="AUTO_LOCKED",
-        upload_state="READY",
-        clock_review_state="NONE",
-        duration_ms=10000,
-        started_boot_id="boot-1",
-        started_elapsed_ms=0,
-        finished_boot_id="boot-1",
-        finished_elapsed_ms=10000,
-        result_detail={
-            "finish_type": "FINISHED",
-            "expected_count": 2,
-            "uploaded_count": 2,
-            "controls": [
-                {
-                    "seq": 1,
-                    "expected_code": "31",
-                    "passed": True,
-                    "failure_reason": None,
-                    "adopted_attempt": _attempt_summary(1, boot="boot-1", elapsed=3000),
-                },
-                {
-                    "seq": 2,
-                    "expected_code": "32",
-                    "passed": True,
-                    "failure_reason": None,
-                    "adopted_attempt": _attempt_summary(2, boot="boot-1", elapsed=7000),
-                },
-            ],
-        },
-    )
+    for bib, second_punch_ms in (("1", 7000), ("2", 3000)):
+        new_run(
+            db_session,
+            event,
+            bib,
+            phase="CLOSED",
+            outcome="VALID",
+            finish_type="FINISHED",
+            appeal_state="AUTO_LOCKED",
+            upload_state="READY",
+            clock_review_state="NONE",
+            duration_ms=10000,
+            started_boot_id="boot-1",
+            started_elapsed_ms=0,
+            finished_boot_id="boot-1",
+            finished_elapsed_ms=10000,
+            result_detail={
+                "finish_type": "FINISHED",
+                "expected_count": 2,
+                "uploaded_count": 2,
+                "controls": [
+                    {
+                        "seq": seq,
+                        "expected_code": code,
+                        "passed": True,
+                        "failure_reason": None,
+                        "adopted_attempt": _attempt_summary(seq, boot="boot-1", elapsed=elapsed),
+                    }
+                    for seq, code, elapsed in ((1, "31", 3000), (2, "32", second_punch_ms))
+                ],
+            },
+        )
     db_session.commit()
-    history = app_client.get(
+    response = app_client.get(
         f"{API}/admin/events/{event.id}/history", headers=web_headers(test_settings)
-    ).json()
+    )
+    assert response.status_code == 200
+    history = response.json()
     legs = history["leg_stats"]
-    assert [leg["avg_duration_ms"] for leg in legs] == [3000.0, 4000.0, 3000.0]
+    assert [leg["avg_duration_ms"] for leg in legs] == [3000.0, 2000.0, 5000.0]
+    middle_leg = next(leg for leg in legs if leg["leg_index"] == 2)
+    assert middle_leg["sample_count"] == 2
+    assert middle_leg["min_duration_ms"] == 0
+    assert middle_leg["max_duration_ms"] == 4000
     assert all(leg["distance_m"] is None for leg in legs)
     assert all(leg["avg_pace_sec_per_km"] is None for leg in legs)
 

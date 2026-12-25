@@ -31,6 +31,7 @@ from tests.conftest import run_alembic_downgrade, run_alembic_upgrade
 
 REVISION_0007 = "0007_map_library_point_binding"
 REVISION_0008 = "0008_v2_contracts_and_member_mode"
+REVISION_0009 = "0009_event_soft_delete_format_clone"
 
 RUN_V2_COLUMNS = (
     "athlete_id",
@@ -975,6 +976,68 @@ def test_g01_legacy_0007_upgrade_downgrade_reupgrade(tmp_path: Path) -> None:
     run_alembic_upgrade(url, REVISION_0008)
     with _engine_for(url) as engine:
         _assert_upgraded_state(engine, legacy)
+
+
+def test_0009_event_lifecycle_migration_preserves_0008_data(tmp_path: Path) -> None:
+    url = _database_url(tmp_path, "event-lifecycle-cycle.db")
+    run_alembic_upgrade(url, REVISION_0008)
+    _seed_legacy_data(url)
+    with _engine_for(url) as engine:
+        before = _snapshot(engine, LEGACY_TABLES)
+        assert _alembic_version(engine) == REVISION_0008
+        assert _foreign_key_violations(engine) == []
+
+    def assert_preserved(engine: Engine) -> None:
+        assert _foreign_key_violations(engine) == []
+        for table, snapshot in before.items():
+            assert _fetch_rows(engine, table, snapshot["columns"]) == snapshot["rows"], table
+
+    def assert_upgraded(engine: Engine) -> None:
+        assert _alembic_version(engine) == REVISION_0009
+        assert_preserved(engine)
+        assert _fetch_rows(engine, "events", ["id", "format_tag", "deleted_at", "cloned_from_event_id"]) == [
+            {"id": row["id"], "format_tag": "STANDARD", "deleted_at": None, "cloned_from_event_id": None}
+            for row in before["events"]["rows"]
+        ]
+        assert "ix_events_deleted_at" in _index_list(engine, "events")
+        assert _index_columns(engine, "ix_events_deleted_at") == ["deleted_at"]
+        assert any(
+            fk["from"] == "cloned_from_event_id"
+            and fk["table"] == "events"
+            and fk["to"] == "id"
+            and fk["on_delete"] == "SET NULL"
+            for fk in _foreign_keys(engine, "events")
+        )
+        _insert_expecting_integrity_error(
+            engine, "events", {**_event_values(90), "format_tag": "INVALID"}, match="ck_events_format_tag"
+        )
+        _insert_expecting_integrity_error(
+            engine, "events", {**_event_values(90), "cloned_from_event_id": 999}, match="FOREIGN KEY"
+        )
+
+    run_alembic_upgrade(url)
+    with _engine_for(url) as engine:
+        assert_upgraded(engine)
+        with engine.begin() as conn:
+            _insert(conn, "events", _event_values(90))
+            _insert(conn, "events", {**_event_values(91), "cloned_from_event_id": 90, "format_tag": "NIGHT"})
+            conn.execute(text("DELETE FROM events WHERE id = 90"))
+            assert conn.execute(
+                text("SELECT format_tag, cloned_from_event_id FROM events WHERE id = 91")
+            ).one() == ("NIGHT", None)
+            conn.execute(text("DELETE FROM events WHERE id = 91"))
+        assert _foreign_key_violations(engine) == []
+
+    run_alembic_downgrade(url, REVISION_0008)
+    with _engine_for(url) as engine:
+        assert _alembic_version(engine) == REVISION_0008
+        assert _column_names(engine, "events") == before["events"]["columns"]
+        assert "ix_events_deleted_at" not in _index_list(engine, "events")
+        assert_preserved(engine)
+
+    run_alembic_upgrade(url)
+    with _engine_for(url) as engine:
+        assert_upgraded(engine)
 
 
 def test_g01_upgraded_legacy_db_accepts_member_run_and_tracks(tmp_path: Path) -> None:

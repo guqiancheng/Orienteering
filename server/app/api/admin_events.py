@@ -506,6 +506,7 @@ def restore_admin_event(
         db.rollback()
         raise ApiError(409, "EVENT_RESTORE_CONFLICT", "Event changed concurrently, retry restore")
     db.commit()
+    db.refresh(event)
     return _event_detail(db, _get_event(db, id))
 
 
