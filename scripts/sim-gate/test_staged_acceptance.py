@@ -2389,6 +2389,165 @@ $res = Restore-SimAdbForwards -Serial 'SER1' -SavedForwardLines @() -OwnedForwar
             self.assertEqual(res["out"], "localabstract:webview_devtools_remote_99")
             self.assertIsNone(res["miss"])
 
+    def test_non_secure_swipe_keyguard_with_input_restricted_unlocks_and_secure_blocks(self):
+        adb_ps1 = str(self.REPO_ROOT / "scripts/sim-device/adb.ps1").replace("'", "''")
+        power_ps1 = str(self.REPO_ROOT / "scripts/sim-device/power.ps1").replace("'", "''")
+        ps = f"""
+. '{adb_ps1}'
+. '{power_ps1}'
+$script:swipes = 0
+$script:policyQueue = @()
+$script:lastPolicy = ''
+function Get-SimDevicePowerState {{ param([string]$Serial)
+    return [pscustomobject]@{{ Awake = $true; DisplayState = 'ON'; KeyguardShowing = $false; Raw = '' }}
+}}
+function Invoke-SimAdbShell {{ param([string]$Serial, [string]$Command, [int]$TimeoutMs=60000, [switch]$AllowFail)
+    if ($Command -like 'dumpsys window policy*') {{
+        if ($script:policyQueue.Count -gt 0) {{
+            $script:lastPolicy = $script:policyQueue[0]
+            if ($script:policyQueue.Count -gt 1) {{ $script:policyQueue = @($script:policyQueue[1..($script:policyQueue.Count - 1)]) }}
+            else {{ $script:policyQueue = @() }}
+        }}
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = $script:lastPolicy; StdErr = ''; Output = $script:lastPolicy }}
+    }}
+    if ($Command -eq 'wm size') {{
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = 'Physical size: 1200x2670'; StdErr = ''; Output = 'Physical size: 1200x2670' }}
+    }}
+    if ($Command -like 'dumpsys window windows*') {{
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = 'mCurrentFocus=Window{{1 u0 NotificationShade}}'; StdErr = ''; Output = 'mCurrentFocus=Window{{1 u0 NotificationShade}}' }}
+    }}
+    if ($Command -like 'input swipe*') {{
+        $script:swipes++
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }}
+    }}
+    return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }}
+}}
+$swipeLocked = "      showing=true`n      inputRestricted=true`n      occluded=false`n      secure=false"
+$unlocked = "      showing=false`n      inputRestricted=false`n      occluded=false`n      secure=false"
+$realSecure = "      showing=true`n      inputRestricted=true`n      occluded=false`n      secure=true"
+$unknownSecure = "      showing=true`n      inputRestricted=true`n      occluded=false"
+
+$script:swipes = 0; $script:policyQueue = @($swipeLocked, $unlocked)
+$r1 = Unlock-SimNonSecureKeyguard -Serial 'SER1' -MaxAttempts 2
+$s1 = $script:swipes
+
+$script:swipes = 0; $script:policyQueue = @($realSecure)
+$r2 = Unlock-SimNonSecureKeyguard -Serial 'SER1' -MaxAttempts 2
+$s2 = $script:swipes
+
+$script:swipes = 0; $script:policyQueue = @($unknownSecure)
+$r3 = Unlock-SimNonSecureKeyguard -Serial 'SER1' -MaxAttempts 2
+$s3 = $script:swipes
+
+$script:swipes = 0; $script:policyQueue = @($swipeLocked)
+$r4 = Unlock-SimNonSecureKeyguard -Serial 'SER1' -MaxAttempts 2
+$s4 = $script:swipes
+
+$script:policyQueue = @($swipeLocked)
+$kFalse = Get-SimKeyguardState -Serial 'SER1'
+$script:policyQueue = @($realSecure)
+$kTrue = Get-SimKeyguardState -Serial 'SER1'
+$script:policyQueue = @($unknownSecure)
+$kNull = Get-SimKeyguardState -Serial 'SER1'
+
+[ordered]@{{
+    swipe_ok = @{{ ok = $r1.ok; reason = $r1.blocked_reason; attempts = $r1.attempts; swipes = $s1; showing = $r1.keyguard_showing; secure = $r1.keyguard_secure }}
+    real_secure = @{{ ok = $r2.ok; reason = $r2.blocked_reason; attempts = $r2.attempts; swipes = $s2; secure = $r2.keyguard_secure }}
+    unknown_secure = @{{ ok = $r3.ok; reason = $r3.blocked_reason; attempts = $r3.attempts; swipes = $s3; secure = $r3.keyguard_secure }}
+    still_showing = @{{ ok = $r4.ok; reason = $r4.blocked_reason; attempts = $r4.attempts; swipes = $s4; showing = $r4.keyguard_showing }}
+    kg_states = @{{ s_false = $kFalse.Secure; s_true = $kTrue.Secure; s_null = $kNull.Secure; r_false = $kFalse.InputRestricted }}
+}} | ConvertTo-Json -Compress
+"""
+        code, out, err = self._run_ps(ps)
+        self.assertEqual(code, 0, msg=err)
+        data = json.loads(out)
+        self.assertEqual(data["swipe_ok"], {"ok": True, "reason": "", "attempts": 1, "swipes": 1, "showing": False, "secure": False})
+        self.assertEqual(data["real_secure"], {"ok": False, "reason": "secure_keyguard", "attempts": 0, "swipes": 0, "secure": True})
+        self.assertEqual(data["unknown_secure"], {"ok": False, "reason": "secure_keyguard_input_restricted", "attempts": 0, "swipes": 0, "secure": None})
+        self.assertEqual(data["still_showing"], {"ok": False, "reason": "keyguard_still_showing", "attempts": 2, "swipes": 2, "showing": True})
+        self.assertEqual(data["kg_states"], {"s_false": False, "s_true": True, "s_null": None, "r_false": True})
+
+    def test_device_scenarios_ts_keyguard_policy_and_unlock(self):
+        src = (self.REPO_ROOT / "client/tests/e2e/sim-device/device-scenarios.ts").read_text(encoding="utf8")
+        start = src.index("const KEYGUARD_POLICY_CMD =")
+        end = src.index("\n/**\n * 小米机型会在息屏或锁屏状态下暂停 WebView 渲染", start)
+        block = src[start:end].replace("async function wakeAndUnlockNonSecure", "export async function wakeAndUnlockNonSecure")
+        block = block.replace("function parseKeyguardPolicy", "export function parseKeyguardPolicy")
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = Path(tmp) / "keyguard-harness.ts"
+            harness.write_text(
+                "class EvidenceError extends Error {}\n"
+                "let policies: string[] = [];\n"
+                "let lastPolicy = '';\n"
+                "export let swipes = 0;\n"
+                "export function resetMock(seq: string[]) { policies = [...seq]; lastPolicy = ''; swipes = 0; }\n"
+                "const redact = (s: string) => s;\n"
+                "const deviceDelay = async (_ms: number) => {};\n"
+                "const swipeUnlockDynamic = async (_serial: string, _ms?: number) => { swipes += 1; };\n"
+                "const shell = (_serial: string, _cmd: string) => '';\n"
+                "const shellResult = (_serial: string, cmd: string) => {\n"
+                "  if (cmd.includes('dumpsys window policy')) {\n"
+                "    if (policies.length > 0) lastPolicy = policies.shift()!;\n"
+                "    return { status: 0, stdout: lastPolicy, stderr: '' };\n"
+                "  }\n"
+                "  if (cmd.includes('dumpsys power')) return { status: 0, stdout: 'mWakefulness=Awake', stderr: '' };\n"
+                "  if (cmd.includes('dumpsys window windows')) return { status: 0, stdout: 'mCurrentFocus=NotificationShade', stderr: '' };\n"
+                "  return { status: 0, stdout: '', stderr: '' };\n"
+                "};\n"
+                + block + "\n",
+                encoding="utf8",
+            )
+            script = (
+                f"import {{ parseKeyguardPolicy, wakeAndUnlockNonSecure, resetMock, swipes }} from {json.dumps(harness.as_uri())};"
+                "const run = async (seq) => { resetMock(seq); try { await wakeAndUnlockNonSecure('SER1'); return { ok: true, err: '', swipes }; } catch (e) { return { ok: false, err: e.message, swipes }; } };"
+                "const swipeLocked = '      showing=true\\n      inputRestricted=true\\n      occluded=false\\n      secure=false';"
+                "const unlocked = '      showing=false\\n      inputRestricted=false\\n      occluded=false\\n      secure=false';"
+                "const realSecure = '      showing=true\\n      inputRestricted=true\\n      occluded=false\\n      secure=true';"
+                "const unknownSecure = '      showing=true\\n      inputRestricted=true\\n      occluded=false';"
+                "console.log(JSON.stringify({"
+                "  parsedFalse: parseKeyguardPolicy(swipeLocked),"
+                "  parsedTrue: parseKeyguardPolicy(realSecure),"
+                "  parsedNull: parseKeyguardPolicy(unknownSecure),"
+                "  swipeOk: await run([swipeLocked, unlocked]),"
+                "  realSecure: await run([realSecure]),"
+                "  unknownSecure: await run([unknownSecure]),"
+                "  stillShowing: await run([swipeLocked]),"
+                "}));"
+            )
+            proc = subprocess.run(
+                ["node", "--experimental-strip-types", "--input-type=module", "-e", script],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            res = json.loads(proc.stdout.strip().splitlines()[-1])
+            self.assertEqual(res["parsedFalse"], {"showing": True, "inputRestricted": True, "secure": False})
+            self.assertEqual(res["parsedTrue"], {"showing": True, "inputRestricted": True, "secure": True})
+            self.assertEqual(res["parsedNull"], {"showing": True, "inputRestricted": True, "secure": None})
+            self.assertEqual(res["swipeOk"], {"ok": True, "err": "", "swipes": 1})
+            self.assertFalse(res["realSecure"]["ok"])
+            self.assertEqual(res["realSecure"]["swipes"], 0)
+            self.assertIn("secure=true", res["realSecure"]["err"])
+            self.assertFalse(res["unknownSecure"]["ok"])
+            self.assertEqual(res["unknownSecure"]["swipes"], 0)
+            self.assertIn("secure=unknown", res["unknownSecure"]["err"])
+            self.assertFalse(res["stillShowing"]["ok"])
+            self.assertEqual(res["stillShowing"]["swipes"], 3)
+            self.assertIn("Non-secure keyguard still showing", res["stillShowing"]["err"])
+
+    def test_build_batch_gradlew_uses_no_daemon(self):
+        import re
+
+        text = (self.REPO_ROOT / "scripts/run_v2_acceptance.ps1").read_text(encoding="utf8")
+        calls = re.findall(
+            r"Invoke-CapturedCommand\s+-FilePath\s+\$gradlew\s+-Arguments\s+@\((.*?)\)\s+-WorkingDirectory",
+            text,
+        )
+        self.assertEqual(len(calls), 3, msg=calls)
+        for arg_list in calls:
+            self.assertIn("'--no-daemon'", arg_list, msg=arg_list)
+
 
 if __name__ == "__main__":
     unittest.main()

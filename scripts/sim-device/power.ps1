@@ -27,15 +27,16 @@ function Get-SimBatterySnapshot {
 
 function Get-SimKeyguardState {
     param([string]$Serial)
-    $res = Invoke-SimAdbShell -Serial $Serial -Command "dumpsys window policy | grep -E 'showing=|inputRestricted=|occluded=' | head -6" -AllowFail
+    $res = Invoke-SimAdbShell -Serial $Serial -Command "dumpsys window policy | grep -E 'showing=|inputRestricted=|occluded=|secure=|isKeyguardSecure=|mIsKeyguardSecure=' | head -12" -AllowFail
     $showing = $false
     $restricted = $false
     foreach ($line in ($res.StdOut -split "`n")) {
         $t = $line.Trim()
-        if ($t -match '^showing=true') { $showing = $true }
-        if ($t -match '^inputRestricted=true') { $restricted = $true }
+        if ($t -match '^showing=true\b') { $showing = $true }
+        if ($t -match '^inputRestricted=true\b') { $restricted = $true }
     }
-    return [pscustomobject]@{ Showing = $showing; InputRestricted = $restricted; Raw = $res.StdOut.Trim() }
+    $secure = Test-SimKeyguardSecure -PolicyOutput $res.StdOut
+    return [pscustomobject]@{ Showing = $showing; InputRestricted = $restricted; Secure = $secure; Raw = $res.StdOut.Trim() }
 }
 
 function Get-SimPowerSnapshot {
@@ -50,6 +51,7 @@ function Get-SimPowerSnapshot {
         display_state = $power.DisplayState
         keyguard_showing = $keyguard.Showing
         input_restricted = $keyguard.InputRestricted
+        keyguard_secure = $keyguard.Secure
         stay_on_while_plugged_in = $stayOn
         battery = Get-SimBatterySnapshot -Serial $Serial
         captured_at = (Get-Date).ToString('o')

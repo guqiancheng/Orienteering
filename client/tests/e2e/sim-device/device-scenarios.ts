@@ -46,6 +46,7 @@ import {
   ADMIN_PASSWORD,
   api,
   EvidenceError,
+  redact,
   writeJson,
   assertTrue,
   collectDeviceEvidence,
@@ -1714,32 +1715,56 @@ async function swipeUnlockDynamic(serial: string, durationMs = 180): Promise<voi
   shell(serial, `input swipe ${x} ${y1} ${x} ${y2} ${durationMs}`);
 }
 
+const KEYGUARD_POLICY_CMD =
+  "dumpsys window policy | grep -E 'showing=|inputRestricted=|occluded=|secure=|isKeyguardSecure=|mIsKeyguardSecure=' | head -12";
+
+function parseKeyguardPolicy(stdout: string): {
+  showing: boolean;
+  inputRestricted: boolean;
+  secure: boolean | null;
+} {
+  const showing = /^\s*showing=true\b/m.test(stdout);
+  const inputRestricted = /^\s*inputRestricted=true\b/m.test(stdout);
+  const hasSecureTrue = /^\s*(?:secure|isKeyguardSecure|mIsKeyguardSecure)=true\b/m.test(stdout);
+  const hasSecureFalse = /^\s*(?:secure|isKeyguardSecure|mIsKeyguardSecure)=false\b/m.test(stdout);
+  const secure = hasSecureTrue ? true : (hasSecureFalse ? false : null);
+  return { showing, inputRestricted, secure };
+}
+
 async function wakeAndUnlockNonSecure(serial: string): Promise<void> {
-  // 小米机型解锁动画与安全锁重绘存在数秒延迟，单轮 wake+swipe 偶发仍显示锁屏；限次重试后再判定。
-  const policyOut = () => shellResult(serial, "dumpsys window policy | grep -E 'showing=|inputRestricted=' | head -6").stdout;
-  const keyguardShowing = () => /^\s*showing=true\b/m.test(policyOut());
-  const inputRestricted = () => /^\s*inputRestricted=true\b/m.test(policyOut());
+  // 小米机型解锁动画与安全锁重绘存在数秒延迟，且 HyperOS 4 无密码滑动锁屏也会报 inputRestricted=true；
+  // 须依据 secure/isKeyguardSecure 区分真实凭据锁与滑动锁屏，限次动态滑屏后回读 showing=false 才判成功。
+  const readPolicy = () => parseKeyguardPolicy(shellResult(serial, KEYGUARD_POLICY_CMD).stdout);
   const asleep = () => /mWakefulness=(Asleep|Dozing)/.test(
     shellResult(serial, "dumpsys power | grep -E 'mWakefulness=' | head -1").stdout);
   const currentFocus = () => shellResult(serial, "dumpsys window windows | grep -E 'mCurrentFocus=' | head -1").stdout.trim();
+  const assertNotSecureLocked = (policy: { inputRestricted: boolean; secure: boolean | null }) => {
+    if (policy.secure === true) {
+      throw new EvidenceError(`Secure keyguard (secure=true) blocking unlock on ${serial}`);
+    }
+    if (policy.inputRestricted && policy.secure === null) {
+      throw new EvidenceError(`Secure keyguard (inputRestricted=true, secure=unknown) blocking unlock on ${serial}`);
+    }
+  };
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     if (asleep()) {
       shell(serial, 'input keyevent KEYCODE_WAKEUP');
       await deviceDelay(1200);
     }
-    if (!asleep() && !keyguardShowing()) return;
-    if (inputRestricted()) {
-      throw new EvidenceError(`Secure keyguard (inputRestricted=true) blocking unlock on ${serial}`);
-    }
+    let policy = readPolicy();
+    if (!asleep() && !policy.showing) return;
+    assertNotSecureLocked(policy);
     const focus = currentFocus();
     if (/Dialog|Alert|PermissionController|miui\.security|SecurityCenter/i.test(focus)) {
       throw new EvidenceError(`Unknown system popup blocking unlock on ${serial}: ${redact(focus)}`);
     }
-    if (keyguardShowing()) {
+    if (policy.showing) {
       await swipeUnlockDynamic(serial, 180);
       await deviceDelay(1000);
     }
-    if (!asleep() && !keyguardShowing()) return;
+    policy = readPolicy();
+    if (!asleep() && !policy.showing) return;
+    assertNotSecureLocked(policy);
   }
   const finalFocus = redact(currentFocus());
   throw new EvidenceError(`Non-secure keyguard still showing on ${serial} (focus=${finalFocus || 'unknown'})`);
