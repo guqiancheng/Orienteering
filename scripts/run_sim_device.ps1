@@ -33,6 +33,12 @@ param(
     [string]$StageId = '',
     [string]$LockRoot = '',
     [switch]$RestoreOnly,
+    [switch]$RestoreStage,
+    [string]$BaselineDir = '',
+    [string]$LeaseId = '',
+    [int]$LeasePid = 0,
+    [string]$LeaseStartTime = '',
+    [int]$D04DurationS = 120,
     [string]$PythonExe = ''
 )
 
@@ -84,7 +90,16 @@ $src = Join-Path $run 'src'
 $runId = $(if ($RunId) { $RunId } else { Split-Path -Leaf $run })
 $chainMode = [bool]$ChainPhase
 $chainRoot = ''
-if ($RestoreOnly) {
+if ($RestoreStage) {
+    if (-not $DeviceRole) { Write-Host 'BLOCKED_ENV: -RestoreStage requires -DeviceRole A or B'; exit 2 }
+    if (-not $BatchDir -or -not $StageId) { Write-Host 'BLOCKED_ENV: -RestoreStage requires -BatchDir and -StageId'; exit 2 }
+    if (-not $BaselineDir) { Write-Host 'BLOCKED_ENV: -RestoreStage requires -BaselineDir'; exit 2 }
+    $baselineFull = [IO.Path]::GetFullPath($BaselineDir)
+    if ($baselineFull.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Host 'BLOCKED_ENV: BaselineDir must be outside the repository'
+        exit 2
+    }
+} elseif ($RestoreOnly) {
     if (-not $DeviceRole) { Write-Host 'BLOCKED_ENV: -RestoreOnly requires -DeviceRole A or B'; exit 2 }
     if (-not $ChainDir) { Write-Host 'BLOCKED_ENV: -RestoreOnly requires -ChainDir'; exit 2 }
     $chainRoot = [IO.Path]::GetFullPath($ChainDir)
@@ -112,6 +127,9 @@ if ($DeviceRole -and ($Scenario.Trim().ToUpperInvariant() -notin @('D03', 'D04',
     Write-Host 'BLOCKED_ENV: -DeviceRole single-device staged mode is only supported for staged D03/D04/D05/D06 or D02 chain phases'
     exit 2
 }
+$effectiveLeaseId = $(if ($LeaseId) { $LeaseId } else { [guid]::NewGuid().ToString('N') })
+$selfPid = [int]$PID
+$selfStartTime = (Get-Process -Id $selfPid).StartTime.ToUniversalTime().ToString('o')
 $summary = [ordered]@{
     schema_version = 1
     run_id = $runId
@@ -125,6 +143,8 @@ $summary = [ordered]@{
     stage_role = $DeviceRole
     chain_phase = $ChainPhase
     endpoint_role_b = $EndpointRoleB
+    lease = [ordered]@{ lease_id = $effectiveLeaseId; pid = $selfPid; process_start_time = $selfStartTime }
+    lan_health = @()
     build = $null
     scenarios = @()
     preflight = $null
@@ -293,6 +313,67 @@ try {
                 break
             }
         }
+    }
+    if ($RestoreStage) {
+        $summary.restore_complete = $false
+        $summary['restore_stage'] = $true
+        $overall = 4
+        $baselineFull = [IO.Path]::GetFullPath($BaselineDir)
+        $statePath = Join-Path $baselineFull "state-$DeviceRole.json"
+        if (-not (Test-Path -LiteralPath $statePath)) { throw "Stage restore baseline missing: $statePath" }
+        $saved = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $saved.serial -or $saved.role -ne $DeviceRole) { throw 'Stage restore baseline identity mismatch' }
+        $activeDevice = Get-SimRoleDevice -Role $DeviceRole -ExpectedSerial ([string]$saved.serial)
+        if ([string]$activeDevice.EndpointType -ne 'real_device' -or $activeDevice.IsEmulator -eq $true) {
+            throw "RestoreStage device $DeviceRole must be a real device"
+        }
+        $python = $PythonExe
+        if (-not $python) {
+            $cmdPy = Get-Command python -ErrorAction SilentlyContinue
+            if ($cmdPy) { $python = $cmdPy.Source }
+        }
+        if (-not $python) { throw 'Python executable required for RestoreStage transaction' }
+        $stagedLockRoot = if ($LockRoot) { [IO.Path]::GetFullPath($LockRoot) } else { Join-Path $journalDir 'staged-locks' }
+        $safeRestoreSerial = ([string]$activeDevice.Serial) -replace '[^A-Za-z0-9_.-]', '_'
+        $restoreOsLockPath = Join-Path $locksDir ("device-$safeRestoreSerial.lock")
+        try {
+            $leases += [IO.File]::Open($restoreOsLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+        } catch {
+            $overall = 2
+            throw "Device $($activeDevice.Serial) is locked by another stage/batch ($restoreOsLockPath)"
+        }
+        $txBaseArgs = @(
+            '-B', $stagedScript, 'restore-stage',
+            '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)),
+            '--manifest', (Join-Path $root 'scripts\sim-gate\manifest.json'),
+            '--stage-id', $StageId,
+            '--role', $DeviceRole,
+            '--serial', [string]$activeDevice.Serial,
+            '--baseline-dir', $baselineFull,
+            '--lock-root', $stagedLockRoot,
+            '--lease-id', $effectiveLeaseId
+        )
+        if ($LeasePid -gt 0) { $txBaseArgs += @('--pid', [string]$LeasePid) }
+        if ($LeaseStartTime) { $txBaseArgs += @('--process-start-time', $LeaseStartTime) }
+        $preTxArgs = $txBaseArgs + @('--prepare-only')
+        $preOut = & $python @preTxArgs 2>&1
+        $preCode = $LASTEXITCODE
+        if ($preCode -ne 0) {
+            $preMsg = ($preOut | Out-String).Trim()
+            $summary['restore_stage_result'] = $preMsg
+            $overall = $(if ($preCode -eq 2) { 2 } else { 4 })
+            throw "RestoreStage preflight rejected before touching device: $preMsg"
+        }
+        $recovery = Restore-SimPair $baselineFull @($activeDevice) $journal -PreserveOtherPending
+        $txArgs = @($txBaseArgs)
+        if (-not $recovery.targets_complete) { $txArgs += @('--restore-failed', '--detail', ('RestoreStage failed for ' + $DeviceRole)) }
+        $txOut = & $python @txArgs 2>&1
+        $txCode = $LASTEXITCODE
+        $summary.restore_complete = [bool]($recovery.targets_complete -and $txCode -eq 0)
+        $summary['restore_stage_result'] = ($txOut | Out-String).Trim()
+        $overall = $(if ($summary.restore_complete) { 0 } else { 4 })
+        Write-Host ("RESTORE_STAGE {0} stage={1} role={2}" -f $(if ($overall -eq 0) { 'PASS' } else { 'RESTORE_FAILED' }), $StageId, $DeviceRole)
+        break
     }
     if (-not $chainMode) {
         if (Test-Path -LiteralPath $journal) {
@@ -639,11 +720,14 @@ try {
         foreach ($role in $activeRoles) {
             $phone = @($pair | Where-Object { $_.Role -eq $role })[0]
             $endpointType = $(if ($phone.EndpointType) { [string]$phone.EndpointType } else { 'real_device' })
-            $lockArgs = @('-B', $stagedScript, 'lock-acquire', '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)), '--role', $role, '--serial', [string]$phone.Serial, '--endpoint-type', $endpointType, '--stage-id', $StageId, '--lock-root', $stagedLockRoot)
+            $lockArgs = @('-B', $stagedScript, 'lock-acquire', '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)), '--role', $role, '--serial', [string]$phone.Serial, '--endpoint-type', $endpointType, '--stage-id', $StageId, '--lock-root', $stagedLockRoot, '--lease-id', $effectiveLeaseId, '--pid', [string]$selfPid, '--process-start-time', $selfStartTime)
             if ($chainId) { $lockArgs += @('--chain-id', $chainId) }
             $lockOut = & $python @lockArgs 2>&1
             if ($LASTEXITCODE -ne 0) { throw ("Staged device lock refused for ${role}/${($phone.Serial)}: " + (($lockOut | Out-String).Trim())) }
-            $stagedLocks += [pscustomobject]@{ role = $role; serial = [string]$phone.Serial; endpoint_type = $endpointType }
+            # Re-verify device identity and read-only ro.serialno after acquiring the lock.
+            $recheck = Get-SimRoleDevice -Role $role -ExpectedSerial ([string]$phone.Serial)
+            $recheckRo = $(if ($recheck.PSObject.Properties.Name -contains 'HardwareSerial') { [string]$recheck.HardwareSerial } else { '' })
+            $stagedLocks += [pscustomobject]@{ role = $role; serial = [string]$phone.Serial; ro_serialno = $recheckRo; endpoint_type = $endpointType }
         }
     }
 
@@ -830,12 +914,30 @@ try {
             }
             $probeSerials = @($activeRoles | ForEach-Object { if ($_ -eq 'A') { $serialA } else { $serialB } })
             if ($ChainPhase -ne 'A2') {
-                foreach ($serial in $probeSerials) {
+                $healthChecks = @()
+                foreach ($roleName in $activeRoles) {
+                    $serial = $(if ($roleName -eq 'A') { $serialA } else { $serialB })
                     $lanProbe = Invoke-SimAdbShell -Serial $serial -Command "curl -s -m 5 '$baseUrl/health'" -AllowFail
-                    if ($lanProbe.ExitCode -ne 0 -or $lanProbe.Output -notmatch '"status":"ok"') {
+                    $serverInstanceId = ''
+                    try {
+                        $healthObj = $lanProbe.Output | ConvertFrom-Json
+                        if ($healthObj -and $healthObj.server_instance_id) { $serverInstanceId = [string]$healthObj.server_instance_id }
+                    } catch {}
+                    $healthOk = ($lanProbe.ExitCode -eq 0 -and $lanProbe.Output -match '"status":"ok"')
+                    $healthChecks += [ordered]@{
+                        role = $roleName
+                        serial = $serial
+                        url = "$baseUrl/health"
+                        ok = $healthOk
+                        exit_code = $lanProbe.ExitCode
+                        server_instance_id = $serverInstanceId
+                    }
+                    if (-not $healthOk) {
+                        $summary.lan_health = $healthChecks
                         throw "Device $serial cannot reach LAN backend $baseUrl; check TCP 18663 and LAN isolation"
                     }
                 }
+                $summary.lan_health = $healthChecks
             }
             $env:VITE_TARGET = 'web'
             $env:VITE_API_PROXY_TARGET = 'http://127.0.0.1:18663'
@@ -851,6 +953,7 @@ try {
             $env:SIM_STAGE_ROLE = $(if ($DeviceRole) { $DeviceRole } elseif ($chainMode) { $stagedSingleRole } else { '' })
             $env:SIM_D02_PHASE = $ChainPhase
             $env:SIM_CHAIN_DIR = $chainRoot
+            $env:SIM_D04_DURATION_S = [string]([Math]::Max(120, $D04DurationS))
             $env:SIM_ENDPOINT_TYPE_A = $(if ($deviceA -and $deviceA.endpoint_type) { [string]$deviceA.endpoint_type } else { 'real_device' })
             $env:SIM_ENDPOINT_TYPE_B = $(if ($deviceB -and $deviceB.endpoint_type) { [string]$deviceB.endpoint_type } else { 'real_device' })
             $env:SIM_COVERAGE_SCRIPT = (Join-Path $src 'scripts\sim-device\track_coverage.py')

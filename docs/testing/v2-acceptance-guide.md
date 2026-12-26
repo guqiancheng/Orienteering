@@ -7,7 +7,16 @@
 > 3. **取消物理拔插强制校验**：取消 `business_probe.ps1` 的 `other_role_offline` 强制要求，允许双机同时插线直接执行并签收。
 > 4. **Quick / 独立分项直接补登记**：允许以已通过的 Quick 或独立分项报告（如 `D02/D03/D05` `c2746ef` + `D01/D04/D06` `4eea993`）直接补登记正式签收，不再强制重跑。
 >
-> *说明：`scripts/sim-gate/manifest.json`、`staged.py`、`business_probe.ps1` 及对应单测将在工具同步任务中对齐上述裁决；下文保留的历史实现描述仅供追溯。*
+> *说明：工具契约已按 `V2-ZERO-TOUCH-CORE`（选项 A，C01–C08）同步；下文保留的历史实现描述仅供追溯。*
+
+## 双真机零插拔核心契约（`V2-ZERO-TOUCH-CORE`）
+
+- **不可变执行模式（`contract_version = 3`）**：`manifest.json` 冻结 `execution_profiles`（`dual_online` 与 `staged_single`）、`d02.dual_direct` 与 `min_battery_level = 25`。新批次将 `execution_mode` / `execution_profile` 纳入 `_batch_identity_digest` 与阶段绑定；新契约（`contract_version >= 3`）缺失必填 `execution_profile` 一律判 `INVALID_EVIDENCE`，严禁静默降级默认值；历史旧契约批次与 `Legacy` 保持只读兼容。
+- **`dual_online` 只读快速探针与冻结**：`run_v2_acceptance.ps1 -Action Probe -Scope dual-online` 校验两台在线非模拟器真机、A/B 身份互异及 `ro.serialno` 只读观测、正式包在位、电源/锁屏可读、电量 ≥25% 且无 `UPDATES STOPPED`、无 `adb reverse` 及阶段端口空闲。首次设备阶段开始后冻结探针，禁止 `set_probe` 替换。`dual_online` 下全部 `D01–D06` 仅允许 `real_device`，拒绝模拟器、浏览器及旧 `D02` 分时链混入。
+- **`D02 dual_direct` 双真机直通**：修正 `scenarioD02` 时序，将 `goOnline(a.serial)` 后移至 B 完成两次打卡、终点停表与新段入库之后；产出脱敏业务证据 `evidence/d02-direct-evidence.json`（主机协调器单调时钟校验 `a_offline < b_redeemed < b_uploaded < a_online < a_auth_failed`、双通道停传三条件、账号与缓存隔离、禁止明文凭据），与外层恢复证据（`device-run.json` / `restore-{A,B}.json`）联合审计。
+- **`D04` 120 秒统一口径、部件清单与 9 级续跑**：`scenarioD04Staged`（及双机路径）统一从已验证配置读取正式 **120 秒**（120 样本 / 24 窗，各机独立 ≥114 样本、≥23 窗，覆盖率 ≥95%、注入率 ≥99%、最长缺失 ≤30 秒）；历史 300 秒报告保留原始测量事实。`add_stage_part` 为每个设备部件写出 `evidence/device-<role>/part-manifest.sha256` 并绑定摘要，组装 `device_endpoints` 与 `recovery` 完全脱离临时 `scratch` 目录；开放 `D04` 阶段按 `d04-resume-plan` 9 级决策表确定性续跑。
+- **普通阶段受控恢复 `RestoreStage` 与生命周期分离**：`run_sim_device.ps1 -RestoreStage` / `run_v2_acceptance.ps1 -Action RestoreStage` 执行 10 步同批次受控恢复事务（校验租约/PID 与启动时间、禁止跨批次、核验基线摘要、保留他角色 pending、关闭中断/失败 attempt 并保留历史）；生命周期字段（`COMPLETED` / `INTERRUPTED` / `FAILED`）与正式 6 级评定（`RESTORE_FAILED > INVALID_EVIDENCE > BLOCKED_ENV > IN_PROGRESS > NEEDS_FIX > PASS`）严格分离。
+- **`RunAll`、`DeviceFast` 与补登记并存**：`run_v2_acceptance.ps1 -Action RunAll`（默认 `dual_online`，支持 `-Resume`、`-Profile Full|DeviceFast`、`-Only` 逗号分隔、`-FailFast`）提供全自动编排；`Full + Release` 经只读全量预检 46/46 PASS 后自动 `Finalize`。`DeviceFast` 输出独立 `reports/device-fast-diagnostic.{json,md}` 并硬编码 `release_eligible = false`。按 2026-12-26 裁决，同业务代码、同构建测试 APK 下仅改脚本/文档不作废既有 PASS 证据，符合条件的 Quick/分项报告经主控台核实后可独立补登记正式签收。
 
 本指南以最新负责人裁决为准。
 

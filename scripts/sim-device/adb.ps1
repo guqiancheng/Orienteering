@@ -170,16 +170,19 @@ function Get-SimDeviceInventory {
             AndroidRelease = ''
             Sdk = ''
             BootId = ''
+            HardwareSerial = ''
             EndpointType = 'unknown'
             IsEmulator = $false
             HardwareMarkers = @{}
         }
         if ($state -eq 'device') {
-            $props = Invoke-SimAdbShell -Serial $serial -Command 'getprop ro.product.model; getprop ro.product.name; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.boot.bootreason; getprop ro.build.display.id; getprop ro.kernel.qemu; getprop ro.boot.qemu; getprop ro.build.characteristics'
+            $props = Invoke-SimAdbShell -Serial $serial -Command 'getprop ro.product.model; getprop ro.product.name; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.boot.bootreason; getprop ro.build.display.id; getprop ro.kernel.qemu; getprop ro.boot.qemu; getprop ro.build.characteristics; getprop ro.serialno'
             $lines = @($props.StdOut -split "`n" | ForEach-Object { $_.Trim() })
             $qemuKernel = if ($lines.Count -ge 7) { $lines[6] } else { '' }
             $qemuBoot = if ($lines.Count -ge 8) { $lines[7] } else { '' }
             $characteristics = if ($lines.Count -ge 9) { $lines[8] } else { '' }
+            $roSerialNo = if ($lines.Count -ge 10) { $lines[9] } else { '' }
+            $entry.HardwareSerial = $roSerialNo
             $isEmulator = ($qemuKernel -eq '1') -or ($qemuBoot -eq '1') -or ($characteristics -match 'emulator') -or ($lines.Count -ge 2 -and $lines[1].StartsWith('sdk_'))
             $entry.HardwareMarkers = [ordered]@{
                 ro_kernel_qemu = $qemuKernel
@@ -431,6 +434,31 @@ function Get-SimDevicePowerState {
         if ($t -match 'mDreamingLockscreen=true|mShowingLockscreen=true|isStatusBarKeyguard=true') { $state.KeyguardShowing = $true }
     }
     return [pscustomobject]$state
+}
+
+function Get-SimBatteryReadout {
+    param([Parameter(Mandatory = $true)][string]$Serial)
+    $res = Invoke-SimAdbShell -Serial $Serial -Command 'dumpsys battery' -AllowFail
+    $raw = [string]$res.StdOut
+    $updatesStopped = ($raw -match 'UPDATES STOPPED')
+    $level = $null
+    $ac = $null; $usb = $null; $wireless = $null
+    foreach ($line in ($raw -split "`n")) {
+        $t = $line.Trim()
+        if ($t -match '^level:\s*(\d+)') { $level = [int]$Matches[1] }
+        elseif ($t -match '^AC powered:\s*(true|false)') { $ac = ($Matches[1] -eq 'true') }
+        elseif ($t -match '^USB powered:\s*(true|false)') { $usb = ($Matches[1] -eq 'true') }
+        elseif ($t -match '^Wireless powered:\s*(true|false)') { $wireless = ($Matches[1] -eq 'true') }
+    }
+    return [pscustomobject][ordered]@{
+        Level = $level
+        AcPowered = $ac
+        UsbPowered = $usb
+        WirelessPowered = $wireless
+        UpdatesStopped = [bool]$updatesStopped
+        Readable = ($res.ExitCode -eq 0 -and $null -ne $level)
+        Raw = $raw.Trim()
+    }
 }
 
 function Get-SimFileSha256 {

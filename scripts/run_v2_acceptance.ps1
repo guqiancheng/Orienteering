@@ -26,7 +26,7 @@ Exit codes: 0 PASS, 1 NEEDS_FIX, 2 BLOCKED_ENV, 3 INVALID_EVIDENCE, 4 RESTORE_FA
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Probe', 'CreateBatch', 'BuildBatch', 'RunItem', 'RestoreChainRole', 'PauseBatch', 'ResumeBatch', 'Finalize', 'Status', 'Legacy')]
+    [ValidateSet('Probe', 'CreateBatch', 'BuildBatch', 'RunItem', 'RunAll', 'RestoreChainRole', 'RestoreStage', 'PauseBatch', 'ResumeBatch', 'Finalize', 'Status', 'Legacy')]
     [string]$Action = 'Status',
     [string]$BatchDir = '',
     [ValidateSet('', 'G01', 'G02', 'G03', 'G04', 'G05', 'G06', 'G07', 'G08', 'G09', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'G16', 'G17', 'G18', 'G19', 'G20', 'G21', 'G22', 'G23', 'G24', 'G25', 'G26', 'G27', 'G28', 'G29', 'G30', 'G31', 'S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'D01', 'D02', 'D03', 'D04', 'D05', 'D06', 'R01', 'R02', 'R03')]
@@ -39,10 +39,22 @@ param(
     [string]$EndpointRoleB = '',
     [ValidateSet('Release', 'Quick')]
     [string]$BatchMode = 'Release',
+    [ValidateSet('dual_online', 'staged_single')]
+    [string]$ExecutionMode = 'dual_online',
+    [ValidateSet('Full', 'DeviceFast')]
+    [string]$Profile = 'Full',
+    [string]$Only = '',
+    [switch]$Resume,
+    [switch]$FailFast,
+    [string]$StageId = '',
+    [string]$BaselineDir = '',
+    [string]$LeaseId = '',
+    [int]$LeasePid = 0,
+    [string]$LeaseStartTime = '',
     [string]$RuntimeDir = '',
     [string]$ProbeFile = '',
     [string]$BusinessEvidence = '',
-    [ValidateSet('all', 'emulator', 'real-site')]
+    [ValidateSet('all', 'emulator', 'real-site', 'dual-online')]
     [string]$Scope = 'all',
     [string]$Reason = '',
     [string]$Continuity = '',
@@ -306,7 +318,7 @@ if ($Action -eq 'CreateBatch') {
     if (-not $gitState.Clean) { Write-Host ('BLOCKED_ENV: candidate worktree is not clean: ' + ($gitState.DirtyFiles -join '; ')); exit 2 }
     if ($gitState.Commit -notmatch '^[0-9a-f]{40}$') { Write-Host 'BLOCKED_ENV: commit is not a full 40-character SHA'; exit 2 }
     if ($Commit -and $Commit -ne $gitState.Commit) { Write-Host "BLOCKED_ENV: -Commit $Commit is not the clean HEAD $($gitState.Commit)"; exit 2 }
-    $arguments = @('create', '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)), '--manifest', $Manifest, '--commit', $gitState.Commit, '--branch', $gitState.Branch, '--mode', $BatchMode)
+    $arguments = @('create', '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)), '--manifest', $Manifest, '--commit', $gitState.Commit, '--branch', $gitState.Branch, '--mode', $BatchMode, '--execution-mode', $ExecutionMode)
     if ($ProbeFile) { $arguments += @('--probe', ([IO.Path]::GetFullPath($ProbeFile))) }
     if ($Approvals) { $arguments += @('--approvals', $Approvals) }
     $r = Invoke-StagedCli -Arguments $arguments
@@ -621,14 +633,187 @@ if ($Action -eq 'RestoreChainRole') {
     exit 0
 }
 
+if ($Action -eq 'RestoreStage') {
+    $batch = Get-BatchInfo
+    if (-not $DeviceRole) { Write-Host 'BLOCKED_ENV: RestoreStage requires -DeviceRole A or B'; exit 2 }
+    if (-not $StageId) { Write-Host 'BLOCKED_ENV: RestoreStage requires -StageId'; exit 2 }
+    if (-not $BaselineDir) { Write-Host 'BLOCKED_ENV: RestoreStage requires -BaselineDir'; exit 2 }
+    $logsRoot = Join-Path $batch.Root 'logs'
+    [void](New-Item -ItemType Directory -Path $logsRoot -Force)
+    $restoreRun = Join-Path $batch.Root ('scratch\restore-' + $StageId + '-' + $DeviceRole + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+    $rargs = @('-RestoreStage', '-DeviceRole', $DeviceRole, '-BatchDir', $batch.Root, '-StageId', $StageId, '-BaselineDir', $BaselineDir, '-LockRoot', $StagedLockRoot, '-RuntimeDir', $restoreRun, '-PythonExe', $PythonExe)
+    if ($LeaseId) { $rargs += @('-LeaseId', $LeaseId) }
+    if ($LeasePid -gt 0) { $rargs += @('-LeasePid', [string]$LeasePid) }
+    if ($LeaseStartTime) { $rargs += @('-LeaseStartTime', $LeaseStartTime) }
+    $res = Invoke-ScriptFile -ScriptPath (Join-Path $RepoRoot 'scripts\run_sim_device.ps1') -ScriptArgs $rargs -LogPath (Join-Path $logsRoot ("restore-stage-" + $StageId + '-' + $DeviceRole + '.log'))
+    Write-Host $res.text
+    exit $res.exit_code
+}
+
+if ($Action -eq 'RunAll') {
+    if ([string]::IsNullOrWhiteSpace($BatchDir)) { Write-Host 'BLOCKED_ENV: RunAll requires -BatchDir'; exit 2 }
+    $batchRoot = [IO.Path]::GetFullPath($BatchDir)
+    $manifestObj = Read-JsonFile $Manifest
+    $d04Duration = 120
+    if ($manifestObj -and $manifestObj.staged_acceptance -and $manifestObj.staged_acceptance.d04 -and $manifestObj.staged_acceptance.d04.duration_s) {
+        $d04Duration = [int]$manifestObj.staged_acceptance.d04.duration_s
+    }
+    $effectiveMode = if ($Profile -eq 'DeviceFast') { 'Quick' } else { $BatchMode }
+    if (-not $Resume) {
+        $probeScope = if ($ExecutionMode -eq 'dual_online') { 'dual-online' } else { $Scope }
+        $probeOut = Join-Path ([IO.Path]::GetTempPath()) ('v2-runall-probe-' + [guid]::NewGuid().ToString('N') + '.json')
+        try {
+            $probeArgs = @('probe', '--manifest', $Manifest, '--scope', $probeScope, '--output', $probeOut)
+            if ($AndroidHome) { $probeArgs += @('--android-home', $AndroidHome) }
+            if ($BusinessEvidence) { $probeArgs += @('--business-evidence', ([IO.Path]::GetFullPath($BusinessEvidence))) }
+            if ($Commit) { $probeArgs += @('--commit', $Commit.Trim()) }
+            $pr = Invoke-StagedCli -Arguments $probeArgs
+            if ($pr.exit_code -ne 0) { exit $pr.exit_code }
+            $createArgs = @('-Action', 'CreateBatch', '-BatchDir', $batchRoot, '-BatchMode', $effectiveMode, '-ExecutionMode', $ExecutionMode, '-ProbeFile', $probeOut)
+            if ($Commit) { $createArgs += @('-Commit', $Commit) }
+            if ($Approvals) { $createArgs += @('-Approvals', $Approvals) }
+            $cr = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs $createArgs -LogPath (Join-Path ([IO.Path]::GetTempPath()) ('runall-create-' + [guid]::NewGuid().ToString('N') + '.log'))
+            Write-Host $cr.text
+            if ($cr.exit_code -ne 0) { exit $cr.exit_code }
+        } finally {
+            if (Test-Path -LiteralPath $probeOut) { Remove-Item -LiteralPath $probeOut -Force -ErrorAction SilentlyContinue }
+        }
+        $br = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs @('-Action', 'BuildBatch', '-BatchDir', $batchRoot, '-JavaHome', $JavaHome, '-AndroidHome', $AndroidHome, '-Manifest', $Manifest) -LogPath (Join-Path $batchRoot 'logs\runall-build.log')
+        Write-Host $br.text
+        if ($br.exit_code -ne 0) { exit $br.exit_code }
+    }
+    $batch = Get-BatchInfo
+    if ($batch.Json.finalized -eq $true) {
+        Write-Host 'INVALID_EVIDENCE: batch is already finalized; cannot RunAll -Resume'
+        exit 3
+    }
+    $batchExecMode = if ($batch.Json.execution_profile -and $batch.Json.execution_profile.execution_mode) { [string]$batch.Json.execution_profile.execution_mode } else { 'staged_single' }
+    $allItems = @()
+    if ($Profile -eq 'DeviceFast') {
+        $allItems = @('D01', 'D02', 'D03', 'D04', 'D05', 'D06')
+    } elseif ($manifestObj -and $manifestObj.required) {
+        $allItems += @($manifestObj.required.gates)
+        $allItems += @($manifestObj.required.stories)
+        $allItems += @($manifestObj.required.device_scenarios)
+        $allItems += @($manifestObj.required.release_checks)
+    }
+    $selectedItems = $allItems
+    if ($Only) {
+        $requested = @($Only.Split(',') | ForEach-Object { $_.Trim().ToUpperInvariant() } | Where-Object { $_ })
+        if (-not $requested.Count) { Write-Host 'BLOCKED_ENV: -Only list is empty'; exit 2 }
+        $selectedItems = @($requested | Select-Object -Unique)
+        $statusPre = Invoke-StagedCli -Arguments @('aggregate', '--batch-dir', $batch.Root, '--manifest', $Manifest, '--no-write', '--summary-only') -Quiet
+        if ($statusPre.json -and $statusPre.json.items) {
+            foreach ($ri in $selectedItems) {
+                $st = [string]$statusPre.json.items.$ri.status
+                if ($st -eq 'PASS') {
+                    Write-Host "INVALID_EVIDENCE: -Only rejects already PASS item $ri"
+                    exit 3
+                }
+            }
+        }
+    }
+    $statusNow = Invoke-StagedCli -Arguments @('aggregate', '--batch-dir', $batch.Root, '--manifest', $Manifest, '--no-write', '--summary-only') -Quiet
+    $worstExit = 0
+    foreach ($it in $selectedItems) {
+        if ($Resume -and -not $Only -and $statusNow.json -and $statusNow.json.items) {
+            if ([string]$statusNow.json.items.$it.status -eq 'PASS') { continue }
+        }
+        $itExit = 0
+        if ($it -eq 'D04') {
+            $planRes = Invoke-StagedCli -Arguments @('d04-resume-plan', '--batch-dir', $batch.Root, '--manifest', $Manifest, '--lock-root', $StagedLockRoot) -Quiet
+            $planAction = if ($planRes.json) { [string]$planRes.json.action } else { 'BLOCKED_ENV' }
+            if ($planAction -eq 'ALREADY_PASSED') { continue }
+            if ($planAction -in @('RUN_A', 'RUN_B')) {
+                if ($planAction -eq 'RUN_A') {
+                    $ra = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs @('-Action', 'RunItem', '-BatchDir', $batch.Root, '-Item', 'D04', '-DeviceRole', 'A', '-Manifest', $Manifest, '-JavaHome', $JavaHome, '-AndroidHome', $AndroidHome) -LogPath (Join-Path $batch.Root 'logs\runall-D04-A.log')
+                    $itExit = $ra.exit_code
+                }
+                if ($itExit -eq 0) {
+                    $rb = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs @('-Action', 'RunItem', '-BatchDir', $batch.Root, '-Item', 'D04', '-DeviceRole', 'B', '-Manifest', $Manifest, '-JavaHome', $JavaHome, '-AndroidHome', $AndroidHome) -LogPath (Join-Path $batch.Root 'logs\runall-D04-B.log')
+                    $itExit = $rb.exit_code
+                }
+            } elseif ($planAction -eq 'READY_TO_COMPLETE') {
+                $rc = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs @('-Action', 'RunItem', '-BatchDir', $batch.Root, '-Item', 'D04', '-DeviceRole', 'B', '-Manifest', $Manifest) -LogPath (Join-Path $batch.Root 'logs\runall-D04-complete.log')
+                $itExit = $rc.exit_code
+            } elseif ($planAction -in @('INVALID_EVIDENCE', 'HALF_ARCHIVED', 'PART_FAILED')) {
+                $closeStageId = if ($planRes.json) { [string]$planRes.json.stage_id } else { '' }
+                $firstIssue = if ($planRes.json -and $planRes.json.issues -and @($planRes.json.issues).Count -gt 0) { @($planRes.json.issues)[0] } else { $null }
+                $closeVerdict = 'INVALID_EVIDENCE'
+                if ($planAction -eq 'PART_FAILED') {
+                    $lvl = if ($firstIssue -and $firstIssue.level) { [string]$firstIssue.level } else { 'NEEDS_FIX' }
+                    $closeVerdict = $(if ($lvl -in @('PASS', 'NEEDS_FIX', 'BLOCKED_ENV', 'INVALID_EVIDENCE', 'RESTORE_FAILED', 'SKIPPED')) { $lvl } else { 'NEEDS_FIX' })
+                }
+                $closeCode = if ($firstIssue -and $firstIssue.code) { [string]$firstIssue.code } else { $planAction }
+                $closeMsg = if ($planRes.json -and $planRes.json.reason) { [string]$planRes.json.reason } else { $planAction }
+                if ($closeStageId) {
+                    [void](Invoke-StagedCli -Arguments @('close-attempt', '--batch-dir', $batch.Root, '--stage-id', $closeStageId, '--lifecycle-state', 'FAILED', '--verdict', $closeVerdict, '--code', $closeCode, '--message', $closeMsg) -Quiet)
+                }
+                if ($planAction -eq 'PART_FAILED' -and $closeVerdict -ne 'RESTORE_FAILED') {
+                    $ra = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs @('-Action', 'RunItem', '-BatchDir', $batch.Root, '-Item', 'D04', '-DeviceRole', 'A', '-Manifest', $Manifest, '-JavaHome', $JavaHome, '-AndroidHome', $AndroidHome) -LogPath (Join-Path $batch.Root 'logs\runall-D04-A.log')
+                    $itExit = $ra.exit_code
+                    if ($itExit -eq 0) {
+                        $rb = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs @('-Action', 'RunItem', '-BatchDir', $batch.Root, '-Item', 'D04', '-DeviceRole', 'B', '-Manifest', $Manifest, '-JavaHome', $JavaHome, '-AndroidHome', $AndroidHome) -LogPath (Join-Path $batch.Root 'logs\runall-D04-B.log')
+                        $itExit = $rb.exit_code
+                    }
+                } else {
+                    Write-Host ("D04 resume closed open attempt: action={0} stage={1} verdict={2} reason={3}" -f $planAction, $closeStageId, $closeVerdict, $closeMsg)
+                    $itExit = $(if ($closeVerdict -eq 'RESTORE_FAILED') { 4 } elseif ($planAction -in @('INVALID_EVIDENCE', 'HALF_ARCHIVED')) { 3 } else { 2 })
+                }
+            } else {
+                Write-Host ("D04 resume blocked by 9-level plan: action={0} reason={1}" -f $planAction, $(if ($planRes.json) { $planRes.json.reason } else { $planRes.text }))
+                $itExit = $(if ($planAction -eq 'RESTORE_REQUIRED') { 4 } else { 2 })
+            }
+        } elseif ($it -eq 'D02' -and $batchExecMode -ne 'dual_online') {
+            foreach ($ph in @('A1', 'B', 'A2')) {
+                $rp = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs @('-Action', 'RunItem', '-BatchDir', $batch.Root, '-Item', 'D02', '-ChainPhase', $ph, '-Manifest', $Manifest, '-JavaHome', $JavaHome, '-AndroidHome', $AndroidHome) -LogPath (Join-Path $batch.Root ("logs\runall-D02-" + $ph + '.log'))
+                $itExit = $rp.exit_code
+                if ($itExit -ne 0) { break }
+            }
+        } else {
+            $riArgs = @('-Action', 'RunItem', '-BatchDir', $batch.Root, '-Item', $it, '-Manifest', $Manifest, '-JavaHome', $JavaHome, '-AndroidHome', $AndroidHome)
+            if ($AllowEmulatorB -and $batchExecMode -ne 'dual_online') { $riArgs += '-AllowEmulatorB' }
+            if ($EndpointRoleB -and $batchExecMode -ne 'dual_online') { $riArgs += @('-EndpointRoleB', $EndpointRoleB) }
+            $rr = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs $riArgs -LogPath (Join-Path $batch.Root ("logs\runall-" + $it + '.log'))
+            $itExit = $rr.exit_code
+        }
+        if ($itExit -ne 0) {
+            if ($itExit -gt $worstExit) { $worstExit = $itExit }
+            if ($FailFast) { break }
+        }
+    }
+    if ($Profile -eq 'DeviceFast') {
+        $df = Invoke-StagedCli -Arguments @('device-fast-report', '--batch-dir', $batch.Root, '--manifest', $Manifest) -LogPath (Join-Path $batch.Root 'logs\device-fast-report.log')
+        exit $df.exit_code
+    }
+    if ([string]$batch.Json.mode -eq 'Release') {
+        $pre = Invoke-StagedCli -Arguments @('aggregate', '--batch-dir', $batch.Root, '--manifest', $Manifest, '--no-write', '--summary-only') -Quiet
+        if ($pre.exit_code -eq 0 -and $pre.json -and $pre.json.counts.items.passed -eq 46 -and @($pre.json.issues).Count -eq 0) {
+            [void](Invoke-StagedCli -Arguments @('finalize', '--batch-dir', $batch.Root) -Quiet)
+            $fin = Invoke-StagedCli -Arguments @('aggregate', '--batch-dir', $batch.Root, '--manifest', $Manifest) -LogPath (Join-Path $batch.Root 'logs\aggregate.log')
+            exit $fin.exit_code
+        }
+    }
+    $stFinal = Invoke-StagedCli -Arguments @('aggregate', '--batch-dir', $batch.Root, '--manifest', $Manifest, '--no-write', '--summary-only')
+    if ($worstExit -ne 0) { exit $worstExit }
+    exit $stFinal.exit_code
+}
+
 # ---------------------------------------------------------------------------
 # RunItem: one independently executed/archived item stage (or staged sub-run)
 # ---------------------------------------------------------------------------
 $batch = Get-BatchInfo
+$batchExecMode = if ($batch.Json.execution_profile -and $batch.Json.execution_profile.execution_mode) { [string]$batch.Json.execution_profile.execution_mode } else { 'staged_single' }
+$d02Mode = if ($batch.Json.execution_profile -and $batch.Json.execution_profile.d02_mode) { [string]$batch.Json.execution_profile.d02_mode } else { 'staged_chain' }
 if ([string]::IsNullOrWhiteSpace($Item)) { Write-Host 'BLOCKED_ENV: RunItem requires exactly one -Item'; exit 2 }
 if ($Item -notmatch '^(G\d{2}|S\d{2}|D\d{2}|R\d{2})$') { Write-Host 'BLOCKED_ENV: full-suite/multi-item execution is not supported; pass one Item'; exit 2 }
 if ($Item -eq 'D04' -and -not $DeviceRole) { Write-Host 'BLOCKED_ENV: D04 requires -DeviceRole A or B (staged per-device execution)'; exit 2 }
-if ($Item -eq 'D02' -and -not $ChainPhase) { Write-Host 'BLOCKED_ENV: D02 requires -ChainPhase A1, B or A2 (staged A->B->A chain)'; exit 2 }
+if ($Item -eq 'D02' -and $d02Mode -ne 'dual_direct' -and -not $ChainPhase) { Write-Host 'BLOCKED_ENV: D02 requires -ChainPhase A1, B or A2 (staged A->B->A chain)'; exit 2 }
+if ($Item -eq 'D02' -and $d02Mode -eq 'dual_direct' -and $ChainPhase) { Write-Host 'INVALID_EVIDENCE: dual_online D02 dual_direct rejects -ChainPhase'; exit 3 }
+if ($batchExecMode -eq 'dual_online' -and $Item -match '^D' -and ($AllowEmulatorB -or $EndpointRoleB -eq 'emulator')) {
+    Write-Host 'INVALID_EVIDENCE: dual_online batch forbids non-real emulator endpoints'
+    exit 3
+}
 $commit = [string]$batch.Json.candidate.commit
 $mode = [string]$batch.Json.mode
 $branch = [string]$batch.Json.candidate.branch
@@ -774,63 +959,99 @@ if ($Item.StartsWith('D')) {
     $dualDeviceArgs += @('-BatchDir', $batch.Root, '-StageId', $stageId, '-LockRoot', $StagedLockRoot)
 
     if ($Item -eq 'D04') {
-        $runDir = Join-Path $scratch ('device-' + $DeviceRole)
-        $dargs = $stagedDeviceArgs + @('-Scenario', 'D04', '-RuntimeDir', $runDir, '-DeviceRole', $DeviceRole)
-        $res = Invoke-ScriptFile -ScriptPath (Join-Path $RepoRoot 'scripts\run_sim_device.ps1') -ScriptArgs $dargs -LogPath (Join-Path $logsRoot ("D04-" + $DeviceRole + '.log'))
-        $portsOk = Wait-PortsRecovered -Ports $stagePorts -TimeoutSec 20
-        $scenarioDir = Join-Path $runDir 'scenarios\D04'
-        $deviceJson = Read-JsonFile (Join-Path $runDir 'device.json')
-        $resultJson = Read-JsonFile (Join-Path $scenarioDir 'result.json')
-        $files = [ordered]@{}
-        $scenarioPrefix = $scenarioDir.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-        foreach ($path in @(Get-SceneEvidenceFiles -ScenarioDir $scenarioDir)) {
-            $rel = $path.Substring($scenarioPrefix.Length).Replace('\', '/')
-            $files[('evidence/device-' + $DeviceRole + '/' + $rel)] = $path
+        $manifestObjD04 = Read-JsonFile $Manifest
+        $d04Duration = 120
+        if ($manifestObjD04 -and $manifestObjD04.staged_acceptance -and $manifestObjD04.staged_acceptance.d04 -and $manifestObjD04.staged_acceptance.d04.duration_s) {
+            $d04Duration = [int]$manifestObjD04.staged_acceptance.d04.duration_s
         }
-        $deviceRunJsonPath = Join-Path $runDir 'device.json'
-        if (Test-Path -LiteralPath $deviceRunJsonPath) {
-            $files[('evidence/device-' + $DeviceRole + '/device-run.json')] = $deviceRunJsonPath
-        }
-        $endpoint = $null
-        $endpoints = @(Get-DeviceEndpointsFromPreflight -Preflight $deviceJson.preflight)
-        $endpoint = @($endpoints | Where-Object { $_.role -eq $DeviceRole })[0]
-        $restoreOk = $portsOk
-        $scenarioEntry = $null
-        if ($deviceJson) {
-            if ($deviceJson.restore_complete -eq $false) { $restoreOk = $false }
-            $scenarioEntry = @($deviceJson.scenarios | Where-Object { $_.scenario -eq 'D04' })[0]
-            if ($scenarioEntry -and $scenarioEntry.restore_ok -eq $false) { $restoreOk = $false }
-        }
-        if ($endpoint -and $endpoint.serial) {
-            if (-not $restoreOk) {
-                [void](Invoke-StagedCli -Arguments @('batch-restore-pending', '--batch-dir', $batch.Root, '--serial', [string]$endpoint.serial, '--role', $DeviceRole, '--detail', 'D04 device restore failed') -Quiet)
-            } else {
-                [void](Invoke-StagedCli -Arguments @('batch-restore-complete', '--batch-dir', $batch.Root, '--serial', [string]$endpoint.serial, '--role', $DeviceRole) -Quiet)
+        $planPre = Invoke-StagedCli -Arguments @('d04-resume-plan', '--batch-dir', $batch.Root, '--manifest', $Manifest, '--lock-root', $StagedLockRoot) -Quiet
+        $planAct = if ($planPre.json) { [string]$planPre.json.action } else { '' }
+        if ($planAct -in @('INVALID_EVIDENCE', 'HALF_ARCHIVED', 'PART_FAILED')) {
+            $closeStageId = if ($planPre.json) { [string]$planPre.json.stage_id } else { '' }
+            $firstIssue = if ($planPre.json -and $planPre.json.issues -and @($planPre.json.issues).Count -gt 0) { @($planPre.json.issues)[0] } else { $null }
+            $closeVerdict = 'INVALID_EVIDENCE'
+            if ($planAct -eq 'PART_FAILED') {
+                $lvl = if ($firstIssue -and $firstIssue.level) { [string]$firstIssue.level } else { 'NEEDS_FIX' }
+                $closeVerdict = $(if ($lvl -in @('PASS', 'NEEDS_FIX', 'BLOCKED_ENV', 'INVALID_EVIDENCE', 'RESTORE_FAILED', 'SKIPPED')) { $lvl } else { 'NEEDS_FIX' })
             }
-        }
-        $part = [ordered]@{
-            id = $DeviceRole
-            kind = 'device'
-            role = $DeviceRole
-            result = ('evidence/device-' + $DeviceRole + '/result.json')
-            files = $files
-            meta = [ordered]@{
-                started_at = $(if ($resultJson -and $resultJson.started_at) { [string]$resultJson.started_at } else { $startedAt })
-                ended_at = (Get-Date).ToString('o')
-                restore_complete = $restoreOk
-                endpoint = $endpoint
+            $closeCode = if ($firstIssue -and $firstIssue.code) { [string]$firstIssue.code } else { $planAct }
+            $closeMsg = if ($planPre.json -and $planPre.json.reason) { [string]$planPre.json.reason } else { $planAct }
+            if ($closeStageId) {
+                [void](Invoke-StagedCli -Arguments @('close-attempt', '--batch-dir', $batch.Root, '--stage-id', $closeStageId, '--lifecycle-state', 'FAILED', '--verdict', $closeVerdict, '--code', $closeCode, '--message', $closeMsg) -Quiet)
             }
+            Write-Host ("D04 closed open attempt per 9-level resume plan: action={0} stage={1} verdict={2} reason={3}" -f $planAct, $closeStageId, $closeVerdict, $closeMsg)
+            exit $(if ($closeVerdict -eq 'RESTORE_FAILED') { 4 } elseif ($planAct -in @('INVALID_EVIDENCE', 'HALF_ARCHIVED')) { 3 } else { 1 })
         }
-        $partCode = Add-StagePartViaCli -PartObject $part
-        if ($partCode -ne 0) { exit $partCode }
+        if ($planAct -in @('BLOCKED_ENV', 'RESTORE_REQUIRED')) {
+            Write-Host ("D04 blocked by 9-level resume plan: action={0} reason={1}" -f $planAct, $planPre.json.reason)
+            exit $(if ($planAct -eq 'RESTORE_REQUIRED') { 4 } else { 2 })
+        }
+        $res = $null
+        if ($planAct -ne 'READY_TO_COMPLETE') {
+            $runDir = Join-Path $scratch ('device-' + $DeviceRole)
+            $dargs = $stagedDeviceArgs + @('-Scenario', 'D04', '-RuntimeDir', $runDir, '-DeviceRole', $DeviceRole, '-D04DurationS', [string]$d04Duration)
+            $res = Invoke-ScriptFile -ScriptPath (Join-Path $RepoRoot 'scripts\run_sim_device.ps1') -ScriptArgs $dargs -LogPath (Join-Path $logsRoot ("D04-" + $DeviceRole + '.log'))
+            $portsOk = Wait-PortsRecovered -Ports $stagePorts -TimeoutSec 20
+            $scenarioDir = Join-Path $runDir 'scenarios\D04'
+            $deviceJson = Read-JsonFile (Join-Path $runDir 'device.json')
+            $resultJson = Read-JsonFile (Join-Path $scenarioDir 'result.json')
+            $files = [ordered]@{}
+            $scenarioPrefix = $scenarioDir.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+            foreach ($path in @(Get-SceneEvidenceFiles -ScenarioDir $scenarioDir)) {
+                $rel = $path.Substring($scenarioPrefix.Length).Replace('\', '/')
+                $files[('evidence/device-' + $DeviceRole + '/' + $rel)] = $path
+            }
+            $deviceRunJsonPath = Join-Path $runDir 'device.json'
+            if (Test-Path -LiteralPath $deviceRunJsonPath) {
+                $files[('evidence/device-' + $DeviceRole + '/device-run.json')] = $deviceRunJsonPath
+            }
+            $endpoint = $null
+            $endpoints = @(Get-DeviceEndpointsFromPreflight -Preflight $deviceJson.preflight)
+            $endpoint = @($endpoints | Where-Object { $_.role -eq $DeviceRole })[0]
+            $restoreOk = $portsOk
+            $scenarioEntry = $null
+            if ($deviceJson) {
+                if ($deviceJson.restore_complete -eq $false) { $restoreOk = $false }
+                $scenarioEntry = @($deviceJson.scenarios | Where-Object { $_.scenario -eq 'D04' })[0]
+                if ($scenarioEntry -and $scenarioEntry.restore_ok -eq $false) { $restoreOk = $false }
+            }
+            if ($endpoint -and $endpoint.serial) {
+                if (-not $restoreOk) {
+                    [void](Invoke-StagedCli -Arguments @('batch-restore-pending', '--batch-dir', $batch.Root, '--serial', [string]$endpoint.serial, '--role', $DeviceRole, '--detail', 'D04 device restore failed') -Quiet)
+                } else {
+                    [void](Invoke-StagedCli -Arguments @('batch-restore-complete', '--batch-dir', $batch.Root, '--serial', [string]$endpoint.serial, '--role', $DeviceRole) -Quiet)
+                }
+            }
+            $part = [ordered]@{
+                id = $DeviceRole
+                kind = 'device'
+                role = $DeviceRole
+                result = ('evidence/device-' + $DeviceRole + '/result.json')
+                files = $files
+                meta = [ordered]@{
+                    started_at = $(if ($resultJson -and $resultJson.started_at) { [string]$resultJson.started_at } else { $startedAt })
+                    ended_at = (Get-Date).ToString('o')
+                    result_status = $(if ($resultJson -and $resultJson.status) { [string]$resultJson.status } else { '' })
+                    restore_complete = $restoreOk
+                    endpoint = $endpoint
+                }
+            }
+            $partCode = Add-StagePartViaCli -PartObject $part
+            if ($partCode -ne 0) { exit $partCode }
+        }
         $stageJson = Read-JsonFile (Join-Path $stageDir 'stage.json')
         $doneRoles = @($stageJson.parts | Where-Object { $_.kind -eq 'device' } | ForEach-Object { $_.id })
         if ($doneRoles -contains 'A' -and $doneRoles -contains 'B') {
+            # Assemble endpoints and recovery strictly from archived stage evidence (zero scratch dependency).
             $allEndpoints = @()
             foreach ($role in @('A', 'B')) {
-                $dir = Join-Path $scratch ('device-' + $role)
-                $dj = Read-JsonFile (Join-Path $dir 'device.json')
-                $allEndpoints += @(Get-DeviceEndpointsFromPreflight -Preflight $dj.preflight | Where-Object { $_.role -eq $role })
+                $archivedDj = Read-JsonFile (Join-Path $stageDir ('evidence\device-' + $role + '\device-run.json'))
+                if ($archivedDj -and $archivedDj.preflight) {
+                    $allEndpoints += @(Get-DeviceEndpointsFromPreflight -Preflight $archivedDj.preflight | Where-Object { $_.role -eq $role })
+                } else {
+                    $matchedEp = @($stageJson.parts | Where-Object { $_.id -eq $role })[0]
+                    if ($matchedEp -and $matchedEp.meta -and $matchedEp.meta.endpoint) { $allEndpoints += $matchedEp.meta.endpoint }
+                }
             }
             $recoveryDevices = @()
             foreach ($ep in $allEndpoints) {
@@ -848,15 +1069,15 @@ if ($Item.StartsWith('D')) {
                 recovery = [ordered]@{ complete = $allRestoreOk; pending = $(if ($allRestoreOk) { @() } else { @('device restore failed') }); devices = $recoveryDevices }
             }
             $itemExit = Save-StageMetaAndComplete -Meta $meta
-            if ($res.exit_code -ne 0 -and $itemExit -eq 0) { $itemExit = $res.exit_code }
+            if ($res -and $res.exit_code -ne 0 -and $itemExit -eq 0) { $itemExit = $res.exit_code }
             exit $itemExit
         }
         Write-Host ("D04 {0} part archived; awaiting remaining device stage in same batch" -f $DeviceRole)
-        if ($res.exit_code -ne 0) { exit $res.exit_code }
+        if ($res -and $res.exit_code -ne 0) { exit $res.exit_code }
         exit 0
     }
 
-    if ($Item -eq 'D02') {
+    if ($Item -eq 'D02' -and $d02Mode -ne 'dual_direct') {
         $chainRoot = Join-Path $scratch 'chain'
         if ($ChainPhase -eq 'A1') {
             $dualRun = Join-Path $scratch 'dual'
@@ -1010,6 +1231,20 @@ if ($Item.StartsWith('D')) {
     if (Test-Path -LiteralPath (Join-Path $runDir 'device.json')) {
         [void](New-Item -ItemType Directory -Path $evidenceDir -Force)
         Copy-Item -LiteralPath (Join-Path $runDir 'device.json') -Destination (Join-Path $evidenceDir 'device-run.json') -Force
+    }
+    if ($Item -eq 'D02') {
+        $d02BizPath = Join-Path $scenarioDir 'd02-direct-evidence.json'
+        if (Test-Path -LiteralPath $d02BizPath) {
+            [void](New-Item -ItemType Directory -Path $evidenceDir -Force)
+            Copy-Item -LiteralPath $d02BizPath -Destination (Join-Path $evidenceDir 'd02-direct-evidence.json') -Force
+        }
+        foreach ($rName in @('restore-A.json', 'restore-B.json')) {
+            $rSrc = Join-Path $scenarioDir $rName
+            if (Test-Path -LiteralPath $rSrc) {
+                [void](New-Item -ItemType Directory -Path $evidenceDir -Force)
+                Copy-Item -LiteralPath $rSrc -Destination (Join-Path $evidenceDir $rName) -Force
+            }
+        }
     }
     $endpoints = @(Get-DeviceEndpointsFromPreflight -Preflight $deviceJson.preflight)
     $restoreOk = $portsOk

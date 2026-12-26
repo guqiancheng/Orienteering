@@ -52,15 +52,17 @@ export function validChecks(id: ScenarioId, result: ScenarioResult): boolean {
 function readDeviceEndpoint(role: 'A' | 'B', serial: string): Record<string, unknown> {
   const fallbackType = process.env['SIM_ENDPOINT_TYPE_' + role] || 'real_device';
   try {
-    const reading = shellResult(serial, 'getprop ro.product.model; getprop ro.product.name; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.kernel.qemu; getprop ro.boot.qemu; getprop ro.build.characteristics');
+    const reading = shellResult(serial, 'getprop ro.product.model; getprop ro.product.name; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.kernel.qemu; getprop ro.boot.qemu; getprop ro.build.characteristics; getprop ro.serialno');
     const lines = reading.stdout.replace(/\r/g, '').split('\n').map(line => line.trim());
     const qemuKernel = lines[4] ?? '';
     const qemuBoot = lines[5] ?? '';
     const characteristics = lines[6] ?? '';
+    const roSerialNo = lines[7] ?? '';
     const isEmulator = qemuKernel === '1' || qemuBoot === '1' || /emulator/i.test(characteristics) || (lines[1] ?? '').startsWith('sdk_');
     return {
       role,
       serial,
+      ro_serialno: roSerialNo,
       model: lines[0] ?? '',
       product: lines[1] ?? '',
       android_release: lines[2] ?? '',
@@ -143,6 +145,8 @@ async function main(): Promise<number> {
   };
   let exitCode = 1;
 
+  const rawD04Duration = Number(process.env.SIM_D04_DURATION_S || '120');
+  const d04DurationS = Number.isFinite(rawD04Duration) && rawD04Duration >= 120 ? Math.round(rawD04Duration) : 120;
   const ctx: ScenarioContext = {
     scenario,
     mode,
@@ -155,6 +159,7 @@ async function main(): Promise<number> {
     stageRole,
     chainPhase,
     chainDir,
+    d04DurationS,
   };
 
   try {

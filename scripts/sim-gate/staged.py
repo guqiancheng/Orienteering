@@ -39,10 +39,19 @@ except ImportError:  # pragma: no cover - direct script execution always has the
     release_audit = None  # type: ignore[assignment]
 
 TOOL_VERSION = "v2-staged-acceptance-r1"
+CONTRACT_VERSION = 3
 BATCH_KIND = "v2-staged-acceptance-batch"
 STAGE_KIND = "v2-staged-acceptance-stage"
 REPORT_KIND = "v2-staged-acceptance-report"
 PROBE_KIND = "v2-staged-acceptance-probe"
+DEVICE_FAST_KIND = "v2-device-fast-diagnostic"
+DEVICE_FAST_ITEMS = ("D01", "D02", "D03", "D04", "D05", "D06")
+LIFECYCLE_STATES = ("COMPLETED", "INTERRUPTED", "FAILED")
+EXECUTION_MODES = ("dual_online", "staged_single")
+_DEFAULT_FORBIDDEN_SECRET_FIELDS = (
+    "run_token", "runToken", "admin_password", "adminPassword",
+    "pin", "code", "takeover_code", "app_secret_key",
+)
 
 VERDICT_EXIT = {
     "PASS": 0,
@@ -266,24 +275,152 @@ def _save_batch(batch_dir: str | Path, batch: dict[str, Any], now_ts: float | No
     write_json(_batch_json(batch_dir), batch)
 
 
-def _store_probe(root: Path, source, commit: str, fixed=None) -> dict[str, Any]:
+def _resolve_execution_profile(manifest: dict[str, Any], execution_mode: str) -> dict[str, Any]:
+    profiles = (manifest.get("staged_acceptance") or {}).get("execution_profiles") or {}
+    if not isinstance(execution_mode, str) or execution_mode not in EXECUTION_MODES:
+        raise StagedError(f"unsupported execution_mode: {execution_mode!r}")
+    raw = profiles.get(execution_mode)
+    if not isinstance(raw, dict):
+        if execution_mode == "dual_online":
+            raw = {
+                "contract_version": CONTRACT_VERSION,
+                "execution_mode": "dual_online",
+                "probe_mode": "dual_online",
+                "d02_mode": "dual_direct",
+                "d04_mode": "staged_serial",
+                "real_devices_only": True,
+                "allow_non_real": False,
+            }
+        else:
+            raw = {
+                "contract_version": CONTRACT_VERSION,
+                "execution_mode": "staged_single",
+                "probe_mode": "staged_business",
+                "d02_mode": "staged_chain",
+                "d04_mode": "staged_serial",
+                "real_devices_only": False,
+                "allow_non_real": True,
+            }
+    return {
+        "contract_version": int(raw.get("contract_version", CONTRACT_VERSION)),
+        "execution_mode": str(raw.get("execution_mode", execution_mode)),
+        "probe_mode": str(raw.get("probe_mode", "dual_online" if execution_mode == "dual_online" else "staged_business")),
+        "d02_mode": str(raw.get("d02_mode", "dual_direct" if execution_mode == "dual_online" else "staged_chain")),
+        "d04_mode": str(raw.get("d04_mode", "staged_serial")),
+        "real_devices_only": bool(raw.get("real_devices_only", execution_mode == "dual_online")),
+        "allow_non_real": bool(raw.get("allow_non_real", execution_mode != "dual_online")),
+    }
+
+
+def _batch_execution_profile(batch: dict[str, Any], issues: Issues | None = None) -> dict[str, Any]:
+    contract_ver = batch.get("contract_version")
+    profile = batch.get("execution_profile")
+    if isinstance(contract_ver, int) and contract_ver >= CONTRACT_VERSION:
+        if not isinstance(profile, dict):
+            if issues is not None:
+                issues.add(
+                    "INVALID_EVIDENCE",
+                    "EXECUTION_PROFILE_MISSING",
+                    f"contract_version {contract_ver} requires explicit execution_profile; refusing default fallback",
+                )
+            return {}
+        mode = profile.get("execution_mode")
+        probe_mode = profile.get("probe_mode")
+        d02_mode = profile.get("d02_mode")
+        d04_mode = profile.get("d04_mode")
+        expected_map = {
+            "dual_online": ("dual_online", "dual_direct", "staged_serial"),
+            "staged_single": ("staged_business", "staged_chain", "staged_serial"),
+        }
+        if mode not in expected_map or (probe_mode, d02_mode, d04_mode) != expected_map[mode]:
+            if issues is not None:
+                issues.add(
+                    "INVALID_EVIDENCE",
+                    "EXECUTION_PROFILE_INVALID",
+                    f"invalid execution_profile combination: {profile!r}",
+                )
+            return {}
+        return dict(profile)
+    # Historical pre-v3 batches remain readable with their original staged_single semantics.
+    if isinstance(profile, dict) and profile.get("execution_mode") in EXECUTION_MODES:
+        return dict(profile)
+    return {
+        "contract_version": int(contract_ver or 0),
+        "execution_mode": "staged_single",
+        "probe_mode": "staged_business",
+        "d02_mode": "staged_chain",
+        "d04_mode": "staged_serial",
+        "real_devices_only": False,
+        "allow_non_real": True,
+    }
+
+
+def _is_dual_online_batch(batch: dict[str, Any]) -> bool:
+    profile = batch.get("execution_profile")
+    return isinstance(profile, dict) and profile.get("execution_mode") == "dual_online"
+
+
+def _has_device_stage_started(batch: dict[str, Any]) -> bool:
+    for rec in batch.get("stages", []) or []:
+        if not isinstance(rec, dict):
+            continue
+        if rec.get("layer") == "device" or str(rec.get("item", "")).startswith("D"):
+            return True
+    return False
+
+
+def _validate_dual_online_probe_binding(probe: dict[str, Any], commit: str = "") -> None:
+    if probe.get("schema_version") != 3:
+        raise StagedError("dual_online probe requires schema_version=3")
+    if probe.get("probe_mode") != "dual_online":
+        raise StagedError(f"expected probe_mode='dual_online', got {probe.get('probe_mode')!r}")
+    if commit and probe.get("candidate_commit") and probe.get("candidate_commit") != commit:
+        raise StagedError("dual_online probe candidate_commit mismatch")
+    caps = probe.get("capabilities")
+    real_cap = caps.get("real_device") if isinstance(caps, dict) else None
+    if not isinstance(real_cap, dict) or real_cap.get("status") != "PASS":
+        raise StagedError("dual_online probe real_device capability did not pass")
+    checks = real_cap.get("checks") if isinstance(real_cap.get("checks"), dict) else {}
+    real_online = checks.get("real_online") if isinstance(checks.get("real_online"), list) else []
+    roles = checks.get("online_roles") if isinstance(checks.get("online_roles"), list) else []
+    if len(real_online) < 2 or set(roles) != {"A", "B"}:
+        raise StagedError("dual_online probe requires both real devices A and B online")
+
+
+def _store_probe(
+    root: Path,
+    source,
+    commit: str,
+    fixed=None,
+    *,
+    execution_profile: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if source is None:
-        return {"required": True, "status": "MISSING", "capabilities": {}, "path": "", "sha256": ""}
+        return {"required": True, "status": "MISSING", "capabilities": {}, "path": "", "sha256": "", "probe_mode": ""}
     try:
         doc = load_json(source) if isinstance(source, (str, Path)) else source
     except (OSError, ValueError) as exc:
         raise StagedError(f"unreadable probe: {exc}") from exc
     if not isinstance(doc, dict) or doc.get("kind") != PROBE_KIND:
         raise StagedError("probe document has unexpected kind")
+    expected_probe_mode = execution_profile.get("probe_mode") if isinstance(execution_profile, dict) else None
+    actual_probe_mode = str(doc.get("probe_mode") or "")
+    if expected_probe_mode == "dual_online" and actual_probe_mode != "dual_online":
+        raise StagedError(f"dual_online batch requires probe_mode='dual_online', got {actual_probe_mode!r}")
+    if expected_probe_mode == "staged_business" and actual_probe_mode == "dual_online":
+        raise StagedError("staged_single batch cannot accept a dual_online quick probe")
     if doc.get("status") == "PASS":
-        _validate_probe_binding(doc, commit, fixed)
+        if actual_probe_mode == "dual_online":
+            _validate_dual_online_probe_binding(doc, commit)
+        else:
+            _validate_probe_binding(doc, commit, fixed)
     target = root / "probes" / "probe.json"
     if isinstance(source, (str, Path)):
         if Path(source).resolve() != target.resolve():
             shutil.copyfile(source, target)
     else:
         write_json(target, doc)
-    fields = ("schema_version", "candidate_commit", "scope", "generated_at", "status", "capabilities", "build_binding")
+    fields = ("schema_version", "probe_mode", "candidate_commit", "scope", "generated_at", "status", "capabilities", "build_binding")
     return {**{key: doc.get(key) for key in fields}, "required": True,
             "path": "probes/probe.json", "sha256": sha256_file(target)}
 
@@ -297,6 +434,7 @@ def create_batch(
     clean: bool = True,
     dirty_files: list[str] | None = None,
     mode: str = "Release",
+    execution_mode: str = "staged_single",
     campaign_id: str | None = None,
     probe: str | dict[str, Any] | None = None,
     approvals: dict[str, list[str]] | None = None,
@@ -317,6 +455,7 @@ def create_batch(
     allowed_modes = (manifest.get("staged_acceptance", {}).get("binding", {}).get("allowed_modes") or ["Release", "Quick"])
     if mode not in allowed_modes:
         raise StagedError(f"unsupported batch mode: {mode}")
+    execution_profile = _resolve_execution_profile(manifest, execution_mode)
     root = _batch_dir(batch_dir)
     if root.exists() and any(root.iterdir()):
         raise StagedError(f"batch directory must be new or empty: {root}")
@@ -340,14 +479,16 @@ def create_batch(
                 "status": "planned",
             }
         )
-    probe_info = _store_probe(root, probe, commit)
+    probe_info = _store_probe(root, probe, commit, execution_profile=execution_profile)
     batch = {
         "schema_version": 2,
+        "contract_version": CONTRACT_VERSION,
         "kind": BATCH_KIND,
         "tool_version": tool_version,
         "batch_id": batch_id,
         "campaign_id": campaign,
         "mode": mode,
+        "execution_profile": execution_profile,
         "created_at": created,
         "updated_at": created,
         "candidate": {
@@ -369,7 +510,15 @@ def create_batch(
         "warnings": [],
     }
     _save_batch(root, batch, now_ts)
-    _append_event(root, {"type": "batch_created", "at": created, "batch_id": batch_id, "commit": commit, "mode": mode})
+    _append_event(root, {
+        "type": "batch_created",
+        "at": created,
+        "batch_id": batch_id,
+        "commit": commit,
+        "mode": mode,
+        "execution_mode": execution_profile["execution_mode"],
+        "contract_version": CONTRACT_VERSION,
+    })
     return batch
 
 
@@ -419,7 +568,10 @@ def fix_build(
         "artifacts": build.get("artifacts", {}) if isinstance(build.get("artifacts"), dict) else {},
     }
     if batch["probe"].get("status") == "PASS":
-        _validate_probe_binding(batch["probe"], commit, fixed)
+        if batch["probe"].get("probe_mode") == "dual_online":
+            _validate_dual_online_probe_binding(batch["probe"], commit)
+        else:
+            _validate_probe_binding(batch["probe"], commit, fixed)
     batch["build"] = fixed
     _save_batch(batch_dir, batch, now_ts)
     _append_event(batch_dir, {"type": "build_fixed", "at": fixed["fixed_at"], "batch_id": batch["batch_id"]})
@@ -442,12 +594,15 @@ def set_probe(
     *,
     now_ts: float | None = None,
 ) -> dict[str, Any]:
-    """Attach or replace a probe report before stages are sealed."""
+    """Attach or replace a probe report before any device stage starts."""
     batch = _load_batch(batch_dir)
+    if _has_device_stage_started(batch):
+        raise StagedError("PROBE_FROZEN: cannot replace probe after first device stage has started")
+    profile = _batch_execution_profile(batch)
     root = _batch_dir(batch_dir)
-    batch["probe"] = _store_probe(root, probe, batch["candidate"]["commit"], batch["build"])
+    batch["probe"] = _store_probe(root, probe, batch["candidate"]["commit"], batch["build"], execution_profile=profile)
     _save_batch(batch_dir, batch, now_ts)
-    _append_event(batch_dir, {"type": "probe_attached", "at": now_iso(now_ts), "status": batch["probe"]["status"]})
+    _append_event(batch_dir, {"type": "probe_attached", "at": now_iso(now_ts), "status": batch["probe"]["status"], "probe_mode": batch["probe"].get("probe_mode", "")})
     return batch
 
 
@@ -459,6 +614,8 @@ def _batch_identity_digest(batch: dict[str, Any]) -> str:
         "batch_id": batch.get("batch_id"),
         "campaign_id": batch.get("campaign_id"),
         "mode": batch.get("mode"),
+        "contract_version": batch.get("contract_version"),
+        "execution_profile": batch.get("execution_profile"),
         "candidate": {
             "commit": (batch.get("candidate") or {}).get("commit"),
             "manifest_sha256": (batch.get("candidate") or {}).get("manifest_sha256"),
@@ -687,6 +844,40 @@ def lock_status(lock_root: str | Path) -> dict[str, Any]:
     return {"locks": locks, "restore": restores}
 
 
+def check_process_alive(pid: int | None, expected_start_time: str = "") -> bool:
+    """Return True if *pid* is currently alive and matches *expected_start_time* (when known).
+
+    If the OS reports a different process creation time than *expected_start_time*,
+    the PID has been reused by an unrelated process so we return False.
+    """
+    if pid is None or not isinstance(pid, int) or pid <= 0:
+        return False
+    if os.name == "nt":
+        code, out = _run_command(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-Command",
+                f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p) {{ try {{ $p.StartTime.ToUniversalTime().ToString('o') }} catch {{ 'ALIVE' }} }}",
+            ],
+            10,
+        )
+        if code != 0 or not out.strip():
+            return False
+        actual_start = out.strip().splitlines()[-1].strip()
+        if expected_start_time and actual_start and actual_start != "ALIVE":
+            exp_ts = parse_iso(expected_start_time)
+            act_ts = parse_iso(actual_start)
+            if exp_ts is not None and act_ts is not None and abs(exp_ts - act_ts) > 2.0:
+                return False
+        return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
 def acquire_device_lock(
     batch_dir: str | Path,
     role: str,
@@ -697,6 +888,9 @@ def acquire_device_lock(
     lock_root: str | Path | None = None,
     chain_id: str = "",
     restore_only: bool = False,
+    lease_id: str = "",
+    pid: int | None = None,
+    process_start_time: str = "",
     now_ts: float | None = None,
 ) -> dict[str, Any]:
     batch = _load_batch(batch_dir)
@@ -743,11 +937,14 @@ def acquire_device_lock(
         "endpoint_type": endpoint_type,
         "batch_id": batch["batch_id"],
         "stage_id": stage_id,
+        "lease_id": lease_id,
+        "pid": pid,
+        "process_start_time": process_start_time,
         "acquired_at": now_iso(now_ts),
         "released_at": "",
     }
     write_json(path, lock)
-    _append_event(batch_dir, {"type": "device_lock_acquired", "at": lock["acquired_at"], "serial": serial, "role": role, "stage_id": stage_id})
+    _append_event(batch_dir, {"type": "device_lock_acquired", "at": lock["acquired_at"], "serial": serial, "role": role, "stage_id": stage_id, "lease_id": lease_id})
     return lock
 
 
@@ -957,6 +1154,94 @@ def begin_stage(
     return dict(record)
 
 
+def _write_part_manifest(stage_dir: Path, part_id: str, file_rels: list[str]) -> tuple[str, str, dict[str, str]]:
+    """Write ``evidence/device-<part_id>/part-manifest.sha256`` atomically.
+
+    The manifest file itself is never included in its own per-file hash set.
+    """
+    part_dir_rel = Path("evidence") / f"device-{part_id}"
+    part_dir = stage_dir / part_dir_rel
+    manifest_rel = (part_dir_rel / "part-manifest.sha256").as_posix()
+    manifest_path = stage_dir / manifest_rel
+    rels_to_hash: list[str] = []
+    if part_dir.is_dir():
+        for path in part_dir.rglob("*"):
+            if not path.is_file():
+                continue
+            if path.name == "part-manifest.sha256" or ".tmp-" in path.name:
+                continue
+            rels_to_hash.append(path.relative_to(stage_dir).as_posix())
+    for rel in file_rels:
+        if rel not in rels_to_hash and Path(rel).name != "part-manifest.sha256":
+            rels_to_hash.append(rel)
+    rels_to_hash.sort()
+    files_sha: dict[str, str] = {}
+    lines: list[str] = []
+    for rel in rels_to_hash:
+        full = stage_dir / rel
+        if not full.is_file():
+            continue
+        digest = sha256_file(full)
+        files_sha[rel] = digest
+        lines.append(f"{digest}  {rel}")
+    text = "\n".join(lines) + ("\n" if lines else "")
+    _write_text_atomic(manifest_path, text)
+    return manifest_rel, sha256_file(manifest_path), files_sha
+
+
+def verify_stage_parts(batch_dir: str | Path, stage_id: str) -> list[dict[str, Any]]:
+    """Re-verify every registered D04 device part's content hashes and manifest."""
+    stage_dir = _stage_dir(batch_dir, stage_id)
+    stage_path = stage_dir / "stage.json"
+    if not stage_path.is_file():
+        return [{"level": "INVALID_EVIDENCE", "code": "STAGE_RECORD_MISSING", "message": f"stage.json missing: {stage_id}"}]
+    try:
+        stage = load_json(stage_path)
+    except (OSError, ValueError) as exc:
+        return [{"level": "INVALID_EVIDENCE", "code": "STAGE_RECORD_INVALID", "message": f"stage.json unreadable: {exc}"}]
+    if stage.get("item") != "D04":
+        return []
+    found_issues: list[dict[str, Any]] = []
+    for part in stage.get("parts", []) or []:
+        if not isinstance(part, dict) or part.get("kind") != "device":
+            continue
+        pid = str(part.get("id", ""))
+        manifest_rel = str(part.get("part_manifest_path") or f"evidence/device-{pid}/part-manifest.sha256")
+        expected_manifest_sha = str(part.get("part_manifest_sha256") or "")
+        expected_files = part.get("files_sha256") if isinstance(part.get("files_sha256"), dict) else {}
+        manifest_file = stage_dir / manifest_rel
+        if expected_manifest_sha:
+            if not manifest_file.is_file():
+                found_issues.append({"level": "INVALID_EVIDENCE", "code": "PART_MANIFEST_MISSING", "message": f"D04/{pid} part-manifest.sha256 missing"})
+                continue
+            actual_manifest_sha = sha256_file(manifest_file)
+            if actual_manifest_sha != expected_manifest_sha:
+                found_issues.append({"level": "INVALID_EVIDENCE", "code": "PART_MANIFEST_TAMPERED", "message": f"D04/{pid} part-manifest.sha256 hash mismatch"})
+                continue
+        if expected_files:
+            part_dir = stage_dir / "evidence" / f"device-{pid}"
+            actual_rels = []
+            if part_dir.is_dir():
+                for path in part_dir.rglob("*"):
+                    if not path.is_file() or path.name == "part-manifest.sha256" or ".tmp-" in path.name:
+                        continue
+                    actual_rels.append(path.relative_to(stage_dir).as_posix())
+            if sorted(actual_rels) != sorted(expected_files.keys()):
+                found_issues.append({
+                    "level": "INVALID_EVIDENCE",
+                    "code": "PART_FILES_MISMATCH",
+                    "message": f"D04/{pid} part evidence file set changed",
+                })
+                continue
+            for rel, exp_sha in expected_files.items():
+                full = stage_dir / rel
+                if not full.is_file():
+                    found_issues.append({"level": "INVALID_EVIDENCE", "code": "PART_FILE_MISSING", "message": f"D04/{pid} missing file {rel}"})
+                elif sha256_file(full) != exp_sha:
+                    found_issues.append({"level": "INVALID_EVIDENCE", "code": "PART_FILE_TAMPERED", "message": f"D04/{pid} file hash mismatch: {rel}"})
+    return found_issues
+
+
 def add_stage_part(
     batch_dir: str | Path,
     manifest_path: str | Path,
@@ -985,6 +1270,8 @@ def add_stage_part(
     kind = str(part.get("kind", "")).strip()
     if not part_id or kind not in ("device", "phase", "dual"):
         raise StagedError("part requires id and kind (device|phase|dual)")
+    if item == "D02" and kind == "phase" and _is_dual_online_batch(batch):
+        raise StagedError("CHAIN_NOT_ALLOWED_IN_DUAL_ONLINE: D02 staged chain phases are forbidden in dual_online mode")
     if any(existing.get("id") == part_id for existing in stage.get("parts", [])):
         raise StagedError(f"duplicate part id {part_id} in stage {stage_id}")
     existing_parts = stage.get("parts", [])
@@ -994,6 +1281,9 @@ def add_stage_part(
         done_roles = {p.get("id") for p in existing_parts if p.get("kind") == "device"}
         if done_roles and part.get("role") in done_roles:
             raise StagedError(f"duplicate D04 role part: {part.get('role')}")
+        part_issues = verify_stage_parts(batch_dir, stage_id)
+        if part_issues:
+            raise StagedError("existing D04 part integrity check failed: " + "; ".join(i["message"] for i in part_issues))
     if item == "D02" and kind == "phase":
         chain = manifest.get("staged_acceptance", {}).get("cross_device_chain", {})
         expected_ids = [phase["id"] for phase in chain.get("phases", [])]
@@ -1001,15 +1291,34 @@ def add_stage_part(
         if len(done_ids) >= len(expected_ids) or expected_ids[len(done_ids)] != part_id:
             raise StagedError(f"D02 chain phase order must follow {expected_ids}; next is not {part_id}")
     written = _write_files(stage_dir, files)
-    part_record = {
+    part_meta = part.get("meta", {}) if isinstance(part.get("meta"), dict) else {}
+    part_record: dict[str, Any] = {
         "id": part_id,
         "kind": kind,
         "role": part.get("role", ""),
         "result": part.get("result", ""),
-        "meta": part.get("meta", {}) if isinstance(part.get("meta"), dict) else {},
+        "meta": part_meta,
         "files": written,
         "added_at": now_iso(now_ts),
     }
+    if item == "D04" and kind == "device":
+        manifest_rel, manifest_sha, files_sha = _write_part_manifest(stage_dir, part_id, written)
+        result_status = str(part_meta.get("result_status") or "")
+        if not result_status:
+            res_rel = part.get("result") or f"evidence/device-{part_id}/result.json"
+            res_path = stage_dir / res_rel
+            if res_path.is_file():
+                try:
+                    res_obj = load_json(res_path)
+                    if isinstance(res_obj, dict):
+                        result_status = str(res_obj.get("status") or "")
+                except (OSError, ValueError):
+                    result_status = "INVALID_EVIDENCE"
+        part_record["part_manifest_path"] = manifest_rel
+        part_record["part_manifest_sha256"] = manifest_sha
+        part_record["files_sha256"] = files_sha
+        part_record["result_status"] = result_status
+        part_record["restore_complete"] = part_meta.get("restore_complete")
     stage.setdefault("parts", []).append(part_record)
     stage["stage_state"] = "AWAITING_PARTS"
     _write_text_atomic(stage_dir / "stage.json", json.dumps(stage, ensure_ascii=False, indent=2) + "\n")
@@ -1017,6 +1326,499 @@ def add_stage_part(
     _save_batch(batch_dir, batch, now_ts)
     _append_event(batch_dir, {"type": "stage_part_added", "at": part_record["added_at"], "stage_id": stage_id, "part": part_id})
     return dict(part_record)
+
+
+def close_stage_attempt(
+    batch_dir: str | Path,
+    stage_id: str,
+    *,
+    lifecycle_state: str = "INTERRUPTED",
+    verdict: str = "RESTORE_FAILED",
+    code: str = "STAGE_INTERRUPTED",
+    message: str = "",
+    now_ts: float | None = None,
+) -> dict[str, Any]:
+    """Close an open stage attempt with separated lifecycle and 6-level verdict."""
+    if lifecycle_state not in LIFECYCLE_STATES:
+        raise StagedError(f"invalid lifecycle_state: {lifecycle_state!r}")
+    if verdict not in VERDICT_EXIT:
+        raise StagedError(f"invalid verdict: {verdict!r}")
+    batch = _load_batch(batch_dir)
+    record = next((r for r in batch.get("stages", []) if r.get("stage_id") == stage_id), None)
+    if not record:
+        raise StagedError(f"unknown stage: {stage_id}")
+    if record.get("status") not in ("IN_PROGRESS", "PAUSED"):
+        return dict(record)
+    stage_dir = _stage_dir(batch_dir, stage_id)
+    stage_path = stage_dir / "stage.json"
+    at = now_iso(now_ts)
+    issue = {"level": verdict, "code": code, "message": message or f"stage closed as {lifecycle_state}"}
+    if stage_path.is_file():
+        stage = load_json(stage_path)
+        stage["lifecycle_state"] = lifecycle_state
+        stage["status"] = verdict
+        stage["completed_at"] = at
+        stage.setdefault("issues", []).append(issue)
+        # Seal existing files into manifest.sha256 without overwriting any evidence file.
+        files = [
+            path for path in stage_dir.rglob("*")
+            if path.is_file() and path.name not in ("stage.json", "manifest.sha256") and ".tmp-" not in path.name
+        ]
+        files.sort(key=lambda p: p.relative_to(stage_dir).as_posix())
+        evidence_entries = []
+        lines = []
+        for path in files:
+            rel = path.relative_to(stage_dir).as_posix()
+            digest = sha256_file(path)
+            evidence_entries.append({"path": rel, "sha256": digest, "size": path.stat().st_size})
+            lines.append(f"{digest}  {rel}")
+        manifest_file = stage_dir / "manifest.sha256"
+        _write_text_atomic(manifest_file, "\n".join(lines) + ("\n" if lines else ""))
+        stage["evidence_files"] = evidence_entries
+        stage["manifest_sha256"] = sha256_file(manifest_file)
+        _write_text_atomic(stage_path, json.dumps(stage, ensure_ascii=False, indent=2) + "\n")
+        record["manifest_sha256"] = stage["manifest_sha256"]
+        record["stage_record_sha256"] = sha256_file(stage_path)
+        record["issues"] = stage["issues"]
+    record["lifecycle_state"] = lifecycle_state
+    record["status"] = verdict
+    record["completed_at"] = at
+    for plan in batch.get("plan", []):
+        if plan.get("stage_id") == stage_id:
+            plan["status"] = "closed"
+    _save_batch(batch_dir, batch, now_ts)
+    _append_event(batch_dir, {
+        "type": "stage_attempt_closed",
+        "at": at,
+        "stage_id": stage_id,
+        "item": record.get("item"),
+        "lifecycle_state": lifecycle_state,
+        "verdict": verdict,
+        "code": code,
+    })
+    return dict(record)
+
+
+def d04_resume_decision(
+    batch_dir: str | Path,
+    manifest_path: str | Path,
+    *,
+    lock_root: str | Path | None = None,
+    active_pid_checker: Any = None,
+) -> dict[str, Any]:
+    """Evaluate the 9-level deterministic resume decision table for D04."""
+    _load_manifest(manifest_path)
+    batch = _load_batch(batch_dir)
+    root = _lock_root(batch_dir, lock_root)
+    pid_alive = active_pid_checker or check_process_alive
+
+    # P9: D04 already passed.
+    d04_records = [r for r in batch.get("stages", []) if r.get("item") == "D04"]
+    if any(r.get("status") == "PASS" for r in d04_records):
+        passed = next(r for r in d04_records if r.get("status") == "PASS")
+        return {
+            "priority": 9,
+            "action": "ALREADY_PASSED",
+            "stage_id": passed.get("stage_id"),
+            "attempt": passed.get("attempt"),
+            "reason": "D04 already has a valid PASS stage",
+            "issues": [],
+            "valid_parts": ["A", "B"],
+        }
+
+    # P1: Active lock held by a live process / unreleased lock.
+    if root.is_dir():
+        for lp in sorted(root.glob("device-*.lock.json")):
+            try:
+                lock = load_json(lp)
+            except (OSError, ValueError):
+                return {
+                    "priority": 1,
+                    "action": "BLOCKED_ENV",
+                    "stage_id": "",
+                    "attempt": None,
+                    "reason": f"unreadable device lock file: {lp.name}",
+                    "issues": [],
+                    "valid_parts": [],
+                }
+            if lock.get("released_at"):
+                continue
+            lpid = lock.get("pid")
+            lstart = str(lock.get("process_start_time") or "")
+            if lpid is None or pid_alive(int(lpid), lstart):
+                return {
+                    "priority": 1,
+                    "action": "BLOCKED_ENV",
+                    "stage_id": str(lock.get("stage_id") or ""),
+                    "attempt": None,
+                    "reason": f"device {lock.get('serial')} has active lock held by stage {lock.get('stage_id')}",
+                    "issues": [],
+                    "valid_parts": [],
+                }
+
+    # P2: Pending restore for A or B in shared lock root or batch restore state.
+    batch_pending = list((batch.get("restore") or {}).get("pending") or [])
+    if batch_pending:
+        roles = [str(p.get("role") or "") for p in batch_pending if isinstance(p, dict)]
+        return {
+            "priority": 2,
+            "action": "RESTORE_REQUIRED",
+            "stage_id": "",
+            "attempt": None,
+            "reason": f"batch has pending device restoration: {roles or batch_pending}",
+            "issues": [],
+            "valid_parts": [],
+        }
+    if root.is_dir():
+        for rp in sorted(root.glob("restore-*.json")):
+            try:
+                rstate = load_json(rp)
+            except (OSError, ValueError):
+                return {
+                    "priority": 2,
+                    "action": "RESTORE_REQUIRED",
+                    "stage_id": "",
+                    "attempt": None,
+                    "reason": f"unreadable restore journal: {rp.name}",
+                    "issues": [],
+                    "valid_parts": [],
+                }
+            if rstate.get("pending_restore"):
+                return {
+                    "priority": 2,
+                    "action": "RESTORE_REQUIRED",
+                    "stage_id": str(rstate.get("stage_id") or ""),
+                    "attempt": None,
+                    "reason": f"device {rstate.get('serial')} has pending restoration",
+                    "issues": [],
+                    "valid_parts": [],
+                }
+
+    open_records = [r for r in d04_records if r.get("status") in ("IN_PROGRESS", "PAUSED")]
+    if not open_records:
+        # P8: Blank new stage.
+        return {
+            "priority": 8,
+            "action": "RUN_A",
+            "stage_id": "",
+            "attempt": max([int(r.get("attempt", 0)) for r in d04_records] + [0]) + 1,
+            "reason": "no open D04 stage; start from D04-A",
+            "issues": [],
+            "valid_parts": [],
+        }
+
+    open_rec = open_records[-1]
+    stage_id = str(open_rec["stage_id"])
+    attempt = int(open_rec.get("attempt", 1))
+    stage_dir = _stage_dir(batch_dir, stage_id)
+    stage_path = stage_dir / "stage.json"
+    if not stage_path.is_file():
+        return {
+            "priority": 4,
+            "action": "HALF_ARCHIVED",
+            "stage_id": stage_id,
+            "attempt": attempt,
+            "reason": "open D04 stage.json missing",
+            "issues": [{"level": "INVALID_EVIDENCE", "code": "STAGE_RECORD_MISSING", "message": f"stage.json missing: {stage_id}"}],
+            "valid_parts": [],
+        }
+    expected_sha = str(open_rec.get("stage_record_sha256") or "")
+    if expected_sha and sha256_file(stage_path) != expected_sha:
+        return {
+            "priority": 4,
+            "action": "HALF_ARCHIVED",
+            "stage_id": stage_id,
+            "attempt": attempt,
+            "reason": "stage.json hash differs from batch ledger",
+            "issues": [{"level": "INVALID_EVIDENCE", "code": "STAGE_RECORD_TAMPERED", "message": f"stage.json hash mismatch: {stage_id}"}],
+            "valid_parts": [],
+        }
+
+    stage = load_json(stage_path)
+    parts = [p for p in stage.get("parts", []) if isinstance(p, dict) and p.get("kind") == "device"]
+    registered_roles = {str(p.get("id") or p.get("role")) for p in parts}
+
+    # P3: Registered part integrity check.
+    part_issues = verify_stage_parts(batch_dir, stage_id)
+    if part_issues:
+        return {
+            "priority": 3,
+            "action": "INVALID_EVIDENCE",
+            "stage_id": stage_id,
+            "attempt": attempt,
+            "reason": "registered D04 part digest or file set invalid",
+            "issues": part_issues,
+            "valid_parts": [],
+        }
+
+    # P4: Check for unregistered/half-archived device directories or .tmp- files under evidence/.
+    evidence_dir = stage_dir / "evidence"
+    if evidence_dir.is_dir():
+        for role in ("A", "B"):
+            role_dir = evidence_dir / f"device-{role}"
+            if role_dir.is_dir() and role not in registered_roles:
+                if any(role_dir.iterdir()):
+                    return {
+                        "priority": 4,
+                        "action": "HALF_ARCHIVED",
+                        "stage_id": stage_id,
+                        "attempt": attempt,
+                        "reason": f"unregistered half-archived evidence exists for D04-{role}",
+                        "issues": [{"level": "INVALID_EVIDENCE", "code": "HALF_ARCHIVED_PART", "message": f"evidence/device-{role} exists but is not registered in stage.json"}],
+                        "valid_parts": sorted(registered_roles),
+                    }
+        tmp_files = [p for p in evidence_dir.rglob("*") if p.is_file() and ".tmp-" in p.name]
+        if tmp_files:
+            return {
+                "priority": 4,
+                "action": "HALF_ARCHIVED",
+                "stage_id": stage_id,
+                "attempt": attempt,
+                "reason": "incomplete temporary files found under D04 evidence",
+                "issues": [{"level": "INVALID_EVIDENCE", "code": "HALF_ARCHIVED_TMP", "message": f"found {len(tmp_files)} temporary file(s)"}],
+                "valid_parts": sorted(registered_roles),
+            }
+
+    # P5: Business failure or restore failure in any registered part.
+    for part in parts:
+        pid = str(part.get("id") or part.get("role"))
+        pmeta = part.get("meta") if isinstance(part.get("meta"), dict) else {}
+        rstatus = str(part.get("result_status") or pmeta.get("result_status") or "")
+        restore_ok = part.get("restore_complete") if "restore_complete" in part else pmeta.get("restore_complete")
+        if restore_ok is False:
+            return {
+                "priority": 5,
+                "action": "PART_FAILED",
+                "stage_id": stage_id,
+                "attempt": attempt,
+                "reason": f"D04-{pid} restore failed",
+                "issues": [{"level": "RESTORE_FAILED", "code": "PART_RESTORE_FAILED", "message": f"D04-{pid} restore_complete=false"}],
+                "valid_parts": [],
+            }
+        if rstatus and rstatus != "PASS":
+            return {
+                "priority": 5,
+                "action": "PART_FAILED",
+                "stage_id": stage_id,
+                "attempt": attempt,
+                "reason": f"D04-{pid} part status is {rstatus}",
+                "issues": [{"level": rstatus if rstatus in VERDICT_EXIT else "NEEDS_FIX", "code": "PART_FAILED", "message": f"D04-{pid} status={rstatus}"}],
+                "valid_parts": [],
+            }
+
+    # P6: Both A and B valid and non-overlapping.
+    if {"A", "B"}.issubset(registered_roles):
+        intervals: list[tuple[float, float]] = []
+        for part in parts:
+            pmeta = part.get("meta") if isinstance(part.get("meta"), dict) else {}
+            s_ts = parse_iso(pmeta.get("started_at"))
+            e_ts = parse_iso(pmeta.get("ended_at"))
+            if s_ts is not None and e_ts is not None and e_ts >= s_ts:
+                intervals.append((s_ts, e_ts))
+        if len(intervals) == 2:
+            intervals.sort()
+            if intervals[1][0] < intervals[0][1] - 1e-6:
+                return {
+                    "priority": 3,
+                    "action": "INVALID_EVIDENCE",
+                    "stage_id": stage_id,
+                    "attempt": attempt,
+                    "reason": "D04-A and D04-B time windows overlap",
+                    "issues": [{"level": "INVALID_EVIDENCE", "code": "D04_OVERLAP", "message": "D04 parts overlap"}],
+                    "valid_parts": [],
+                }
+        return {
+            "priority": 6,
+            "action": "READY_TO_COMPLETE",
+            "stage_id": stage_id,
+            "attempt": attempt,
+            "reason": "both D04-A and D04-B are valid, archived, and non-overlapping",
+            "issues": [],
+            "valid_parts": ["A", "B"],
+        }
+
+    # P7: Only A valid and no B leftover/failure/pending.
+    if registered_roles == {"A"}:
+        return {
+            "priority": 7,
+            "action": "RUN_B",
+            "stage_id": stage_id,
+            "attempt": attempt,
+            "reason": "D04-A is valid and intact with no D04-B leftover; resume at D04-B",
+            "issues": [],
+            "valid_parts": ["A"],
+        }
+
+    # P8: Open stage with no parts yet.
+    return {
+        "priority": 8,
+        "action": "RUN_A",
+        "stage_id": stage_id,
+        "attempt": attempt,
+        "reason": "open D04 stage has no parts yet; start from D04-A",
+        "issues": [],
+        "valid_parts": [],
+    }
+
+
+def restore_stage_transaction(
+    batch_dir: str | Path,
+    manifest_path: str | Path,
+    stage_id: str,
+    role: str,
+    serial: str,
+    baseline_dir: str | Path | None = None,
+    *,
+    lock_root: str | Path | None = None,
+    lease_id: str = "",
+    pid: int | None = None,
+    process_start_time: str = "",
+    expected_baseline_sha256: str = "",
+    restore_ok: bool = True,
+    restore_detail: str = "",
+    prepare_only: bool = False,
+    active_pid_checker: Any = None,
+    now_ts: float | None = None,
+) -> dict[str, Any]:
+    """Execute the 10-step controlled restoration transaction for ordinary device stages.
+
+    Refuses cross-batch recovery, live holder interruption, and baseline digest mismatch.
+    Closes any open interrupted/failed attempt with separated lifecycle/verdict while
+    retaining all historical evidence. When ``prepare_only`` is True, validates ownership,
+    PID liveness, baseline digest, and recovery-lock acquisition without mutating batch
+    stage/event state or restore journals.
+    """
+    _load_manifest(manifest_path)
+    batch = _load_batch(batch_dir)
+    root = _lock_root(batch_dir, lock_root)
+    pid_alive = active_pid_checker or check_process_alive
+
+    # Step 1 & 2: Check existing lease / lock ownership and verify original process exited.
+    lock_file = _lock_path(root, serial)
+    lock_pid: Any = None
+    lock_start = ""
+    if lock_file.is_file():
+        try:
+            existing_lock = load_json(lock_file)
+        except (OSError, ValueError) as exc:
+            raise DeviceLockError(f"device lock unreadable for {serial}: {exc}") from exc
+        if not existing_lock.get("released_at"):
+            if str(existing_lock.get("batch_id", "")) != str(batch["batch_id"]):
+                raise PendingRestoreError(
+                    f"cross-batch restore rejected: device {serial} locked by batch {existing_lock.get('batch_id')}"
+                )
+            lock_pid = existing_lock.get("pid")
+            lock_start = str(existing_lock.get("process_start_time") or "")
+            if lock_pid is not None and pid_alive(int(lock_pid), lock_start):
+                raise DeviceLockError(f"original process {lock_pid} holding {serial} is still alive")
+            if pid is not None and str(pid) != str(lock_pid) and pid_alive(int(pid), process_start_time):
+                raise DeviceLockError(f"original process {pid} holding {serial} is still alive")
+    elif pid is not None and pid_alive(int(pid), process_start_time):
+        raise DeviceLockError(f"original process {pid} holding {serial} is still alive")
+
+    # Step 3: Verify batch/stage/device ownership.
+    record = next((r for r in batch.get("stages", []) if r.get("stage_id") == stage_id), None)
+    if not record:
+        raise StagedError(f"stage {stage_id} does not belong to batch {batch['batch_id']}")
+    restore_file = _restore_path(root, serial)
+    if restore_file.is_file():
+        try:
+            rstate = load_json(restore_file)
+        except (OSError, ValueError) as exc:
+            raise PendingRestoreError(f"restore journal unreadable for {serial}: {exc}") from exc
+        if rstate.get("pending_restore") and str(rstate.get("batch_id", "")) != str(batch["batch_id"]):
+            raise PendingRestoreError(
+                f"cross-batch restore rejected: device {serial} pending restore belongs to batch {rstate.get('batch_id')}"
+            )
+
+    # Step 4: Verify baseline file digest if supplied.
+    if baseline_dir:
+        bpath = Path(baseline_dir) / f"state-{role}.json"
+        if not bpath.is_file():
+            raise StagedError(f"baseline state file missing: {bpath}")
+        actual_bsha = sha256_file(bpath)
+        if expected_baseline_sha256 and actual_bsha.lower() != expected_baseline_sha256.lower():
+            raise StagedError(f"baseline digest mismatch for {role}: {actual_bsha} != {expected_baseline_sha256}")
+
+    # Step 5: Acquire controlled recovery lock (and re-verify PID liveness after locking).
+    recovery_stage_id = f"{stage_id}-restore-{role}"
+    acquire_device_lock(
+        batch_dir,
+        role,
+        serial,
+        "real_device",
+        stage_id,
+        lock_root=root,
+        restore_only=True,
+        lease_id=lease_id or f"restore-{uuid.uuid4().hex[:12]}",
+        pid=os.getpid(),
+        process_start_time="",
+        now_ts=now_ts,
+    )
+    try:
+        if lock_pid is not None and pid_alive(int(lock_pid), lock_start):
+            raise DeviceLockError(f"original process {lock_pid} detected alive after acquiring recovery lock")
+        if pid is not None and str(pid) != str(lock_pid) and pid_alive(int(pid), process_start_time):
+            raise DeviceLockError(f"original process {pid} detected alive after acquiring recovery lock")
+        if prepare_only:
+            return {
+                "ok": True,
+                "prepared": True,
+                "stage_id": stage_id,
+                "recovery_id": recovery_stage_id,
+                "role": role,
+                "serial": serial,
+            }
+
+        # Step 6 & 7: Append independent restore event.
+        at = now_iso(now_ts)
+        _append_event(batch_dir, {
+            "type": "stage_restore_event",
+            "at": at,
+            "batch_id": batch["batch_id"],
+            "stage_id": stage_id,
+            "role": role,
+            "serial": serial,
+            "restore_ok": bool(restore_ok),
+            "detail": restore_detail,
+            "lease_id": lease_id,
+        })
+
+        # Step 8: Close open interrupted/failed attempt with separated lifecycle/verdict.
+        if record.get("status") in ("IN_PROGRESS", "PAUSED"):
+            close_stage_attempt(
+                batch_dir,
+                stage_id,
+                lifecycle_state="INTERRUPTED" if restore_ok else "FAILED",
+                verdict="BLOCKED_ENV" if restore_ok else "RESTORE_FAILED",
+                code="STAGE_INTERRUPTED_RECOVERED" if restore_ok else "STAGE_RESTORE_FAILED",
+                message=restore_detail or ("recovered interrupted stage" if restore_ok else "stage restoration failed"),
+                now_ts=now_ts,
+            )
+
+        # Step 9: Sync shared restore journal and batch pending state.
+        if restore_ok:
+            mark_device_restore_complete(root, serial, batch["batch_id"], stage_id, now_ts=now_ts)
+            mark_batch_restore_complete(batch_dir, serial, role, now_ts=now_ts)
+        else:
+            mark_device_restore_pending(root, serial, batch["batch_id"], stage_id, restore_detail or "restore failed", now_ts=now_ts)
+            mark_batch_restore_pending(batch_dir, serial, role, restore_detail or "restore failed", now_ts=now_ts)
+
+        return {
+            "ok": bool(restore_ok),
+            "stage_id": stage_id,
+            "recovery_id": recovery_stage_id,
+            "role": role,
+            "serial": serial,
+            "lifecycle_state": "INTERRUPTED" if restore_ok else "FAILED",
+            "verdict": "PASS" if restore_ok else "RESTORE_FAILED",
+        }
+    finally:
+        # Step 10: Release recovery lock.
+        try:
+            release_device_lock(batch_dir, serial, stage_id, lock_root=root, now_ts=now_ts)
+        except StagedError:
+            pass
 
 
 def complete_stage(
@@ -1220,6 +2022,7 @@ def _validate_stage_content(
     now_ts: float | None,
 ) -> tuple[list[str], list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
     now_ts = time.time() if now_ts is None else float(now_ts)
+    profile = _batch_execution_profile(batch, issues)
     meta = stage.get("meta") or {}
     if not isinstance(meta, dict):
         issues.add("INVALID_EVIDENCE", "STAGE_META_INVALID", "stage meta must be an object")
@@ -1258,6 +2061,7 @@ def _validate_stage_content(
         "commit": batch["candidate"]["commit"],
         "manifest_sha256": batch["candidate"]["manifest_sha256"],
         "tool_version": batch.get("tool_version"),
+        "execution_mode": profile.get("execution_mode", ""),
         "test_build": build.get("test_build") if isinstance(build.get("test_build"), dict) else None,
         "release": build.get("release") if isinstance(build.get("release"), dict) else None,
         "source_digest": build.get("source_digest", meta.get("source_digest", "")),
@@ -1605,6 +2409,17 @@ def _probe_capability(batch: dict[str, Any], endpoint_type: str, issues: Issues,
         )
         return
     if endpoint_type in ("android_emulator", "real_device"):
+        # In dual_online mode, a verified read-only quick probe satisfies the real_device precondition.
+        if (
+            endpoint_type == "real_device"
+            and probe.get("probe_mode") == "dual_online"
+            and _is_dual_online_batch(batch)
+        ):
+            try:
+                _validate_dual_online_probe_binding(probe, str((batch.get("candidate") or {}).get("commit", "")))
+            except StagedError as exc:
+                issues.add("INVALID_EVIDENCE", "PROBE_BUILD_MISMATCH", str(exc))
+            return
         business = cap.get("business_feasibility") if isinstance(cap.get("business_feasibility"), dict) else {}
         if cap.get("evidence_kind") != "business_feasibility" or business.get("status") != "PASS":
             issues.add(
@@ -1985,6 +2800,8 @@ def _validate_d04_stage(
         at_least_real=2,
     )
     _require_device_restore(issues, meta.get("recovery"), endpoints, "D04")
+    for p_issue in verify_stage_parts(batch_dir_from_stage(stage_dir), stage["stage_id"]):
+        issues.add(p_issue["level"], p_issue["code"], p_issue["message"])
     parts = [part for part in stage.get("parts", []) if part.get("kind") == "device"]
     by_role = {str(part.get("role") or part.get("id")): part for part in parts}
     missing_parts = [role for role in ("A", "B") if role not in by_role]
@@ -2079,6 +2896,145 @@ def _validate_d04_stage(
     ]
 
 
+def _scan_forbidden_secret_keys(obj: Any, forbidden: set[str], prefix: str = "") -> list[str]:
+    hits: list[str] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            key_str = str(k)
+            path = f"{prefix}.{key_str}" if prefix else key_str
+            if key_str in forbidden and v not in (None, "", False):
+                hits.append(path)
+            hits.extend(_scan_forbidden_secret_keys(v, forbidden, path))
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            hits.extend(_scan_forbidden_secret_keys(item, forbidden, f"{prefix}[{idx}]"))
+    return hits
+
+
+def _validate_d02_dual_direct_stage(
+    batch: dict[str, Any],
+    manifest: dict[str, Any],
+    stage: dict[str, Any],
+    stage_dir: Path,
+    issues: Issues,
+    now_ts: float,
+) -> tuple[list[str], list[dict[str, Any]], list[dict[str, Any]]]:
+    meta = stage.get("meta") or {}
+    expected_assertions = item_expected_assertions(manifest, "D02")
+    endpoints = _validate_endpoint_policy(
+        batch,
+        manifest,
+        "D02",
+        meta.get("device_endpoints"),
+        issues,
+        label="D02/dual-direct",
+        require_roles=["A", "B"],
+        only_real=True,
+        at_least_real=2,
+    )
+    if any(p.get("kind") == "phase" for p in stage.get("parts", []) or []):
+        issues.add(
+            "INVALID_EVIDENCE",
+            "CHAIN_NOT_ALLOWED_IN_DUAL_ONLINE",
+            "D02 dual_direct must not mix staged A->B->A chain phases",
+        )
+    _require_device_restore(issues, meta.get("recovery"), endpoints, "D02/dual-direct")
+    dual_path = stage_dir / "evidence" / "result.json"
+    dual, dual_assertions, dual_checks = _validate_device_result(
+        issues, stage_dir, dual_path, batch, manifest, stage,
+        scenario="D02", expected_assertions=expected_assertions, label="D02/dual-direct",
+    )
+    d02_cfg = ((manifest.get("staged_acceptance") or {}).get("d02") or {}).get("dual_direct") or {}
+    biz_rel = str(d02_cfg.get("business_evidence_file") or "evidence/d02-direct-evidence.json")
+    biz = _load_stage_file(issues, stage_dir, biz_rel, "D02_DIRECT_EVIDENCE")
+    if isinstance(biz, dict):
+        forbidden = set(d02_cfg.get("forbidden_secret_fields") or _DEFAULT_FORBIDDEN_SECRET_FIELDS)
+        secret_hits = _scan_forbidden_secret_keys(biz, forbidden)
+        if secret_hits:
+            issues.add(
+                "INVALID_EVIDENCE",
+                "D02_SECRET_LEAK",
+                f"D02 direct evidence contains forbidden plaintext secret fields: {secret_hits}",
+            )
+        identity = biz.get("identity") if isinstance(biz.get("identity"), dict) else {}
+        if not identity.get("run_id") or not identity.get("event_id"):
+            issues.add("INVALID_EVIDENCE", "D02_IDENTITY_MISSING", "D02 direct evidence missing identity run_id/event_id")
+        if int(identity.get("token_version", 0) or 0) < 2:
+            issues.add("INVALID_EVIDENCE", "D02_TOKEN_VERSION", "D02 direct evidence requires rotated token_version >= 2")
+        expected_serial_a = (endpoints.get("A") or {}).get("serial")
+        expected_serial_b = (endpoints.get("B") or {}).get("serial")
+        if expected_serial_a and identity.get("serial_a") != expected_serial_a:
+            issues.add(
+                "INVALID_EVIDENCE",
+                "D02_SERIAL_MISMATCH",
+                f"D02 direct evidence serial_a ({identity.get('serial_a')!r}) does not match stage endpoint A ({expected_serial_a!r})",
+            )
+        if expected_serial_b and identity.get("serial_b") != expected_serial_b:
+            issues.add(
+                "INVALID_EVIDENCE",
+                "D02_SERIAL_MISMATCH",
+                f"D02 direct evidence serial_b ({identity.get('serial_b')!r}) does not match stage endpoint B ({expected_serial_b!r})",
+            )
+        # Timeline strict monotonic order on host coordinator clock.
+        timeline = biz.get("timeline") if isinstance(biz.get("timeline"), dict) else {}
+        order = list(d02_cfg.get("timeline_order") or ["a_offline", "b_redeemed", "b_uploaded", "a_online", "a_auth_failed"])
+        monotonic_vals: list[float] = []
+        seq_vals: list[int] = []
+        for step in order:
+            entry = timeline.get(step)
+            if not isinstance(entry, dict):
+                issues.add("INVALID_EVIDENCE", "D02_TIMELINE_MISSING", f"D02 direct evidence timeline missing step {step}")
+                continue
+            mono = entry.get("host_monotonic_ms")
+            seq = entry.get("event_seq")
+            if not isinstance(mono, (int, float)) or not isinstance(seq, int):
+                issues.add("INVALID_EVIDENCE", "D02_TIMELINE_INVALID", f"D02 timeline step {step} requires host_monotonic_ms and integer event_seq")
+                continue
+            monotonic_vals.append(float(mono))
+            seq_vals.append(seq)
+        if len(monotonic_vals) == len(order):
+            if any(monotonic_vals[i] >= monotonic_vals[i + 1] for i in range(len(monotonic_vals) - 1)):
+                issues.add("INVALID_EVIDENCE", "D02_TIMELINE_ORDER", f"D02 timeline monotonic order violated for {order}")
+            if any(seq_vals[i] >= seq_vals[i + 1] for i in range(len(seq_vals) - 1)):
+                issues.add("INVALID_EVIDENCE", "D02_EVENT_SEQ_ORDER", f"D02 timeline event_seq order violated for {order}")
+        # Dual-channel stop 3 conditions & post-reconnect immutability.
+        a_offline = biz.get("a_offline") if isinstance(biz.get("a_offline"), dict) else {}
+        b_takeover = biz.get("b_takeover") if isinstance(biz.get("b_takeover"), dict) else {}
+        a_reconnect = biz.get("a_reconnect") if isinstance(biz.get("a_reconnect"), dict) else {}
+        isolation = biz.get("isolation") if isinstance(biz.get("isolation"), dict) else {}
+        if not a_offline.get("old_segment_sha256") or a_offline.get("server_started_while_offline") is not False:
+            issues.add("INVALID_EVIDENCE", "D02_A_OFFLINE_INVALID", "D02 a_offline missing old segment digest or server received offline start")
+        if int(b_takeover.get("attempts_count", 0) or 0) != 2 or b_takeover.get("outcome") != "VALID":
+            issues.add("INVALID_EVIDENCE", "D02_B_TAKEOVER_INVALID", "D02 b_takeover requires 2 B attempts and VALID outcome")
+        if not b_takeover.get("new_segment_key") or b_takeover.get("new_segment_key") == a_offline.get("old_segment_key"):
+            issues.add("INVALID_EVIDENCE", "D02_SEGMENT_GAP_MISSING", "D02 b_takeover requires distinct new segment key")
+        dual_stop = a_reconnect.get("dual_channel_stop") if isinstance(a_reconnect.get("dual_channel_stop"), dict) else {}
+        if a_reconnect.get("old_token_http_status") != 401 or a_reconnect.get("old_token_error_code") != "INVALID_TOKEN":
+            issues.add("INVALID_EVIDENCE", "D02_OLD_TOKEN_NOT_INVALIDATED", "D02 a_reconnect must observe 401 INVALID_TOKEN")
+        cond1 = dual_stop.get("auth_failed_observed") is True
+        cond2 = (
+            (dual_stop.get("business_upload_stopped") is True and dual_stop.get("track_upload_stopped") is True)
+            or dual_stop.get("shared_stop_mechanism") is True
+        )
+        cond3 = dual_stop.get("post_reconnect_unchanged") is True
+        if not (cond1 and cond2 and cond3):
+            issues.add(
+                "INVALID_EVIDENCE",
+                "D02_DUAL_CHANNEL_STOP_INCOMPLETE",
+                f"D02 dual-channel stop conditions not met (cond1={cond1}, cond2={cond2}, cond3={cond3})",
+            )
+        if not all(isolation.get(k) is True for k in ("owner_history_visible", "other_account_isolated", "logout_cleared_active", "return_home_retained")):
+            issues.add("INVALID_EVIDENCE", "D02_ISOLATION_INCOMPLETE", "D02 account/cache isolation checks incomplete")
+    if isinstance(dual, dict):
+        details_eps = dual.get("details", {}).get("device_endpoints") if isinstance(dual.get("details"), dict) else None
+        if isinstance(details_eps, list):
+            by_role = {str(item.get("role")): item for item in details_eps if isinstance(item, dict)}
+            for role, ep in endpoints.items():
+                if role in by_role and str(by_role[role].get("endpoint_type", "")) != ep["endpoint_type"]:
+                    issues.add("INVALID_EVIDENCE", "ENDPOINT_SOURCE_MISMATCH", f"D02 role {role} result endpoint source differs from stage metadata")
+    return dual_assertions, list(dual_checks), list(endpoints.values())
+
+
 def _validate_d02_stage(
     batch: dict[str, Any],
     manifest: dict[str, Any],
@@ -2087,6 +3043,9 @@ def _validate_d02_stage(
     issues: Issues,
     now_ts: float,
 ) -> tuple[list[str], list[dict[str, Any]], list[dict[str, Any]]]:
+    profile = _batch_execution_profile(batch)
+    if profile.get("d02_mode") == "dual_direct":
+        return _validate_d02_dual_direct_stage(batch, manifest, stage, stage_dir, issues, now_ts)
     meta = stage.get("meta") or {}
     expected_assertions = item_expected_assertions(manifest, "D02")
     endpoints = _validate_endpoint_policy(
@@ -2266,8 +3225,8 @@ def _validate_device_stage(
         issues,
         label=item,
         require_roles=["A", "B"] if item == "D01" else None,
-        only_real=(item in ("D03", "D05", "D06")),
-        at_least_real=1,
+        only_real=(_is_dual_online_batch(batch) or item in ("D03", "D05", "D06")),
+        at_least_real=2 if (_is_dual_online_batch(batch) and item == "D01") else 1,
     )
     _require_device_restore(issues, meta.get("recovery"), endpoints, item)
     result_path = stage_dir / "evidence" / "result.json"
@@ -2513,6 +3472,7 @@ def aggregate_batch(
     root = _batch_dir(batch_dir)
     batch = _load_batch(root)
     issues = Issues()
+    profile = _batch_execution_profile(batch, issues)
     if batch.get("candidate", {}).get("manifest_sha256") != manifest_sha:
         issues.add("INVALID_EVIDENCE", "MANIFEST_MISMATCH", "manifest changed since batch creation")
     if batch.get("tool_version") != TOOL_VERSION:
@@ -2634,8 +3594,10 @@ def aggregate_batch(
                 issues.add("INVALID_EVIDENCE", "STAGE_AFTER_PASS", f"item {item} has an open stage after PASS")
         elif stages_for_item:
             latest = stages_for_item[-1]
-            status = str(latest.get("status", "INVALID_EVIDENCE"))
+            raw_status = str(latest.get("status", "INVALID_EVIDENCE"))
+            status = raw_status if raw_status in VERDICT_EXIT else "INVALID_EVIDENCE"
             entry["status"] = status
+            entry["lifecycle_state"] = latest.get("lifecycle_state", "")
             entry["adopted_stage"] = latest.get("stage_id")
             entry["adopted_attempt"] = latest.get("attempt")
             entry["evidence_dir"] = f"stages/{latest.get('stage_id')}"
@@ -2662,7 +3624,17 @@ def aggregate_batch(
         binding = stage.get("binding") if isinstance(stage.get("binding"), dict) else {}
         if binding.get("commit") != commit or binding.get("manifest_sha256") != manifest_sha:
             issues.add("INVALID_EVIDENCE", "STAGE_BINDING_MISMATCH", f"adopted stage {stage.get('stage_id')} binding mismatch")
+        if binding.get("execution_mode") and profile.get("execution_mode") and binding.get("execution_mode") != profile.get("execution_mode"):
+            issues.add("INVALID_EVIDENCE", "EXECUTION_MODE_MISMATCH", f"adopted stage {stage.get('stage_id')} execution_mode differs from batch")
         if item_layer(item) == "device":
+            if profile.get("execution_mode") == "dual_online":
+                for ep in stage.get("endpoints", []) or []:
+                    if not isinstance(ep, dict):
+                        continue
+                    if ep.get("endpoint_type") != "real_device" or ep.get("is_emulator") is True:
+                        issues.add("INVALID_EVIDENCE", "ENDPOINT_NOT_REAL", f"dual_online batch rejects non-real endpoint in {item}")
+                if item == "D02" and any(p.get("kind") == "phase" for p in stage.get("parts", []) or []):
+                    issues.add("INVALID_EVIDENCE", "CHAIN_NOT_ALLOWED_IN_DUAL_ONLINE", "dual_online batch rejects D02 staged chain phases")
             tb = binding.get("test_build")
             if not isinstance(tb, dict):
                 issues.add("INVALID_EVIDENCE", "MISSING_TEST_BUILD", f"device stage {item} lacks test build binding")
@@ -2888,6 +3860,8 @@ def aggregate_batch(
     retried_items = sorted({item for item, entry in item_entries.items() if len(entry["history"]) > 1})
     acceptance: dict[str, Any] = {
         "schema_version": 2,
+        "contract_version": batch.get("contract_version", 2),
+        "execution_profile": profile,
         "kind": REPORT_KIND,
         "generated_at": generated_at,
         "batch_id": batch.get("batch_id"),
@@ -3127,14 +4101,20 @@ def _adb_device_inventory(adb: str) -> list[dict[str, Any]]:
         props_code, props_out = _run_command(
             [
                 adb, "-s", serial, "shell",
-                "getprop ro.product.model; getprop ro.product.name; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.kernel.qemu; getprop ro.boot.qemu; getprop ro.build.characteristics",
+                "getprop ro.product.model; getprop ro.product.name; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.kernel.qemu; getprop ro.boot.qemu; getprop ro.build.characteristics; getprop ro.serialno",
             ],
             25,
         )
         if props_code == 0:
             lines = [item.strip() for item in props_out.replace("\r", "").splitlines()]
-            lines += [""] * (7 - len(lines))
-            entry.update({"model": lines[0], "product": lines[1], "android_release": lines[2], "sdk": lines[3]})
+            lines += [""] * (8 - len(lines))
+            entry.update({
+                "model": lines[0],
+                "product": lines[1],
+                "android_release": lines[2],
+                "sdk": lines[3],
+                "ro_serialno": lines[7],
+            })
             is_emu = lines[4] == "1" or lines[5] == "1" or "emulator" in lines[6].lower() or lines[1].startswith("sdk_")
             entry["hardware_markers"] = {
                 "ro_kernel_qemu": lines[4],
@@ -3256,7 +4236,7 @@ def run_probe(
     ``business_feasibility`` (traceable same-candidate business probe evidence).
     Without passed business feasibility evidence, capabilities stay BLOCKED_ENV.
     """
-    if scope not in ("all", "emulator", "real-site"):
+    if scope not in ("all", "emulator", "real-site", "dual-online"):
         raise StagedError(f"invalid probe scope: {scope}")
     generated_at = now_iso(now_ts)
     manifest_obj: dict[str, Any] | None = None
@@ -3266,6 +4246,7 @@ def run_probe(
     else:
         ports_cfg = {"device_backend": 18663, "pc_backend": 15663, "gates_backend": 18543, "gates_frontend": 15543}
     specs = _device_specs(manifest_obj)
+    min_battery = int((manifest_obj.get("staged_acceptance") or {}).get("min_battery_level", 25)) if isinstance(manifest_obj, dict) else 25
     biz_map: dict[str, Any] = {}
     if isinstance(business_evidence, (str, Path)):
         biz_path = Path(business_evidence)
@@ -3307,6 +4288,131 @@ def run_probe(
         free, detail = _port_free(port)
         ports[f"{name}:{port}"] = {"port": port, "free": free, "detail": detail}
     ports_free = all(item["free"] for item in ports.values()) if ports else False
+    if scope == "dual-online":
+        dual_blockers: list[str] = []
+        online = [device for device in devices if device.get("state") == "device"]
+        real_online = [device for device in online if device.get("endpoint_type") == "real_device" and device.get("is_emulator") is not True]
+        override_a = os.environ.get("SIM_DEVICE_SERIAL_A", "").strip()
+        override_b = os.environ.get("SIM_DEVICE_SERIAL_B", "").strip()
+        role_a = _match_real_role_devices(real_online, "A", specs["A"], override_a)
+        role_b = _match_real_role_devices(real_online, "B", specs["B"], override_b)
+        if len(role_a) != 1:
+            dual_blockers.append(f"real device A ({specs['A']['label']}) online count={len(role_a)}; expected 1")
+        if len(role_b) != 1:
+            dual_blockers.append(f"real device B ({specs['B']['label']}) online count={len(role_b)}; expected 1")
+        if role_a and role_b and role_a[0]["serial"] == role_b[0]["serial"]:
+            dual_blockers.append("real device A/B serials must be distinct")
+        if not ports_free:
+            busy = [name for name, item in ports.items() if not item["free"]]
+            dual_blockers.append("required ports busy: " + ", ".join(busy))
+        readouts: list[dict[str, Any]] = []
+        paired = []
+        if len(role_a) == 1:
+            paired.append(("A", role_a[0]))
+        if len(role_b) == 1:
+            paired.append(("B", role_b[0]))
+        ro_serials: dict[str, str] = {}
+        if adb_path:
+            for role, device in paired:
+                serial = device["serial"]
+                p_code, p_out = _run_command([adb_path, "-s", serial, "shell", "dumpsys power | grep -E 'mWakefulness=' | head -1"], 15)
+                k_code, k_out = _run_command([adb_path, "-s", serial, "shell", "dumpsys window policy | grep -E 'showing=' | head -1"], 15)
+                pkg_code, pkg_out = _run_command([adb_path, "-s", serial, "shell", "pm path com.orienteering.app"], 15)
+                bat_code, bat_out = _run_command([adb_path, "-s", serial, "shell", "dumpsys battery"], 15)
+                rev_code, rev_out = _run_command([adb_path, "-s", serial, "reverse", "--list"], 15)
+                ro_ser = str(device.get("ro_serialno") or "").strip()
+                if ro_ser:
+                    if ro_ser in ro_serials.values():
+                        dual_blockers.append(f"device {role} ro.serialno duplicates another role")
+                    ro_serials[role] = ro_ser
+                formal_ok = pkg_code == 0 and "package:" in pkg_out
+                if not formal_ok:
+                    dual_blockers.append(f"role {role} formal package com.orienteering.app missing")
+                if p_code != 0 or not p_out.strip():
+                    dual_blockers.append(f"role {role} power state unreadable")
+                if k_code != 0 or not k_out.strip():
+                    dual_blockers.append(f"role {role} keyguard state unreadable")
+                updates_stopped = "UPDATES STOPPED" in bat_out
+                level: int | None = None
+                for bline in bat_out.splitlines():
+                    m = re.match(r"^\s*level:\s*(\d+)\s*$", bline)
+                    if m:
+                        level = int(m.group(1))
+                        break
+                if bat_code != 0 or updates_stopped:
+                    dual_blockers.append(f"role {role} battery reading invalid or UPDATES STOPPED")
+                elif level is None or level < min_battery:
+                    dual_blockers.append(f"role {role} battery level {level!r}% < {min_battery}%")
+                rev_lines = [ln.strip() for ln in rev_out.splitlines() if ln.strip()]
+                if rev_code == 0 and rev_lines:
+                    dual_blockers.append(f"role {role} has active adb reverse entries: {', '.join(rev_lines)}")
+                readouts.append({
+                    "role": role,
+                    "serial": serial,
+                    "ro_serialno": ro_ser,
+                    "model": device.get("model", ""),
+                    "endpoint_type": "real_device",
+                    "is_emulator": False,
+                    "formal_package_installed": formal_ok,
+                    "power_readable": p_code == 0 and bool(p_out.strip()),
+                    "keyguard_readable": k_code == 0 and bool(k_out.strip()),
+                    "battery_level": level,
+                    "battery_updates_stopped": updates_stopped,
+                    "adb_reverse_count": len(rev_lines),
+                })
+        real_cap = {
+            "status": "PASS" if not dual_blockers else "BLOCKED_ENV",
+            "evidence_kind": "dual_online_quick_probe",
+            "reason": "; ".join(dual_blockers),
+            "blockers": dual_blockers,
+            "static_checks": {
+                "status": "PASS" if not dual_blockers else "BLOCKED_ENV",
+                "blockers": dual_blockers,
+                "ports_free": ports_free,
+                "min_battery_level": min_battery,
+            },
+            "checks": {
+                "online_roles": [role for role, _ in paired],
+                "real_online": [{"role": role, "serial": d["serial"], "ro_serialno": d.get("ro_serialno", ""), "model": d.get("model", ""), "product": d.get("product", "")} for role, d in paired],
+                "ports": ports,
+                "device_readouts": readouts,
+            },
+        }
+        web_cap = {
+            "status": "BLOCKED_ENV",
+            "evidence_kind": "static_only",
+            "reason": "web_browser endpoint is forbidden in dual_online mode",
+            "blockers": ["web_browser forbidden in dual_online mode"],
+        }
+        emu_cap = {
+            "status": "BLOCKED_ENV",
+            "evidence_kind": "static_only",
+            "reason": "android_emulator endpoint is forbidden in dual_online mode",
+            "blockers": ["android_emulator forbidden in dual_online mode"],
+        }
+        probe = {
+            "schema_version": 3,
+            "probe_mode": "dual_online",
+            "build_binding": None,
+            "kind": PROBE_KIND,
+            "generated_at": generated_at,
+            "scope": scope,
+            "candidate_commit": candidate_commit,
+            "status": "PASS" if not dual_blockers else "BLOCKED_ENV",
+            "blockers": dual_blockers,
+            "warnings": [
+                "dual_online quick probe is read-only and does not claim LAN business reachability before backend starts",
+            ],
+            "capabilities": {"real_device": real_cap, "android_emulator": emu_cap, "web_browser": web_cap},
+            "devices": devices,
+            "ports": ports,
+            "tools": {"adb": adb_path, "emulator": emulator_path},
+            "formal_signoff": False,
+            "note": "dual_online quick probe verifies two real USB devices are ready; it is frozen once the first device stage begins",
+        }
+        if output is not None:
+            write_json(Path(output).resolve(), probe)
+        return probe
     # Emulator capability: static readiness vs business feasibility
     emulator_static_blockers: list[str] = []
     avds: list[str] = []
@@ -3472,6 +4578,84 @@ def run_probe(
 
 
 # ---------------------------------------------------------------------------
+# Quick DeviceFast independent diagnostic report (always release_eligible=false)
+# ---------------------------------------------------------------------------
+def aggregate_device_fast(
+    batch_dir: str | Path,
+    manifest_path: str | Path,
+    *,
+    now_ts: float | None = None,
+    write: bool = True,
+) -> tuple[dict[str, Any], int]:
+    """Generate independent D01-D06 diagnostic report without weakening formal 46-item rules."""
+    acceptance, _, _ = aggregate_batch(batch_dir, manifest_path, now_ts=now_ts, write=False)
+    root = _batch_dir(batch_dir)
+    items_subset: dict[str, Any] = {}
+    statuses: list[str] = []
+    for item_id in DEVICE_FAST_ITEMS:
+        entry = acceptance["items"].get(item_id) or {"item": item_id, "layer": "device", "status": "MISSING", "issues": []}
+        items_subset[item_id] = entry
+        st = str(entry.get("status") or "MISSING")
+        statuses.append("IN_PROGRESS" if st == "MISSING" else (st if st in VERDICT_EXIT else "INVALID_EVIDENCE"))
+    # Include batch-level restore failure or probe/execution_profile integrity issues.
+    batch_issues = [
+        i for i in acceptance.get("issues", [])
+        if i.get("level") == "RESTORE_FAILED"
+        or i.get("code") in ("EXECUTION_PROFILE_MISSING", "EXECUTION_PROFILE_INVALID", "PROBE_MISSING", "PROBE_BLOCKED", "PROBE_TAMPERED", "MANIFEST_MISMATCH", "TOOL_VERSION_MISMATCH")
+    ]
+    for bi in batch_issues:
+        lvl = str(bi.get("level") or "INVALID_EVIDENCE")
+        statuses.append(lvl if lvl in VERDICT_EXIT else "INVALID_EVIDENCE")
+    verdict = _max_status(statuses)
+    exit_code = VERDICT_EXIT[verdict]
+    passed = sum(1 for e in items_subset.values() if e.get("status") == "PASS")
+    report = {
+        "schema_version": 2,
+        "contract_version": acceptance.get("contract_version", CONTRACT_VERSION),
+        "kind": DEVICE_FAST_KIND,
+        "generated_at": now_iso(now_ts),
+        "batch_id": acceptance.get("batch_id"),
+        "commit": acceptance.get("commit"),
+        "execution_profile": acceptance.get("execution_profile"),
+        "profile": "DeviceFast",
+        "verdict": verdict,
+        "exit_code": exit_code,
+        "release_eligible": False,
+        "release_eligibility_reasons": ["DeviceFast is an independent 6-item diagnostic report and is never release_eligible"],
+        "counts": {"required": len(DEVICE_FAST_ITEMS), "passed": passed, "incomplete": sum(1 for e in items_subset.values() if e.get("status") in ("MISSING", "IN_PROGRESS"))},
+        "items": items_subset,
+        "issues": batch_issues,
+        "restore": acceptance.get("restore"),
+    }
+    if write:
+        reports_dir = root / "reports"
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        write_json(reports_dir / "device-fast-diagnostic.json", report)
+        lines = [
+            "# V2 DeviceFast 六项独立诊断报告",
+            "",
+            f"- 生成时间：{report['generated_at']}",
+            f"- 批次：`{report['batch_id']}`｜提交：`{report['commit']}`",
+            f"- 结论：**{verdict}**（退出码 {exit_code}）｜`release_eligible=false`",
+            f"- 进度：{passed}/{len(DEVICE_FAST_ITEMS)} PASS",
+            "",
+            "| 项 | 状态 | 采纳轮次 | 断言 |",
+            "| --- | --- | --- | --- |",
+        ]
+        for item_id in DEVICE_FAST_ITEMS:
+            entry = items_subset[item_id]
+            lines.append(
+                f"| {item_id} | {entry.get('status')} | {entry.get('adopted_attempt') or '—'} | "
+                f"{_md_cell(', '.join(entry.get('assertions') or []) or '—')} |"
+            )
+        lines.append("")
+        lines.append("> 说明：单份 DeviceFast 报告永久 `release_eligible=false`；正式签收仍以 46 项完整批次或按 2026-12-26 裁决核实后的补登记记录为准。")
+        lines.append("")
+        _write_text_atomic(reports_dir / "device-fast-diagnostic.md", "\n".join(lines))
+    return report, exit_code
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 def _read_json_arg(value: str | None, label: str) -> dict[str, Any]:
@@ -3519,6 +4703,7 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("--commit", required=True)
     create.add_argument("--branch", default="")
     create.add_argument("--mode", default="Release")
+    create.add_argument("--execution-mode", default="staged_single", choices=list(EXECUTION_MODES))
     create.add_argument("--probe", default="")
     create.add_argument("--campaign-id", default="")
     create.add_argument("--approvals", default="")
@@ -3532,7 +4717,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     probe = sub.add_parser("probe")
     probe.add_argument("--manifest", default="")
-    probe.add_argument("--scope", default="all", choices=["all", "emulator", "real-site"])
+    probe.add_argument("--scope", default="all", choices=["all", "emulator", "real-site", "dual-online"])
     probe.add_argument("--output", default="")
     probe.add_argument("--android-home", default="")
     probe.add_argument("--adb", default="")
@@ -3580,7 +4765,44 @@ def build_parser() -> argparse.ArgumentParser:
     lock_acq.add_argument("--stage-id", required=True)
     lock_acq.add_argument("--lock-root", default="")
     lock_acq.add_argument("--chain-id", default="")
+    lock_acq.add_argument("--lease-id", default="")
+    lock_acq.add_argument("--pid", type=int, default=None)
+    lock_acq.add_argument("--process-start-time", default="")
     lock_acq.add_argument("--restore-only", action="store_true")
+
+    d04_plan = sub.add_parser("d04-resume-plan")
+    d04_plan.add_argument("--batch-dir", required=True)
+    d04_plan.add_argument("--manifest", required=True)
+    d04_plan.add_argument("--lock-root", default="")
+
+    close_att = sub.add_parser("close-attempt")
+    close_att.add_argument("--batch-dir", required=True)
+    close_att.add_argument("--stage-id", required=True)
+    close_att.add_argument("--lifecycle-state", default="INTERRUPTED", choices=list(LIFECYCLE_STATES))
+    close_att.add_argument("--verdict", default="RESTORE_FAILED", choices=list(VERDICT_EXIT.keys()))
+    close_att.add_argument("--code", default="STAGE_INTERRUPTED")
+    close_att.add_argument("--message", default="")
+
+    restore_stg = sub.add_parser("restore-stage")
+    restore_stg.add_argument("--batch-dir", required=True)
+    restore_stg.add_argument("--manifest", required=True)
+    restore_stg.add_argument("--stage-id", required=True)
+    restore_stg.add_argument("--role", required=True, choices=["A", "B"])
+    restore_stg.add_argument("--serial", required=True)
+    restore_stg.add_argument("--baseline-dir", default="")
+    restore_stg.add_argument("--lock-root", default="")
+    restore_stg.add_argument("--lease-id", default="")
+    restore_stg.add_argument("--pid", type=int, default=None)
+    restore_stg.add_argument("--process-start-time", default="")
+    restore_stg.add_argument("--expected-baseline-sha256", default="")
+    restore_stg.add_argument("--prepare-only", action="store_true")
+    restore_stg.add_argument("--restore-failed", action="store_true")
+    restore_stg.add_argument("--detail", default="")
+
+    dfast = sub.add_parser("device-fast-report")
+    dfast.add_argument("--batch-dir", required=True)
+    dfast.add_argument("--manifest", required=True)
+    dfast.add_argument("--no-write", action="store_true")
 
     lock_rel = sub.add_parser("lock-release")
     lock_rel.add_argument("--batch-dir", required=True)
@@ -3654,11 +4876,12 @@ def main(argv: list[str] | None = None) -> int:
                 clean=bool(args.clean) and not dirty,
                 dirty_files=dirty,
                 mode=args.mode,
+                execution_mode=args.execution_mode,
                 campaign_id=args.campaign_id or None,
                 probe=args.probe or None,
                 approvals=approvals,
             )
-            _print({"ok": True, "batch_id": batch["batch_id"], "batch_dir": str(_batch_dir(args.batch_dir)), "mode": batch["mode"], "commit": batch["candidate"]["commit"]})
+            _print({"ok": True, "batch_id": batch["batch_id"], "batch_dir": str(_batch_dir(args.batch_dir)), "mode": batch["mode"], "execution_mode": batch["execution_profile"]["execution_mode"], "contract_version": batch["contract_version"], "commit": batch["candidate"]["commit"]})
             return 0
         if args.command == "fix-build":
             build = _read_json_arg(args.build_json, "build")
@@ -3727,9 +4950,54 @@ def main(argv: list[str] | None = None) -> int:
                 lock_root=args.lock_root or None,
                 chain_id=args.chain_id,
                 restore_only=bool(args.restore_only),
+                lease_id=args.lease_id,
+                pid=args.pid,
+                process_start_time=args.process_start_time,
             )
             _print({"ok": True, "lock": lock})
             return 0
+        if args.command == "d04-resume-plan":
+            plan = d04_resume_decision(
+                args.batch_dir,
+                args.manifest,
+                lock_root=args.lock_root or None,
+            )
+            _print(plan)
+            return 0
+        if args.command == "close-attempt":
+            rec = close_stage_attempt(
+                args.batch_dir,
+                args.stage_id,
+                lifecycle_state=args.lifecycle_state,
+                verdict=args.verdict,
+                code=args.code,
+                message=args.message,
+            )
+            _print({"ok": True, "stage": rec})
+            return 0
+        if args.command == "restore-stage":
+            result = restore_stage_transaction(
+                args.batch_dir,
+                args.manifest,
+                args.stage_id,
+                args.role,
+                args.serial,
+                args.baseline_dir or None,
+                lock_root=args.lock_root or None,
+                lease_id=args.lease_id,
+                pid=args.pid,
+                process_start_time=args.process_start_time,
+                expected_baseline_sha256=args.expected_baseline_sha256,
+                restore_ok=not bool(args.restore_failed),
+                restore_detail=args.detail,
+                prepare_only=bool(args.prepare_only),
+            )
+            _print(result)
+            return 0 if result["ok"] else VERDICT_EXIT["RESTORE_FAILED"]
+        if args.command == "device-fast-report":
+            report, exit_code = aggregate_device_fast(args.batch_dir, args.manifest, write=not args.no_write)
+            _print(report)
+            return exit_code
         if args.command == "lock-release":
             lock = release_device_lock(args.batch_dir, args.serial, args.stage_id, lock_root=args.lock_root or None)
             _print({"ok": True, "lock": lock})

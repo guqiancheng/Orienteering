@@ -1802,5 +1802,353 @@ class StagedAcceptanceTests(StagedFixture):
         self.assertFalse(result["release_eligible"])
 
 
+class ZeroTouchCoreTests(StagedFixture):
+    def dual_online_probe(self, *, status="PASS", commit=COMMIT, blockers=None):
+        blockers = blockers if blockers is not None else ([] if status == "PASS" else ["battery low"])
+        return {
+            "schema_version": 3,
+            "probe_mode": "dual_online",
+            "build_binding": None,
+            "kind": staged.PROBE_KIND,
+            "generated_at": iso(self.batch_ts),
+            "scope": "dual-online",
+            "candidate_commit": commit,
+            "status": status,
+            "blockers": blockers,
+            "capabilities": {
+                "real_device": {
+                    "status": status,
+                    "evidence_kind": "dual_online_quick_probe",
+                    "reason": "; ".join(blockers),
+                    "blockers": blockers,
+                    "checks": {
+                        "online_roles": ["A", "B"],
+                        "real_online": [
+                            {"role": "A", "serial": "PHONE-A", "ro_serialno": "RO-A", "model": "25128PNA1C", "product": "nezha"},
+                            {"role": "B", "serial": "PHONE-B", "ro_serialno": "RO-B", "model": "2203121C", "product": "thor"},
+                        ],
+                    },
+                },
+                "android_emulator": {"status": "BLOCKED_ENV", "evidence_kind": "static_only"},
+                "web_browser": {"status": "BLOCKED_ENV", "evidence_kind": "static_only"},
+            },
+        }
+
+    def make_dual_batch(self, *, probe="default", mode="Release"):
+        if probe == "default":
+            probe = self.dual_online_probe()
+        staged.create_batch(
+            self.batch_dir,
+            MANIFEST_PATH,
+            COMMIT,
+            branch="codex/v2-zero-touch-core",
+            mode=mode,
+            execution_mode="dual_online",
+            probe=probe,
+            created_at=iso(self.batch_ts),
+            now_ts=self.now,
+        )
+        staged.fix_build(self.batch_dir, {"candidate_commit": COMMIT, "test_build": TEST_BUILD, "source_sha256": "a" * 64}, now_ts=self.now)
+        return self.batch_dir
+
+    def d02_direct_evidence(self):
+        return {
+            "schema_version": 1,
+            "kind": "d02-direct-evidence",
+            "identity": {
+                "event_id": 1,
+                "run_id": 10,
+                "entry_mode": "MEMBER",
+                "group_name_snapshot": "B组",
+                "token_version": 2,
+                "serial_a": "PHONE-A",
+                "serial_b": "PHONE-B",
+            },
+            "timeline": {
+                "a_offline": {"host_monotonic_ms": 100.0, "event_seq": 1},
+                "b_redeemed": {"host_monotonic_ms": 200.0, "event_seq": 2},
+                "b_uploaded": {"host_monotonic_ms": 300.0, "event_seq": 3},
+                "a_online": {"host_monotonic_ms": 400.0, "event_seq": 4},
+                "a_auth_failed": {"host_monotonic_ms": 500.0, "event_seq": 5},
+            },
+            "a_offline": {
+                "server_started_while_offline": False,
+                "local_attempt_ids": ["old-1"],
+                "old_segment_key": "devA:bootA:100",
+                "old_segment_sha256": "1" * 64,
+            },
+            "b_takeover": {
+                "attempts_count": 2,
+                "attempt_ids": ["b-1", "b-2"],
+                "new_segment_key": "devB:bootB:200",
+                "new_segment_sha256": "2" * 64,
+                "outcome": "VALID",
+            },
+            "a_reconnect": {
+                "old_token_http_status": 401,
+                "old_token_error_code": "INVALID_TOKEN",
+                "dual_channel_stop": {
+                    "auth_failed_observed": True,
+                    "business_upload_stopped": True,
+                    "track_upload_stopped": True,
+                    "shared_stop_mechanism": True,
+                    "post_reconnect_unchanged": True,
+                },
+            },
+            "isolation": {
+                "owner_history_visible": True,
+                "other_account_isolated": True,
+                "logout_cleared_active": True,
+                "return_home_retained": True,
+            },
+        }
+
+    def submit_d02_direct(self, *, evidence_override=None, endpoints=None, recovery=None):
+        eps = endpoints or [self.endpoint("A", "PHONE-A"), self.endpoint("B", "PHONE-B")]
+        ev = self.d02_direct_evidence()
+        if evidence_override:
+            evidence_override(ev)
+        dual = self.device_result("D02", details={"device_endpoints": eps})
+        meta = self.base_meta(
+            build={"candidate_commit": COMMIT, "test_build": TEST_BUILD},
+            device_endpoints=eps,
+            recovery=recovery if recovery is not None else self.recovery(eps),
+        )
+        return staged.submit_stage(
+            self.batch_dir,
+            MANIFEST_PATH,
+            "D02",
+            files={
+                "evidence/result.json": dual,
+                "evidence/d02-direct-evidence.json": ev,
+            },
+            meta=meta,
+            now_ts=self.now,
+        )
+
+    def test_contract_v3_missing_execution_profile_invalid_and_identity_bound(self):
+        self.make_dual_batch()
+        batch = staged.load_json(self.batch_dir / "batch.json")
+        self.assertEqual(batch["contract_version"], 3)
+        self.assertEqual(batch["execution_profile"]["execution_mode"], "dual_online")
+        # Pause then tamper execution_profile -> resume must reject identity change.
+        staged.pause_batch(self.batch_dir, "pause test", now_ts=self.now)
+        tampered = copy.deepcopy(batch)
+        tampered = staged.load_json(self.batch_dir / "batch.json")
+        tampered["execution_profile"]["execution_mode"] = "staged_single"
+        tampered["execution_profile"]["probe_mode"] = "staged_business"
+        tampered["execution_profile"]["d02_mode"] = "staged_chain"
+        staged.write_json(self.batch_dir / "batch.json", tampered)
+        with self.assertRaises(staged.StagedError):
+            staged.resume_batch(self.batch_dir, MANIFEST_PATH, now_ts=self.now)
+        # Missing execution_profile when contract_version >= 3 -> INVALID_EVIDENCE.
+        tampered.pop("execution_profile", None)
+        staged.write_json(self.batch_dir / "batch.json", tampered)
+        acceptance, _, code = staged.aggregate_batch(self.batch_dir, MANIFEST_PATH, now_ts=self.now)
+        self.assertEqual(code, 3)
+        self.assertEqual(acceptance["verdict"], "INVALID_EVIDENCE")
+        self.assertIn("EXECUTION_PROFILE_MISSING", self.issue_codes(acceptance))
+
+    def test_dual_online_probe_freeze_and_non_real_rejected(self):
+        self.make_dual_batch()
+        # Reject emulator in D01 under dual_online.
+        emu_eps = [self.endpoint("A", "PHONE-A"), self.endpoint("B", "emulator-5554", endpoint_type="android_emulator", is_emulator=True)]
+        d01_bad = self.submit_d_single("D01", endpoints=emu_eps)
+        self.assertEqual(d01_bad["status"], "INVALID_EVIDENCE")
+        self.assertIn("ENDPOINT_NOT_REAL", {i["code"] for i in d01_bad["issues"]})
+        # Once a device stage has started, set_probe must refuse replacement (PROBE_FROZEN).
+        with self.assertRaises(staged.StagedError) as ctx:
+            staged.set_probe(self.batch_dir, self.dual_online_probe(), now_ts=self.now)
+        self.assertIn("PROBE_FROZEN", str(ctx.exception))
+        # Reject incompatible staged_business probe on dual_online batch creation.
+        other_dir = self.root / "batch_wrong_probe"
+        with self.assertRaises(staged.StagedError):
+            staged.create_batch(
+                other_dir,
+                MANIFEST_PATH,
+                COMMIT,
+                execution_mode="dual_online",
+                probe=self.probe_doc(),
+                created_at=iso(self.batch_ts),
+                now_ts=self.now,
+            )
+
+    def test_dual_online_probe_blocks_low_battery_and_updates_stopped(self):
+        fake_devices = [
+            {"serial": "PHONE-A", "ro_serialno": "RO-A", "state": "device", "model": "25128PNA1C", "product": "nezha", "endpoint_type": "real_device", "is_emulator": False},
+            {"serial": "PHONE-B", "ro_serialno": "RO-B", "state": "device", "model": "2203121C", "product": "thor", "endpoint_type": "real_device", "is_emulator": False},
+        ]
+
+        def make_fake_run(bat_text):
+            def _run(cmd, timeout=30):
+                joined = " ".join(cmd)
+                if "dumpsys battery" in joined:
+                    return 0, bat_text
+                if "pm path" in joined:
+                    return 0, "package:/data/app/com.orienteering.app/base.apk"
+                if "reverse" in joined:
+                    return 0, ""
+                if "mWakefulness" in joined:
+                    return 0, "mWakefulness=Awake"
+                if "showing=" in joined:
+                    return 0, "showing=false"
+                return 0, ""
+            return _run
+
+        with mock.patch.object(staged, "_find_adb", return_value="C:/fake/adb.exe"), \
+             mock.patch.object(staged, "_find_emulator", return_value=""), \
+             mock.patch.object(staged, "_adb_device_inventory", return_value=fake_devices), \
+             mock.patch.object(staged, "_port_free", return_value=(True, "")):
+            with mock.patch.object(staged, "_run_command", side_effect=make_fake_run("AC powered: false\nUSB powered: true\nlevel: 80\n")):
+                ok_probe = staged.run_probe(scope="dual-online", manifest_path=MANIFEST_PATH, candidate_commit=COMMIT)
+                self.assertEqual(ok_probe["status"], "PASS")
+                self.assertEqual(ok_probe["probe_mode"], "dual_online")
+            with mock.patch.object(staged, "_run_command", side_effect=make_fake_run("level: 20\n")):
+                low_bat = staged.run_probe(scope="dual-online", manifest_path=MANIFEST_PATH, candidate_commit=COMMIT)
+                self.assertEqual(low_bat["status"], "BLOCKED_ENV")
+                self.assertTrue(any("20%" in b for b in low_bat["blockers"]))
+            with mock.patch.object(staged, "_run_command", side_effect=make_fake_run("UPDATES STOPPED -- use 'reset'\nlevel: 80\n")):
+                stopped = staged.run_probe(scope="dual-online", manifest_path=MANIFEST_PATH, candidate_commit=COMMIT)
+                self.assertEqual(stopped["status"], "BLOCKED_ENV")
+                self.assertTrue(any("UPDATES STOPPED" in b for b in stopped["blockers"]))
+
+    def test_d02_dual_direct_validation_and_negative_cases(self):
+        self.make_dual_batch()
+        ok = self.submit_d02_direct()
+        self.assertEqual(ok["status"], "PASS")
+        cases = [
+            ("timeline inverted", lambda e: e["timeline"]["a_online"].update({"host_monotonic_ms": 150.0}), "D02_TIMELINE_ORDER"),
+            ("dual stop missing", lambda e: e["a_reconnect"]["dual_channel_stop"].update({"post_reconnect_unchanged": False}), "D02_DUAL_CHANNEL_STOP_INCOMPLETE"),
+            ("secret leak", lambda e: e.update({"run_token": "secret"}), "D02_SECRET_LEAK"),
+            ("isolation incomplete", lambda e: e["isolation"].update({"other_account_isolated": False}), "D02_ISOLATION_INCOMPLETE"),
+        ]
+        for idx, (name, mut, code) in enumerate(cases):
+            with self.subTest(name=name):
+                self.batch_dir = self.root / f"batch_d02_dd_{idx}"
+                self.make_dual_batch()
+                bad = self.submit_d02_direct(evidence_override=mut)
+                self.assertEqual(bad["status"], "INVALID_EVIDENCE", name)
+                self.assertIn(code, {i["code"] for i in bad["issues"]}, name)
+        # Restore failure on B -> RESTORE_FAILED.
+        self.batch_dir = self.root / "batch_d02_dd_restore_fail"
+        self.make_dual_batch()
+        eps = [self.endpoint("A", "PHONE-A"), self.endpoint("B", "PHONE-B")]
+        bad_r = self.submit_d02_direct(recovery={"complete": False, "pending": ["B"], "devices": [{"role": "A", "serial": "PHONE-A", "restore_complete": True}, {"role": "B", "serial": "PHONE-B", "restore_complete": False}]})
+        self.assertEqual(bad_r["status"], "RESTORE_FAILED")
+        # Staged chain phases forbidden in dual_online D02.
+        self.batch_dir = self.root / "batch_d02_dd_chain_reject"
+        self.make_dual_batch()
+        rec = staged.begin_stage(self.batch_dir, MANIFEST_PATH, "D02", now_ts=self.now)
+        with self.assertRaises(staged.StagedError) as ctx:
+            staged.add_stage_part(self.batch_dir, MANIFEST_PATH, rec["stage_id"], {"id": "A1", "kind": "phase", "role": "A"}, {}, now_ts=self.now)
+        self.assertIn("CHAIN_NOT_ALLOWED_IN_DUAL_ONLINE", str(ctx.exception))
+
+    def test_d04_120s_part_manifest_and_9_level_resume_decision(self):
+        self.make_dual_batch()
+        lock_root = self.root / "locks_d04"
+        # P8: blank new stage -> RUN_A.
+        p8 = staged.d04_resume_decision(self.batch_dir, MANIFEST_PATH, lock_root=lock_root)
+        self.assertEqual((p8["priority"], p8["action"]), (8, "RUN_A"))
+        parts, endpoints = self.d04_parts(coverage_a=self.d04_coverage(120), coverage_b=self.d04_coverage(120), lock_override={"A": {"window_s": 120}, "B": {"window_s": 120}})
+        rec = staged.begin_stage(self.batch_dir, MANIFEST_PATH, "D04", now_ts=self.now)
+        part_a = parts[0]
+        added_a = staged.add_stage_part(self.batch_dir, MANIFEST_PATH, rec["stage_id"], {k: v for k, v in part_a.items() if k != "files"}, part_a["files"], now_ts=self.now)
+        self.assertTrue((self.batch_dir / "stages" / rec["stage_id"] / added_a["part_manifest_path"]).is_file())
+        # P7: only A valid -> RUN_B.
+        p7 = staged.d04_resume_decision(self.batch_dir, MANIFEST_PATH, lock_root=lock_root)
+        self.assertEqual((p7["priority"], p7["action"]), (7, "RUN_B"))
+        # P4: unregistered half-archived B dir -> HALF_ARCHIVED.
+        half_b = self.batch_dir / "stages" / rec["stage_id"] / "evidence" / "device-B"
+        half_b.mkdir(parents=True, exist_ok=True)
+        (half_b / "partial.txt").write_text("partial", encoding="utf8")
+        p4 = staged.d04_resume_decision(self.batch_dir, MANIFEST_PATH, lock_root=lock_root)
+        self.assertEqual((p4["priority"], p4["action"]), (4, "HALF_ARCHIVED"))
+        shutil.rmtree(half_b)
+        # P3: tamper A file -> INVALID_EVIDENCE.
+        a_res = self.batch_dir / "stages" / rec["stage_id"] / "evidence" / "device-A" / "native-snapshot.ndjson"
+        orig = a_res.read_bytes()
+        a_res.write_bytes(orig + b"tamper\n")
+        p3 = staged.d04_resume_decision(self.batch_dir, MANIFEST_PATH, lock_root=lock_root)
+        self.assertEqual((p3["priority"], p3["action"]), (3, "INVALID_EVIDENCE"))
+        a_res.write_bytes(orig)
+        # P2: pending restore -> RESTORE_REQUIRED.
+        staged.mark_device_restore_pending(lock_root, "PHONE-B", self.batch_dir.name, rec["stage_id"], "pending", now_ts=self.now)
+        p2 = staged.d04_resume_decision(self.batch_dir, MANIFEST_PATH, lock_root=lock_root)
+        self.assertEqual((p2["priority"], p2["action"]), (2, "RESTORE_REQUIRED"))
+        staged.mark_device_restore_complete(lock_root, "PHONE-B", self.batch_dir.name, rec["stage_id"], now_ts=self.now)
+        # P1: active lock with alive process -> BLOCKED_ENV.
+        staged.acquire_device_lock(self.batch_dir, "A", "PHONE-A", "real_device", rec["stage_id"], lock_root=lock_root, pid=9999, now_ts=self.now)
+        p1 = staged.d04_resume_decision(self.batch_dir, MANIFEST_PATH, lock_root=lock_root, active_pid_checker=lambda *_: True)
+        self.assertEqual((p1["priority"], p1["action"]), (1, "BLOCKED_ENV"))
+        staged.release_device_lock(self.batch_dir, "PHONE-A", rec["stage_id"], lock_root=lock_root, now_ts=self.now)
+        # P6: add valid B -> READY_TO_COMPLETE -> complete PASS -> P9 ALREADY_PASSED.
+        part_b = parts[1]
+        staged.add_stage_part(self.batch_dir, MANIFEST_PATH, rec["stage_id"], {k: v for k, v in part_b.items() if k != "files"}, part_b["files"], now_ts=self.now)
+        p6 = staged.d04_resume_decision(self.batch_dir, MANIFEST_PATH, lock_root=lock_root)
+        self.assertEqual((p6["priority"], p6["action"]), (6, "READY_TO_COMPLETE"))
+        meta = self.base_meta(build={"candidate_commit": COMMIT, "test_build": TEST_BUILD}, device_endpoints=endpoints, recovery=self.recovery(endpoints))
+        done = staged.complete_stage(self.batch_dir, MANIFEST_PATH, rec["stage_id"], meta, now_ts=self.now)
+        self.assertEqual(done["status"], "PASS")
+        p9 = staged.d04_resume_decision(self.batch_dir, MANIFEST_PATH, lock_root=lock_root)
+        self.assertEqual((p9["priority"], p9["action"]), (9, "ALREADY_PASSED"))
+
+    def test_restore_stage_transaction_and_device_fast_report(self):
+        self.make_dual_batch(mode="Quick")
+        lock_root = self.root / "locks_tx"
+        rec = staged.begin_stage(self.batch_dir, MANIFEST_PATH, "D03", now_ts=self.now)
+        baseline_dir = self.root / "baseline"
+        baseline_dir.mkdir()
+        bfile = baseline_dir / "state-A.json"
+        bfile.write_text('{"role":"A","serial":"PHONE-A"}', encoding="utf8")
+        # Live PID holding lock must block recovery.
+        staged.acquire_device_lock(self.batch_dir, "A", "PHONE-A", "real_device", rec["stage_id"], lock_root=lock_root, pid=4321, now_ts=self.now)
+        with self.assertRaises(staged.DeviceLockError):
+            staged.restore_stage_transaction(
+                self.batch_dir, MANIFEST_PATH, rec["stage_id"], "A", "PHONE-A", baseline_dir,
+                lock_root=lock_root, pid=4321, active_pid_checker=lambda *_: True, now_ts=self.now,
+            )
+        # Dead caller PID must not override live lock holder PID.
+        with self.assertRaises(staged.DeviceLockError):
+            staged.restore_stage_transaction(
+                self.batch_dir, MANIFEST_PATH, rec["stage_id"], "A", "PHONE-A", baseline_dir,
+                lock_root=lock_root, pid=9999,
+                active_pid_checker=lambda p, *_: int(p) == 4321,
+                now_ts=self.now,
+            )
+        # prepare_only validates preconditions without closing open attempt or writing restore event.
+        prep = staged.restore_stage_transaction(
+            self.batch_dir, MANIFEST_PATH, rec["stage_id"], "A", "PHONE-A", baseline_dir,
+            lock_root=lock_root, pid=4321, active_pid_checker=lambda *_: False,
+            expected_baseline_sha256=staged.sha256_file(bfile), prepare_only=True, now_ts=self.now,
+        )
+        self.assertTrue(prep["ok"])
+        self.assertTrue(prep["prepared"])
+        open_stage = staged.load_json(self.batch_dir / "stages" / rec["stage_id"] / "stage.json")
+        self.assertEqual(open_stage["status"], "IN_PROGRESS")
+        # Dead PID allows controlled recovery, closes interrupted attempt with separated lifecycle/verdict.
+        res = staged.restore_stage_transaction(
+            self.batch_dir, MANIFEST_PATH, rec["stage_id"], "A", "PHONE-A", baseline_dir,
+            lock_root=lock_root, pid=4321, active_pid_checker=lambda *_: False,
+            expected_baseline_sha256=staged.sha256_file(bfile), restore_ok=True, now_ts=self.now,
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["lifecycle_state"], "INTERRUPTED")
+        stage_json = staged.load_json(self.batch_dir / "stages" / rec["stage_id"] / "stage.json")
+        self.assertEqual(stage_json["lifecycle_state"], "INTERRUPTED")
+        self.assertEqual(stage_json["status"], "BLOCKED_ENV")
+        # DeviceFast diagnostic report is always release_eligible=False.
+        df_report, df_code = staged.aggregate_device_fast(self.batch_dir, MANIFEST_PATH, now_ts=self.now)
+        self.assertFalse(df_report["release_eligible"])
+        self.assertEqual(df_code, 2)
+        self.assertTrue((self.batch_dir / "reports" / "device-fast-diagnostic.json").is_file())
+        self.assertTrue((self.batch_dir / "reports" / "device-fast-diagnostic.md").is_file())
+
+    def test_d02_dual_direct_rejects_serial_mismatch(self):
+        self.make_dual_batch()
+        bad = self.submit_d02_direct(evidence_override=lambda ev: ev["identity"].update({"serial_a": "OTHER-A"}))
+        self.assertEqual(bad["status"], "INVALID_EVIDENCE")
+        self.assertIn("D02_SERIAL_MISMATCH", {i["code"] for i in bad["issues"]})
+
+
 if __name__ == "__main__":
     unittest.main()

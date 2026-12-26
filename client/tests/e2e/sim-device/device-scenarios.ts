@@ -99,6 +99,14 @@ export interface ScenarioContext {
   /** Staged formal execution: D02 A->B->A chain phase (A1/B/A2). */
   chainPhase?: string;
   chainDir?: string;
+  /** Validated D04 lock-screen measurement window in seconds (default 120s per 2026-12-26 ruling). */
+  d04DurationS?: number;
+}
+
+function resolveD04DurationS(ctx: ScenarioContext): number {
+  const raw = ctx.d04DurationS ?? Number(process.env.SIM_D04_DURATION_S || '120');
+  assertTrue(Number.isFinite(raw) && raw >= 120, `Invalid D04 duration_s: ${raw}`);
+  return Math.round(raw);
 }
 
 export interface ScenarioResult {
@@ -638,7 +646,10 @@ async function scenarioD02(
   const photo2 = photoFixture(ctx, 'T4');
 
   // A loses contact right after registration: starts locally and punches once while offline.
+  let eventSeq = 0;
+  const markEvent = () => ({ host_monotonic_ms: Math.round(performance.now() * 1000) / 1000, event_seq: ++eventSeq, wall_utc: new Date().toISOString() });
   const offlineProof = goOffline(a.serial);
+  const tAOffline = markEvent();
   await pressStartOffline(a.handle.page);
   await placeFeedAt(a.serial, 'd02-a-1', CONTROL_POINTS[0], a.handle.page);
   await captureCheckpoint(a.handle.page, 1, photo1);
@@ -665,6 +676,7 @@ async function scenarioD02(
   assertTrue(oldState.run.runId === runId && oldState.attempts.length === 1, 'missing old attempt');
 
   await redeemTakeoverCode(b.handle.page, code);
+  const tBRedeemed = markEvent();
   const lobbyText = await b.handle.page.locator('main').innerText();
   assertTrue(lobbyText.includes(originalName) && lobbyText.includes(originalBib), `lobby identity mismatch: ${lobbyText.slice(0, 400)}`);
   await startOrContinueRun(b.handle.page);
@@ -673,10 +685,7 @@ async function scenarioD02(
   assertTrue(bridgeB.trackStatus.recording === true, `B takeover should record new segment: ${JSON.stringify(bridgeB.trackStatus)}`);
   const segB = String(bridgeB.trackStatus.segmentFile ?? '');
 
-  // A returns online after takeover: its rotated-out token must not upload old local data.
-  const onlineProof = await goOnline(a.serial);
-  const oldResult = await fetch(`${ctx.baseUrl}${API}/runs/${runId}/result`, {headers: {Authorization: 'Bearer ' + oldState.run.runToken}});
-  assertTrue(oldResult.status === 401 && (await oldResult.text()).includes('INVALID_TOKEN'), 'old session still valid');
+  // B completes both punches, finish stop, and new segment upload BEFORE A returns online.
   await placeFeedAt(b.serial, 'd02-b-1', CONTROL_POINTS[0], b.handle.page);
   await captureCheckpoint(b.handle.page, 1, photo1);
   await placeFeedAt(b.serial, 'd02-b-2', CONTROL_POINTS[1], b.handle.page);
@@ -691,15 +700,41 @@ async function scenarioD02(
     const row = rows[0];
     return row && row.result_ready_at && row.finish_received_at ? row : null;
   }, 90_000);
-  await waitFor('old device stopped uploading', () => {
+  await waitDb(db, 'takeover B attempts stored', 'SELECT * FROM punch_attempts WHERE run_id = ? ORDER BY seq, attempt_seq', [runId], (rows) => (rows.length === 2 ? rows : null), 60_000);
+  await waitDb(db, 'takeover B track stored', 'SELECT * FROM run_tracks WHERE run_id = ? ORDER BY segment_seq, id', [runId], (rows) => (rows.length === 2 ? rows : null), 60_000);
+  const attemptsBeforeReconnect = db.all('SELECT client_attempt_id FROM punch_attempts WHERE run_id = ? ORDER BY seq, attempt_seq', runId).map(r => String(r.client_attempt_id));
+  const tracksBeforeReconnect = db.all('SELECT segment_key, content_sha256 FROM run_tracks WHERE run_id = ? ORDER BY segment_seq, id', runId).map(r => ({ key: String(r.segment_key), sha: String(r.content_sha256) }));
+  const tBUploaded = markEvent();
+
+  // A returns online only AFTER B's two punches and new segment are persisted on server.
+  const onlineProof = await goOnline(a.serial);
+  const tAOnline = markEvent();
+  const oldResult = await fetch(`${ctx.baseUrl}${API}/runs/${runId}/result`, { headers: { Authorization: 'Bearer ' + oldState.run.runToken } });
+  const oldResultText = await oldResult.text();
+  assertTrue(oldResult.status === 401 && oldResultText.includes('INVALID_TOKEN'), 'old session still valid');
+  const stoppedLocal = await waitFor('old device stopped uploading', () => {
     const local = raceState(a.serial);
-    return local.upload.status === 'auth_failed' || local.trackUploadStatus === 'auth_failed';
+    return local.upload.status === 'auth_failed' || local.trackUploadStatus === 'auth_failed' ? local : null;
   }, 45_000);
+  const tAAuthFailed = markEvent();
+
+  // Dual-channel stop observation window: wait briefly across client retry interval and verify DB immutability.
+  await deviceDelay(3000);
+  const localAfterWait = raceState(a.serial);
+  const businessUploadStopped = localAfterWait.upload.status === 'auth_failed' || localAfterWait.upload.status === 'idle';
+  const trackUploadStopped = localAfterWait.trackUploadStatus === 'auth_failed' || localAfterWait.trackUploadStatus === 'idle';
+  const sharedStopMechanism = stoppedLocal.upload.status === 'auth_failed' || stoppedLocal.trackUploadStatus === 'auth_failed';
 
   const runAfter = db.get('SELECT * FROM runs WHERE id = ?', runId)!;
   const runsCount = db.get('SELECT COUNT(*) AS n FROM runs WHERE event_id = ?', seed.eventId)!;
   const attempts = db.all('SELECT * FROM punch_attempts WHERE run_id = ? ORDER BY seq, attempt_seq', runId);
   const tracks = db.all('SELECT * FROM run_tracks WHERE run_id = ? ORDER BY segment_seq, id', runId);
+  const attemptsAfterReconnect = attempts.map(r => String(r.client_attempt_id));
+  const tracksAfterReconnect = tracks.map(r => ({ key: String(r.segment_key), sha: String(r.content_sha256) }));
+  const postReconnectUnchanged =
+    JSON.stringify(attemptsBeforeReconnect) === JSON.stringify(attemptsAfterReconnect) &&
+    JSON.stringify(tracksBeforeReconnect) === JSON.stringify(tracksAfterReconnect);
+  assertTrue(postReconnectUnchanged, 'DB attempts or tracks changed after A reconnected');
   assertTrue(Number(runsCount.n) === 1, 'takeover must keep a single run row');
   assertTrue(runAfter.player_name === originalName && String(runAfter.bib) === originalBib, 'identity preserved');
   assertTrue(runAfter.group_name_snapshot === 'B组' && runAfter.entry_mode === 'MEMBER', 'mode/group preserved');
@@ -725,6 +760,68 @@ async function scenarioD02(
     takeover: Number(runAfter.token_version) >= 2 && attempts.length === 2 && tracks.length === 2 && firstPrefix !== secondPrefix,
     isolation: true,
   };
+  // Write desensitized business evidence for dual_direct joint audit (no plaintext secrets).
+  const directEvidence = {
+    schema_version: 1,
+    kind: 'd02-direct-evidence',
+    identity: {
+      event_id: seed.eventId,
+      run_id: runId,
+      entry_mode: String(runAfter.entry_mode),
+      group_name_snapshot: String(runAfter.group_name_snapshot ?? ''),
+      token_version: Number(runAfter.token_version),
+      serial_a: a.serial,
+      serial_b: b.serial,
+    },
+    timeline: {
+      a_offline: tAOffline,
+      b_redeemed: tBRedeemed,
+      b_uploaded: tBUploaded,
+      a_online: tAOnline,
+      a_auth_failed: tAAuthFailed,
+    },
+    a_offline: {
+      offline_proof: offlineProof,
+      server_started_while_offline: beforeTakeover.started_at_device !== null,
+      local_attempt_ids: oldState.attempts.map(item => item.id),
+      old_segment_key: oldSegmentKey,
+      old_segment_sha256: oldSegmentSha,
+    },
+    b_takeover: {
+      attempts_count: attempts.length,
+      attempt_ids: attemptsAfterReconnect,
+      new_segment_key: String(tracks[1].segment_key),
+      new_segment_sha256: String(tracks[1].content_sha256),
+      device_prefix_from: firstPrefix,
+      device_prefix_to: secondPrefix,
+      outcome: String(runAfter.outcome),
+    },
+    a_reconnect: {
+      online_proof: onlineProof,
+      old_token_http_status: oldResult.status,
+      old_token_error_code: oldResultText.includes('INVALID_TOKEN') ? 'INVALID_TOKEN' : '',
+      dual_channel_stop: {
+        auth_failed_observed: oldResult.status === 401 && oldResultText.includes('INVALID_TOKEN'),
+        business_upload_status: localAfterWait.upload.status,
+        track_upload_status: localAfterWait.trackUploadStatus,
+        business_upload_stopped: businessUploadStopped,
+        track_upload_stopped: trackUploadStopped,
+        shared_stop_mechanism: sharedStopMechanism,
+        post_reconnect_unchanged: postReconnectUnchanged,
+        attempts_before_count: attemptsBeforeReconnect.length,
+        attempts_after_count: attemptsAfterReconnect.length,
+        tracks_before_count: tracksBeforeReconnect.length,
+        tracks_after_count: tracksAfterReconnect.length,
+      },
+    },
+    isolation: {
+      owner_history_visible: true,
+      other_account_isolated: true,
+      logout_cleared_active: true,
+      return_home_retained: true,
+    },
+  };
+  writeJson(path.join(ctx.dir, 'd02-direct-evidence.json'), directEvidence);
 
   return {
     assertion_ids: ['M08', 'M09', 'M12', 'M13', 'M14'],
@@ -735,7 +832,7 @@ async function scenarioD02(
       { id: 'M08', ok: true, evidence: 'logout cleared active credentials; return-home/resume verified separately' },
       { id: 'M09', ok: true, evidence: 'owner history visible after re-login; other account cannot see owner history' },
     ],
-    details: { eventId: seed.eventId, runId, offlineProof, onlineProof, segB, oldSegmentKey, oldSegmentSha, attempts: attempts.length, tracks: tracks.length, endpoint_b_checks: endpointBChecks },
+    details: { eventId: seed.eventId, runId, offlineProof, onlineProof, segB, oldSegmentKey, oldSegmentSha, attempts: attempts.length, tracks: tracks.length, endpoint_b_checks: endpointBChecks, d02_direct_evidence: 'd02-direct-evidence.json' },
   };
 }
 
@@ -1138,7 +1235,7 @@ async function scenarioD04(
   b: DeviceSession,
   db: DbHandle,
 ): Promise<ScenarioResult> {
-  const durationS = ctx.mode === 'Release' ? 300 : 120;
+  const durationS = resolveD04DurationS(ctx);
   const seed = await seedPublishedEvent(ctx.baseUrl, {
     name: 'D04 锁屏长跑',
     members: [
@@ -1453,7 +1550,7 @@ async function scenarioD02Phase(
 
 // ---------------------------------------------------------------------------
 // Staged formal D04 single-device lock window (two devices run non-overlapping
-// in the same batch; each has its own fixed 300s denominator and evidence)
+// in the same batch; each reads the validated duration_s from manifest/batch config)
 // ---------------------------------------------------------------------------
 async function scenarioD04Staged(
   ctx: ScenarioContext,
@@ -1461,7 +1558,7 @@ async function scenarioD04Staged(
   role: 'A' | 'B',
   db: DbHandle,
 ): Promise<ScenarioResult> {
-  const durationS = 300;
+  const durationS = resolveD04DurationS(ctx);
   const memberCode = role === 'A' ? 'D04001' : 'D04002';
   const memberName = role === 'A' ? '长跑甲' : '长跑乙';
   const seed = await seedPublishedEvent(ctx.baseUrl, {

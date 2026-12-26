@@ -11,6 +11,7 @@ function Get-SimBatterySnapshot {
         wireless_powered = $null
         status = $null
         level = $null
+        updates_stopped = ($res.StdOut -match 'UPDATES STOPPED')
         raw = $res.StdOut.Trim()
     }
     foreach ($line in ($res.StdOut -split "`n")) {
