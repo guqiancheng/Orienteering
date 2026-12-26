@@ -25,6 +25,7 @@
   12. `V2-ATHLETE-TRACK-REALMAP` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-realmap` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-realmap/Orienteering` 仍存在，归属及清理由主控台复核。
   13. `V2-APP-BATTERY-PROMPT` R1 — 已注销 Git 工作树、分支 `codex/v2-app-battery-prompt` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-app-battery-prompt/Orienteering` 因 Windows 长路径残留，归属及清理由主控台复核。
   40. `FIX-SIM-DEVICE-D01-D04-D06` R2 — 已注销 Git worktree、分支 `codex/fix-sim-device-d01-d04-d06` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/fix-sim-device-d01-d04-d06/Orienteering` 因 Windows 权限占用残留，归属及清理由主控台复核（`#39 FIX-ACCEPTANCE-PC-GATES` worktree 与分支已完整清理）。
+  41. `V2-ZERO-TOUCH-CORE` R2 — worktree `C:/Users/Administrator/.codex/worktrees/v2-zero-touch-core/Orienteering`（HEAD `c48a9ce`，clean）、分支 `codex/v2-zero-touch-core`、收件箱 `docs/reviews/inbox/`（R1/R2 报告，忽略目录），已快速合入 master（`0b6c8fa`），清理延后。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
