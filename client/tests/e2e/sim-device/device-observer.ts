@@ -440,6 +440,7 @@ export async function waitFor<T>(
       const value = await probe();
       if (value) return value;
     } catch (error) {
+      if (error instanceof EvidenceError) throw error;
       lastError = error instanceof Error ? error.message : String(error);
     }
     await deviceDelay(intervalMs);

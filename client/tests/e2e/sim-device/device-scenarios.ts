@@ -12,10 +12,15 @@ import { gzipSync } from 'node:zlib';
 import type { DeviceHandle } from './cdp.ts';
 import {
   adbArgs,
+  checkedPid,
+  revokeSimLocation,
   removeRecentTask,
   resolveAdb,
   deviceDelay,
   getPid,
+  grantRuntimePermissions,
+  SIM_PERMISSIONS,
+  LOCATION_PACKAGE,
   launchSimApp,
   resetTestApps,
   shell,
@@ -141,9 +146,56 @@ function meters(a: Point, b: Point): number {
   return Math.hypot((a.lat - b.lat) * 110540, (a.lng - b.lng) * 111320 * Math.cos(a.lat * Math.PI / 180));
 }
 
-async function placeFeedAt(serial: string, id: string, point: Point, page: Page): Promise<void> {
+async function startAuthorizedRace({ serial, page }: DeviceHandle): Promise<void> {
+  // pm clear can invalidate grants observed immediately after reset.
+  grantRuntimePermissions(serial, SIM_PACKAGE, SIM_PERMISSIONS);
+  const permissions = await page.evaluate(() => {
+    const { NativeGps } = (window as unknown as { Capacitor: { Plugins: {
+      NativeGps: { getProviderStatus(): Promise<Record<string, boolean>> };
+    } } }).Capacitor.Plugins;
+    return NativeGps.getProviderStatus();
+  });
+  assertTrue(permissions.hasFinePermission && permissions.hasCoarsePermission && permissions.hasNotificationPermission,
+    'Race permission baseline: ' + JSON.stringify(permissions));
+  await startOrContinueRun(page);
+}
+
+interface ReconnectDetail {
+  role: DeviceHandle['role'];
+  control: string;
+  count: number;
+  checks?: { originalPid: number; reconnectedPid: number; expectedRunId: number; runId: number; foreground: boolean; racePage: boolean };
+}
+
+async function placeFeedAt(serial: string, id: string, point: Point, page: Page,
+  race?: { device: DeviceSession; runId: number; diagnostics: ReconnectDetail[] }): Promise<void> {
   const start = startLocationFeed(serial, controlFeedConfig(id, point));
+  const detail: ReconnectDetail | undefined = race && { role: race.device.role, control: id, count: 0 };
+  if (race && detail) race.diagnostics.push(detail);
   await waitFor('device location at ' + id, async () => {
+    if (race && detail && (page.isClosed() || !race.device.handle.browser.isConnected())) {
+      const session = race.device;
+      if (detail.count || getPid(serial, SIM_PACKAGE) !== session.handle.pid) {
+        throw new EvidenceError('D01 WebView continuity lost at ' + id);
+      }
+      const foreground = shell(serial, "dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -3");
+      const inForeground = foreground.includes(SIM_PACKAGE + '/');
+      if (!inForeground) throw new EvidenceError('D01 SIM left foreground at ' + id);
+      detail.count++;
+      const next = await openSimDevice(session.role, session.handle.pid);
+      const runId = raceState(serial).run.runId;
+      const racePage = next.page.url().endsWith('/race');
+      if (runId !== race.runId || !racePage || next.pid !== session.handle.pid) {
+        throw new EvidenceError('D01 race changed at ' + id);
+      }
+      detail.checks = {
+        originalPid: session.handle.pid, reconnectedPid: next.pid, expectedRunId: race.runId,
+        runId, foreground: inForeground, racePage,
+      };
+      await session.handle.close();
+      session.handle = next;
+      page = next.page;
+    }
     const { fixes } = (await readBridge(page)).locationReadout;
     return fixes?.some(fix => fix.provider === 'gps' && fix.isMock === true && Number(fix.ageMs) < 3500 &&
       Number(fix.elapsedRealtimeNanos) >= start.startElapsedMs * 1e6 &&
@@ -302,8 +354,8 @@ async function uploadDeviceSegment(
 // a failure or reconnect cannot leave an open WebSocket keeping Node alive.
 const openHandles: DeviceHandle[] = [];
 
-async function openSimDevice(role: 'A' | 'B'): Promise<DeviceHandle> {
-  const handle = await connectSimDevice(role);
+async function openSimDevice(role: 'A' | 'B', expectedPid?: number): Promise<DeviceHandle> {
+  const handle = await connectSimDevice(role, expectedPid);
   openHandles.push(handle);
   return handle;
 }
@@ -434,8 +486,8 @@ async function scenarioD01(
   assertTrue(runA.player_name === '队员甲' && runA.group_name_snapshot === 'A组', 'member identity/group snapshot');
   assertTrue(runB.player_name === '轻量乙' && !runB.group_name_snapshot, 'lightweight snapshot');
 
-  await startOrContinueRun(a.handle.page);
-  await startOrContinueRun(b.handle.page);
+  await startAuthorizedRace(a.handle);
+  await startAuthorizedRace(b.handle);
   await deviceDelay(1500);
 
   const bridgeA = await readBridge(a.handle.page);
@@ -459,12 +511,18 @@ async function scenarioD01(
 
   const photoA = photoFixture(ctx, 'A7');
   const photoB = photoFixture(ctx, 'T4');
+  const reconnects: ReconnectDetail[] = [];
   for (const seq of [1, 2]) {
     const point = CONTROL_POINTS[seq - 1];
-    await placeFeedAt(a.serial, `d01-a-${seq}`, point, a.handle.page);
-    await captureCheckpoint(a.handle.page, seq, seq === 1 ? photoA : photoB);
-    await placeFeedAt(b.serial, `d01-b-${seq}`, point, b.handle.page);
-    await captureCheckpoint(b.handle.page, seq, seq === 1 ? photoA : photoB);
+    // Walk together so neither WebView waits idle for the other leg.
+    const arrivals = await Promise.allSettled([a, b].map(device =>
+      placeFeedAt(device.serial, `d01-${device.role.toLowerCase()}-${seq}`, point, device.handle.page, {
+        device, runId: Number(device.role === 'A' ? runA.id : runB.id), diagnostics: reconnects,
+      })));
+    for (const arrival of arrivals) if (arrival.status === 'rejected') throw arrival.reason;
+    for (const device of [a, b]) {
+      await captureCheckpoint(device.handle.page, seq, seq === 1 ? photoA : photoB);
+    }
   }
 
   assertTrue(readNativeTrackFiles(a.serial).some(file => file.name === path.basename(segA) && file.content.trim()), 'missing native member fixes');
@@ -542,6 +600,7 @@ async function scenarioD01(
     details: {
       endpoints: { A: endpointA, B: endpointB, real_b_install_verified: realBInstallVerified },
       endpoint_b_checks: endpointBChecks,
+      reconnects,
       leaderboard: board.entries, notificationId: 21586, eventEnd: ended,
       eventId: seed.eventId,
       runA: finalA,
@@ -1053,6 +1112,26 @@ async function analyzeD04Coverage(
 // ---------------------------------------------------------------------------
 // D04 long lock-screen dual-device track recording (Quick 120s / Release 300s)
 // ---------------------------------------------------------------------------
+// Each preceding scenario restores its own snapshot after the one-time preflight.
+// Reapply the existing test-package policy under the D04 restore journal.
+function prepareD04Lock(dir: string, { serial, role }: DeviceSession): void {
+  const state = JSON.parse(readFileSync(path.join(dir, `state-${role}.json`), 'utf8').replace(/^\uFEFF/, ''));
+  const vip = state.ssru_vip;
+  if (state.serial !== serial || state.role !== role || typeof vip?.supported !== 'boolean') {
+    throw new EvidenceError('Missing D04 SSRU baseline for ' + role);
+  }
+  if (!vip.supported) return;
+  if (!vip.parse_ok || typeof vip.sim !== 'boolean' || typeof vip.location !== 'boolean') {
+    throw new EvidenceError('Unknown D04 SSRU baseline for ' + role);
+  }
+  const results = [SIM_PACKAGE, LOCATION_PACKAGE].map(pkg => {
+    const response = shell(serial, `cmd ssru set-vip 0 ${pkg} true`);
+    if (!response.includes('VIP status set to true')) throw new EvidenceError('SSRU failed for ' + pkg);
+    return { pkg, response };
+  });
+  writeJson(path.join(dir, `ssru-before-lock-${role}.json`), { serial, role, results });
+}
+
 async function scenarioD04(
   ctx: ScenarioContext,
   a: DeviceSession,
@@ -1076,7 +1155,7 @@ async function scenarioD04(
   await b.handle.page.getByRole('button', { name: '扫码参赛', exact: true }).click();
   await b.handle.page.waitForURL(/\/join$/, { timeout: 20_000 });
   await joinMemberFromCurrentSession(b.handle.page, seed.joinCode);
-  await Promise.all([startOrContinueRun(a.handle.page), startOrContinueRun(b.handle.page)]);
+  await Promise.all([startAuthorizedRace(a.handle), startAuthorizedRace(b.handle)]);
 
   const routeA = buildD04Route('A', durationS);
   const routeB = buildD04Route('B', durationS);
@@ -1099,6 +1178,7 @@ async function scenarioD04(
   const snapshots: Record<'A' | 'B', Array<{ name: string; content: string }>> = { A: [], B: [] };
   const segmentManifests: Record<'A' | 'B', Array<Record<string, unknown>>> = { A: [], B: [] };
   for (const device of [a, b]) {
+    prepareD04Lock(ctx.dir, device);
     recordD04Snapshot(ctx.dir, device, runIds[device.role], 'before-lock', segmentManifests[device.role], snapshots[device.role]);
   }
   for (const {serial} of [a,b]) shell(serial, 'dumpsys battery unplug');
@@ -1392,7 +1472,7 @@ async function scenarioD04Staged(
   await device.handle.page.getByRole('button', { name: '扫码参赛', exact: true }).click();
   await device.handle.page.waitForURL(/\/join$/, { timeout: 20_000 });
   await joinMemberFromCurrentSession(device.handle.page, seed.joinCode);
-  await startOrContinueRun(device.handle.page);
+  await startAuthorizedRace(device.handle);
   const route = buildD04Route(role, durationS);
   for (const seq of [1, 2]) {
     const photo = photoFixture(ctx, seq === 1 ? 'A7' : 'T4');
@@ -1407,6 +1487,7 @@ async function scenarioD04Staged(
   assertTrue(runId > 0, 'D04 device/run identity');
   const snapshots: Array<{ name: string; content: string }> = [];
   const segmentManifest: Array<Record<string, unknown>> = [];
+  prepareD04Lock(ctx.dir, device);
   recordD04Snapshot(ctx.dir, device, runId, 'before-lock', segmentManifest, snapshots);
   shell(device.serial, 'dumpsys battery unplug');
   shell(device.serial, 'input keyevent KEYCODE_SLEEP');
@@ -1954,6 +2035,7 @@ async function scenarioD06(
     b.handle = bReused;
     a.handle = bReused;
   }
+  grantRuntimePermissions(b.serial, SIM_PACKAGE, SIM_PERMISSIONS);
   const providerB = [];
   for (const permission of ['ACCESS_FINE_LOCATION', 'POST_NOTIFICATIONS']) {
     const coarseOnly = permission === 'ACCESS_FINE_LOCATION';
@@ -2029,7 +2111,7 @@ async function scenarioD06(
   await bFresh.page.getByRole('button', { name: '扫码参赛', exact: true }).click();
   await bFresh.page.waitForURL(/\/join$/, { timeout: 20_000 });
   await joinMemberFromCurrentSession(bFresh.page, seedRace.joinCode);
-  await startOrContinueRun(bFresh.page);
+  await startAuthorizedRace(bFresh);
   startLocationFeed(b.serial, {
     id: 'd06-recover',
     lat: 40.0,
@@ -2050,11 +2132,25 @@ async function scenarioD06(
   assertTrue(Boolean(oldFileBefore && oldFileBefore.content.length > 0), 'old segment content before revoke');
   const oldShaBefore = hashText(oldFileBefore!.content);
 
-  shell(b.serial, `pm revoke ${SIM_PACKAGE} android.permission.ACCESS_FINE_LOCATION; pm revoke ${SIM_PACKAGE} android.permission.ACCESS_COARSE_LOCATION`);
-  await waitFor('process death after location revoke', () => getPid(b.serial, SIM_PACKAGE) === 0, 20_000, 300);
-  shell(b.serial, `pm grant ${SIM_PACKAGE} android.permission.ACCESS_COARSE_LOCATION`);
-  shell(b.serial, `pm grant ${SIM_PACKAGE} android.permission.ACCESS_FINE_LOCATION`);
-  sleepSync(600);
+  const pidBeforeRevoke = bFresh.pid;
+  try {
+    if (checkedPid(b.serial, SIM_PACKAGE) !== pidBeforeRevoke) throw new Error('Recording PID changed before revoke');
+    revokeSimLocation(b.serial);
+  } catch (error) {
+    throw new EvidenceError('F03 location revoke: ' + String(error));
+  }
+  const deadline = Date.now() + 20_000;
+  await waitFor('process death after location revoke', () => {
+    try {
+      const pid = checkedPid(b.serial, SIM_PACKAGE, Math.max(1, Math.min(5000, deadline - Date.now())));
+      if (Date.now() > deadline) throw new Error('Process query exceeded deadline');
+      if (pid !== null && pid !== pidBeforeRevoke) throw new Error('Unexpected replacement process');
+      return pid === null;
+    } catch (error) {
+      throw new EvidenceError('F03 process exit: ' + String(error));
+    }
+  }, 20_000, 300);
+  grantRuntimePermissions(b.serial, SIM_PACKAGE, SIM_PERMISSIONS);
   const pidRecovered = launchSimApp(b.serial);
   await deviceDelay(1500);
   await bFresh.close();
@@ -2084,7 +2180,7 @@ async function scenarioD06(
       { id: 'F16', ok: true, evidence: `training outcome ${trainingRow.outcome}, tracks ${trainingTracks.length}` },
       { id: 'F17', ok: true, evidence: `formal state_version ${stateVersionBefore}->${afterDetail.state_version} unchanged; base image untouched` },
     ],
-    details: { eventId: seed.eventId, trainingRunId: trainingRow.id, outcome: trainingRow.outcome, segTraining, requestedUrls: requestedUrlsA.length, media, providerB, oldSeg, newSeg, pidRecovered },
+    details: { eventId: seed.eventId, trainingRunId: trainingRow.id, outcome: trainingRow.outcome, segTraining, requestedUrls: requestedUrlsA.length, media, providerB, oldSeg, newSeg, pidBeforeRevoke, pidRecovered },
   };
 }
 
