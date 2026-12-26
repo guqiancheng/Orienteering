@@ -2548,6 +2548,355 @@ $kNull = Get-SimKeyguardState -Serial 'SER1'
         for arg_list in calls:
             self.assertIn("'--no-daemon'", arg_list, msg=arg_list)
 
+    def test_restore_output_dir_preserves_original_and_retries_transient_settings(self):
+        restoration_ps1 = str(self.REPO_ROOT / "scripts/sim-device/restoration.ps1").replace("'", "''")
+        with tempfile.TemporaryDirectory() as tmp:
+            orig_dir = Path(tmp) / "orig"
+            out_dir = Path(tmp) / "recovery"
+            journal = Path(tmp) / "pending-restore.json"
+            orig_dir.mkdir(parents=True, exist_ok=True)
+            sentinel = {"kind": "restore", "ok": False, "blockers": ["original_failure"]}
+            (orig_dir / "restore-A.json").write_text(json.dumps(sentinel), encoding="utf8")
+            (orig_dir / "restore-manifest.json").write_text(
+                json.dumps({"kind": "restore-manifest", "complete": False, "pending": [{"role": "A", "serial": "SERA"}]}),
+                encoding="utf8",
+            )
+            state_a = {
+                "kind": "device-state",
+                "role": "A",
+                "serial": "SERA",
+                "installed": {"com.orienteering.app.sim": True, "com.orienteering.sim.location": True},
+                "location_enabled": "true",
+                "permissions": {"sim": {}, "location": {}},
+                "appops": {
+                    "sim_mock_location": "default",
+                    "sim_schedule_exact_alarm": "default",
+                    "sim_run_any_in_background": "default",
+                    "location_mock_location": "allow",
+                    "location_run_any_in_background": "allow",
+                },
+                "deviceidle": {"sim": False, "location": True},
+                "ssru_vip": {"supported": True, "parse_ok": True, "sim": False, "location": False},
+                "notification_wake": "1",
+                "network": {"wifi_on": True, "airplane_mode_on": False, "mobile_data": False, "wlan_ip": "192.168.1.10", "active_network": "Active default network: 1"},
+                "power": {"awake": True, "keyguard_showing": False, "stay_on_while_plugged_in": "15", "battery": {"ac_powered": False, "usb_powered": True, "wireless_powered": False, "updates_stopped": False, "raw": ""}},
+                "adb_reverse": [],
+                "adb_forward": [],
+            }
+            (orig_dir / "state-A.json").write_text(json.dumps(state_a), encoding="utf8")
+            (orig_dir / "state-B.json").write_text(json.dumps({**state_a, "role": "B", "serial": "SERB"}), encoding="utf8")
+            orig_dir_ps = str(orig_dir).replace("'", "''")
+            out_dir_ps = str(out_dir).replace("'", "''")
+            journal_ps = str(journal).replace("'", "''")
+            ps = f"""
+. '{restoration_ps1}'
+$script:appopReads = 0
+$script:wakeReads = 0
+$script:wlReads = 0
+$script:vipReads = 0
+function Invoke-SimAdb {{ param([string[]]$Arguments, [string]$Serial='', [int]$TimeoutMs=120000, [switch]$AllowFail)
+    if ($Arguments[0] -eq 'get-state') {{ return [pscustomobject]@{{ ExitCode = 0; StdOut = 'device'; StdErr = ''; Output = 'device' }} }}
+    if ($Arguments[0] -eq 'forward' -or $Arguments[0] -eq 'reverse') {{ return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }} }}
+    return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }}
+}}
+function Invoke-SimAdbShell {{ param([string]$Serial, [string]$Command, [int]$TimeoutMs=60000, [switch]$AllowFail)
+    if ($Command -like '*pidof*') {{ return [pscustomobject]@{{ ExitCode = 0; StdOut = 'sim=location='; StdErr = ''; Output = 'sim=location=' }} }}
+    if ($Command -like 'pm clear*') {{ return [pscustomobject]@{{ ExitCode = 0; StdOut = 'Success'; StdErr = ''; Output = 'Success' }} }}
+    if ($Command -like 'dumpsys deviceidle whitelist') {{
+        $script:wlReads++
+        $out = if ($script:wlReads -le 2) {{ "user,com.orienteering.app.sim,1001`nuser,com.orienteering.sim.location,1002" }} else {{ "user,com.orienteering.sim.location,1002" }}
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = $out; StdErr = ''; Output = $out }}
+    }}
+    if ($Command -like 'settings get system wakeup_for_keyguard_notification*') {{
+        $script:wakeReads++
+        $v = if ($script:wakeReads -eq 1) {{ '0' }} else {{ '1' }}
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = $v; StdErr = ''; Output = $v }}
+    }}
+    if ($Command -like 'settings get global stay_on_while_plugged_in*') {{ return [pscustomobject]@{{ ExitCode = 0; StdOut = '15'; StdErr = ''; Output = '15' }} }}
+    if ($Command -like 'dumpsys location*') {{ return [pscustomobject]@{{ ExitCode = 0; StdOut = '0'; StdErr = ''; Output = '0' }} }}
+    if ($Command -like 'cmd location is-location-enabled*') {{ return [pscustomobject]@{{ ExitCode = 0; StdOut = 'true'; StdErr = ''; Output = 'true' }} }}
+    return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }}
+}}
+function Get-SimPermissionStates {{ param([string]$Serial, [string]$Package) return [ordered]@{{}} }}
+function Get-SimAppOpMode {{ param([string]$Serial, [string]$Package, [string]$Op)
+    if ($Package -eq 'com.orienteering.app.sim' -and $Op -eq 'RUN_ANY_IN_BACKGROUND') {{
+        $script:appopReads++
+        if ($script:appopReads -eq 1) {{ return 'allow' }}
+        return 'default'
+    }}
+    if ($Package -eq 'com.orienteering.sim.location') {{ return 'allow' }}
+    return 'default'
+}}
+function Get-SimSsruVipState {{ param([string]$Serial)
+    $script:vipReads++
+    if ($script:vipReads -eq 1) {{ return [ordered]@{{ supported = $true; parse_ok = $true; sim = $true; location = $false; raw = '' }} }}
+    return [ordered]@{{ supported = $true; parse_ok = $true; sim = $false; location = $false; raw = '' }}
+}}
+function Restore-SimBatteryRealPower {{ param([string]$Serial, $State) return [ordered]@{{ ok = $true; battery = @{{ usb_powered = $true; ac_powered = $false; wireless_powered = $false }} }} }}
+function Get-SimBatterySnapshot {{ param([string]$Serial) return [pscustomobject]@{{ usb_powered = $true; ac_powered = $false; wireless_powered = $false; updates_stopped = $false }} }}
+function Get-SimDevicePowerState {{ param([string]$Serial) return [pscustomobject]@{{ Awake = $true; DisplayState = 'ON'; KeyguardShowing = $false; Raw = '' }} }}
+function Get-SimKeyguardState {{ param([string]$Serial) return [pscustomobject]@{{ Showing = $false; InputRestricted = $false; Secure = $false; Raw = '' }} }}
+function Set-SimDeviceOnline {{ param([string]$Serial, $Snapshot) return [ordered]@{{ ok = $true; after = $Snapshot }} }}
+function Restore-SimStayOnWhilePluggedIn {{ param([string]$Serial, [string]$SavedValue) return [ordered]@{{ ok = $true; expected = $SavedValue; actual = $SavedValue }} }}
+function Restore-SimPowerState {{ param([string]$Serial, $State, [switch]$AttemptUnlock, [switch]$SkipBatteryReset, [switch]$SkipStayOnRestore) return [ordered]@{{ ok = $true; steps = @(); blockers = @() }} }}
+function Get-SimAdbReverseEntries {{ param([string]$Serial) return @() }}
+
+$pair = @([pscustomobject]@{{ Role = 'A'; Serial = 'SERA' }}, [pscustomobject]@{{ Role = 'B'; Serial = 'SERB' }})
+$res = Restore-SimPair '{orig_dir_ps}' $pair '{journal_ps}' -OutputDir '{out_dir_ps}'
+[ordered]@{{
+    complete = $res.complete
+    targets_complete = $res.targets_complete
+    appop_reads = $script:appopReads
+    wake_reads = $script:wakeReads
+    vip_reads = $script:vipReads
+    wl_reads = $script:wlReads
+}} | ConvertTo-Json -Compress
+"""
+            code, out, err = self._run_ps(ps)
+            self.assertEqual(code, 0, msg=err)
+            data = json.loads(out)
+            self.assertTrue(data["complete"])
+            self.assertTrue(data["targets_complete"])
+            self.assertGreaterEqual(data["appop_reads"], 2)
+            self.assertGreaterEqual(data["wake_reads"], 2)
+            self.assertGreaterEqual(data["vip_reads"], 2)
+            self.assertGreaterEqual(data["wl_reads"], 3)
+            # Original forensic artifacts must remain untouched.
+            orig_ra = json.loads((orig_dir / "restore-A.json").read_text(encoding="utf8"))
+            self.assertFalse(orig_ra["ok"])
+            self.assertEqual(orig_ra["blockers"], ["original_failure"])
+            orig_mf = json.loads((orig_dir / "restore-manifest.json").read_text(encoding="utf8"))
+            self.assertFalse(orig_mf["complete"])
+            # Recovery directory and journal reflect completion.
+            rec_mf = json.loads((out_dir / "restore-manifest.json").read_text(encoding="utf8"))
+            self.assertTrue(rec_mf["complete"])
+            self.assertTrue((out_dir / "restore-A.json").is_file())
+            self.assertTrue((out_dir / "restore-B.json").is_file())
+            j_mf = json.loads(journal.read_text(encoding="utf8"))
+            self.assertTrue(j_mf["complete"])
+
+            # Persistent mismatch must still fail closed after bounded retries.
+            ps_fail = f"""
+. '{restoration_ps1}'
+$script:appopCalls = 0
+function Invoke-SimAdbShell {{ param([string]$Serial, [string]$Command, [int]$TimeoutMs=60000, [switch]$AllowFail)
+    return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }}
+}}
+function Get-SimAppOpMode {{ param([string]$Serial, [string]$Package, [string]$Op)
+    $script:appopCalls++
+    return 'allow'
+}}
+$res = @(Restore-SimAppOps -Serial 'SERA' -SavedAppOps ([pscustomobject]@{{ sim_run_any_in_background = 'default' }}))
+[ordered]@{{ ok = $res[0].ok; calls = $script:appopCalls; expected = $res[0].expected; actual = $res[0].actual }} | ConvertTo-Json -Compress
+"""
+            fcode, fout, ferr = self._run_ps(ps_fail)
+            self.assertEqual(fcode, 0, msg=ferr)
+            fdata = json.loads(fout)
+            self.assertFalse(fdata["ok"])
+            self.assertEqual(fdata["calls"], 3)
+
+        # Verify run_sim_device.ps1 releases pending recovery locks, preserves original artifacts,
+        # and propagates structured restore failure details.
+        runner_text = (self.REPO_ROOT / "scripts/run_sim_device.ps1").read_text(encoding="utf8")
+        self.assertIn("$pendLeases = @()", runner_text)
+        self.assertIn("foreach ($pendLease in $pendLeases)", runner_text)
+        self.assertIn("-OutputDir $recoveryOutDir", runner_text)
+        self.assertIn("$summary['restore_targets_complete']", runner_text)
+        self.assertIn("$summary['restore_failed_targets']", runner_text)
+        self.assertIn("$summary['restore_pending']", runner_text)
+        self.assertIn("Original device state not restored ($failDetails)", runner_text)
+
+    def test_hyperos4_no_secure_field_uses_readonly_fallback_fail_closed(self):
+        adb_ps1 = str(self.REPO_ROOT / "scripts/sim-device/adb.ps1").replace("'", "''")
+        power_ps1 = str(self.REPO_ROOT / "scripts/sim-device/power.ps1").replace("'", "''")
+        ps = f"""
+. '{adb_ps1}'
+. '{power_ps1}'
+$script:swipes = 0
+$script:policyQueue = @()
+$script:lastPolicy = ''
+$script:fallbackOut = ''
+function Get-SimDevicePowerState {{ param([string]$Serial)
+    return [pscustomobject]@{{ Awake = $true; DisplayState = 'ON'; KeyguardShowing = $false; Raw = '' }}
+}}
+function Invoke-SimAdbShell {{ param([string]$Serial, [string]$Command, [int]$TimeoutMs=60000, [switch]$AllowFail)
+    if ($Command -like 'dumpsys window policy*') {{
+        if ($script:policyQueue.Count -gt 0) {{
+            $script:lastPolicy = $script:policyQueue[0]
+            if ($script:policyQueue.Count -gt 1) {{ $script:policyQueue = @($script:policyQueue[1..($script:policyQueue.Count - 1)]) }}
+            else {{ $script:policyQueue = @() }}
+        }}
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = $script:lastPolicy; StdErr = ''; Output = $script:lastPolicy }}
+    }}
+    if ($Command -like '*__TRUST__*') {{
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = $script:fallbackOut; StdErr = ''; Output = $script:fallbackOut }}
+    }}
+    if ($Command -eq 'wm size') {{
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = 'Physical size: 1200x2670'; StdErr = ''; Output = 'Physical size: 1200x2670' }}
+    }}
+    if ($Command -like 'dumpsys window windows*') {{
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = 'mCurrentFocus=Window{{1 u0 NotificationShade}}'; StdErr = ''; Output = 'mCurrentFocus=Window{{1 u0 NotificationShade}}' }}
+    }}
+    if ($Command -like 'input swipe*') {{
+        $script:swipes++
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }}
+    }}
+    return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }}
+}}
+$h4Locked = "      showing=true`n      inputRestricted=true`n      occluded=false"
+$h4Unlocked = "      showing=false`n      inputRestricted=false`n      occluded=false"
+$policyConflict = "      showing=true`n      inputRestricted=true`n      secure=true`n      secure=false"
+$fbBothNone = "__TRUST__`n User `"Owner`" (id=0, flags=0x40000c13) (current):`n   trusted=false`n   trustManaged=false`n   deviceLocked=0`n__LOCKSETTINGS__`nUser 0:`n  Credential type: NONE`n  Quality: 0x0"
+$fbTrustOnlyOpen = "__TRUST__`n User `"Owner`" (id=0, flags=0x40000c13) (current):`n   trusted=false`n   trustManaged=false`n   deviceLocked=0`n__LOCKSETTINGS__`n"
+$fbTrustLocked = "__TRUST__`n User `"Owner`" (id=0, flags=0x40000c13) (current):`n   trusted=false`n   trustManaged=false`n   deviceLocked=1`n__LOCKSETTINGS__`n"
+$fbConflict = "__TRUST__`n User `"Owner`" (id=0, flags=0x40000c13) (current):`n   trustManaged=false`n   deviceLocked=0`n__LOCKSETTINGS__`nUser 0:`n  Credential type: PIN`n  Quality: 0x20000"
+$fbTrustManaged = "__TRUST__`n User `"Owner`" (id=0, flags=0x40000c13) (current):`n   trustManaged=true`n   deviceLocked=0`n__LOCKSETTINGS__`n"
+$fbEmpty = "__TRUST__`n__LOCKSETTINGS__`n"
+
+$script:swipes = 0; $script:policyQueue = @($h4Locked, $h4Unlocked); $script:fallbackOut = $fbBothNone
+$rBoth = Unlock-SimNonSecureKeyguard -Serial 'SER1' -MaxAttempts 2; $sBoth = $script:swipes
+
+$script:swipes = 0; $script:policyQueue = @($h4Locked, $h4Unlocked); $script:fallbackOut = $fbTrustOnlyOpen
+$rTrust = Unlock-SimNonSecureKeyguard -Serial 'SER1' -MaxAttempts 2; $sTrust = $script:swipes
+
+$script:swipes = 0; $script:policyQueue = @($h4Locked); $script:fallbackOut = $fbTrustLocked
+$rLocked = Unlock-SimNonSecureKeyguard -Serial 'SER1' -MaxAttempts 2; $sLocked = $script:swipes
+
+$script:swipes = 0; $script:policyQueue = @($h4Locked); $script:fallbackOut = $fbConflict
+$rConflict = Unlock-SimNonSecureKeyguard -Serial 'SER1' -MaxAttempts 2; $sConflict = $script:swipes
+
+$script:swipes = 0; $script:policyQueue = @($h4Locked); $script:fallbackOut = $fbTrustManaged
+$rManaged = Unlock-SimNonSecureKeyguard -Serial 'SER1' -MaxAttempts 2; $sManaged = $script:swipes
+
+$script:swipes = 0; $script:policyQueue = @($h4Locked); $script:fallbackOut = $fbEmpty
+$rEmpty = Unlock-SimNonSecureKeyguard -Serial 'SER1' -MaxAttempts 2; $sEmpty = $script:swipes
+
+$script:swipes = 0; $script:policyQueue = @($h4Locked); $script:fallbackOut = $fbBothNone
+$rStill = Unlock-SimNonSecureKeyguard -Serial 'SER1' -MaxAttempts 2; $sStill = $script:swipes
+
+$script:swipes = 0; $script:policyQueue = @($policyConflict); $script:fallbackOut = $fbBothNone
+$rPConf = Unlock-SimNonSecureKeyguard -Serial 'SER1' -MaxAttempts 2; $sPConf = $script:swipes
+
+$script:policyQueue = @($h4Locked); $script:fallbackOut = $fbBothNone
+$kOpen = Get-SimKeyguardState -Serial 'SER1'
+$script:policyQueue = @($h4Locked); $script:fallbackOut = $fbTrustLocked
+$kLock = Get-SimKeyguardState -Serial 'SER1'
+
+[ordered]@{{
+    both_none = @{{ ok = $rBoth.ok; reason = $rBoth.blocked_reason; swipes = $sBoth; src = $rBoth.security_source; secure = $rBoth.keyguard_secure }}
+    trust_only = @{{ ok = $rTrust.ok; reason = $rTrust.blocked_reason; swipes = $sTrust; src = $rTrust.security_source; secure = $rTrust.keyguard_secure }}
+    trust_locked = @{{ ok = $rLocked.ok; reason = $rLocked.blocked_reason; swipes = $sLocked; src = $rLocked.security_source; secure = $rLocked.keyguard_secure }}
+    conflict = @{{ ok = $rConflict.ok; reason = $rConflict.blocked_reason; swipes = $sConflict; src = $rConflict.security_source }}
+    managed = @{{ ok = $rManaged.ok; reason = $rManaged.blocked_reason; swipes = $sManaged; src = $rManaged.security_source }}
+    empty = @{{ ok = $rEmpty.ok; reason = $rEmpty.blocked_reason; swipes = $sEmpty; src = $rEmpty.security_source }}
+    still = @{{ ok = $rStill.ok; reason = $rStill.blocked_reason; swipes = $sStill }}
+    policy_conflict = @{{ ok = $rPConf.ok; reason = $rPConf.blocked_reason; swipes = $sPConf; src = $rPConf.security_source }}
+    kg_open = @{{ secure = $kOpen.Secure; src = $kOpen.SecuritySource; conflict = $kOpen.SecurityConflict }}
+    kg_lock = @{{ secure = $kLock.Secure; src = $kLock.SecuritySource; conflict = $kLock.SecurityConflict }}
+}} | ConvertTo-Json -Compress
+"""
+        code, out, err = self._run_ps(ps)
+        self.assertEqual(code, 0, msg=err)
+        data = json.loads(out)
+        self.assertEqual(data["both_none"], {"ok": True, "reason": "", "swipes": 1, "src": "policy", "secure": None})
+        self.assertEqual(data["trust_only"], {"ok": True, "reason": "", "swipes": 1, "src": "policy", "secure": None})
+        self.assertEqual(data["trust_locked"], {"ok": False, "reason": "secure_keyguard", "swipes": 0, "src": "trust", "secure": True})
+        self.assertEqual(data["conflict"]["ok"], False)
+        self.assertEqual(data["conflict"]["reason"], "keyguard_security_conflict")
+        self.assertEqual(data["conflict"]["swipes"], 0)
+        self.assertEqual(data["managed"], {"ok": False, "reason": "secure_keyguard_input_restricted", "swipes": 0, "src": "trust_managed"})
+        self.assertEqual(data["empty"], {"ok": False, "reason": "secure_keyguard_input_restricted", "swipes": 0, "src": "unknown"})
+        self.assertEqual(data["still"], {"ok": False, "reason": "keyguard_still_showing", "swipes": 2})
+        self.assertEqual(data["policy_conflict"], {"ok": False, "reason": "keyguard_security_conflict", "swipes": 0, "src": "policy_conflict"})
+        self.assertEqual(data["kg_open"], {"secure": False, "src": "trust+lock_settings", "conflict": False})
+        self.assertEqual(data["kg_lock"], {"secure": True, "src": "trust", "conflict": False})
+
+    def test_device_scenarios_ts_hyperos4_fallback_fail_closed(self):
+        src = (self.REPO_ROOT / "client/tests/e2e/sim-device/device-scenarios.ts").read_text(encoding="utf8")
+        start = src.index("const KEYGUARD_POLICY_CMD =")
+        end = src.index("\n/**\n * 小米机型会在息屏或锁屏状态下暂停 WebView 渲染", start)
+        block = src[start:end].replace("async function wakeAndUnlockNonSecure", "export async function wakeAndUnlockNonSecure")
+        block = block.replace("function parseKeyguardFallbackSecurity", "export function parseKeyguardFallbackSecurity")
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = Path(tmp) / "h4-harness.ts"
+            harness.write_text(
+                "class EvidenceError extends Error {}\n"
+                "let policies: string[] = [];\n"
+                "let lastPolicy = '';\n"
+                "let fallbackOut = '';\n"
+                "export let swipes = 0;\n"
+                "export function resetMock(seq: string[], fb: string) { policies = [...seq]; lastPolicy = ''; fallbackOut = fb; swipes = 0; }\n"
+                "const redact = (s: string) => s;\n"
+                "const deviceDelay = async (_ms: number) => {};\n"
+                "const swipeUnlockDynamic = async (_serial: string, _ms?: number) => { swipes += 1; };\n"
+                "const shell = (_serial: string, _cmd: string) => '';\n"
+                "const shellResult = (_serial: string, cmd: string) => {\n"
+                "  if (cmd.includes('dumpsys window policy')) {\n"
+                "    if (policies.length > 0) lastPolicy = policies.shift()!;\n"
+                "    return { status: 0, stdout: lastPolicy, stderr: '' };\n"
+                "  }\n"
+                "  if (cmd.includes('__TRUST__')) return { status: 0, stdout: fallbackOut, stderr: '' };\n"
+                "  if (cmd.includes('dumpsys power')) return { status: 0, stdout: 'mWakefulness=Awake', stderr: '' };\n"
+                "  if (cmd.includes('dumpsys window windows')) return { status: 0, stdout: 'mCurrentFocus=NotificationShade', stderr: '' };\n"
+                "  return { status: 0, stdout: '', stderr: '' };\n"
+                "};\n"
+                + block + "\n",
+                encoding="utf8",
+            )
+            script = (
+                f"import {{ parseKeyguardFallbackSecurity, wakeAndUnlockNonSecure, resetMock, swipes }} from {json.dumps(harness.as_uri())};"
+                "const run = async (seq, fb) => { resetMock(seq, fb); try { await wakeAndUnlockNonSecure('SER1'); return { ok: true, err: '', swipes }; } catch (e) { return { ok: false, err: e.message, swipes }; } };"
+                "const h4Locked = '      showing=true\\n      inputRestricted=true\\n      occluded=false';"
+                "const h4Unlocked = '      showing=false\\n      inputRestricted=false\\n      occluded=false';"
+                "const pConf = '      showing=true\\n      inputRestricted=true\\n      secure=true\\n      secure=false';"
+                "const fbBoth = '__TRUST__\\n User \"Owner\" (id=0) (current):\\n   trustManaged=false\\n   deviceLocked=0\\n__LOCKSETTINGS__\\nUser 0:\\n  Credential type: NONE\\n  Quality: 0x0';"
+                "const fbTrustOpen = '__TRUST__\\n User \"Owner\" (id=0) (current):\\n   trustManaged=false\\n   deviceLocked=0\\n__LOCKSETTINGS__\\n';"
+                "const fbPin = '__TRUST__\\n__LOCKSETTINGS__\\nUser 0:\\n  Credential type: PIN\\n  Quality: 0x20000';"
+                "const fbLocked = '__TRUST__\\n User \"Owner\" (id=0) (current):\\n   trustManaged=false\\n   deviceLocked=1\\n__LOCKSETTINGS__\\n';"
+                "const fbConflict = '__TRUST__\\n User \"Owner\" (id=0) (current):\\n   trustManaged=false\\n   deviceLocked=0\\n__LOCKSETTINGS__\\nUser 0:\\n  hasPin: true';"
+                "const fbManaged = '__TRUST__\\n User \"Owner\" (id=0) (current):\\n   trustManaged=true\\n   deviceLocked=0\\n__LOCKSETTINGS__\\n';"
+                "console.log(JSON.stringify({"
+                "  parsedBoth: parseKeyguardFallbackSecurity(fbBoth),"
+                "  bothOk: await run([h4Locked, h4Unlocked], fbBoth),"
+                "  trustOk: await run([h4Locked, h4Unlocked], fbTrustOpen),"
+                "  pinBlock: await run([h4Locked], fbPin),"
+                "  lockedBlock: await run([h4Locked], fbLocked),"
+                "  conflictBlock: await run([h4Locked], fbConflict),"
+                "  managedBlock: await run([h4Locked], fbManaged),"
+                "  policyConflictBlock: await run([pConf], fbBoth),"
+                "  stillShowing: await run([h4Locked], fbBoth),"
+                "}));"
+            )
+            proc = subprocess.run(
+                ["node", "--experimental-strip-types", "--input-type=module", "-e", script],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            res = json.loads(proc.stdout.strip().splitlines()[-1])
+            self.assertEqual(res["parsedBoth"], {"secure": False, "conflict": False, "source": "trust+lock_settings"})
+            self.assertEqual(res["bothOk"], {"ok": True, "err": "", "swipes": 1})
+            self.assertEqual(res["trustOk"], {"ok": True, "err": "", "swipes": 1})
+            self.assertFalse(res["pinBlock"]["ok"])
+            self.assertEqual(res["pinBlock"]["swipes"], 0)
+            self.assertIn("secure=true", res["pinBlock"]["err"])
+            self.assertFalse(res["lockedBlock"]["ok"])
+            self.assertEqual(res["lockedBlock"]["swipes"], 0)
+            self.assertIn("secure=true", res["lockedBlock"]["err"])
+            self.assertFalse(res["conflictBlock"]["ok"])
+            self.assertEqual(res["conflictBlock"]["swipes"], 0)
+            self.assertIn("conflict", res["conflictBlock"]["err"])
+            self.assertFalse(res["managedBlock"]["ok"])
+            self.assertEqual(res["managedBlock"]["swipes"], 0)
+            self.assertIn("trust_managed", res["managedBlock"]["err"])
+            self.assertFalse(res["policyConflictBlock"]["ok"])
+            self.assertEqual(res["policyConflictBlock"]["swipes"], 0)
+            self.assertIn("policy_conflict", res["policyConflictBlock"]["err"])
+            self.assertFalse(res["stillShowing"]["ok"])
+            self.assertEqual(res["stillShowing"]["swipes"], 3)
+            self.assertIn("Non-secure keyguard still showing", res["stillShowing"]["err"])
+
 
 if __name__ == "__main__":
     unittest.main()

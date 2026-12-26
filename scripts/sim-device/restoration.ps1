@@ -215,12 +215,14 @@ function Restore-SimAppOps {
         if ($null -ne $SavedAppOps) { $wantRaw = [string]$SavedAppOps.($spec.Key) }
         if ([string]::IsNullOrWhiteSpace($wantRaw)) { continue }
         $want = Normalize-SimAppOpMode -Mode $wantRaw
-        $modeToSet = $want
-        if ($want -eq 'default') { $modeToSet = 'default' }
-        [void](Invoke-SimAdbShell -Serial $Serial -Command "appops set $($spec.Package) $($spec.Op) $modeToSet" -AllowFail)
-        Start-Sleep -Milliseconds 180
-        $actualRaw = Get-SimAppOpMode -Serial $Serial -Package $spec.Package -Op $spec.Op
-        $actual = Normalize-SimAppOpMode -Mode $actualRaw
+        $actual = 'unknown'
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            [void](Invoke-SimAdbShell -Serial $Serial -Command "appops set $($spec.Package) $($spec.Op) $want" -AllowFail)
+            Start-Sleep -Milliseconds (180 + ($attempt - 1) * 150)
+            $actualRaw = Get-SimAppOpMode -Serial $Serial -Package $spec.Package -Op $spec.Op
+            $actual = Normalize-SimAppOpMode -Mode $actualRaw
+            if ($want -eq $actual) { break }
+        }
         $results += [ordered]@{ key = $spec.Key; expected = $want; actual = $actual; ok = ($want -eq $actual) }
     }
     return $results
@@ -366,6 +368,7 @@ function Restore-SimDeviceState {
         [string]$Role,
         [string]$StatePath,
         [string]$SimDir,
+        [string]$OutDir = '',
         [switch]$SkipDataClear
     )
     $state = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json
@@ -459,15 +462,21 @@ function Restore-SimDeviceState {
         if ($state.installed.$pkg -eq $false) { continue }
         $wantWhitelisted = $false
         if ($null -ne $state.deviceidle) { $wantWhitelisted = [bool]$state.deviceidle.$key }
-        $wlNow = (Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output
-        $isWhitelisted = [bool]($wlNow -match "(?m)^(?:user,)?$([regex]::Escape($pkg)),")
-        if ($isWhitelisted -ne $wantWhitelisted) {
+        $isAfter = $null
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            $wlNow = (Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output
+            $isWhitelisted = [bool]($wlNow -match "(?m)^(?:user,)?$([regex]::Escape($pkg)),")
+            if ($isWhitelisted -eq $wantWhitelisted) {
+                $isAfter = $isWhitelisted
+                break
+            }
             $verb = if ($wantWhitelisted) { '+' } else { '-' }
             [void](Invoke-SimAdbShell $Serial "dumpsys deviceidle whitelist $verb$pkg" -AllowFail)
-            Start-Sleep -Milliseconds 250
+            Start-Sleep -Milliseconds (250 + ($attempt - 1) * 200)
+            $wlAfter = (Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output
+            $isAfter = [bool]($wlAfter -match "(?m)^(?:user,)?$([regex]::Escape($pkg)),")
+            if ($isAfter -eq $wantWhitelisted) { break }
         }
-        $wlAfter = (Invoke-SimAdbShell $Serial 'dumpsys deviceidle whitelist' -AllowFail).Output
-        $isAfter = [bool]($wlAfter -match "(?m)^(?:user,)?$([regex]::Escape($pkg)),")
         $steps += [ordered]@{ step = "deviceidle_whitelist:$key"; ok = ($isAfter -eq $wantWhitelisted); expected = $wantWhitelisted; actual = $isAfter }
         if ($isAfter -ne $wantWhitelisted) { $blockers += "deviceidle_whitelist_restore_failed:$key" }
     }
@@ -482,19 +491,29 @@ function Restore-SimDeviceState {
                 continue
             }
             $valStr = if ($wantRaw) { 'true' } else { 'false' }
-            $ssruRes = Invoke-SimAdbShell -Serial $Serial -Command "cmd ssru set-vip 0 $pkg $valStr" -AllowFail
-            Start-Sleep -Milliseconds 200
-            $afterVipState = Get-SimSsruVipState -Serial $Serial
-            $actualVip = $afterVipState.$key
-            $ssruOk = ($ssruRes.ExitCode -eq 0 -and (Test-SimVipValue $afterVipState $key $wantRaw))
+            $ssruRes = $null
+            $actualVip = 'unknown'
+            $ssruOk = $false
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+                $ssruRes = Invoke-SimAdbShell -Serial $Serial -Command "cmd ssru set-vip 0 $pkg $valStr" -AllowFail
+                Start-Sleep -Milliseconds (200 + ($attempt - 1) * 250)
+                $afterVipState = Get-SimSsruVipState -Serial $Serial
+                $actualVip = $afterVipState.$key
+                $ssruOk = ($ssruRes.ExitCode -eq 0 -and (Test-SimVipValue $afterVipState $key $wantRaw))
+                if ($ssruOk) { break }
+            }
             $steps += [ordered]@{ step = "ssru_vip:$key"; ok = $ssruOk; expected = $wantRaw; actual = $actualVip; cmd_exit = $ssruRes.ExitCode; detail = $ssruRes.Output.Trim() }
             if (-not $ssruOk) { $blockers += "ssru_vip_restore_failed:$key" }
         }
     }
     if ($state.notification_wake -match '^[01]$') {
-        [void](Invoke-SimAdbShell $Serial "settings put system wakeup_for_keyguard_notification $($state.notification_wake)" -AllowFail)
-        Start-Sleep -Milliseconds 200
-        $wakeAfter = (Invoke-SimAdbShell $Serial 'settings get system wakeup_for_keyguard_notification' -AllowFail).Output.Trim()
+        $wakeAfter = ''
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            [void](Invoke-SimAdbShell $Serial "settings put system wakeup_for_keyguard_notification $($state.notification_wake)" -AllowFail)
+            Start-Sleep -Milliseconds (200 + ($attempt - 1) * 150)
+            $wakeAfter = (Invoke-SimAdbShell $Serial 'settings get system wakeup_for_keyguard_notification' -AllowFail).Output.Trim()
+            if ($wakeAfter -eq $state.notification_wake) { break }
+        }
         $steps += [ordered]@{ step = 'notification_wake'; ok = ($wakeAfter -eq $state.notification_wake); expected = $state.notification_wake; actual = $wakeAfter }
         if ($wakeAfter -ne $state.notification_wake) { $blockers += 'notification_wake_restore_failed' }
     }
@@ -555,7 +574,8 @@ function Restore-SimDeviceState {
         blockers = $blockers
         steps = $steps
     }
-    Write-SimJson -Path (Join-Path $SimDir ("restore-$Role.json")) -Object $report
+    $reportOutDir = if ([string]::IsNullOrWhiteSpace($OutDir)) { $SimDir } else { $OutDir }
+    Write-SimJson -Path (Join-Path $reportOutDir ("restore-$Role.json")) -Object $report
     return $report
 }
 
@@ -563,21 +583,30 @@ function Restore-SimDeviceState {
 # original snapshots, even after process death or a disconnected second phone.
 # When -PreserveOtherPending is set, only entries matching $Pair are updated so
 # a single-device staged run never clears another device's pending restoration.
+# When -OutputDir is set, baselines are still read from $Directory while new
+# restore-*.json and restore-manifest.json artifacts are written to $OutputDir
+# so an earlier failed attempt's forensic files are never overwritten.
 function Restore-SimPair {
     param(
         [string]$Directory,
         $Pair,
         [string]$Journal,
-        [switch]$PreserveOtherPending
+        [switch]$PreserveOtherPending,
+        [string]$OutputDir = ''
     )
-    $manifestPath = Join-Path $Directory 'restore-manifest.json'
+    $reportDir = if ([string]::IsNullOrWhiteSpace($OutputDir)) { $Directory } else { $OutputDir }
+    $sourceManifestPath = Join-Path $Directory 'restore-manifest.json'
+    $manifestPath = Join-Path $reportDir 'restore-manifest.json'
     $existingPending = @()
     if ($PreserveOtherPending) {
         $sourceManifest = $null
         if ($Journal -and (Test-Path -LiteralPath $Journal)) {
             $sourceManifest = Get-Content -LiteralPath $Journal -Encoding UTF8 -Raw | ConvertFrom-Json
         }
-        if (-not $sourceManifest -and (Test-Path -LiteralPath $manifestPath)) {
+        if (-not $sourceManifest -and (Test-Path -LiteralPath $sourceManifestPath)) {
+            $sourceManifest = Get-Content -LiteralPath $sourceManifestPath -Encoding UTF8 -Raw | ConvertFrom-Json
+        }
+        if (-not $sourceManifest -and $manifestPath -ne $sourceManifestPath -and (Test-Path -LiteralPath $manifestPath)) {
             $sourceManifest = Get-Content -LiteralPath $manifestPath -Encoding UTF8 -Raw | ConvertFrom-Json
         }
         if ($sourceManifest -and $sourceManifest.pending) {
@@ -613,7 +642,7 @@ function Restore-SimPair {
         $role = [string]$device.Role
         $serial = [string]$device.Serial
         try {
-            $report = Restore-SimDeviceState -Serial $serial -Role $role -StatePath (Join-Path $Directory "state-$role.json") -SimDir $Directory
+            $report = Restore-SimDeviceState -Serial $serial -Role $role -StatePath (Join-Path $Directory "state-$role.json") -SimDir $Directory -OutDir $reportDir
             if ($report.ok) {
                 $restoredTargets += [ordered]@{ role = $role; serial = $serial }
                 continue

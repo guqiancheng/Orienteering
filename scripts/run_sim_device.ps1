@@ -414,18 +414,27 @@ try {
                 } else {
                     $pendingRestorePair = @(Get-SimDevicePair)
                 }
-                foreach ($pendDev in @($pendingRestorePair | Where-Object { $_ -and $_.Serial })) {
-                    $safePend = ([string]$pendDev.Serial) -replace '[^A-Za-z0-9_.-]', '_'
-                    $pendLockPath = Join-Path $locksDir ("device-$safePend.lock")
-                    try {
-                        $leases += [IO.File]::Open($pendLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
-                    } catch {
-                        $overall = 2
-                        throw "Device $($pendDev.Serial) is locked by another stage/batch ($pendLockPath)"
+                $pendLeases = @()
+                try {
+                    foreach ($pendDev in @($pendingRestorePair | Where-Object { $_ -and $_.Serial })) {
+                        $safePend = ([string]$pendDev.Serial) -replace '[^A-Za-z0-9_.-]', '_'
+                        $pendLockPath = Join-Path $locksDir ("device-$safePend.lock")
+                        try {
+                            $pendLeases += [IO.File]::Open($pendLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+                        } catch {
+                            $overall = 2
+                            throw "Device $($pendDev.Serial) is locked by another stage/batch ($pendLockPath)"
+                        }
                     }
+                    $recoveryOutDir = Join-Path $run 'pending-recovery'
+                    $recovery = Restore-SimPair $previous.directory $pendingRestorePair $journal -PreserveOtherPending:([bool]$DeviceRole) -OutputDir $recoveryOutDir
+                    if (-not $recovery.complete) {
+                        $failDesc = (@($recovery.pending | ForEach-Object { "$($_.role)=$((@($_.items) -join ','))" }) -join '; ')
+                        throw "Pending restoration failed ($failDesc)"
+                    }
+                } finally {
+                    foreach ($pendLease in $pendLeases) { if ($pendLease) { $pendLease.Dispose() } }
                 }
-                $recovery = Restore-SimPair $previous.directory $pendingRestorePair $journal -PreserveOtherPending:([bool]$DeviceRole)
-                if (-not $recovery.complete) { throw 'Pending restoration failed' }
             }
             $summary.restore_complete = $true
             $overall = 2
@@ -1096,7 +1105,25 @@ try {
             $finalPair = $pair
             if ($DeviceRole) { $finalPair = @($pair | Where-Object { $_.Role -eq $DeviceRole }) }
             $finalRestore = Restore-SimPair $run $finalPair $journal -PreserveOtherPending:([bool]$DeviceRole)
-            if (-not $finalRestore.complete) { throw 'Original device state not restored' }
+            $targetsOk = [bool]$finalRestore.targets_complete
+            $manifestOk = [bool]$finalRestore.complete
+            $summary['restore_targets_complete'] = $targetsOk
+            $summary['restore_manifest_complete'] = $manifestOk
+            $summary['restore_failed_targets'] = @($finalRestore.failed_targets)
+            $summary['restore_pending'] = @($finalRestore.pending)
+            $summary['restore_manifest_path'] = (Join-Path $run 'restore-manifest.json')
+            if (-not $targetsOk -or (-not $DeviceRole -and -not $manifestOk)) {
+                $failDetails = @($finalRestore.pending | ForEach-Object {
+                    $r = if ($_.role) { [string]$_.role } else { [string]$_.Role }
+                    $its = (@($_.items | Where-Object { $_ }) -join ',')
+                    if ($its) { "${r}:${its}" } else { $r }
+                }) -join '; '
+                if ($failDetails) { throw "Original device state not restored ($failDetails)" }
+                throw 'Original device state not restored'
+            }
+            if (-not $anyRestoreFailed -and $manifestOk -and $targetsOk) {
+                $summary.restore_complete = $true
+            }
         } catch {
             $summary.restore_complete = $false
             $summary['restore_error'] = $_.Exception.Message
@@ -1129,7 +1156,8 @@ try {
                 } elseif ($restoreOkForLocks) {
                     $restoreArgs = @('-B', $stagedScript, 'restore-complete', '--lock-root', $stagedLockRoot, '--serial', $lockInfo.serial, '--batch-id', $stagedBatchId, '--stage-id', $StageId)
                 } else {
-                    $restoreArgs = @('-B', $stagedScript, 'restore-pending', '--lock-root', $stagedLockRoot, '--serial', $lockInfo.serial, '--batch-id', $stagedBatchId, '--stage-id', $StageId, '--detail', 'run_sim_device restore incomplete')
+                    $pendDetail = if ($summary.Contains('restore_error') -and $summary['restore_error']) { [string]$summary['restore_error'] } else { 'run_sim_device restore incomplete' }
+                    $restoreArgs = @('-B', $stagedScript, 'restore-pending', '--lock-root', $stagedLockRoot, '--serial', $lockInfo.serial, '--batch-id', $stagedBatchId, '--stage-id', $StageId, '--detail', $pendDetail)
                 }
                 $null = & $python @restoreArgs 2>&1
                 if ($LASTEXITCODE -ne 0) { throw "staged restore journal update failed ($LASTEXITCODE)" }
