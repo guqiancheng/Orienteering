@@ -1718,6 +1718,9 @@ async function swipeUnlockDynamic(serial: string, durationMs = 180): Promise<voi
 const KEYGUARD_POLICY_CMD =
   "dumpsys window policy | grep -E 'showing=|inputRestricted=|occluded=|secure=|isKeyguardSecure=|mIsKeyguardSecure=' | head -12";
 
+const KEYGUARD_SECURITY_FALLBACK_CMD =
+  "echo '__TRUST__'; dumpsys trust 2>/dev/null | head -40; echo '__LOCKSETTINGS__'; dumpsys lock_settings 2>/dev/null | grep -iE 'User [0-9]+|Credential type|Quality:|isSecure|hasLockCredential|hasPassword|hasPattern|hasPin|Device locked' | head -20";
+
 function parseKeyguardPolicy(stdout: string): {
   showing: boolean;
   inputRestricted: boolean;
@@ -1731,19 +1734,173 @@ function parseKeyguardPolicy(stdout: string): {
   return { showing, inputRestricted, secure };
 }
 
+function parseKeyguardFallbackSecurity(
+  fallbackStdout: string,
+  defaultUserId = 0,
+): { secure: boolean | null; conflict: boolean; source: string } {
+  const trustMatch = fallbackStdout.match(/__TRUST__\s*([\s\S]*?)(?:__LOCKSETTINGS__|$)/);
+  const lsMatch = fallbackStdout.match(/__LOCKSETTINGS__\s*([\s\S]*)$/);
+  const trustText = trustMatch ? trustMatch[1] : '';
+  const lsText = lsMatch ? lsMatch[1] : '';
+
+  // --- Parse dumpsys trust (read-only) ---
+  let trustSecure: boolean | null = null;
+  let trustConflict = false;
+  let trustUserId = defaultUserId;
+  const trustLines = trustText.split(/\r?\n/);
+  const userHeaders: Array<{ index: number; id: number; current: boolean }> = [];
+  for (let i = 0; i < trustLines.length; i += 1) {
+    const m = trustLines[i].match(/^\s*User\s+.*\(id=(\d+)/);
+    if (m) {
+      userHeaders.push({ index: i, id: Number(m[1]), current: /\(current\)/.test(trustLines[i]) });
+    }
+  }
+  let selectedTrustLines: string[] = [];
+  if (userHeaders.length > 0) {
+    const currentHeaders = userHeaders.filter((h) => h.current);
+    if (currentHeaders.length === 1) {
+      const h = currentHeaders[0];
+      trustUserId = h.id;
+      const next = userHeaders.find((other) => other.index > h.index);
+      selectedTrustLines = trustLines.slice(h.index, next ? next.index : trustLines.length);
+    } else if (currentHeaders.length > 1) {
+      trustConflict = true;
+      selectedTrustLines = trustLines;
+    } else if (userHeaders.length === 1) {
+      trustUserId = userHeaders[0].id;
+      selectedTrustLines = trustLines.slice(userHeaders[0].index);
+    } else if (/(?<![A-Za-z])(?:deviceLocked|mDeviceLocked|isDeviceLocked)\s*=\s*(?:1|true)\b/i.test(trustText)) {
+      return { secure: true, conflict: false, source: 'trust_any_user_locked' };
+    }
+  } else {
+    selectedTrustLines = trustLines;
+  }
+  const trustSelected = selectedTrustLines.join('\n');
+  const trustLockedTrue = /(?<![A-Za-z])(?:deviceLocked|mDeviceLocked|isDeviceLocked)\s*=\s*(?:1|true)\b/i.test(trustSelected);
+  const trustLockedFalse = /(?<![A-Za-z])(?:deviceLocked|mDeviceLocked|isDeviceLocked)\s*=\s*(?:0|false)\b/i.test(trustSelected);
+  const trustManaged = /(?<![A-Za-z])(?:trustManaged|mTrustManaged)\s*=\s*(?:1|true)\b/i.test(trustSelected);
+  if (trustLockedTrue && trustLockedFalse) {
+    trustConflict = true;
+  } else if (trustLockedTrue) {
+    trustSecure = true;
+  } else if (trustLockedFalse && !trustManaged) {
+    trustSecure = false;
+  }
+
+  // --- Parse dumpsys lock_settings (read-only) ---
+  let lsSecure: boolean | null = null;
+  let lsConflict = false;
+  const lsLines = lsText.split(/\r?\n/);
+  const lsHeaders: Array<{ index: number; id: number }> = [];
+  for (let i = 0; i < lsLines.length; i += 1) {
+    const m = lsLines[i].match(/^\s*User\s+(\d+)\s*:/);
+    if (m) lsHeaders.push({ index: i, id: Number(m[1]) });
+  }
+  let selectedLsLines: string[] = [];
+  if (lsHeaders.length > 0) {
+    const matching = lsHeaders.filter((h) => h.id === trustUserId);
+    if (matching.length === 1) {
+      const h = matching[0];
+      const next = lsHeaders.find((other) => other.index > h.index);
+      selectedLsLines = lsLines.slice(h.index, next ? next.index : lsLines.length);
+    }
+  } else {
+    selectedLsLines = lsLines;
+  }
+  let lsCredTrue = false;
+  let lsCredFalse = false;
+  let lsFactorFalseCount = 0;
+  for (const line of selectedLsLines) {
+    const credMatch = line.match(/\bcredential\s*type\s*:\s*([A-Z0-9_]+)\b/i);
+    if (credMatch) {
+      if (credMatch[1].toUpperCase() === 'NONE') lsCredFalse = true;
+      else lsCredTrue = true;
+    }
+    const qualMatch = line.match(/\bquality\s*:\s*(0x[0-9a-f]+|\d+)\b/i);
+    if (qualMatch) {
+      const qVal = /^0x/i.test(qualMatch[1]) ? parseInt(qualMatch[1], 16) : Number(qualMatch[1]);
+      if (qVal === 0) lsCredFalse = true;
+      else lsCredTrue = true;
+    }
+    const secMatch = line.match(/\b(?:isSecure|hasLockCredential)\s*[:=]\s*(true|false|1|0)\b/i);
+    if (secMatch) {
+      if (secMatch[1].toLowerCase() === 'true' || secMatch[1] === '1') lsCredTrue = true;
+      else lsCredFalse = true;
+    }
+    const factorMatch = line.match(/\b(?:hasPassword|hasPattern|hasPin)\s*[:=]\s*(true|false|1|0)\b/i);
+    if (factorMatch) {
+      if (factorMatch[1].toLowerCase() === 'true' || factorMatch[1] === '1') lsCredTrue = true;
+      else lsFactorFalseCount += 1;
+    }
+    if (/\bdevice\s+locked\s*[:=]\s*(?:true|1)\b/i.test(line)) {
+      lsCredTrue = true;
+    }
+  }
+  if (lsCredTrue && lsCredFalse) {
+    lsConflict = true;
+  } else if (lsCredTrue) {
+    lsSecure = true;
+  } else if (lsCredFalse || lsFactorFalseCount >= 3) {
+    lsSecure = false;
+  }
+
+  // --- Combine read-only evidence (strict fail-closed) ---
+  if (trustConflict || lsConflict) {
+    return { secure: null, conflict: true, source: 'conflict' };
+  }
+  if (trustSecure === true && lsSecure === false) {
+    return { secure: null, conflict: true, source: 'conflict_trust_locked_ls_none' };
+  }
+  if (trustSecure === false && lsSecure === true) {
+    return { secure: null, conflict: true, source: 'conflict_trust_unlocked_ls_secure' };
+  }
+  if (trustSecure === true || lsSecure === true) {
+    const source = trustSecure === true && lsSecure === true ? 'trust+lock_settings' : (trustSecure === true ? 'trust' : 'lock_settings');
+    return { secure: true, conflict: false, source };
+  }
+  if (trustSecure === false && lsSecure === false) {
+    return { secure: false, conflict: false, source: 'trust+lock_settings' };
+  }
+  if (trustSecure === false) {
+    return { secure: false, conflict: false, source: 'trust' };
+  }
+  if (lsSecure === false) {
+    return { secure: false, conflict: false, source: 'lock_settings' };
+  }
+  return { secure: null, conflict: false, source: trustManaged ? 'trust_managed' : 'unknown' };
+}
+
 async function wakeAndUnlockNonSecure(serial: string): Promise<void> {
-  // 小米机型解锁动画与安全锁重绘存在数秒延迟，且 HyperOS 4 无密码滑动锁屏也会报 inputRestricted=true；
-  // 须依据 secure/isKeyguardSecure 区分真实凭据锁与滑动锁屏，限次动态滑屏后回读 showing=false 才判成功。
-  const readPolicy = () => parseKeyguardPolicy(shellResult(serial, KEYGUARD_POLICY_CMD).stdout);
+  // 小米机型解锁动画与安全锁重绘存在数秒延迟，且 HyperOS 4 无密码滑动锁屏也会报 inputRestricted=true
+  // 并可能省略 dumpsys window policy 的 secure= 字段；优先依据 policy，缺失时回退只读 dumpsys trust / lock_settings，
+  // 任一来源判定真实安全锁、冲突或未知均 fail-closed 阻断，限次动态滑屏后回读 showing=false 才判成功。
+  const readPolicy = () => {
+    const raw = shellResult(serial, KEYGUARD_POLICY_CMD).stdout;
+    const hasTrue = /^\s*(?:secure|isKeyguardSecure|mIsKeyguardSecure)=true\b/m.test(raw);
+    const hasFalse = /^\s*(?:secure|isKeyguardSecure|mIsKeyguardSecure)=false\b/m.test(raw);
+    const base = parseKeyguardPolicy(raw);
+    if (hasTrue && hasFalse) {
+      return { ...base, secure: null, conflict: true, source: 'policy_conflict' };
+    }
+    if (!base.showing || base.secure !== null) {
+      return { ...base, conflict: false, source: 'policy' };
+    }
+    const fallbackRaw = shellResult(serial, KEYGUARD_SECURITY_FALLBACK_CMD).stdout;
+    const fb = parseKeyguardFallbackSecurity(fallbackRaw);
+    return { ...base, secure: fb.secure, conflict: fb.conflict, source: fb.source };
+  };
   const asleep = () => /mWakefulness=(Asleep|Dozing)/.test(
     shellResult(serial, "dumpsys power | grep -E 'mWakefulness=' | head -1").stdout);
   const currentFocus = () => shellResult(serial, "dumpsys window windows | grep -E 'mCurrentFocus=' | head -1").stdout.trim();
-  const assertNotSecureLocked = (policy: { inputRestricted: boolean; secure: boolean | null }) => {
+  const assertNotSecureLocked = (policy: { inputRestricted: boolean; secure: boolean | null; conflict: boolean; source: string }) => {
+    if (policy.conflict) {
+      throw new EvidenceError(`Keyguard security state conflict (${policy.source}) blocking unlock on ${serial}`);
+    }
     if (policy.secure === true) {
-      throw new EvidenceError(`Secure keyguard (secure=true) blocking unlock on ${serial}`);
+      throw new EvidenceError(`Secure keyguard (secure=true, source=${policy.source}) blocking unlock on ${serial}`);
     }
     if (policy.inputRestricted && policy.secure === null) {
-      throw new EvidenceError(`Secure keyguard (inputRestricted=true, secure=unknown) blocking unlock on ${serial}`);
+      throw new EvidenceError(`Secure keyguard (inputRestricted=true, secure=unknown, source=${policy.source}) blocking unlock on ${serial}`);
     }
   };
   for (let attempt = 1; attempt <= 3; attempt += 1) {

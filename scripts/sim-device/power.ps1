@@ -35,8 +35,8 @@ function Get-SimKeyguardState {
         if ($t -match '^showing=true\b') { $showing = $true }
         if ($t -match '^inputRestricted=true\b') { $restricted = $true }
     }
-    $secure = Test-SimKeyguardSecure -PolicyOutput $res.StdOut
-    return [pscustomobject]@{ Showing = $showing; InputRestricted = $restricted; Secure = $secure; Raw = $res.StdOut.Trim() }
+    $secInfo = Resolve-SimKeyguardSecurity -Serial $Serial -PolicyOutput $res.StdOut -Showing $showing
+    return [pscustomobject]@{ Showing = $showing; InputRestricted = $restricted; Secure = $secInfo.Secure; SecuritySource = $secInfo.Source; SecurityConflict = [bool]$secInfo.Conflict; Raw = $res.StdOut.Trim() }
 }
 
 function Get-SimPowerSnapshot {

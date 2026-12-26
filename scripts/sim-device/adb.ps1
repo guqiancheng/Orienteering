@@ -74,6 +74,179 @@ function Test-SimKeyguardSecure {
     return $null
 }
 
+function Test-SimKeyguardFallbackSecurity {
+    param(
+        [string]$FallbackOutput,
+        [int]$DefaultUserId = 0
+    )
+    $trustText = ''
+    $lsText = ''
+    if ($FallbackOutput -match '(?s)__TRUST__\s*(.*?)(?:__LOCKSETTINGS__|$)') {
+        $trustText = [string]$Matches[1]
+    }
+    if ($FallbackOutput -match '(?s)__LOCKSETTINGS__\s*(.*)$') {
+        $lsText = [string]$Matches[1]
+    }
+
+    # --- Parse dumpsys trust (read-only) ---
+    $trustSecure = $null
+    $trustConflict = $false
+    $trustUserId = $DefaultUserId
+    $trustLines = @($trustText -split "`r?`n")
+    $userHeaders = @()
+    for ($i = 0; $i -lt $trustLines.Count; $i++) {
+        if ($trustLines[$i] -match '^\s*User\s+.*\(id=(\d+)') {
+            $userHeaders += [pscustomobject]@{ Index = $i; Id = [int]$Matches[1]; Current = ($trustLines[$i] -match '\(current\)') }
+        }
+    }
+    $selectedTrustLines = @()
+    if ($userHeaders.Count -gt 0) {
+        $currentHeaders = @($userHeaders | Where-Object { $_.Current })
+        if ($currentHeaders.Count -eq 1) {
+            $h = $currentHeaders[0]
+            $trustUserId = $h.Id
+            $nextIdx = $trustLines.Count
+            foreach ($other in $userHeaders) {
+                if ($other.Index -gt $h.Index -and $other.Index -lt $nextIdx) { $nextIdx = $other.Index }
+            }
+            $selectedTrustLines = @($trustLines[$h.Index..($nextIdx - 1)])
+        } elseif ($currentHeaders.Count -gt 1) {
+            $trustConflict = $true
+            $selectedTrustLines = $trustLines
+        } elseif ($userHeaders.Count -eq 1) {
+            $trustUserId = $userHeaders[0].Id
+            $selectedTrustLines = @($trustLines[$userHeaders[0].Index..($trustLines.Count - 1)])
+        } else {
+            # Multiple user blocks with no (current) marker: fail-closed if any reports locked.
+            if ($trustText -match '(?i)(?<![A-Za-z])(?:deviceLocked|mDeviceLocked|isDeviceLocked)\s*=\s*(?:1|true)\b') {
+                return [pscustomobject][ordered]@{ Secure = $true; Conflict = $false; Source = 'trust_any_user_locked' }
+            }
+            $selectedTrustLines = @()
+        }
+    } else {
+        $selectedTrustLines = $trustLines
+    }
+    $trustSelected = ($selectedTrustLines -join "`n")
+    $trustLockedTrue = ($trustSelected -match '(?i)(?<![A-Za-z])(?:deviceLocked|mDeviceLocked|isDeviceLocked)\s*=\s*(?:1|true)\b')
+    $trustLockedFalse = ($trustSelected -match '(?i)(?<![A-Za-z])(?:deviceLocked|mDeviceLocked|isDeviceLocked)\s*=\s*(?:0|false)\b')
+    $trustManaged = ($trustSelected -match '(?i)(?<![A-Za-z])(?:trustManaged|mTrustManaged)\s*=\s*(?:1|true)\b')
+    if ($trustLockedTrue -and $trustLockedFalse) {
+        $trustConflict = $true
+    } elseif ($trustLockedTrue) {
+        $trustSecure = $true
+    } elseif ($trustLockedFalse -and -not $trustManaged) {
+        $trustSecure = $false
+    }
+
+    # --- Parse dumpsys lock_settings (read-only) ---
+    $lsSecure = $null
+    $lsConflict = $false
+    $lsLines = @($lsText -split "`r?`n")
+    $lsHeaders = @()
+    for ($i = 0; $i -lt $lsLines.Count; $i++) {
+        if ($lsLines[$i] -match '^\s*User\s+(\d+)\s*:') {
+            $lsHeaders += [pscustomobject]@{ Index = $i; Id = [int]$Matches[1] }
+        }
+    }
+    $selectedLsLines = @()
+    if ($lsHeaders.Count -gt 0) {
+        $targetHeader = @($lsHeaders | Where-Object { $_.Id -eq $trustUserId })
+        if ($targetHeader.Count -eq 1) {
+            $lh = $targetHeader[0]
+            $nextIdx = $lsLines.Count
+            foreach ($other in $lsHeaders) {
+                if ($other.Index -gt $lh.Index -and $other.Index -lt $nextIdx) { $nextIdx = $other.Index }
+            }
+            $selectedLsLines = @($lsLines[$lh.Index..($nextIdx - 1)])
+        } else {
+            $selectedLsLines = @()
+        }
+    } else {
+        $selectedLsLines = $lsLines
+    }
+    $lsCredTrue = $false
+    $lsCredFalse = $false
+    $lsFactorFalseCount = 0
+    foreach ($line in $selectedLsLines) {
+        if ($line -match '(?i)\bcredential\s*type\s*:\s*([A-Z0-9_]+)\b') {
+            if ($Matches[1].ToUpperInvariant() -eq 'NONE') { $lsCredFalse = $true }
+            else { $lsCredTrue = $true }
+        }
+        if ($line -match '(?i)\bquality\s*:\s*(0x[0-9a-f]+|\d+)\b') {
+            $rawQ = $Matches[1]
+            $qVal = if ($rawQ.StartsWith('0x', [StringComparison]::OrdinalIgnoreCase)) { [Convert]::ToInt64($rawQ, 16) } else { [int64]$rawQ }
+            if ($qVal -eq 0) { $lsCredFalse = $true } else { $lsCredTrue = $true }
+        }
+        if ($line -match '(?i)\b(?:isSecure|hasLockCredential)\s*[:=]\s*(true|false|1|0)\b') {
+            if ($Matches[1].ToLowerInvariant() -in @('true', '1')) { $lsCredTrue = $true }
+            else { $lsCredFalse = $true }
+        }
+        if ($line -match '(?i)\b(?:hasPassword|hasPattern|hasPin)\s*[:=]\s*(true|false|1|0)\b') {
+            if ($Matches[1].ToLowerInvariant() -in @('true', '1')) { $lsCredTrue = $true }
+            else { $lsFactorFalseCount++ }
+        }
+        if ($line -match '(?i)\bdevice\s+locked\s*[:=]\s*(?:true|1)\b') {
+            $lsCredTrue = $true
+        }
+    }
+    if ($lsCredTrue -and $lsCredFalse) {
+        $lsConflict = $true
+    } elseif ($lsCredTrue) {
+        $lsSecure = $true
+    } elseif ($lsCredFalse -or $lsFactorFalseCount -ge 3) {
+        $lsSecure = $false
+    }
+
+    # --- Combine read-only evidence (strict fail-closed) ---
+    if ($trustConflict -or $lsConflict) {
+        return [pscustomobject][ordered]@{ Secure = $null; Conflict = $true; Source = 'conflict' }
+    }
+    if ($trustSecure -eq $true -and $lsSecure -eq $false) {
+        return [pscustomobject][ordered]@{ Secure = $null; Conflict = $true; Source = 'conflict_trust_locked_ls_none' }
+    }
+    if ($trustSecure -eq $false -and $lsSecure -eq $true) {
+        return [pscustomobject][ordered]@{ Secure = $null; Conflict = $true; Source = 'conflict_trust_unlocked_ls_secure' }
+    }
+    if ($trustSecure -eq $true -or $lsSecure -eq $true) {
+        $src = if ($trustSecure -eq $true -and $lsSecure -eq $true) { 'trust+lock_settings' } elseif ($trustSecure -eq $true) { 'trust' } else { 'lock_settings' }
+        return [pscustomobject][ordered]@{ Secure = $true; Conflict = $false; Source = $src }
+    }
+    if ($trustSecure -eq $false -and $lsSecure -eq $false) {
+        return [pscustomobject][ordered]@{ Secure = $false; Conflict = $false; Source = 'trust+lock_settings' }
+    }
+    if ($trustSecure -eq $false) {
+        return [pscustomobject][ordered]@{ Secure = $false; Conflict = $false; Source = 'trust' }
+    }
+    if ($lsSecure -eq $false) {
+        return [pscustomobject][ordered]@{ Secure = $false; Conflict = $false; Source = 'lock_settings' }
+    }
+    $unknownSource = if ($trustManaged) { 'trust_managed' } else { 'unknown' }
+    return [pscustomobject][ordered]@{ Secure = $null; Conflict = $false; Source = $unknownSource }
+}
+
+function Resolve-SimKeyguardSecurity {
+    param(
+        [Parameter(Mandatory = $true)][string]$Serial,
+        [string]$PolicyOutput,
+        [bool]$Showing = $true
+    )
+    $hasTrue = ($PolicyOutput -match '(?m)^\s*(?:secure|isKeyguardSecure|mIsKeyguardSecure)=true\b')
+    $hasFalse = ($PolicyOutput -match '(?m)^\s*(?:secure|isKeyguardSecure|mIsKeyguardSecure)=false\b')
+    if ($hasTrue -and $hasFalse) {
+        return [pscustomobject][ordered]@{ Secure = $null; Conflict = $true; Source = 'policy_conflict' }
+    }
+    $secure = Test-SimKeyguardSecure -PolicyOutput $PolicyOutput
+    if ($null -ne $secure) {
+        return [pscustomobject][ordered]@{ Secure = $secure; Conflict = $false; Source = 'policy' }
+    }
+    if (-not $Showing) {
+        return [pscustomobject][ordered]@{ Secure = $null; Conflict = $false; Source = 'policy' }
+    }
+    $fallbackCmd = "echo '__TRUST__'; dumpsys trust 2>/dev/null | head -40; echo '__LOCKSETTINGS__'; dumpsys lock_settings 2>/dev/null | grep -iE 'User [0-9]+|Credential type|Quality:|isSecure|hasLockCredential|hasPassword|hasPattern|hasPin|Device locked' | head -20"
+    $fallback = Invoke-SimAdbShell -Serial $Serial -Command $fallbackCmd -AllowFail
+    return Test-SimKeyguardFallbackSecurity -FallbackOutput ([string]$fallback.StdOut)
+}
+
 function Unlock-SimNonSecureKeyguard {
     param(
         [Parameter(Mandatory = $true)][string]$Serial,
@@ -86,24 +259,25 @@ function Unlock-SimNonSecureKeyguard {
     $policy = Invoke-SimAdbShell -Serial $Serial -Command $policyCmd -AllowFail
     $showing = ($policy.StdOut -match '(?m)^\s*showing=true\b') -or [bool]$power.KeyguardShowing
     $restricted = ($policy.StdOut -match '(?m)^\s*inputRestricted=true\b')
-    $secure = Test-SimKeyguardSecure -PolicyOutput $policy.StdOut
+    $secInfo = Resolve-SimKeyguardSecurity -Serial $Serial -PolicyOutput $policy.StdOut -Showing $showing
+    $secure = $secInfo.Secure
     if (-not $power.Awake) {
         return [pscustomobject][ordered]@{
             ok = $false; blocked_reason = 'device_asleep'; attempts = 0
-            awake = $false; keyguard_showing = $showing; input_restricted = $restricted; keyguard_secure = $secure
+            awake = $false; keyguard_showing = $showing; input_restricted = $restricted; keyguard_secure = $secure; security_source = $secInfo.Source
         }
     }
     if (-not $showing) {
         return [pscustomobject][ordered]@{
             ok = $true; blocked_reason = ''; attempts = 0
-            awake = $true; keyguard_showing = $false; input_restricted = $restricted; keyguard_secure = $secure
+            awake = $true; keyguard_showing = $false; input_restricted = $restricted; keyguard_secure = $secure; security_source = $secInfo.Source
         }
     }
-    if (($secure -eq $true) -or ($restricted -and $null -eq $secure)) {
-        $reason = if ($secure -eq $true) { 'secure_keyguard' } else { 'secure_keyguard_input_restricted' }
+    if ($secInfo.Conflict -or ($secure -eq $true) -or ($restricted -and $null -eq $secure)) {
+        $reason = if ($secInfo.Conflict) { 'keyguard_security_conflict' } elseif ($secure -eq $true) { 'secure_keyguard' } else { 'secure_keyguard_input_restricted' }
         return [pscustomobject][ordered]@{
             ok = $false; blocked_reason = $reason; attempts = 0
-            awake = $true; keyguard_showing = $true; input_restricted = $restricted; keyguard_secure = $secure
+            awake = $true; keyguard_showing = $true; input_restricted = $restricted; keyguard_secure = $secure; security_source = $secInfo.Source
         }
     }
     for ($i = 1; $i -le $MaxAttempts; $i++) {
@@ -113,7 +287,7 @@ function Unlock-SimNonSecureKeyguard {
         if ($focus -match '(?i)Dialog|Alert|PermissionController|miui\.security|SecurityCenter') {
             return [pscustomobject][ordered]@{
                 ok = $false; blocked_reason = 'unknown_popup_dialog'; attempts = $attempts
-                awake = $true; keyguard_showing = $true; input_restricted = $restricted; keyguard_secure = $secure; focus = $focus
+                awake = $true; keyguard_showing = $true; input_restricted = $restricted; keyguard_secure = $secure; security_source = $secInfo.Source; focus = $focus
             }
         }
         Invoke-SimSwipeUnlock -Serial $Serial -DurationMs $DurationMs
@@ -122,24 +296,25 @@ function Unlock-SimNonSecureKeyguard {
         $policy = Invoke-SimAdbShell -Serial $Serial -Command $policyCmd -AllowFail
         $showing = ($policy.StdOut -match '(?m)^\s*showing=true\b') -or [bool]$power.KeyguardShowing
         $restricted = ($policy.StdOut -match '(?m)^\s*inputRestricted=true\b')
-        $secure = Test-SimKeyguardSecure -PolicyOutput $policy.StdOut
+        $secInfo = Resolve-SimKeyguardSecurity -Serial $Serial -PolicyOutput $policy.StdOut -Showing $showing
+        $secure = $secInfo.Secure
         if ($power.Awake -and -not $showing) {
             return [pscustomobject][ordered]@{
                 ok = $true; blocked_reason = ''; attempts = $attempts
-                awake = $true; keyguard_showing = $false; input_restricted = $restricted; keyguard_secure = $secure
+                awake = $true; keyguard_showing = $false; input_restricted = $restricted; keyguard_secure = $secure; security_source = $secInfo.Source
             }
         }
-        if (($secure -eq $true) -or ($restricted -and $null -eq $secure)) {
-            $reason = if ($secure -eq $true) { 'secure_keyguard' } else { 'secure_keyguard_input_restricted' }
+        if ($secInfo.Conflict -or ($secure -eq $true) -or ($restricted -and $null -eq $secure)) {
+            $reason = if ($secInfo.Conflict) { 'keyguard_security_conflict' } elseif ($secure -eq $true) { 'secure_keyguard' } else { 'secure_keyguard_input_restricted' }
             return [pscustomobject][ordered]@{
                 ok = $false; blocked_reason = $reason; attempts = $attempts
-                awake = [bool]$power.Awake; keyguard_showing = $showing; input_restricted = $restricted; keyguard_secure = $secure
+                awake = [bool]$power.Awake; keyguard_showing = $showing; input_restricted = $restricted; keyguard_secure = $secure; security_source = $secInfo.Source
             }
         }
     }
     return [pscustomobject][ordered]@{
         ok = $false; blocked_reason = 'keyguard_still_showing'; attempts = $attempts
-        awake = [bool]$power.Awake; keyguard_showing = $showing; input_restricted = $restricted; keyguard_secure = $secure
+        awake = [bool]$power.Awake; keyguard_showing = $showing; input_restricted = $restricted; keyguard_secure = $secure; security_source = $secInfo.Source
     }
 }
 
