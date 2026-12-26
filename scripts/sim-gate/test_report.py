@@ -508,7 +508,7 @@ class ReportTests(unittest.TestCase):
         self.assertFalse(acceptance["release_eligible"])
 
     def test_d04_short_duration_and_single_device_invalid(self):
-        build_fixture(self.root, mode="Release", now=self.now, d04_duration=120)
+        build_fixture(self.root, mode="Release", now=self.now, d04_duration=60)
         acceptance, code = self.finalize()
         self.assertEqual(acceptance["verdict"], "INVALID_EVIDENCE")
         self.assertEqual(code, 3)

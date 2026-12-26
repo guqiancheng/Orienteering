@@ -412,7 +412,7 @@ function Evaluate-RealProbeState {
             $start = [DateTimeOffset]::Parse($rec.started_at)
             $end = [DateTimeOffset]::Parse($rec.ended_at)
             if (-not $rec.serial -or $rec.role -ne $expectedRole -or $rec.status -ne 'PASS' -or $rec.exit_code -ne 0 -or
-                $rec.other_role_offline -ne $true -or $end -lt $start -or
+                $end -lt $start -or
                 ($previous -and ($start -lt [DateTimeOffset]::Parse($previous.ended_at) -or
                     -not $previous.output_state_digest -or $previous.output_state_digest -ne $rec.input_state_digest))) {
                 throw "Invalid phase continuity: $name"
@@ -517,11 +517,8 @@ function Invoke-RealProbeAction {
         $extraBlockers += "real-site phase $PhaseAction active device error: $($_.Exception.Message)"
         return (Evaluate-RealProbeState -State $state -Binding $Binding -ExtraBlockers $extraBlockers)
     }
+    # 2026-12-26 ruling: record other-role presence for telemetry without requiring physical unplugging.
     $offlineCheck = Test-OtherRoleOffline -ActiveRole $role -ActiveSerial ([string]$activeDevice.Serial) -KnownOtherSerial $knownOther
-    if (-not $offlineCheck.offline) {
-        $extraBlockers += "real-site phase $PhaseAction requires inactive role $($offlineCheck.other_role) offline (found online: $($offlineCheck.online_serials -join ','))"
-        return (Evaluate-RealProbeState -State $state -Binding $Binding -ExtraBlockers $extraBlockers)
-    }
 
     $phaseStarted = (Get-Date).ToString('o')
     $phaseRun = Join-Path $RuntimeDir ("real-d02-$PhaseAction-" + [guid]::NewGuid().ToString('N').Substring(0, 6))

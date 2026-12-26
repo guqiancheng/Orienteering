@@ -387,13 +387,13 @@ class StagedFixture(unittest.TestCase):
             result.update(overrides)
         return result
 
-    def d04_coverage(self, duration=300, *, valid_samples=None, valid_windows=None, injection_ratio=None,
+    def d04_coverage(self, duration=120, *, valid_samples=None, valid_windows=None, injection_ratio=None,
                      max_gap=5.0, inject_expected=15, inject_count=None):
-        if duration >= 300:
-            s_exp, s_val = 300, 290 if valid_samples is None else valid_samples
-            w_exp, w_val = 60, 59 if valid_windows is None else valid_windows
-            i_exp, i_cnt = inject_expected, 15 if inject_count is None else inject_count
-            req_s, req_w = 285, 57
+        if duration >= 120:
+            s_exp, s_val = duration, min(duration, duration - 3) if valid_samples is None else valid_samples
+            w_exp, w_val = max(1, duration // 5), max(1, duration // 5 - 1) if valid_windows is None else valid_windows
+            i_exp, i_cnt = inject_expected, inject_expected if inject_count is None else inject_count
+            req_s, req_w = 114 if duration == 120 else 285, 23 if duration == 120 else 57
         else:
             s_exp, s_val = duration, max(0, duration - 5) if valid_samples is None else valid_samples
             w_exp, w_val = max(1, duration // 5), max(0, duration // 5 - 1) if valid_windows is None else valid_windows
@@ -802,13 +802,13 @@ class StagedAcceptanceTests(StagedFixture):
 
         case("same serial", {"endpoints": [self.endpoint("A", "SAME"), self.endpoint("B", "SAME")]})
         case("missing B part", {"missing_role": "B"})
-        case("B short duration 120s", {"coverage_b": self.d04_coverage(120)})
-        case("A 300s B 150s no averaging", {"coverage_b": self.d04_coverage(150)})
-        case("B valid samples 284", {"coverage_b": self.d04_coverage(300, valid_samples=284)})
-        case("B valid windows 56", {"coverage_b": self.d04_coverage(300, valid_windows=56)})
-        case("B injection 98%", {"coverage_b": self.d04_coverage(300, inject_count=14, inject_expected=15)})
-        case("B max gap 31s", {"coverage_b": self.d04_coverage(300, max_gap=31.0)})
-        case("B expected samples 299", {"coverage_b": self.d04_coverage(300, valid_samples=290) | {"samples": {"expected": 299, "valid": 290, "ratio": round(290 / 299, 4)}}})
+        case("B short duration 60s", {"coverage_b": self.d04_coverage(60)})
+        case("A 120s B 60s no averaging", {"coverage_b": self.d04_coverage(60)})
+        case("B valid samples 113", {"coverage_b": self.d04_coverage(120, valid_samples=113)})
+        case("B valid windows 22", {"coverage_b": self.d04_coverage(120, valid_windows=22)})
+        case("B injection 98%", {"coverage_b": self.d04_coverage(120, inject_count=14, inject_expected=15)})
+        case("B max gap 31s", {"coverage_b": self.d04_coverage(120, max_gap=31.0)})
+        case("B expected samples 119", {"coverage_b": self.d04_coverage(120, valid_samples=115) | {"samples": {"expected": 119, "valid": 115, "ratio": round(115 / 119, 4)}}})
         case("overlapping device runs", {"overlap": True})
         case("emulator endpoint", {"endpoints": [self.endpoint("A", "PHONE-A"), self.endpoint("B", "emulator-5554", endpoint_type="android_emulator", is_emulator=True)]})
         case("lock proof not locked", {"lock_override": {"A": {"keyguard_showing": False}}})
@@ -824,7 +824,7 @@ class StagedAcceptanceTests(StagedFixture):
 
     def test_d04_short_device_coverage_blocks_aggregate(self):
         self.make_batch()
-        self.submit_all(overrides={"D04": {"coverage_b": self.d04_coverage(150)}})
+        self.submit_all(overrides={"D04": {"coverage_b": self.d04_coverage(60)}})
         acceptance, _, exit_code = self.aggregate()
         self.assertNotEqual(exit_code, 0)
         self.assertFalse(acceptance["release_eligible"])

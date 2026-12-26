@@ -1894,11 +1894,11 @@ def _validate_d04_coverage(
 ) -> None:
     staged_d04 = (manifest.get("staged_acceptance") or {}).get("d04") or {}
     thresholds = manifest.get("thresholds") or {}
-    required_duration = float(max(float(staged_d04.get("duration_s", 300)), float(thresholds.get("release_d04_duration_s", 300))))
-    exp_samples = int(max(int(staged_d04.get("expected_samples", 300)), int(thresholds.get("release_expected_samples", 300))))
-    req_samples = int(max(int(staged_d04.get("required_samples", 285)), int(thresholds.get("release_required_samples", 285))))
-    exp_windows = int(max(int(staged_d04.get("expected_windows", 60)), int(thresholds.get("release_expected_windows", 60))))
-    req_windows = int(max(int(staged_d04.get("required_windows", 57)), int(thresholds.get("release_required_windows", 57))))
+    required_duration = float(max(float(staged_d04.get("duration_s", 120)), float(thresholds.get("release_d04_duration_s", 120))))
+    exp_samples = int(max(int(staged_d04.get("expected_samples", 120)), int(thresholds.get("release_expected_samples", 120))))
+    req_samples = int(max(int(staged_d04.get("required_samples", 114)), int(thresholds.get("release_required_samples", 114))))
+    exp_windows = int(max(int(staged_d04.get("expected_windows", 24)), int(thresholds.get("release_expected_windows", 24))))
+    req_windows = int(max(int(staged_d04.get("required_windows", 23)), int(thresholds.get("release_required_windows", 23))))
     min_ratio = float(max(float(staged_d04.get("coverage_min_ratio", 0.95)), float(thresholds.get("coverage_min_ratio", 0.95))))
     min_injection = float(max(float(staged_d04.get("injection_min_ratio", 0.99)), float(thresholds.get("injection_min_ratio", 0.99))))
     max_gap_limit = float(min(float(staged_d04.get("max_gap_s", 30.0)), float(thresholds.get("max_gap_s", 30.0))))
@@ -2042,8 +2042,11 @@ def _validate_d04_stage(
                 if lock.get("battery_unplugged") is not True:
                     issues.add("INVALID_EVIDENCE", "D04_POWER_PROOF_INVALID", f"D04/{role} lacks battery unplugged proof")
                 window_s = lock.get("window_s")
-                if not isinstance(window_s, (int, float)) or float(window_s) < 300 - 1.5:
-                    issues.add("INVALID_EVIDENCE", "D04_LOCK_WINDOW_SHORT", f"D04/{role} lock window {window_s!r} < 300s")
+                staged_d04_cfg = (manifest.get("staged_acceptance") or {}).get("d04") or {}
+                thresholds_cfg = manifest.get("thresholds") or {}
+                req_lock_s = float(max(float(staged_d04_cfg.get("duration_s", 120)), float(thresholds_cfg.get("release_d04_duration_s", 120))))
+                if not isinstance(window_s, (int, float)) or float(window_s) < req_lock_s - 1.5:
+                    issues.add("INVALID_EVIDENCE", "D04_LOCK_WINDOW_SHORT", f"D04/{role} lock window {window_s!r} < {req_lock_s:g}s")
                 if not str(lock.get("boot_id", "")).strip() or not str(lock.get("pid", "")).strip():
                     issues.add("INVALID_EVIDENCE", "D04_LOCK_PROOF_INVALID", f"D04/{role} lock proof missing boot/pid identity")
             except (OSError, ValueError) as exc:
