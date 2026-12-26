@@ -112,6 +112,7 @@ if ($null -ne $pair) {
             role = $device.Role
             label = $device.Label
             serial = $device.Serial
+            ro_serialno = $(if ($device.PSObject.Properties.Name -contains 'HardwareSerial') { [string]$device.HardwareSerial } else { '' })
             model = $device.Model
             product = $device.Product
             android_release = $device.AndroidRelease
@@ -121,6 +122,7 @@ if ($null -ne $pair) {
             hardware_markers = $device.HardwareMarkers
             webview = ''
             formal_package = $null
+            battery = $null
             packages = [ordered]@{}
             appops = [ordered]@{}
             run_as_ok = $false
@@ -139,9 +141,18 @@ if ($null -ne $pair) {
         }
 
         try {
-            # Environment facts.
+            # Environment facts (read-only battery readout contract; >=25% blocking gate stays in task 2).
             $webviewRes = Invoke-SimAdbShell -Serial $device.Serial -Command "dumpsys webviewupdate | grep -i 'Current WebView package' | head -1" -AllowFail
             $dev.webview = $webviewRes.Output.Trim()
+            $batRead = Get-SimBatteryReadout -Serial $device.Serial
+            $dev.battery = [ordered]@{
+                level = $batRead.Level
+                updates_stopped = [bool]$batRead.UpdatesStopped
+                ac_powered = $batRead.AcPowered
+                usb_powered = $batRead.UsbPowered
+                wireless_powered = $batRead.WirelessPowered
+                readable = [bool]$batRead.Readable
+            }
 
             # Formal package must stay installed with its data untouched (read-only inspection).
             $formal = Get-SimInstalledApk -Serial $device.Serial -Package $FormalPackage

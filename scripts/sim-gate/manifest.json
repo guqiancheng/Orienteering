@@ -207,6 +207,40 @@
       "require_distinct_devices": true,
       "require_non_overlapping_runs": true
     },
+    "min_battery_level": 25,
+    "execution_profiles": {
+      "dual_online": {
+        "contract_version": 3,
+        "execution_mode": "dual_online",
+        "probe_mode": "dual_online",
+        "d02_mode": "dual_direct",
+        "d04_mode": "staged_serial",
+        "real_devices_only": true,
+        "allow_non_real": false
+      },
+      "staged_single": {
+        "contract_version": 3,
+        "execution_mode": "staged_single",
+        "probe_mode": "staged_business",
+        "d02_mode": "staged_chain",
+        "d04_mode": "staged_serial",
+        "real_devices_only": false,
+        "allow_non_real": true
+      }
+    },
+    "d02": {
+      "dual_direct": {
+        "roles": ["A", "B"],
+        "real_devices_required": true,
+        "require_distinct_devices": true,
+        "business_evidence_file": "evidence/d02-direct-evidence.json",
+        "timeline_order": ["a_offline", "b_redeemed", "b_uploaded", "a_online", "a_auth_failed"],
+        "forbidden_secret_fields": [
+          "run_token", "runToken", "admin_password", "adminPassword",
+          "pin", "code", "takeover_code", "app_secret_key"
+        ]
+      }
+    },
     "cross_device_chain": {
       "item": "D02",
       "chain_id": "D02-A-B-A",
