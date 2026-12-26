@@ -12,6 +12,8 @@ import { gzipSync } from 'node:zlib';
 import type { DeviceHandle } from './cdp.ts';
 import {
   adbArgs,
+  checkedPid,
+  revokeSimLocation,
   removeRecentTask,
   resolveAdb,
   deviceDelay,
@@ -158,22 +160,38 @@ async function startAuthorizedRace({ serial, page }: DeviceHandle): Promise<void
   await startOrContinueRun(page);
 }
 
-async function placeFeedAt(serial: string, id: string, point: Point, page: Page, race?: { device: DeviceSession; runId: number }): Promise<void> {
+interface ReconnectDetail {
+  role: DeviceHandle['role'];
+  control: string;
+  count: number;
+  checks?: { originalPid: number; reconnectedPid: number; expectedRunId: number; runId: number; foreground: boolean; racePage: boolean };
+}
+
+async function placeFeedAt(serial: string, id: string, point: Point, page: Page,
+  race?: { device: DeviceSession; runId: number; diagnostics: ReconnectDetail[] }): Promise<void> {
   const start = startLocationFeed(serial, controlFeedConfig(id, point));
-  let reconnected = false;
+  const detail: ReconnectDetail | undefined = race && { role: race.device.role, control: id, count: 0 };
+  if (race && detail) race.diagnostics.push(detail);
   await waitFor('device location at ' + id, async () => {
-    if (race && (page.isClosed() || !race.device.handle.browser.isConnected())) {
+    if (race && detail && (page.isClosed() || !race.device.handle.browser.isConnected())) {
       const session = race.device;
-      if (reconnected || getPid(serial, SIM_PACKAGE) !== session.handle.pid) {
+      if (detail.count || getPid(serial, SIM_PACKAGE) !== session.handle.pid) {
         throw new EvidenceError('D01 WebView continuity lost at ' + id);
       }
       const foreground = shell(serial, "dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -3");
-      if (!foreground.includes(SIM_PACKAGE + '/')) throw new EvidenceError('D01 SIM left foreground at ' + id);
-      reconnected = true;
+      const inForeground = foreground.includes(SIM_PACKAGE + '/');
+      if (!inForeground) throw new EvidenceError('D01 SIM left foreground at ' + id);
+      detail.count++;
       const next = await openSimDevice(session.role, session.handle.pid);
-      if (raceState(serial).run.runId !== race.runId || !next.page.url().endsWith('/race')) {
+      const runId = raceState(serial).run.runId;
+      const racePage = next.page.url().endsWith('/race');
+      if (runId !== race.runId || !racePage || next.pid !== session.handle.pid) {
         throw new EvidenceError('D01 race changed at ' + id);
       }
+      detail.checks = {
+        originalPid: session.handle.pid, reconnectedPid: next.pid, expectedRunId: race.runId,
+        runId, foreground: inForeground, racePage,
+      };
       await session.handle.close();
       session.handle = next;
       page = next.page;
@@ -493,12 +511,13 @@ async function scenarioD01(
 
   const photoA = photoFixture(ctx, 'A7');
   const photoB = photoFixture(ctx, 'T4');
+  const reconnects: ReconnectDetail[] = [];
   for (const seq of [1, 2]) {
     const point = CONTROL_POINTS[seq - 1];
     // Walk together so neither WebView waits idle for the other leg.
     const arrivals = await Promise.allSettled([a, b].map(device =>
       placeFeedAt(device.serial, `d01-${device.role.toLowerCase()}-${seq}`, point, device.handle.page, {
-        device, runId: Number(device.role === 'A' ? runA.id : runB.id),
+        device, runId: Number(device.role === 'A' ? runA.id : runB.id), diagnostics: reconnects,
       })));
     for (const arrival of arrivals) if (arrival.status === 'rejected') throw arrival.reason;
     for (const device of [a, b]) {
@@ -581,6 +600,7 @@ async function scenarioD01(
     details: {
       endpoints: { A: endpointA, B: endpointB, real_b_install_verified: realBInstallVerified },
       endpoint_b_checks: endpointBChecks,
+      reconnects,
       leaderboard: board.entries, notificationId: 21586, eventEnd: ended,
       eventId: seed.eventId,
       runA: finalA,
@@ -2112,8 +2132,24 @@ async function scenarioD06(
   assertTrue(Boolean(oldFileBefore && oldFileBefore.content.length > 0), 'old segment content before revoke');
   const oldShaBefore = hashText(oldFileBefore!.content);
 
-  shell(b.serial, `pm revoke ${SIM_PACKAGE} android.permission.ACCESS_FINE_LOCATION; pm revoke ${SIM_PACKAGE} android.permission.ACCESS_COARSE_LOCATION`);
-  await waitFor('process death after location revoke', () => getPid(b.serial, SIM_PACKAGE) === 0, 20_000, 300);
+  const pidBeforeRevoke = bFresh.pid;
+  try {
+    if (checkedPid(b.serial, SIM_PACKAGE) !== pidBeforeRevoke) throw new Error('Recording PID changed before revoke');
+    revokeSimLocation(b.serial);
+  } catch (error) {
+    throw new EvidenceError('F03 location revoke: ' + String(error));
+  }
+  const deadline = Date.now() + 20_000;
+  await waitFor('process death after location revoke', () => {
+    try {
+      const pid = checkedPid(b.serial, SIM_PACKAGE, Math.max(1, Math.min(5000, deadline - Date.now())));
+      if (Date.now() > deadline) throw new Error('Process query exceeded deadline');
+      if (pid !== null && pid !== pidBeforeRevoke) throw new Error('Unexpected replacement process');
+      return pid === null;
+    } catch (error) {
+      throw new EvidenceError('F03 process exit: ' + String(error));
+    }
+  }, 20_000, 300);
   grantRuntimePermissions(b.serial, SIM_PACKAGE, SIM_PERMISSIONS);
   const pidRecovered = launchSimApp(b.serial);
   await deviceDelay(1500);
@@ -2144,7 +2180,7 @@ async function scenarioD06(
       { id: 'F16', ok: true, evidence: `training outcome ${trainingRow.outcome}, tracks ${trainingTracks.length}` },
       { id: 'F17', ok: true, evidence: `formal state_version ${stateVersionBefore}->${afterDetail.state_version} unchanged; base image untouched` },
     ],
-    details: { eventId: seed.eventId, trainingRunId: trainingRow.id, outcome: trainingRow.outcome, segTraining, requestedUrls: requestedUrlsA.length, media, providerB, oldSeg, newSeg, pidRecovered },
+    details: { eventId: seed.eventId, trainingRunId: trainingRow.id, outcome: trainingRow.outcome, segTraining, requestedUrls: requestedUrlsA.length, media, providerB, oldSeg, newSeg, pidBeforeRevoke, pidRecovered },
   };
 }
 

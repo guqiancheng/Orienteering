@@ -129,6 +129,43 @@ export function getPid(serial: string, pkg: string): number {
   return match ? Number(match[0]) : 0;
 }
 
+function checkedShell(serial: string, command: string, timeoutMs = 10_000): string {
+  const result = shellResult(serial, command, timeoutMs);
+  if (result.status !== 0 || result.stderr.trim()) {
+    throw new Error(`${command} failed (${result.status}): ${result.stderr.trim()}`);
+  }
+  return result.stdout.trim();
+}
+
+// Only a completed device-side pidof may report absence. ADB itself can also exit 1.
+export function checkedPid(serial: string, pkg: string, timeoutMs = 5000): number | null {
+  const out = checkedShell(serial, `pidof ${pkg}; echo "pidof-status=$?"`, timeoutMs);
+  if (out === 'pidof-status=1') return null;
+  const match = out.match(/^([1-9]\d*)\r?\npidof-status=0$/);
+  if (!match) throw new Error('Ambiguous pidof result: ' + out);
+  return Number(match[1]);
+}
+
+const locationPermissions = ['android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_COARSE_LOCATION'];
+
+export function verifyLocationRevoked(serial: string): void {
+  const out = checkedShell(serial, `dumpsys package ${SIM_PACKAGE}`);
+  for (const permission of locationPermissions) {
+    const rows = out.split('\n').filter(line => line.trimStart().startsWith(permission + ':'));
+    if (rows.length !== 1 || !/^granted=false(?:,|$)/.test(rows[0].split(':')[1].trim())) {
+      throw new Error('Cannot confirm revocation of ' + permission);
+    }
+  }
+}
+
+export function revokeSimLocation(serial: string): void {
+  for (const permission of locationPermissions) {
+    const output = checkedShell(serial, `pm revoke ${SIM_PACKAGE} ${permission}`);
+    if (output) throw new Error('Unexpected revoke response: ' + output);
+  }
+  verifyLocationRevoked(serial);
+}
+
 function permissionStates(serial: string, pkg: string): Map<string, boolean> {
   const out = shellResult(serial, `dumpsys package ${pkg}`).stdout;
   const states = new Map<string, boolean>();
