@@ -154,20 +154,18 @@ export function appOpMode(serial: string, pkg: string, op: string): string {
 
 export function grantRuntimePermissions(serial: string, pkg: string, perms: string[]): void {
   // Require two consecutive clean reads: MIUI may briefly show stale granted state right after pm clear/install.
-  for (let pass = 1; pass <= 6; pass += 1) {
+  let cleanReads = 0;
+  for (let pass = 1; pass <= 8; pass += 1) {
     const states = permissionStates(serial, pkg);
     const missing = perms.filter((perm) => states.get(perm) !== true);
-    if (missing.length === 0 && pass >= 2) return;
+    cleanReads = missing.length ? 0 : cleanReads + 1;
+    if (cleanReads === 2) return;
     for (const perm of missing) {
       shellResult(serial, `pm grant ${pkg} ${perm}`);
     }
     sleepSync(500);
   }
-  const finalStates = permissionStates(serial, pkg);
-  const stillMissing = perms.filter((perm) => finalStates.get(perm) !== true);
-  if (stillMissing.length > 0) {
-    throw new Error(`Permission grant did not converge for ${pkg}: ${stillMissing.join(', ')}`);
-  }
+  throw new Error(`Permission grant did not stabilize for ${pkg}`);
 }
 
 /** Reset the two isolated test packages and restore the standard test authorizations. */
@@ -262,9 +260,10 @@ export async function pickSimServerSerial(role: 'A' | 'B'): Promise<string> {
   return serial;
 }
 
-export async function connectSimDevice(role: 'A' | 'B'): Promise<DeviceHandle> {
+export async function connectSimDevice(role: 'A' | 'B', expectedPid?: number): Promise<DeviceHandle> {
   const serial = await pickSimServerSerial(role);
   let pid = getPid(serial, SIM_PACKAGE);
+  if (expectedPid !== undefined && pid !== expectedPid) throw new Error('WebView process changed');
   if (!pid) pid = launchSimApp(serial);
   const socket = findWebViewSocket(serial, pid);
   const port = await freePort();
