@@ -523,7 +523,7 @@ export async function connectSimDevice(role: 'A' | 'B', expectedPid?: number): P
     if (page) break;
   }
   if (!page) {
-    await browser.close();
+    try { await browser.close(); } catch { /* ignore */ }
     cleanupForward();
     throw new Error('Connected CDP browser has no http://localhost page');
   }

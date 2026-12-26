@@ -2301,6 +2301,58 @@ $res = Restore-SimAdbForwards -Serial 'SER1' -SavedForwardLines @('SER1 tcp:5000
             self.assertEqual(data["skipped_absent"], ["tcp:51003"])
             self.assertEqual(data["skipped_foreign_count"], 1)
 
+    def test_restore_adb_forwards_discovers_nested_scenario_manifest_on_crash_recovery(self):
+        rest_ps1 = str(self.REPO_ROOT / "scripts/sim-device/restoration.ps1").replace("'", "''")
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run-root"
+            scen_dir = run_dir / "scenarios" / "D04"
+            scen_dir.mkdir(parents=True)
+            manifest_path = scen_dir / "cdp-forwards.json"
+            manifest_path.write_text(json.dumps({
+                "kind": "cdp-forwards",
+                "version": 1,
+                "run_id": "run-crash",
+                "entries": [
+                    {"serial": "SER1", "local_port": 53001, "remote_socket": "localabstract:webview_devtools_remote_777", "pid": 777, "run_id": "run-crash"},
+                ],
+            }), encoding="utf8")
+            rpath = str(run_dir).replace("'", "''")
+            ps = f"""
+. '{rest_ps1}'
+$script:forwards = @(
+    'SER1 tcp:53001 localabstract:webview_devtools_remote_777',
+    'SER1 tcp:59998 localabstract:unrelated_user_forward'
+)
+$script:removed = @()
+function Invoke-SimAdb {{ param([string[]]$Arguments=@(), [string]$Serial='', [int]$TimeoutMs=120000, [switch]$AllowFail)
+    if ($Arguments[0] -eq 'forward' -and $Arguments[1] -eq '--list') {{
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = ($script:forwards -join "`n"); StdErr = ''; Output = ($script:forwards -join "`n") }}
+    }}
+    if ($Arguments[0] -eq 'forward' -and $Arguments[1] -eq '--remove') {{
+        $tok = $Arguments[2]
+        $script:removed += $tok
+        $script:forwards = @($script:forwards | Where-Object {{ $_ -notmatch "\\s$([regex]::Escape($tok))\\s" }})
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }}
+    }}
+    return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }}
+}}
+$paths = @(Get-SimOwnedForwardManifestPaths -SimDir '{rpath}')
+$res = Restore-SimAdbForwards -Serial 'SER1' -SavedForwardLines @() -OwnedForwardsPaths $paths
+[ordered]@{{
+    ok = $res.ok
+    paths_count = $paths.Count
+    removed_ports = @($script:removed)
+    actual = @($res.actual)
+}} | ConvertTo-Json -Compress
+"""
+            code, out, err = self._run_ps(ps)
+            self.assertEqual(code, 0, msg=err)
+            data = json.loads(out)
+            self.assertTrue(data["ok"], msg=data)
+            self.assertEqual(data["paths_count"], 1)
+            self.assertEqual(data["removed_ports"], ["tcp:53001"])
+            self.assertEqual(data["actual"], ["SER1 tcp:59998 localabstract:unrelated_user_forward"])
+
     def test_cdp_ts_record_and_parse_forward_remote(self):
         cdp_src = (self.REPO_ROOT / "client/tests/e2e/sim-device/cdp.ts").read_text(encoding="utf8")
         self.assertIn("export function recordCdpForward", cdp_src)

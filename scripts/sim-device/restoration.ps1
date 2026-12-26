@@ -226,31 +226,57 @@ function Restore-SimAppOps {
     return $results
 }
 
+function Get-SimOwnedForwardManifestPaths {
+    param([string]$SimDir)
+    if ([string]::IsNullOrWhiteSpace($SimDir) -or -not (Test-Path -LiteralPath $SimDir)) { return @() }
+    $found = @()
+    $direct = Join-Path $SimDir 'cdp-forwards.json'
+    if (Test-Path -LiteralPath $direct) { $found += [IO.Path]::GetFullPath($direct) }
+    foreach ($pattern in @(
+        (Join-Path $SimDir '*\cdp-forwards.json'),
+        (Join-Path $SimDir 'scenarios\*\cdp-forwards.json')
+    )) {
+        foreach ($item in @(Get-ChildItem -Path $pattern -File -ErrorAction SilentlyContinue)) {
+            $found += $item.FullName
+        }
+    }
+    return @($found | Select-Object -Unique)
+}
+
 function Restore-SimAdbForwards {
     param(
         [string]$Serial,
         $SavedForwardLines,
         [string]$OwnedForwardsPath = '',
+        [string[]]$OwnedForwardsPaths = @(),
         [string]$RunId = ''
     )
     $current = @((Invoke-SimAdb -Serial $Serial -Arguments @('forward', '--list')).StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -like "$Serial*" })
     $removed = @()
     $skippedAbsent = @()
     $skippedForeign = @()
-    $ownedEntries = @()
-    if ($OwnedForwardsPath -and (Test-Path -LiteralPath $OwnedForwardsPath)) {
+    $ownedByKey = [ordered]@{}
+    $candidatePaths = @()
+    if ($OwnedForwardsPath) { $candidatePaths += $OwnedForwardsPath }
+    foreach ($p in @($OwnedForwardsPaths)) { if ($p) { $candidatePaths += $p } }
+    $candidatePaths = @($candidatePaths | Select-Object -Unique)
+    foreach ($manifestPath in $candidatePaths) {
+        if (-not (Test-Path -LiteralPath $manifestPath)) { continue }
         try {
-            $manifest = Get-Content -LiteralPath $OwnedForwardsPath -Encoding UTF8 -Raw | ConvertFrom-Json
+            $manifest = Get-Content -LiteralPath $manifestPath -Encoding UTF8 -Raw | ConvertFrom-Json
             if ($manifest -and $manifest.entries) {
-                $ownedEntries = @($manifest.entries | Where-Object {
-                    $_ -and ([string]$_.serial -eq $Serial) -and
-                    (-not $RunId -or -not $_.run_id -or ([string]$_.run_id -eq $RunId))
-                })
+                foreach ($entry in @($manifest.entries)) {
+                    if (-not $entry -or ([string]$entry.serial -ne $Serial)) { continue }
+                    if ($RunId -and $entry.run_id -and ([string]$entry.run_id -ne $RunId)) { continue }
+                    $key = "$([string]$entry.serial)|$([int]$entry.local_port)"
+                    $ownedByKey[$key] = $entry
+                }
             }
         } catch {
-            $skippedForeign += [ordered]@{ reason = 'owned_manifest_unreadable'; path = $OwnedForwardsPath }
+            $skippedForeign += [ordered]@{ reason = 'owned_manifest_unreadable'; path = $manifestPath }
         }
     }
+    $ownedEntries = @($ownedByKey.Values)
     $ownedTargets = @()
     foreach ($entry in $ownedEntries) {
         $port = [int]$entry.local_port
@@ -414,8 +440,8 @@ function Restore-SimDeviceState {
     }
 
     # Owned CDP forward recycling (never delete unrelated forwards) & adb reverse cleanup
-    $ownedForwardsPath = if ($SimDir) { Join-Path $SimDir 'cdp-forwards.json' } else { '' }
-    $forward = Restore-SimAdbForwards -Serial $Serial -SavedForwardLines @($state.adb_forward) -OwnedForwardsPath $ownedForwardsPath
+    $ownedForwardsPaths = @(Get-SimOwnedForwardManifestPaths -SimDir $SimDir)
+    $forward = Restore-SimAdbForwards -Serial $Serial -SavedForwardLines @($state.adb_forward) -OwnedForwardsPaths $ownedForwardsPaths
     $steps += [ordered]@{ step = 'adb_forward'; ok = $forward.ok; expected = $forward.expected; actual = $forward.actual; removed = $forward.removed; skipped_absent = $forward.skipped_absent; skipped_foreign = $forward.skipped_foreign }
     if (-not $forward.ok) { $blockers += 'adb_forward_restore_failed' }
     $reverse = Restore-SimAdbReverses -Serial $Serial -SavedReverseLines @($state.adb_reverse)

@@ -971,7 +971,7 @@ try {
             $env:SIM_D02_PHASE = $ChainPhase
             $env:SIM_CHAIN_DIR = $chainRoot
             $env:SIM_D04_DURATION_S = [string]([Math]::Max(120, $D04DurationS))
-            $env:SIM_CDP_FORWARDS_FILE = (Join-Path $scenarioDir 'cdp-forwards.json')
+            $env:SIM_CDP_FORWARDS_FILE = $(if ($chainMode -and $baselineDir) { Join-Path $baselineDir 'cdp-forwards.json' } else { Join-Path $scenarioDir 'cdp-forwards.json' })
             $env:SIM_MIN_BATTERY_LEVEL = '25'
             $env:SIM_ENDPOINT_TYPE_A = $(if ($deviceA -and $deviceA.endpoint_type) { [string]$deviceA.endpoint_type } else { 'real_device' })
             $env:SIM_ENDPOINT_TYPE_B = $(if ($deviceB -and $deviceB.endpoint_type) { [string]$deviceB.endpoint_type } else { 'real_device' })
