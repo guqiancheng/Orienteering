@@ -54,6 +54,7 @@ async function runClubScenario(request: APIRequestContext, launch: ReturnType<ty
   // M01 / W01: Excel-style UTF-8 BOM CSV import with spaces, duplicate, bad PIN, empty group.
   fixture('csv');
   await web.goto('http://127.0.0.1:15661/athletes');
+  await web.getByRole('button', { name: '批量导入队员', exact: true }).click();
   await web.locator('#athlete-csv-file').setInputFiles(artifact('s01-import.csv'));
   await web.getByRole('button', { name: '开始导入' }).click();
   await expect(web.getByRole('status')).toContainText(
@@ -71,7 +72,7 @@ async function runClubScenario(request: APIRequestContext, launch: ReturnType<ty
     await expect(web.locator('tr[data-athlete-id]').filter({ hasText: text })).toBeVisible();
   }
   await expect(web.locator('tr[data-athlete-id]')).toHaveCount(3);
-  await expect(web.getByText('共 3 名队员')).toBeVisible();
+  await expect(web.getByText('显示 3 / 3 名队员', { exact: true })).toBeVisible();
 
   // Create an IMAGE event through the real web form.
   await web.goto('http://127.0.0.1:15661/events');
@@ -81,7 +82,7 @@ async function runClubScenario(request: APIRequestContext, launch: ReturnType<ty
   await web.locator('#event-gps-radius').fill('25');
   await web.locator('#event-admin-pin').fill('2468');
   await web.locator('#event-max-runners').fill('6');
-  await web.getByRole('radio', { name: /图片制图/ }).check();
+  await web.getByRole('radio', { name: /图片底图模式/ }).check();
   await web.getByRole('button', { name: '创建草稿' }).click();
   await web.waitForURL(/\/events\/\d+$/);
   const eventId = Number(web.url().split('/').pop());
@@ -120,14 +121,15 @@ async function runClubScenario(request: APIRequestContext, launch: ReturnType<ty
   await expect(image).toBeVisible({ timeout: 20_000 });
   const place = async (kindLabel: string, lng: number, lat: number, bindNote: string, bindLabel: string) => {
     await web.getByRole('group', { name: '放置点位类型' }).getByRole('button', { name: kindLabel, exact: true }).click();
+    await image.scrollIntoViewIfNeeded();
     const box = await image.boundingBox();
     if (!box) throw new Error('stage image has no box');
     const fraction = pixelFraction(lng, lat);
     await web.mouse.click(box.x + fraction.x * box.width, box.y + fraction.y * box.height);
-    const select = web.getByLabel(`${bindLabel}真实坐标绑定`);
-    const optionValue = await select.locator('option', { hasText: bindNote }).first().getAttribute('value');
-    expect(optionValue).toBeTruthy();
-    await select.selectOption(optionValue!);
+    const select = web.getByRole('button', { name: `${bindLabel}真实坐标绑定`, exact: true });
+    await select.click();
+    await web.getByRole('option', { name: bindNote }).click();
+    await expect(select).toContainText(bindNote);
   };
   await place('起点', ROUTE.start.lng, ROUTE.start.lat, '· 起点（', '起点');
   await place('打卡点', ROUTE.controls[0].lng, ROUTE.controls[0].lat, '· 控制点 A7（', '第 1 点');

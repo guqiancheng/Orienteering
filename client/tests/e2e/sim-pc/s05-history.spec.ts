@@ -18,7 +18,7 @@ test('S05 下载和安全清理', async ({page, request}) => {
   verify('downloads');
   const before = JSON.parse(verify('before', String(seed.eventId)));
   await page.goto('/history/' + seed.eventId);
-  await page.getByRole('button', {name: '清理本场过期原片'}).click();
+  await page.getByRole('button', {name: '清理本场全部原片'}).click();
   await page.getByRole('button', {name: '确认清理', exact: true}).click();
   await expect(page.getByRole('status')).toContainText(/已清理本场原片 8 张，清除逐点定位坐标 8 条/);
   await page.reload();

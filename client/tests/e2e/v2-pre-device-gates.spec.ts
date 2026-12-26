@@ -24,7 +24,7 @@ test.describe.serial('G31 Web 核心交互', () => {
     await loginAdminViaUi(page);
     await page.goto('/athletes');
     await expect(page.getByRole('heading', { name: '队员管理' })).toBeVisible();
-    await expect(page.getByText('共 2 名队员')).toBeVisible();
+    await expect(page.getByText('显示 2 / 2 名队员', { exact: true })).toBeVisible();
 
     const csv = [
       'member_code,name,group_name,pin',
@@ -33,6 +33,7 @@ test.describe.serial('G31 Web 核心交互', () => {
       'G31UI3,坏口令,C组,12',
       'G31UI1,重复行,D组,2468',
     ].join('\n');
+    await page.getByRole('button', { name: '批量导入队员', exact: true }).click();
     await page.locator('#athlete-csv-file').setInputFiles({
       name: 'g31-import.csv',
       mimeType: 'text/csv',
@@ -49,7 +50,7 @@ test.describe.serial('G31 Web 核心交互', () => {
     await expect(page.locator('tr[data-athlete-id]').filter({ hasText: 'G31UI1' })).toContainText('导入甲');
     await expect(page.locator('tr[data-athlete-id]').filter({ hasText: 'G31UI2' })).toContainText('导入乙');
     await expect(page.locator('tr[data-athlete-id]')).toHaveCount(4);
-    await expect(page.getByText('共 4 名队员')).toBeVisible();
+    await expect(page.getByText('显示 4 / 4 名队员', { exact: true })).toBeVisible();
   });
 
   test('历史全员筛选：轻量模式与队员模式混排筛选', async ({ page }) => {
@@ -141,28 +142,34 @@ test.describe.serial('G31 Web 核心交互', () => {
 
     // Full segments are not fetched until the on-demand button is clicked.
     expect(segmentRequests).toHaveLength(0);
-    await expect(page.getByTestId('analysis-replay-loaded')).toHaveCount(0);
-    await page.getByTestId('analysis-load-segments').click();
-    await expect(page.getByTestId('analysis-replay-loaded')).toBeVisible();
+    await expect(page.getByTestId('ghost-replay-loaded')).toHaveCount(0);
+    await page.getByTestId('ghost-load-segments').click();
+    await expect(page.getByTestId('ghost-replay-loaded')).toBeVisible();
     expect(segmentRequests).toHaveLength(1);
     expect(segmentRequests[0]).toContain('/api/v1/admin/tracks/RACE/');
-    await expect(page.getByTestId('analysis-replay-loaded')).toContainText(/完整点数 \d+/);
-    await expect(page.getByTestId('analysis-replay-loaded').locator('tbody tr')).toHaveCount(1);
+    await expect(page.getByTestId('ghost-preview-list')).toContainText('1 段 / 120 点');
+    const lines = page.getByTestId('ghost-replay-loaded').locator('svg polyline');
+    await expect(lines).toHaveCount(1);
+    expect(await lines.evaluate((line: SVGPolylineElement) => line.points.numberOfItems)).toBe(120);
 
-    const clock = page.getByTestId('analysis-replay-clock');
+    const clock = page.getByTestId('ghost-replay-clock');
     const initialClock = (await clock.textContent()) ?? '';
-    await page.getByTestId('analysis-replay-toggle').click();
-    await expect(page.getByTestId('analysis-replay-toggle')).toContainText('暂停回放');
+    await page.getByTestId('ghost-play-toggle').click();
+    await expect(page.getByTestId('ghost-play-toggle')).toContainText('暂停回放');
     await expect(clock).not.toHaveText(initialClock);
-    await expect(page.getByTestId('analysis-replay-marker')).toHaveCount(1);
-    await page.getByTestId('analysis-replay-reset').click();
-    await expect(page.getByTestId('analysis-replay-toggle')).toContainText('播放回放');
+    await expect(page.locator('[data-testid^="ghost-marker-"]')).toHaveCount(1);
+    await page.getByTestId('ghost-play-reset').click();
+    await expect(page.getByTestId('ghost-play-toggle')).toContainText('播放回放');
 
     // Switching preview resets the panel; the second track needs its own load.
     await previewButtons.nth(1).click();
-    await expect(page.getByTestId('analysis-replay-loaded')).toHaveCount(0);
-    await page.getByTestId('analysis-load-segments').click();
-    await expect(page.getByTestId('analysis-replay-loaded')).toBeVisible();
+    await previewButtons.nth(0).click();
+    await expect(previewButtons.nth(1)).toHaveAttribute('aria-pressed', 'true');
+    await expect(previewButtons.nth(0)).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByTestId('ghost-replay-loaded')).toHaveCount(0);
+    await page.getByTestId('ghost-load-segments').click();
+    await expect(page.getByTestId('ghost-replay-loaded')).toBeVisible();
     expect(segmentRequests).toHaveLength(2);
+    expect(segmentRequests[1]).not.toBe(segmentRequests[0]);
   });
 });

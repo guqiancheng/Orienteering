@@ -696,7 +696,7 @@ $gateSpecs = @(
         @{ type = 'pytest'; name = 'IMAGE 相似/仿射/退化'; selection = @('tests/unit/test_v2_coach_analysis_backend.py::test_g24_image_registration_similarity_affine_and_degraded', 'tests/unit/test_v2_coach_analysis_backend.py::test_g24_north_up_non_square_similarity_and_rms_regression') }
     )},
     @{ id = 'G25'; title = '历史统计口径'; steps = @(
-        @{ type = 'pytest'; name = '统计/补拍/分段口径'; selection = @('tests/unit/test_v2_history_backend.py::test_history_all_runs_control_stats_and_leg_stats', 'tests/unit/test_v2_history_backend.py::test_leg_stats_without_distance_keeps_duration_samples') }
+        @{ type = 'pytest'; name = '统计/补拍/分段口径'; selection = @('tests/unit/test_v2_history_backend.py::test_history_all_runs_control_stats_and_leg_stats', 'tests/unit/test_v2_history_backend.py::test_leg_stats_without_distance_keeps_zero_duration_samples') }
     )},
     @{ id = 'G26'; title = 'PNG 战报渲染'; steps = @(
         @{ type = 'pytest'; name = '战报 PNG/像素上限/热力缩略图'; selection = @('tests/unit/test_v2_history_backend.py::test_poster_png_rendering_and_no_media_writes', 'tests/unit/test_v2_history_backend.py::test_poster_empty_event_and_pixel_cap', 'tests/unit/test_v2_coach_analysis_backend.py::test_p6_poster_heat_thumbnail_is_compatible_and_bounded', 'tests/unit/test_v2_coach_analysis_backend.py::test_p6_poster_api_wires_race_only_track_heatmap') }
