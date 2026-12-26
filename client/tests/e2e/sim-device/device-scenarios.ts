@@ -1211,12 +1211,49 @@ async function analyzeD04Coverage(
 // ---------------------------------------------------------------------------
 // Each preceding scenario restores its own snapshot after the one-time preflight.
 // Reapply the existing test-package policy under the D04 restore journal.
+function assertBatteryGateBeforeUnplug(serial: string, role: string): number {
+  const minRaw = Number(process.env.SIM_MIN_BATTERY_LEVEL || '25');
+  const minLevel = Number.isFinite(minRaw) && minRaw > 0 ? Math.round(minRaw) : 25;
+  const reading = shellResult(serial, 'dumpsys battery');
+  if (reading.status !== 0) throw new EvidenceError(`Battery readout failed on ${role} before unplug`);
+  const raw = reading.stdout || '';
+  if (/UPDATES STOPPED/.test(raw)) {
+    throw new EvidenceError(`Battery readout reports UPDATES STOPPED on ${role} before unplug`);
+  }
+  const levelMatch = raw.match(/^\s*level:\s*(\d+)/m);
+  if (!levelMatch) {
+    throw new EvidenceError(`Battery level unreadable on ${role} before unplug`);
+  }
+  const level = Number(levelMatch[1]);
+  if (level < minLevel) {
+    throw new EvidenceError(`Battery level ${level}% is below required ${minLevel}% on ${role} before unplug`);
+  }
+  return level;
+}
+
 function prepareD04Lock(dir: string, { serial, role }: DeviceSession): void {
   const state = JSON.parse(readFileSync(path.join(dir, `state-${role}.json`), 'utf8').replace(/^\uFEFF/, ''));
   const vip = state.ssru_vip;
   if (state.serial !== serial || state.role !== role || typeof vip?.supported !== 'boolean') {
     throw new EvidenceError('Missing D04 SSRU baseline for ' + role);
   }
+  // Re-check real battery gate (>=25%, no UPDATES STOPPED, readable) before unplugging.
+  const batteryLevel = assertBatteryGateBeforeUnplug(serial, role);
+  // Explicitly clear stay_on_while_plugged_in before entering D04 lock window.
+  const stayBefore = shellResult(serial, 'settings get global stay_on_while_plugged_in').stdout.trim();
+  shell(serial, 'settings put global stay_on_while_plugged_in 0');
+  const stayAfter = shellResult(serial, 'settings get global stay_on_while_plugged_in').stdout.trim();
+  if (stayAfter !== '0') {
+    throw new EvidenceError(`Failed to clear stay_on_while_plugged_in before D04 lock on ${role} (actual=${stayAfter})`);
+  }
+  writeJson(path.join(dir, `d04-guard-before-lock-${role}.json`), {
+    serial,
+    role,
+    battery_level: batteryLevel,
+    stay_on_before: stayBefore,
+    stay_on_during_lock: stayAfter,
+    at: new Date().toISOString(),
+  });
   if (!vip.supported) return;
   if (!vip.parse_ok || typeof vip.sim !== 'boolean' || typeof vip.location !== 'boolean') {
     throw new EvidenceError('Unknown D04 SSRU baseline for ' + role);
@@ -1679,27 +1716,33 @@ async function swipeUnlockDynamic(serial: string, durationMs = 180): Promise<voi
 
 async function wakeAndUnlockNonSecure(serial: string): Promise<void> {
   // 小米机型解锁动画与安全锁重绘存在数秒延迟，单轮 wake+swipe 偶发仍显示锁屏；限次重试后再判定。
-  const keyguardShowing = () => /^\s*showing=true\b/m.test(
-    shellResult(serial, "dumpsys window policy | grep -E 'showing=' | head -3").stdout);
+  const policyOut = () => shellResult(serial, "dumpsys window policy | grep -E 'showing=|inputRestricted=' | head -6").stdout;
+  const keyguardShowing = () => /^\s*showing=true\b/m.test(policyOut());
+  const inputRestricted = () => /^\s*inputRestricted=true\b/m.test(policyOut());
   const asleep = () => /mWakefulness=(Asleep|Dozing)/.test(
     shellResult(serial, "dumpsys power | grep -E 'mWakefulness=' | head -1").stdout);
+  const currentFocus = () => shellResult(serial, "dumpsys window windows | grep -E 'mCurrentFocus=' | head -1").stdout.trim();
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     if (asleep()) {
       shell(serial, 'input keyevent KEYCODE_WAKEUP');
       await deviceDelay(1200);
     }
     if (!asleep() && !keyguardShowing()) return;
+    if (inputRestricted()) {
+      throw new EvidenceError(`Secure keyguard (inputRestricted=true) blocking unlock on ${serial}`);
+    }
+    const focus = currentFocus();
+    if (/Dialog|Alert|PermissionController|miui\.security|SecurityCenter/i.test(focus)) {
+      throw new EvidenceError(`Unknown system popup blocking unlock on ${serial}: ${redact(focus)}`);
+    }
     if (keyguardShowing()) {
       await swipeUnlockDynamic(serial, 180);
       await deviceDelay(1000);
     }
-    if (keyguardShowing()) {
-      shell(serial, 'wm dismiss-keyguard');
-      await deviceDelay(1500);
-    }
     if (!asleep() && !keyguardShowing()) return;
   }
-  throw new EvidenceError('Non-secure keyguard still showing on ' + serial);
+  const finalFocus = redact(currentFocus());
+  throw new EvidenceError(`Non-secure keyguard still showing on ${serial} (focus=${finalFocus || 'unknown'})`);
 }
 
 /**

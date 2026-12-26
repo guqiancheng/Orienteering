@@ -8,7 +8,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
 
@@ -297,17 +297,199 @@ export async function pickSimServerSerial(role: 'A' | 'B'): Promise<string> {
   return serial;
 }
 
+export interface CdpForwardRecord {
+  serial: string;
+  local_port: number;
+  remote_socket: string;
+  pid: number;
+  run_id: string;
+  created_at: string;
+  cleanup_status?: 'pending' | 'removed' | 'skipped_absent' | 'skipped_mismatch' | 'skipped_list_failed';
+  observed_remote?: string;
+  cleanup_note?: string;
+  cleaned_at?: string;
+}
+
+export interface CdpForwardsManifest {
+  kind: 'cdp-forwards';
+  version: 1;
+  run_id: string;
+  entries: CdpForwardRecord[];
+}
+
+export function getCdpForwardsPath(): string | null {
+  const explicit = process.env.SIM_CDP_FORWARDS_FILE;
+  if (explicit) return explicit;
+  const scenarioDir = process.env.SIM_SCENARIO_DIR;
+  if (scenarioDir) return path.join(scenarioDir, 'cdp-forwards.json');
+  return null;
+}
+
+function readCdpForwardsManifest(filePath: string, runId: string): CdpForwardsManifest {
+  if (!existsSync(filePath)) {
+    return { kind: 'cdp-forwards', version: 1, run_id: runId, entries: [] };
+  }
+  try {
+    const raw = JSON.parse(readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '')) as Partial<CdpForwardsManifest>;
+    if (raw && Array.isArray(raw.entries)) {
+      return {
+        kind: 'cdp-forwards',
+        version: 1,
+        run_id: typeof raw.run_id === 'string' && raw.run_id ? raw.run_id : runId,
+        entries: raw.entries,
+      };
+    }
+  } catch {
+    // Preserve fresh manifest structure if unreadable.
+  }
+  return { kind: 'cdp-forwards', version: 1, run_id: runId, entries: [] };
+}
+
+function writeCdpForwardsManifest(filePath: string, manifest: CdpForwardsManifest): void {
+  const dir = path.dirname(filePath);
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmpPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  renameSync(tmpPath, filePath);
+}
+
+export function recordCdpForward(record: CdpForwardRecord, filePath: string | null = getCdpForwardsPath()): void {
+  if (!filePath) return;
+  const manifest = readCdpForwardsManifest(filePath, record.run_id);
+  const idx = manifest.entries.findIndex(
+    (item) => item.serial === record.serial && Number(item.local_port) === Number(record.local_port),
+  );
+  const stored: CdpForwardRecord = {
+    serial: record.serial,
+    local_port: Number(record.local_port),
+    remote_socket: record.remote_socket,
+    pid: Number(record.pid),
+    run_id: record.run_id,
+    created_at: record.created_at,
+    cleanup_status: record.cleanup_status ?? 'pending',
+  };
+  if (idx >= 0) manifest.entries[idx] = stored;
+  else manifest.entries.push(stored);
+  writeCdpForwardsManifest(filePath, manifest);
+}
+
+function updateCdpForwardCleanup(
+  serial: string,
+  port: number,
+  runId: string,
+  patch: Pick<CdpForwardRecord, 'cleanup_status' | 'observed_remote' | 'cleanup_note'>,
+  filePath: string | null = getCdpForwardsPath(),
+): void {
+  if (!filePath) return;
+  const manifest = readCdpForwardsManifest(filePath, runId);
+  const idx = manifest.entries.findIndex(
+    (item) => item.serial === serial && Number(item.local_port) === Number(port),
+  );
+  if (idx >= 0) {
+    manifest.entries[idx] = {
+      ...manifest.entries[idx],
+      ...patch,
+      cleaned_at: new Date().toISOString(),
+    };
+    writeCdpForwardsManifest(filePath, manifest);
+  }
+}
+
+export function parseForwardRemote(listOutput: string, serial: string, port: number): string | null {
+  const portToken = `tcp:${port}`;
+  for (const rawLine of listOutput.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = line.split(/\s+/);
+    if (parts.length >= 3 && parts[0] === serial && parts[1] === portToken) {
+      return parts[2];
+    }
+  }
+  return null;
+}
+
+export function removeOwnedCdpForward(
+  serial: string,
+  port: number,
+  expectedRemote: string,
+  pid: number,
+  runId: string,
+  filePath: string | null = getCdpForwardsPath(),
+): { status: NonNullable<CdpForwardRecord['cleanup_status']>; observed?: string } {
+  const canonicalRemote = `localabstract:webview_devtools_remote_${pid}`;
+  if (expectedRemote !== canonicalRemote) {
+    updateCdpForwardCleanup(serial, port, runId, {
+      cleanup_status: 'skipped_mismatch',
+      observed_remote: expectedRemote,
+      cleanup_note: `expected remote ${expectedRemote} does not match canonical ${canonicalRemote}`,
+    }, filePath);
+    return { status: 'skipped_mismatch', observed: expectedRemote };
+  }
+  const listRes = adbArgs(serial, ['forward', '--list'], 15_000);
+  if (listRes.status !== 0) {
+    updateCdpForwardCleanup(serial, port, runId, {
+      cleanup_status: 'skipped_list_failed',
+      cleanup_note: `adb forward --list exited ${listRes.status}`,
+    }, filePath);
+    return { status: 'skipped_list_failed' };
+  }
+  const observed = parseForwardRemote(listRes.stdout, serial, port);
+  if (observed === null) {
+    updateCdpForwardCleanup(serial, port, runId, {
+      cleanup_status: 'skipped_absent',
+      cleanup_note: 'forward entry already absent',
+    }, filePath);
+    return { status: 'skipped_absent' };
+  }
+  if (observed !== expectedRemote) {
+    updateCdpForwardCleanup(serial, port, runId, {
+      cleanup_status: 'skipped_mismatch',
+      observed_remote: observed,
+      cleanup_note: `port reused or ownership mismatch (expected ${expectedRemote}, observed ${observed})`,
+    }, filePath);
+    return { status: 'skipped_mismatch', observed };
+  }
+  const rmRes = adbArgs(serial, ['forward', '--remove', `tcp:${port}`], 15_000);
+  if (rmRes.status === 0) {
+    updateCdpForwardCleanup(serial, port, runId, {
+      cleanup_status: 'removed',
+      observed_remote: observed,
+    }, filePath);
+    return { status: 'removed', observed };
+  }
+  updateCdpForwardCleanup(serial, port, runId, {
+    cleanup_status: 'skipped_list_failed',
+    observed_remote: observed,
+    cleanup_note: `adb forward --remove exited ${rmRes.status}`,
+  }, filePath);
+  return { status: 'skipped_list_failed', observed };
+}
+
 export async function connectSimDevice(role: 'A' | 'B', expectedPid?: number): Promise<DeviceHandle> {
   const serial = await pickSimServerSerial(role);
+  const runId = process.env.SIM_RUN_ID || '';
+  const forwardsFile = getCdpForwardsPath();
   let pid = getPid(serial, SIM_PACKAGE);
   if (expectedPid !== undefined && pid !== expectedPid) throw new Error('WebView process changed');
   if (!pid) pid = launchSimApp(serial);
   const socket = findWebViewSocket(serial, pid);
+  const expectedRemote = `localabstract:${socket}`;
   const port = await freePort();
-  const forwarded = adbArgs(serial, ['forward', `tcp:${port}`, `localabstract:${socket}`]);
+  const forwarded = adbArgs(serial, ['forward', `tcp:${port}`, expectedRemote]);
   if (forwarded.status !== 0) {
     throw new Error(`adb forward failed: ${forwarded.stdout}${forwarded.stderr}`);
   }
+  recordCdpForward({
+    serial,
+    local_port: port,
+    remote_socket: expectedRemote,
+    pid,
+    run_id: runId,
+    created_at: new Date().toISOString(),
+  }, forwardsFile);
+  const cleanupForward = () => {
+    try { removeOwnedCdpForward(serial, port, expectedRemote, pid, runId, forwardsFile); } catch { /* ignore */ }
+  };
   let targets: Array<{ url?: string; webSocketDebuggerUrl?: string }> = [];
   for (let attempt = 0; attempt < 40; attempt += 1) {
     try {
@@ -322,11 +504,18 @@ export async function connectSimDevice(role: 'A' | 'B', expectedPid?: number): P
     await deviceDelay(250);
   }
   if (!targets.some((item) => (item.url ?? '').startsWith('http://localhost'))) {
+    cleanupForward();
     throw new Error(`No WebView page target on port ${port}: ${JSON.stringify(targets)}`);
   }
   // Android WebView does not implement every browser-level CDP override; noDefaults keeps
   // the existing default context untouched (including downloads/font overrides).
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { noDefaults: true });
+  let browser: Browser;
+  try {
+    browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { noDefaults: true });
+  } catch (error) {
+    cleanupForward();
+    throw error;
+  }
   const contexts = browser.contexts();
   let page: Page | undefined;
   for (const context of contexts) {
@@ -334,14 +523,15 @@ export async function connectSimDevice(role: 'A' | 'B', expectedPid?: number): P
     if (page) break;
   }
   if (!page) {
-    await browser.close();
+    try { await browser.close(); } catch { /* ignore */ }
+    cleanupForward();
     throw new Error('Connected CDP browser has no http://localhost page');
   }
   page.setDefaultTimeout(25_000);
   const context = page.context();
   const close = async () => {
     try { await browser.close(); } catch { /* ignore */ }
-    adbArgs(serial, ['forward', '--remove', `tcp:${port}`]);
+    cleanupForward();
   };
   return { role, serial, pid, port, socket, browser, context, page, close };
 }

@@ -65,6 +65,103 @@ function Invoke-SimSwipeUnlock {
     [void](Invoke-SimAdbShell -Serial $Serial -Command "input swipe $x $y1 $x $y2 $DurationMs" -AllowFail)
 }
 
+function Unlock-SimNonSecureKeyguard {
+    param(
+        [Parameter(Mandatory = $true)][string]$Serial,
+        [int]$DurationMs = 250,
+        [int]$MaxAttempts = 2
+    )
+    $attempts = 0
+    $power = Get-SimDevicePowerState -Serial $Serial
+    $policy = Invoke-SimAdbShell -Serial $Serial -Command "dumpsys window policy | grep -E 'showing=|inputRestricted=|occluded=' | head -6" -AllowFail
+    $showing = ($policy.StdOut -match '(?m)^\s*showing=true\b') -or [bool]$power.KeyguardShowing
+    $restricted = ($policy.StdOut -match '(?m)^\s*inputRestricted=true\b')
+    if (-not $power.Awake) {
+        return [pscustomobject][ordered]@{
+            ok = $false; blocked_reason = 'device_asleep'; attempts = 0
+            awake = $false; keyguard_showing = $showing; input_restricted = $restricted
+        }
+    }
+    if (-not $showing) {
+        return [pscustomobject][ordered]@{
+            ok = $true; blocked_reason = ''; attempts = 0
+            awake = $true; keyguard_showing = $false; input_restricted = $restricted
+        }
+    }
+    if ($restricted) {
+        return [pscustomobject][ordered]@{
+            ok = $false; blocked_reason = 'secure_keyguard_input_restricted'; attempts = 0
+            awake = $true; keyguard_showing = $true; input_restricted = $true
+        }
+    }
+    for ($i = 1; $i -le $MaxAttempts; $i++) {
+        $attempts = $i
+        $focusRes = Invoke-SimAdbShell -Serial $Serial -Command "dumpsys window windows | grep -E 'mCurrentFocus=' | head -1" -AllowFail
+        $focus = [string]$focusRes.StdOut.Trim()
+        if ($focus -match '(?i)Dialog|Alert|PermissionController|miui\.security|SecurityCenter') {
+            return [pscustomobject][ordered]@{
+                ok = $false; blocked_reason = 'unknown_popup_dialog'; attempts = $attempts
+                awake = $true; keyguard_showing = $true; input_restricted = $false; focus = $focus
+            }
+        }
+        Invoke-SimSwipeUnlock -Serial $Serial -DurationMs $DurationMs
+        Start-Sleep -Milliseconds 900
+        $power = Get-SimDevicePowerState -Serial $Serial
+        $policy = Invoke-SimAdbShell -Serial $Serial -Command "dumpsys window policy | grep -E 'showing=|inputRestricted=|occluded=' | head -6" -AllowFail
+        $showing = ($policy.StdOut -match '(?m)^\s*showing=true\b') -or [bool]$power.KeyguardShowing
+        $restricted = ($policy.StdOut -match '(?m)^\s*inputRestricted=true\b')
+        if ($power.Awake -and -not $showing) {
+            return [pscustomobject][ordered]@{
+                ok = $true; blocked_reason = ''; attempts = $attempts
+                awake = $true; keyguard_showing = $false; input_restricted = $restricted
+            }
+        }
+        if ($restricted) {
+            return [pscustomobject][ordered]@{
+                ok = $false; blocked_reason = 'secure_keyguard_input_restricted'; attempts = $attempts
+                awake = [bool]$power.Awake; keyguard_showing = $showing; input_restricted = $true
+            }
+        }
+    }
+    return [pscustomobject][ordered]@{
+        ok = $false; blocked_reason = 'keyguard_still_showing'; attempts = $attempts
+        awake = [bool]$power.Awake; keyguard_showing = $showing; input_restricted = $restricted
+    }
+}
+
+function Assert-SimBatteryLevelGate {
+    param(
+        [Parameter(Mandatory = $true)][string]$Serial,
+        [int]$MinLevel = 25
+    )
+    $readout = Get-SimBatteryReadout -Serial $Serial
+    if ($readout.UpdatesStopped) {
+        return [pscustomobject][ordered]@{
+            ok = $false; code = 'BATTERY_UPDATES_STOPPED'
+            reason = "Battery readout reports UPDATES STOPPED on $Serial"
+            level = $readout.Level; min_level = $MinLevel; updates_stopped = $true; readout = $readout
+        }
+    }
+    if (-not $readout.Readable -or $null -eq $readout.Level) {
+        return [pscustomobject][ordered]@{
+            ok = $false; code = 'BATTERY_LEVEL_UNKNOWN'
+            reason = "Battery level unreadable on $Serial"
+            level = $null; min_level = $MinLevel; updates_stopped = $false; readout = $readout
+        }
+    }
+    if ([int]$readout.Level -lt $MinLevel) {
+        return [pscustomobject][ordered]@{
+            ok = $false; code = 'BATTERY_LEVEL_LOW'
+            reason = "Battery level $($readout.Level)% is below required ${MinLevel}% on $Serial"
+            level = [int]$readout.Level; min_level = $MinLevel; updates_stopped = $false; readout = $readout
+        }
+    }
+    return [pscustomobject][ordered]@{
+        ok = $true; code = ''; reason = ''
+        level = [int]$readout.Level; min_level = $MinLevel; updates_stopped = $false; readout = $readout
+    }
+}
+
 function Resolve-SimAdb {
     if ($env:SIM_ADB -and (Test-Path -LiteralPath $env:SIM_ADB)) { return $env:SIM_ADB }
     $roots = @()

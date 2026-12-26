@@ -61,9 +61,79 @@ function Save-SimPowerState {
     Write-SimJson -Path $Path -Object (Get-SimPowerSnapshot -Serial $Serial)
 }
 
+function Test-SimBatteryGate {
+    param(
+        [Parameter(Mandatory = $true)][string]$Serial,
+        [int]$MinLevel = 25
+    )
+    return Assert-SimBatteryLevelGate -Serial $Serial -MinLevel $MinLevel
+}
+
+function Get-SimStayOnWhilePluggedIn {
+    param([Parameter(Mandatory = $true)][string]$Serial)
+    return (Invoke-SimAdbShell -Serial $Serial -Command 'settings get global stay_on_while_plugged_in' -AllowFail).StdOut.Trim()
+}
+
+function Set-SimStayOnWhilePluggedIn {
+    param(
+        [Parameter(Mandatory = $true)][string]$Serial,
+        [Parameter(Mandatory = $true)][string]$Value
+    )
+    if ($Value -eq 'null' -or [string]::IsNullOrWhiteSpace($Value)) {
+        [void](Invoke-SimAdbShell -Serial $Serial -Command 'settings delete global stay_on_while_plugged_in' -AllowFail)
+        $expected = 'null'
+    } else {
+        [void](Invoke-SimAdbShell -Serial $Serial -Command "settings put global stay_on_while_plugged_in $Value" -AllowFail)
+        $expected = $Value
+    }
+    Start-Sleep -Milliseconds 180
+    $actual = Get-SimStayOnWhilePluggedIn -Serial $Serial
+    $ok = ($actual -eq $expected) -or ($expected -eq 'null' -and [string]::IsNullOrWhiteSpace($actual))
+    return [ordered]@{ ok = $ok; expected = $expected; actual = $actual }
+}
+
+function Restore-SimStayOnWhilePluggedIn {
+    param(
+        [Parameter(Mandatory = $true)][string]$Serial,
+        [string]$SavedValue = ''
+    )
+    $target = if ([string]::IsNullOrWhiteSpace($SavedValue)) { 'null' } else { $SavedValue.Trim() }
+    if ($target -ne 'null' -and $target -notmatch '^\d+$') {
+        return [ordered]@{ ok = $false; expected = $target; actual = (Get-SimStayOnWhilePluggedIn -Serial $Serial); reason = 'invalid_saved_stay_on_bitmask' }
+    }
+    return Set-SimStayOnWhilePluggedIn -Serial $Serial -Value $target
+}
+
+function Restore-SimBatteryRealPower {
+    param(
+        [Parameter(Mandatory = $true)][string]$Serial,
+        $State = $null
+    )
+    $reset = Invoke-SimAdbShell -Serial $Serial -Command 'dumpsys battery reset' -AllowFail
+    Start-Sleep -Milliseconds 500
+    $battery = Get-SimBatterySnapshot -Serial $Serial
+    $batteryOk = ($reset.ExitCode -eq 0) -and (-not $battery.updates_stopped) -and ($battery.raw -notmatch 'UPDATES STOPPED') -and
+        ($null -ne $battery.usb_powered)
+    if ($null -ne $State -and $null -ne $State.battery) {
+        # Only verify real power flags match baseline; battery percentage is NOT required to roll back.
+        $batteryOk = $batteryOk -and
+            ($battery.usb_powered -eq $State.battery.usb_powered) -and
+            ($battery.ac_powered -eq $State.battery.ac_powered) -and
+            ($battery.wireless_powered -eq $State.battery.wireless_powered)
+    }
+    return [ordered]@{ ok = $batteryOk; battery = $battery }
+}
+
 function Set-SimBatteryUnplugged {
-    param([string]$Serial)
+    param(
+        [string]$Serial,
+        [int]$MinLevel = 25
+    )
+    $gate = Test-SimBatteryGate -Serial $Serial -MinLevel $MinLevel
     $before = Get-SimBatterySnapshot -Serial $Serial
+    if (-not $gate.ok) {
+        return [ordered]@{ ok = $false; code = $gate.code; reason = $gate.reason; before = $before; after = $null }
+    }
     [void](Invoke-SimAdbShell -Serial $Serial -Command 'dumpsys battery unplug' -AllowFail)
     Start-Sleep -Milliseconds 800
     $after = Get-SimBatterySnapshot -Serial $Serial
@@ -93,54 +163,82 @@ function Show-SimOverKeyguard {
 }
 
 function Restore-SimPowerState {
-    param([string]$Serial, $State = $null, [switch]$AttemptUnlock)
+    param(
+        [string]$Serial,
+        $State = $null,
+        [switch]$AttemptUnlock,
+        [switch]$SkipBatteryReset,
+        [switch]$SkipStayOnRestore
+    )
     $steps = @()
-    $reset = Invoke-SimAdbShell -Serial $Serial -Command 'dumpsys battery reset' -AllowFail
-    Start-Sleep -Milliseconds 500
-    $battery = Get-SimBatterySnapshot -Serial $Serial
-    $batteryOk = $reset.ExitCode -eq 0 -and $battery.raw -notmatch 'UPDATES STOPPED' -and
-        $null -ne $battery.usb_powered -and $battery.usb_powered -eq $State.battery.usb_powered -and
-        $battery.ac_powered -eq $State.battery.ac_powered -and $battery.wireless_powered -eq $State.battery.wireless_powered
-    $steps += [ordered]@{ step = 'battery_reset'; ok = $batteryOk; battery = $battery }
+    $blockers = @()
+    $batteryOk = $true
+    if (-not $SkipBatteryReset) {
+        $batRes = Restore-SimBatteryRealPower -Serial $Serial -State $State
+        $batteryOk = [bool]$batRes.ok
+        $steps += [ordered]@{ step = 'battery_reset'; ok = $batteryOk; battery = $batRes.battery }
+        if (-not $batteryOk) { $blockers += 'battery_reset_failed' }
+    }
+
+    $stayOnOk = $true
+    if (-not $SkipStayOnRestore -and $null -ne $State -and ($State.PSObject.Properties.Name -contains 'stay_on_while_plugged_in')) {
+        $stayRes = Restore-SimStayOnWhilePluggedIn -Serial $Serial -SavedValue ([string]$State.stay_on_while_plugged_in)
+        $stayOnOk = [bool]$stayRes.ok
+        $steps += [ordered]@{ step = 'stay_on_while_plugged_in'; ok = $stayOnOk; expected = $stayRes.expected; actual = $stayRes.actual }
+        if (-not $stayOnOk) { $blockers += 'stay_on_restore_failed' }
+    }
+
+    $baselineAwake = ($null -eq $State) -or [bool]$State.awake
+    $baselineKeyguardShowing = ($null -ne $State) -and ($State.PSObject.Properties.Name -contains 'keyguard_showing') -and [bool]$State.keyguard_showing
+
+    if (-not $baselineAwake) {
+        # Baseline screen state was asleep: restore screen-off directly and verify !awake.
+        # Do not misreport RESTORE_FAILED for keyguard_showing when restoring an asleep baseline.
+        $curPower = Get-SimDevicePowerState -Serial $Serial
+        if ($curPower.Awake) {
+            [void](Invoke-SimAdbShell -Serial $Serial -Command 'input keyevent KEYCODE_SLEEP' -AllowFail)
+            Start-Sleep -Milliseconds 900
+        }
+        $afterPower = Get-SimDevicePowerState -Serial $Serial
+        $awakeOk = (-not $afterPower.Awake)
+        $steps += [ordered]@{
+            step = 'restore_screen_asleep'
+            ok = $awakeOk
+            expected_awake = $false
+            actual_awake = [bool]$afterPower.Awake
+        }
+        if (-not $awakeOk) { $blockers += 'screen_restore_failed' }
+        $ok = $batteryOk -and $stayOnOk -and $awakeOk
+        return [ordered]@{ ok = $ok; steps = $steps; blockers = $blockers }
+    }
 
     [void](Invoke-SimAdbShell -Serial $Serial -Command 'input keyevent KEYCODE_WAKEUP' -AllowFail)
     Start-Sleep -Milliseconds 900
     if (-not $AttemptUnlock) { $AttemptUnlock = $true }
+    $unlockDetail = $null
     $keyguard = Get-SimKeyguardState -Serial $Serial
-    if ($AttemptUnlock -and $keyguard.Showing) {
-        [void](Invoke-SimAdbShell -Serial $Serial -Command 'input swipe 600 2300 600 400 120' -AllowFail)
-        Start-Sleep -Milliseconds 900
-        $keyguard = Get-SimKeyguardState -Serial $Serial
-    }
-    if ($AttemptUnlock -and $keyguard.Showing) {
-        [void](Invoke-SimAdbShell -Serial $Serial -Command 'wm dismiss-keyguard' -AllowFail)
-        Start-Sleep -Milliseconds 900
+    if ($AttemptUnlock -and $keyguard.Showing -and -not $baselineKeyguardShowing) {
+        $unlockDetail = Unlock-SimNonSecureKeyguard -Serial $Serial -DurationMs 250 -MaxAttempts 2
         $keyguard = Get-SimKeyguardState -Serial $Serial
     }
     $power = Get-SimDevicePowerState -Serial $Serial
     $awakeOk = [bool]$power.Awake
-    $unlockedOk = -not $keyguard.Showing
+    $unlockedOk = $baselineKeyguardShowing -or (-not $keyguard.Showing)
     $steps += [ordered]@{
         step = 'wake_unlock'
         ok = ($awakeOk -and $unlockedOk)
         awake = $awakeOk
         keyguard_showing = $keyguard.Showing
+        blocked_reason = $(if ($unlockDetail) { [string]$unlockDetail.blocked_reason } else { '' })
     }
-    if (-not $State.awake) {
-        [void](Invoke-SimAdbShell -Serial $Serial -Command 'input keyevent KEYCODE_SLEEP')
-        Start-Sleep -Milliseconds 900
-        $awakeOk = -not (Get-SimDevicePowerState -Serial $Serial).Awake
-    }
-    $ok = $batteryOk -and $awakeOk -and $unlockedOk
-    return [ordered]@{
-        ok = $ok
-        steps = $steps
-        blockers = $(if ($ok) { @() } else {
-            $list = @()
-            if (-not $batteryOk) { $list += 'battery_reset_failed' }
-            if (-not $awakeOk) { $list += 'screen_restore_failed' }
-            if (-not $unlockedOk) { $list += 'keyguard_locked_manual_unlock_required' }
-            $list
+    if (-not $awakeOk) { $blockers += 'screen_restore_failed' }
+    if (-not $unlockedOk) {
+        $blockers += $(if ($unlockDetail -and $unlockDetail.blocked_reason -eq 'unknown_popup_dialog') {
+            'unknown_popup_dialog_manual_action_required'
+        } else {
+            'keyguard_locked_manual_unlock_required'
         })
     }
+    $ok = $batteryOk -and $stayOnOk -and $awakeOk -and $unlockedOk
+    return [ordered]@{ ok = $ok; steps = $steps; blockers = $blockers }
 }

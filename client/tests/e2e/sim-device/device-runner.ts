@@ -9,7 +9,7 @@
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { collectDeviceEvidence, writeJson, EvidenceError, redact } from './device-observer.ts';
-import { resetTestApps, shellResult } from './cdp.ts';
+import { adbArgs, deviceDelay, resetTestApps, shellResult } from './cdp.ts';
 import { runScenario, type ScenarioContext, type ScenarioResult } from './device-scenarios.ts';
 
 const SCENARIOS = ['D01', 'D02', 'D03', 'D04', 'D05', 'D06'] as const;
@@ -80,6 +80,29 @@ function readDeviceEndpoint(role: 'A' | 'B', serial: string): Record<string, unk
   } catch {
     return { role, serial, endpoint_type: fallbackType, is_emulator: fallbackType === 'android_emulator', hardware_markers: { is_emulator: fallbackType === 'android_emulator' }, identity_error: true };
   }
+}
+
+function classifyAdbState(serial: string): 'device' | 'unauthorized' | 'offline' | 'missing' | 'unknown' {
+  const res = adbArgs(serial, ['get-state'], 10_000);
+  const combined = `${res.stdout}\n${res.stderr}`.toLowerCase();
+  if (res.status === 0 && res.stdout.trim() === 'device') return 'device';
+  if (combined.includes('unauthorized')) return 'unauthorized';
+  if (combined.includes('offline')) return 'offline';
+  if (combined.includes('not found')) return 'missing';
+  return 'unknown';
+}
+
+async function ensureAdbReadyBeforeBusiness(serial: string, role: 'A' | 'B'): Promise<void> {
+  // Never run global adb kill-server/start-server here; retry only transient offline/missing states.
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const state = classifyAdbState(serial);
+    if (state === 'device') return;
+    if (state === 'unauthorized') {
+      throw new EnvBlockedError(`ADB device ${role} (${serial}) is unauthorized; accept USB debugging prompt before retrying`);
+    }
+    if (attempt < 3) await deviceDelay(1200);
+  }
+  throw new EnvBlockedError(`ADB device ${role} (${serial}) did not reach 'device' state after bounded retries`);
 }
 
 class EnvBlockedError extends Error {}
@@ -163,6 +186,9 @@ async function main(): Promise<number> {
   };
 
   try {
+    for (const role of activeRoles) {
+      await ensureAdbReadyBeforeBusiness(role === 'A' ? serialA : serialB, role);
+    }
     try {
       if (chainPhase) {
         // Preserve app data and device state across A->B->A phases; each device is cleaned once

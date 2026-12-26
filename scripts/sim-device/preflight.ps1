@@ -141,10 +141,11 @@ if ($null -ne $pair) {
         }
 
         try {
-            # Environment facts (read-only battery readout contract; >=25% blocking gate stays in task 2).
+            # Environment facts and real battery gate (>=25%, no UPDATES STOPPED, readable level).
             $webviewRes = Invoke-SimAdbShell -Serial $device.Serial -Command "dumpsys webviewupdate | grep -i 'Current WebView package' | head -1" -AllowFail
             $dev.webview = $webviewRes.Output.Trim()
-            $batRead = Get-SimBatteryReadout -Serial $device.Serial
+            $batGate = Assert-SimBatteryLevelGate -Serial $device.Serial -MinLevel 25
+            $batRead = $batGate.readout
             $dev.battery = [ordered]@{
                 level = $batRead.Level
                 updates_stopped = [bool]$batRead.UpdatesStopped
@@ -152,6 +153,11 @@ if ($null -ne $pair) {
                 usb_powered = $batRead.UsbPowered
                 wireless_powered = $batRead.WirelessPowered
                 readable = [bool]$batRead.Readable
+                gate_ok = [bool]$batGate.ok
+                gate_code = [string]$batGate.code
+            }
+            if (-not $batGate.ok -and $device.EndpointType -ne 'android_emulator') {
+                Add-PreflightBlocker $dev $batGate.code $batGate.reason
             }
 
             # Formal package must stay installed with its data untouched (read-only inspection).
@@ -177,8 +183,10 @@ if ($null -ne $pair) {
                 $prePower = Get-SimDevicePowerState -Serial $device.Serial
             }
             if ($managed -and $prePower.Awake -and $prePower.KeyguardShowing) {
-                Invoke-SimSwipeUnlock -Serial $device.Serial -DurationMs 250
-                Start-Sleep -Milliseconds 900
+                $unlockPre = Unlock-SimNonSecureKeyguard -Serial $device.Serial -DurationMs 250 -MaxAttempts 2
+                if (-not $unlockPre.ok -and $unlockPre.blocked_reason -eq 'unknown_popup_dialog') {
+                    Add-PreflightBlocker $dev 'UNKNOWN_POPUP_DIALOG' "Unknown dialog blocking keyguard on $($device.Serial): $($unlockPre.focus)"
+                }
             }
 
             # Test packages: verify hash, optionally install from local APK with adb install -r.
@@ -411,15 +419,11 @@ if ($null -ne $pair) {
                 } while (-not $power.Awake -and (Get-Date) -lt $wakeDeadline)
             }
             if ($managed -and $power.Awake -and $power.KeyguardShowing) {
-                Invoke-SimSwipeUnlock -Serial $device.Serial -DurationMs 250
-                Start-Sleep -Milliseconds 900
-                $power = Get-SimDevicePowerState -Serial $device.Serial
-                if ($power.KeyguardShowing) {
-                    # 仅解除无安全锁的锁屏；设置过安全锁的设备仍由下方 DEVICE_LOCKED 阻断，口令不会被改动。
-                    [void](Invoke-SimAdbShell -Serial $device.Serial -Command "wm dismiss-keyguard" -AllowFail)
-                    Start-Sleep -Milliseconds 900
-                    $power = Get-SimDevicePowerState -Serial $device.Serial
+                $unlockRes = Unlock-SimNonSecureKeyguard -Serial $device.Serial -DurationMs 250 -MaxAttempts 2
+                if (-not $unlockRes.ok -and $unlockRes.blocked_reason -eq 'unknown_popup_dialog') {
+                    Add-PreflightBlocker $dev 'UNKNOWN_POPUP_DIALOG' "Unknown dialog blocking keyguard on $($device.Serial): $($unlockRes.focus)"
                 }
+                $power = Get-SimDevicePowerState -Serial $device.Serial
             }
             $dev.power = $power
             $orig.power = $power

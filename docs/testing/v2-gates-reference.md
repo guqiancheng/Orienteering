@@ -1,6 +1,6 @@
 # V2 门禁与用例索引
 
-当前正式签收以 [验收指南](v2-acceptance-guide.md) 的分项口径与 `V2-ZERO-TOUCH-CORE`（选项 A，C01–C08）契约为准：默认 `dual_online` 双 USB 常驻编排（`RunAll` / `RestoreStage` / `DeviceFast`）、`D02 dual_direct` 直通与 `D04` 正式 120 秒窗口（120 样本 / 24 窗，每机独立 ≥114 样本、≥23 窗、覆盖率 ≥95%、注入率 ≥99%、最长缺失 ≤30s，历史 300s 报告保留原始分母）。以下历史映射中的一次性 Release 全套或旧 300s 描述仅供追溯，不作为当前执行要求。
+当前正式签收以 [验收指南](v2-acceptance-guide.md) 的分项口径与 `V2-ZERO-TOUCH-CORE` / `V2-ZERO-TOUCH-GUARD`（选项 A，C01–C08）契约为准：默认 `dual_online` 双 USB 常驻编排（`RunAll` / `RestoreStage` / `DeviceFast`）、`D02 dual_direct` 直通与 `D04` 正式 120 秒窗口（120 样本 / 24 窗，每机独立 ≥114 样本、≥23 窗、覆盖率 ≥95%、注入率 ≥99%、最长缺失 ≤30s，历史 300s 报告保留原始分母），并启用设备守护（`cdp-forwards.json` 按归属精确回收、真实电量 ≥25% 门禁、`stay_on_while_plugged_in` 位掩码保护与按序基线恢复、动态滑屏、不修改全局 DND、沿用 `wakeup_for_keyguard_notification=0`、ADB 分级掉线处理且不默认重启 `adb server`）。以下历史映射中的一次性 Release 全套或旧 300s 描述仅供追溯，不作为当前执行要求。
 
 ## v2 自动化 Gate 清单（G01–G31）
 

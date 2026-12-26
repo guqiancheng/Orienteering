@@ -226,26 +226,123 @@ function Restore-SimAppOps {
     return $results
 }
 
-function Restore-SimAdbForwards {
-    param([string]$Serial, $SavedForwardLines)
-    $current = @((Invoke-SimAdb -Serial $Serial -Arguments @('forward', '--list')).StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -like "$Serial*" })
-    foreach ($line in $current) {
-        if ($SavedForwardLines -contains $line) { continue }
-        $parts = $line -split '\s+'
-        if ($parts.Count -ge 2 -and $parts[1] -like 'tcp:*') {
-            [void](Invoke-SimAdb -Serial $Serial -Arguments @('forward', '--remove', $parts[1]) -AllowFail)
+function Get-SimOwnedForwardManifestPaths {
+    param([string]$SimDir)
+    if ([string]::IsNullOrWhiteSpace($SimDir) -or -not (Test-Path -LiteralPath $SimDir)) { return @() }
+    $found = @()
+    $direct = Join-Path $SimDir 'cdp-forwards.json'
+    if (Test-Path -LiteralPath $direct) { $found += [IO.Path]::GetFullPath($direct) }
+    foreach ($pattern in @(
+        (Join-Path $SimDir '*\cdp-forwards.json'),
+        (Join-Path $SimDir 'scenarios\*\cdp-forwards.json')
+    )) {
+        foreach ($item in @(Get-ChildItem -Path $pattern -File -ErrorAction SilentlyContinue)) {
+            $found += $item.FullName
         }
     }
+    return @($found | Select-Object -Unique)
+}
+
+function Restore-SimAdbForwards {
+    param(
+        [string]$Serial,
+        $SavedForwardLines,
+        [string]$OwnedForwardsPath = '',
+        [string[]]$OwnedForwardsPaths = @(),
+        [string]$RunId = ''
+    )
+    $current = @((Invoke-SimAdb -Serial $Serial -Arguments @('forward', '--list')).StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -like "$Serial*" })
+    $removed = @()
+    $skippedAbsent = @()
+    $skippedForeign = @()
+    $ownedByKey = [ordered]@{}
+    $candidatePaths = @()
+    if ($OwnedForwardsPath) { $candidatePaths += $OwnedForwardsPath }
+    foreach ($p in @($OwnedForwardsPaths)) { if ($p) { $candidatePaths += $p } }
+    $candidatePaths = @($candidatePaths | Select-Object -Unique)
+    foreach ($manifestPath in $candidatePaths) {
+        if (-not (Test-Path -LiteralPath $manifestPath)) { continue }
+        try {
+            $manifest = Get-Content -LiteralPath $manifestPath -Encoding UTF8 -Raw | ConvertFrom-Json
+            if ($manifest -and $manifest.entries) {
+                foreach ($entry in @($manifest.entries)) {
+                    if (-not $entry -or ([string]$entry.serial -ne $Serial)) { continue }
+                    if ($RunId -and $entry.run_id -and ([string]$entry.run_id -ne $RunId)) { continue }
+                    $key = "$([string]$entry.serial)|$([int]$entry.local_port)"
+                    $ownedByKey[$key] = $entry
+                }
+            }
+        } catch {
+            $skippedForeign += [ordered]@{ reason = 'owned_manifest_unreadable'; path = $manifestPath }
+        }
+    }
+    $ownedEntries = @($ownedByKey.Values)
+    $ownedTargets = @()
+    foreach ($entry in $ownedEntries) {
+        $port = [int]$entry.local_port
+        $portToken = "tcp:$port"
+        $pidVal = [int]$entry.pid
+        $expectedRemote = [string]$entry.remote_socket
+        $canonicalRemote = "localabstract:webview_devtools_remote_$pidVal"
+        if ($pidVal -le 0 -or $expectedRemote -ne $canonicalRemote) {
+            $skippedForeign += [ordered]@{ port = $portToken; expected = $expectedRemote; reason = 'invalid_or_ambiguous_ownership' }
+            continue
+        }
+        $matchLine = $current | Where-Object {
+            $parts = $_ -split '\s+'
+            $parts.Count -ge 3 -and $parts[0] -eq $Serial -and $parts[1] -eq $portToken
+        } | Select-Object -First 1
+        if (-not $matchLine) {
+            $skippedAbsent += $portToken
+            continue
+        }
+        $observedParts = $matchLine -split '\s+'
+        $observedRemote = [string]$observedParts[2]
+        if ($observedRemote -ne $expectedRemote) {
+            $skippedForeign += [ordered]@{ port = $portToken; expected = $expectedRemote; observed = $observedRemote; reason = 'port_reused_by_other_target' }
+            continue
+        }
+        $ownedTargets += [pscustomobject]@{ Port = $portToken; Remote = $expectedRemote }
+        $rmRes = Invoke-SimAdb -Serial $Serial -Arguments @('forward', '--remove', $portToken) -AllowFail
+        if ($rmRes.ExitCode -eq 0) { $removed += "$portToken -> $expectedRemote" }
+        else { $skippedForeign += [ordered]@{ port = $portToken; expected = $expectedRemote; reason = "remove_exit_$($rmRes.ExitCode)" } }
+    }
     foreach ($line in @($SavedForwardLines)) {
+        if (-not $line) { continue }
         if ($current -contains $line) { continue }
         $parts = $line -split '\s+'
         if ($parts.Count -ge 3 -and $parts[1] -like 'tcp:*') {
-            [void](Invoke-SimAdb -Serial $Serial -Arguments @('forward', $parts[1], $parts[2]) -AllowFail)
+            $occupied = $current | Where-Object {
+                $cp = $_ -split '\s+'
+                $cp.Count -ge 3 -and $cp[0] -eq $Serial -and $cp[1] -eq $parts[1]
+            } | Select-Object -First 1
+            if (-not $occupied) {
+                [void](Invoke-SimAdb -Serial $Serial -Arguments @('forward', $parts[1], $parts[2]) -AllowFail)
+            }
         }
     }
     $after = @((Invoke-SimAdb -Serial $Serial -Arguments @('forward', '--list')).StdOut -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -like "$Serial*" })
-    $ok = (($after -join "`n") -eq (@($SavedForwardLines) -join "`n"))
-    return [ordered]@{ ok = $ok; expected = @($SavedForwardLines); actual = $after }
+    $savedPresent = $true
+    foreach ($line in @($SavedForwardLines)) {
+        if ($line -and ($after -notcontains $line)) { $savedPresent = $false }
+    }
+    $ownedStillBound = $false
+    foreach ($t in $ownedTargets) {
+        $still = $after | Where-Object {
+            $ap = $_ -split '\s+'
+            $ap.Count -ge 3 -and $ap[0] -eq $Serial -and $ap[1] -eq $t.Port -and $ap[2] -eq $t.Remote
+        } | Select-Object -First 1
+        if ($still) { $ownedStillBound = $true }
+    }
+    $ok = ($savedPresent -and -not $ownedStillBound)
+    return [ordered]@{
+        ok = $ok
+        expected = @($SavedForwardLines)
+        actual = $after
+        removed = $removed
+        skipped_absent = $skippedAbsent
+        skipped_foreign = $skippedForeign
+    }
 }
 
 function Restore-SimAdbReverses {
@@ -277,7 +374,8 @@ function Restore-SimDeviceState {
     $steps = @()
     $blockers = @()
 
-    # 1. Stop independent feed gracefully (removes its test provider) and terminate both test apps.
+    # Strict restoration order:
+    # 1. Business completion (stop services & verify mock provider cleared)
     [void](Invoke-SimAdbShell -Serial $Serial -Command "am start -n $($script:SimLocationPackageName)/.FeedController -a $($script:SimLocationPackageName).STOP" -AllowFail)
     Start-Sleep -Milliseconds 1200
     [void](Invoke-SimAdbShell -Serial $Serial -Command "am force-stop $($script:SimLocationPackageName); am force-stop $($script:SimPackageName)" -AllowFail)
@@ -287,28 +385,28 @@ function Restore-SimDeviceState {
     $steps += [ordered]@{ step = 'stop_services'; ok = $stopped; detail = $pids }
     if (-not $stopped) { $blockers += 'test_services_still_running' }
 
-    # MIUI rejects pm grant/revoke while the screen is off or locked. Wake and clear any
-    # non-secure keyguard before restoring permissions; Restore-SimPowerState reapplies the
-    # saved screen and battery baseline afterwards.
+    # 2. Restore real battery power (no percentage rollback required)
+    $batRes = Restore-SimBatteryRealPower -Serial $Serial -State $state.power
+    $steps += [ordered]@{ step = 'battery_reset'; ok = $batRes.ok; battery = $batRes.battery }
+    if (-not $batRes.ok) { $blockers += 'battery_reset_failed' }
+
+    # 3. Restore network and test permissions (wake/non-secure swipe only if needed for MIUI pm grant/revoke)
     $preRestorePower = Get-SimDevicePowerState -Serial $Serial
     if (-not $preRestorePower.Awake) {
         [void](Invoke-SimAdbShell -Serial $Serial -Command 'input keyevent KEYCODE_WAKEUP' -AllowFail)
         Start-Sleep -Milliseconds 900
+        $preRestorePower = Get-SimDevicePowerState -Serial $Serial
     }
-    if ($Serial) {
+    if ($Serial -and $preRestorePower.Awake) {
         $preRestoreKeyguard = Get-SimKeyguardState -Serial $Serial
         if ($preRestoreKeyguard.Showing) {
-            [void](Invoke-SimAdbShell -Serial $Serial -Command 'input swipe 600 2300 600 400 120' -AllowFail)
-            Start-Sleep -Milliseconds 900
-            $preRestoreKeyguard = Get-SimKeyguardState -Serial $Serial
-        }
-        if ($preRestoreKeyguard.Showing) {
-            [void](Invoke-SimAdbShell -Serial $Serial -Command 'wm dismiss-keyguard' -AllowFail)
-            Start-Sleep -Milliseconds 900
+            $preUnlock = Unlock-SimNonSecureKeyguard -Serial $Serial -DurationMs 250 -MaxAttempts 2
+            if (-not $preUnlock.ok -and $preUnlock.blocked_reason) {
+                $steps += [ordered]@{ step = 'pre_restore_unlock'; ok = $false; blocked_reason = $preUnlock.blocked_reason }
+            }
         }
     }
 
-    # 2. Clear isolated test data, then restore runtime permissions and app-ops to the saved baseline.
     if (-not $SkipDataClear) {
         foreach ($pkg in @($script:SimPackageName, $script:SimLocationPackageName)) {
             if ($state.installed.$pkg -eq $false) {
@@ -340,6 +438,22 @@ function Restore-SimDeviceState {
         $steps += [ordered]@{ step = "appop:$($entry.key)"; ok = $entry.ok; expected = $entry.expected; actual = $entry.actual }
         if (-not $entry.ok) { $blockers += "appop_restore_failed:$($entry.key)" }
     }
+
+    # Owned CDP forward recycling (never delete unrelated forwards) & adb reverse cleanup
+    $ownedForwardsPaths = @(Get-SimOwnedForwardManifestPaths -SimDir $SimDir)
+    $forward = Restore-SimAdbForwards -Serial $Serial -SavedForwardLines @($state.adb_forward) -OwnedForwardsPaths $ownedForwardsPaths
+    $steps += [ordered]@{ step = 'adb_forward'; ok = $forward.ok; expected = $forward.expected; actual = $forward.actual; removed = $forward.removed; skipped_absent = $forward.skipped_absent; skipped_foreign = $forward.skipped_foreign }
+    if (-not $forward.ok) { $blockers += 'adb_forward_restore_failed' }
+    $reverse = Restore-SimAdbReverses -Serial $Serial -SavedReverseLines @($state.adb_reverse)
+    $steps += [ordered]@{ step = 'adb_reverse'; ok = $reverse.ok; expected = $reverse.expected; actual = $reverse.actual }
+    if (-not $reverse.ok) { $blockers += 'adb_reverse_restore_failed' }
+
+    # Network back online to the saved baseline.
+    $online = Set-SimDeviceOnline -Serial $Serial -Snapshot $state.network
+    $steps += [ordered]@{ step = 'network'; ok = $online.ok; detail = $online.after }
+    if (-not $online.ok) { $blockers += 'network_restore_failed' }
+
+    # 4. Restore auxiliary settings (deviceidle, ssru VIP, notification_wake; global DND untouched)
     foreach ($key in @('sim', 'location')) {
         $pkg = if ($key -eq 'sim') { $script:SimPackageName } else { $script:SimLocationPackageName }
         if ($state.installed.$pkg -eq $false) { continue }
@@ -385,25 +499,18 @@ function Restore-SimDeviceState {
         if ($wakeAfter -ne $state.notification_wake) { $blockers += 'notification_wake_restore_failed' }
     }
 
-    # 3. Remove test forwards/reverses and keep only the saved baseline.
-    $forward = Restore-SimAdbForwards -Serial $Serial -SavedForwardLines @($state.adb_forward)
-    $steps += [ordered]@{ step = 'adb_forward'; ok = $forward.ok; expected = $forward.expected; actual = $forward.actual }
-    if (-not $forward.ok) { $blockers += 'adb_forward_restore_failed' }
-    $reverse = Restore-SimAdbReverses -Serial $Serial -SavedReverseLines @($state.adb_reverse)
-    $steps += [ordered]@{ step = 'adb_reverse'; ok = $reverse.ok; expected = $reverse.expected; actual = $reverse.actual }
-    if (-not $reverse.ok) { $blockers += 'adb_reverse_restore_failed' }
+    # 5. Restore original stay_on_while_plugged_in bitmask
+    $savedStayOn = if ($state.power -and ($state.power.PSObject.Properties.Name -contains 'stay_on_while_plugged_in')) { [string]$state.power.stay_on_while_plugged_in } else { '' }
+    $stayRes = Restore-SimStayOnWhilePluggedIn -Serial $Serial -SavedValue $savedStayOn
+    $steps += [ordered]@{ step = 'stay_on_while_plugged_in'; ok = $stayRes.ok; expected = $stayRes.expected; actual = $stayRes.actual }
+    if (-not $stayRes.ok) { $blockers += 'stay_on_restore_failed' }
 
-    # 4. Network back online to the saved baseline.
-    $online = Set-SimDeviceOnline -Serial $Serial -Snapshot $state.network
-    $steps += [ordered]@{ step = 'network'; ok = $online.ok; detail = $online.after }
-    if (-not $online.ok) { $blockers += 'network_restore_failed' }
-
-    # 5. Battery reset and screen awake/unlocked.
-    $power = Restore-SimPowerState -Serial $Serial -State $state.power -AttemptUnlock
+    # 6. Restore original screen awake/asleep state (battery & stay_on already restored above)
+    $power = Restore-SimPowerState -Serial $Serial -State $state.power -AttemptUnlock -SkipBatteryReset -SkipStayOnRestore
     foreach ($entry in $power.steps) { $steps += $entry }
     foreach ($b in $power.blockers) { $blockers += $b }
 
-    # 6. Verify no lingering mock test provider label (LocationManager may clear it asynchronously).
+    # 7. Final readback verification (mock provider cleared + battery/stay_on/screen readback)
     $locDump = '1'
     $providerDeadline = (Get-Date).AddSeconds(8)
     do {
@@ -414,6 +521,29 @@ function Restore-SimDeviceState {
     $providerClear = ($locDump -eq '0') -and ((Invoke-SimAdbShell $Serial 'cmd location is-location-enabled').StdOut.Trim() -eq $state.location_enabled)
     $steps += [ordered]@{ step = 'mock_provider_cleared'; ok = $providerClear; detail = $locDump }
     if (-not $providerClear) { $blockers += 'mock_provider_still_registered' }
+
+    $finalBat = Get-SimBatterySnapshot -Serial $Serial
+    $finalStay = Get-SimStayOnWhilePluggedIn -Serial $Serial
+    $finalPower = Get-SimDevicePowerState -Serial $Serial
+    $finalBatOk = (-not $finalBat.updates_stopped) -and ($null -ne $finalBat.usb_powered) -and ($finalBat.usb_powered -eq $state.power.battery.usb_powered) -and ($finalBat.ac_powered -eq $state.power.battery.ac_powered) -and ($finalBat.wireless_powered -eq $state.power.battery.wireless_powered)
+    $finalStayExpected = if ([string]::IsNullOrWhiteSpace($savedStayOn)) { 'null' } else { $savedStayOn.Trim() }
+    $finalStayOk = ($finalStay -eq $finalStayExpected) -or ($finalStayExpected -eq 'null' -and [string]::IsNullOrWhiteSpace($finalStay))
+    $finalAwakeOk = ([bool]$finalPower.Awake -eq [bool]$state.power.awake)
+    $finalOk = $finalBatOk -and $finalStayOk -and $finalAwakeOk
+    $steps += [ordered]@{
+        step = 'final_readback'
+        ok = $finalOk
+        battery_ok = $finalBatOk
+        stay_on_ok = $finalStayOk
+        stay_on_expected = $finalStayExpected
+        stay_on_actual = $finalStay
+        awake_ok = $finalAwakeOk
+        awake_expected = [bool]$state.power.awake
+        awake_actual = [bool]$finalPower.Awake
+    }
+    if (-not $finalBatOk) { $blockers += 'final_readback_battery_mismatch' }
+    if (-not $finalStayOk) { $blockers += 'final_readback_stay_on_mismatch' }
+    if (-not $finalAwakeOk) { $blockers += 'final_readback_screen_mismatch' }
 
     $ok = ($blockers.Count -eq 0)
     $report = [ordered]@{
