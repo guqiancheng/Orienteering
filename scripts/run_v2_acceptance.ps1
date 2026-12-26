@@ -368,10 +368,10 @@ if ($Action -eq 'BuildBatch') {
             }
             $androidDir = Join-Path $src 'client\android'
             $gradlew = Join-Path $androidDir 'gradlew.bat'
-            $simDebug = Invoke-CapturedCommand -FilePath $gradlew -Arguments @('assembleSimDebug', 'assembleSimDebugAndroidTest', '--offline') -WorkingDirectory $androidDir -LogPath (Join-Path $logsDir 'assemble-sim-debug.log')
+            $simDebug = Invoke-CapturedCommand -FilePath $gradlew -Arguments @('assembleSimDebug', 'assembleSimDebugAndroidTest', '--offline', '--no-daemon') -WorkingDirectory $androidDir -LogPath (Join-Path $logsDir 'assemble-sim-debug.log')
             $steps += [ordered]@{ name = 'assembleSimDebug'; exit_code = $simDebug.exit_code; duration_s = $simDebug.duration_s; log = $simDebug.log }
             if ($simDebug.exit_code -ne 0) { throw 'assembleSimDebug failed' }
-            $loc = Invoke-CapturedCommand -FilePath $gradlew -Arguments @('-p', (Join-Path $src 'tools\sim-location'), 'assembleDebug', '--offline') -WorkingDirectory $androidDir -LogPath (Join-Path $logsDir 'assemble-location.log')
+            $loc = Invoke-CapturedCommand -FilePath $gradlew -Arguments @('-p', (Join-Path $src 'tools\sim-location'), 'assembleDebug', '--offline', '--no-daemon') -WorkingDirectory $androidDir -LogPath (Join-Path $logsDir 'assemble-location.log')
             $steps += [ordered]@{ name = 'assembleLocation'; exit_code = $loc.exit_code; duration_s = $loc.duration_s; log = $loc.log }
             if ($loc.exit_code -ne 0) { throw 'location feed assemble failed' }
             $env:CAP_RELEASE = '1'
@@ -381,7 +381,7 @@ if ($Action -eq 'BuildBatch') {
             $relSync = Invoke-CapturedCommand -FilePath $PnpmExe -Arguments @('--dir', 'client', 'exec', 'cap', 'sync', 'android') -WorkingDirectory $src -LogPath (Join-Path $logsDir 'release-cap-sync.log')
             $steps += [ordered]@{ name = 'release-cap-sync'; exit_code = $relSync.exit_code; duration_s = $relSync.duration_s; log = $relSync.log }
             if ($relSync.exit_code -ne 0) { throw 'release cap sync failed' }
-            $rel = Invoke-CapturedCommand -FilePath $gradlew -Arguments @('assembleRelease', '--offline') -WorkingDirectory $androidDir -LogPath (Join-Path $logsDir 'assemble-release.log')
+            $rel = Invoke-CapturedCommand -FilePath $gradlew -Arguments @('assembleRelease', '--offline', '--no-daemon') -WorkingDirectory $androidDir -LogPath (Join-Path $logsDir 'assemble-release.log')
             $steps += [ordered]@{ name = 'assembleRelease'; exit_code = $rel.exit_code; duration_s = $rel.duration_s; log = $rel.log }
             if ($rel.exit_code -ne 0) { throw 'assembleRelease failed' }
         } finally {
