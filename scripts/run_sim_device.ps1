@@ -334,8 +334,15 @@ try {
         }
         if (-not $python) { throw 'Python executable required for RestoreStage transaction' }
         $stagedLockRoot = if ($LockRoot) { [IO.Path]::GetFullPath($LockRoot) } else { Join-Path $journalDir 'staged-locks' }
-        $recovery = Restore-SimPair $baselineFull @($activeDevice) $journal -PreserveOtherPending
-        $txArgs = @(
+        $safeRestoreSerial = ([string]$activeDevice.Serial) -replace '[^A-Za-z0-9_.-]', '_'
+        $restoreOsLockPath = Join-Path $locksDir ("device-$safeRestoreSerial.lock")
+        try {
+            $leases += [IO.File]::Open($restoreOsLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+        } catch {
+            $overall = 2
+            throw "Device $($activeDevice.Serial) is locked by another stage/batch ($restoreOsLockPath)"
+        }
+        $txBaseArgs = @(
             '-B', $stagedScript, 'restore-stage',
             '--batch-dir', ([IO.Path]::GetFullPath($BatchDir)),
             '--manifest', (Join-Path $root 'scripts\sim-gate\manifest.json'),
@@ -346,8 +353,19 @@ try {
             '--lock-root', $stagedLockRoot,
             '--lease-id', $effectiveLeaseId
         )
-        if ($LeasePid -gt 0) { $txArgs += @('--pid', [string]$LeasePid) }
-        if ($LeaseStartTime) { $txArgs += @('--process-start-time', $LeaseStartTime) }
+        if ($LeasePid -gt 0) { $txBaseArgs += @('--pid', [string]$LeasePid) }
+        if ($LeaseStartTime) { $txBaseArgs += @('--process-start-time', $LeaseStartTime) }
+        $preTxArgs = $txBaseArgs + @('--prepare-only')
+        $preOut = & $python @preTxArgs 2>&1
+        $preCode = $LASTEXITCODE
+        if ($preCode -ne 0) {
+            $preMsg = ($preOut | Out-String).Trim()
+            $summary['restore_stage_result'] = $preMsg
+            $overall = $(if ($preCode -eq 2) { 2 } else { 4 })
+            throw "RestoreStage preflight rejected before touching device: $preMsg"
+        }
+        $recovery = Restore-SimPair $baselineFull @($activeDevice) $journal -PreserveOtherPending
+        $txArgs = @($txBaseArgs)
         if (-not $recovery.targets_complete) { $txArgs += @('--restore-failed', '--detail', ('RestoreStage failed for ' + $DeviceRole)) }
         $txOut = & $python @txArgs 2>&1
         $txCode = $LASTEXITCODE

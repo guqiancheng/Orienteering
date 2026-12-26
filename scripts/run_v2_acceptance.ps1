@@ -661,20 +661,23 @@ if ($Action -eq 'RunAll') {
     $effectiveMode = if ($Profile -eq 'DeviceFast') { 'Quick' } else { $BatchMode }
     if (-not $Resume) {
         $probeScope = if ($ExecutionMode -eq 'dual_online') { 'dual-online' } else { $Scope }
-        $probeDir = Join-Path $batchRoot 'probes'
-        $probeOut = Join-Path $probeDir 'probe.json'
-        $probeArgs = @('probe', '--manifest', $Manifest, '--scope', $probeScope, '--output', $probeOut)
-        if ($AndroidHome) { $probeArgs += @('--android-home', $AndroidHome) }
-        if ($BusinessEvidence) { $probeArgs += @('--business-evidence', ([IO.Path]::GetFullPath($BusinessEvidence))) }
-        if ($Commit) { $probeArgs += @('--commit', $Commit.Trim()) }
-        $pr = Invoke-StagedCli -Arguments $probeArgs
-        if ($pr.exit_code -ne 0) { exit $pr.exit_code }
-        $createArgs = @('-Action', 'CreateBatch', '-BatchDir', $batchRoot, '-BatchMode', $effectiveMode, '-ExecutionMode', $ExecutionMode, '-ProbeFile', $probeOut)
-        if ($Commit) { $createArgs += @('-Commit', $Commit) }
-        if ($Approvals) { $createArgs += @('-Approvals', $Approvals) }
-        $cr = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs $createArgs -LogPath (Join-Path ([IO.Path]::GetTempPath()) ('runall-create-' + [guid]::NewGuid().ToString('N') + '.log'))
-        Write-Host $cr.text
-        if ($cr.exit_code -ne 0) { exit $cr.exit_code }
+        $probeOut = Join-Path ([IO.Path]::GetTempPath()) ('v2-runall-probe-' + [guid]::NewGuid().ToString('N') + '.json')
+        try {
+            $probeArgs = @('probe', '--manifest', $Manifest, '--scope', $probeScope, '--output', $probeOut)
+            if ($AndroidHome) { $probeArgs += @('--android-home', $AndroidHome) }
+            if ($BusinessEvidence) { $probeArgs += @('--business-evidence', ([IO.Path]::GetFullPath($BusinessEvidence))) }
+            if ($Commit) { $probeArgs += @('--commit', $Commit.Trim()) }
+            $pr = Invoke-StagedCli -Arguments $probeArgs
+            if ($pr.exit_code -ne 0) { exit $pr.exit_code }
+            $createArgs = @('-Action', 'CreateBatch', '-BatchDir', $batchRoot, '-BatchMode', $effectiveMode, '-ExecutionMode', $ExecutionMode, '-ProbeFile', $probeOut)
+            if ($Commit) { $createArgs += @('-Commit', $Commit) }
+            if ($Approvals) { $createArgs += @('-Approvals', $Approvals) }
+            $cr = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs $createArgs -LogPath (Join-Path ([IO.Path]::GetTempPath()) ('runall-create-' + [guid]::NewGuid().ToString('N') + '.log'))
+            Write-Host $cr.text
+            if ($cr.exit_code -ne 0) { exit $cr.exit_code }
+        } finally {
+            if (Test-Path -LiteralPath $probeOut) { Remove-Item -LiteralPath $probeOut -Force -ErrorAction SilentlyContinue }
+        }
         $br = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs @('-Action', 'BuildBatch', '-BatchDir', $batchRoot, '-JavaHome', $JavaHome, '-AndroidHome', $AndroidHome, '-Manifest', $Manifest) -LogPath (Join-Path $batchRoot 'logs\runall-build.log')
         Write-Host $br.text
         if ($br.exit_code -ne 0) { exit $br.exit_code }
@@ -733,9 +736,33 @@ if ($Action -eq 'RunAll') {
             } elseif ($planAction -eq 'READY_TO_COMPLETE') {
                 $rc = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs @('-Action', 'RunItem', '-BatchDir', $batch.Root, '-Item', 'D04', '-DeviceRole', 'B', '-Manifest', $Manifest) -LogPath (Join-Path $batch.Root 'logs\runall-D04-complete.log')
                 $itExit = $rc.exit_code
+            } elseif ($planAction -in @('INVALID_EVIDENCE', 'HALF_ARCHIVED', 'PART_FAILED')) {
+                $closeStageId = if ($planRes.json) { [string]$planRes.json.stage_id } else { '' }
+                $firstIssue = if ($planRes.json -and $planRes.json.issues -and @($planRes.json.issues).Count -gt 0) { @($planRes.json.issues)[0] } else { $null }
+                $closeVerdict = 'INVALID_EVIDENCE'
+                if ($planAction -eq 'PART_FAILED') {
+                    $lvl = if ($firstIssue -and $firstIssue.level) { [string]$firstIssue.level } else { 'NEEDS_FIX' }
+                    $closeVerdict = $(if ($lvl -in @('PASS', 'NEEDS_FIX', 'BLOCKED_ENV', 'INVALID_EVIDENCE', 'RESTORE_FAILED', 'SKIPPED')) { $lvl } else { 'NEEDS_FIX' })
+                }
+                $closeCode = if ($firstIssue -and $firstIssue.code) { [string]$firstIssue.code } else { $planAction }
+                $closeMsg = if ($planRes.json -and $planRes.json.reason) { [string]$planRes.json.reason } else { $planAction }
+                if ($closeStageId) {
+                    [void](Invoke-StagedCli -Arguments @('close-attempt', '--batch-dir', $batch.Root, '--stage-id', $closeStageId, '--lifecycle-state', 'FAILED', '--verdict', $closeVerdict, '--code', $closeCode, '--message', $closeMsg) -Quiet)
+                }
+                if ($planAction -eq 'PART_FAILED' -and $closeVerdict -ne 'RESTORE_FAILED') {
+                    $ra = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs @('-Action', 'RunItem', '-BatchDir', $batch.Root, '-Item', 'D04', '-DeviceRole', 'A', '-Manifest', $Manifest, '-JavaHome', $JavaHome, '-AndroidHome', $AndroidHome) -LogPath (Join-Path $batch.Root 'logs\runall-D04-A.log')
+                    $itExit = $ra.exit_code
+                    if ($itExit -eq 0) {
+                        $rb = Invoke-ScriptFile -ScriptPath $PSCommandPath -ScriptArgs @('-Action', 'RunItem', '-BatchDir', $batch.Root, '-Item', 'D04', '-DeviceRole', 'B', '-Manifest', $Manifest, '-JavaHome', $JavaHome, '-AndroidHome', $AndroidHome) -LogPath (Join-Path $batch.Root 'logs\runall-D04-B.log')
+                        $itExit = $rb.exit_code
+                    }
+                } else {
+                    Write-Host ("D04 resume closed open attempt: action={0} stage={1} verdict={2} reason={3}" -f $planAction, $closeStageId, $closeVerdict, $closeMsg)
+                    $itExit = $(if ($closeVerdict -eq 'RESTORE_FAILED') { 4 } elseif ($planAction -in @('INVALID_EVIDENCE', 'HALF_ARCHIVED')) { 3 } else { 2 })
+                }
             } else {
                 Write-Host ("D04 resume blocked by 9-level plan: action={0} reason={1}" -f $planAction, $(if ($planRes.json) { $planRes.json.reason } else { $planRes.text }))
-                $itExit = $(if ($planAction -eq 'RESTORE_REQUIRED') { 4 } elseif ($planAction -in @('INVALID_EVIDENCE', 'HALF_ARCHIVED')) { 3 } else { 2 })
+                $itExit = $(if ($planAction -eq 'RESTORE_REQUIRED') { 4 } else { 2 })
             }
         } elseif ($it -eq 'D02' -and $batchExecMode -ne 'dual_online') {
             foreach ($ph in @('A1', 'B', 'A2')) {
@@ -759,7 +786,7 @@ if ($Action -eq 'RunAll') {
         $df = Invoke-StagedCli -Arguments @('device-fast-report', '--batch-dir', $batch.Root, '--manifest', $Manifest) -LogPath (Join-Path $batch.Root 'logs\device-fast-report.log')
         exit $df.exit_code
     }
-    if ($effectiveMode -eq 'Release') {
+    if ([string]$batch.Json.mode -eq 'Release') {
         $pre = Invoke-StagedCli -Arguments @('aggregate', '--batch-dir', $batch.Root, '--manifest', $Manifest, '--no-write', '--summary-only') -Quiet
         if ($pre.exit_code -eq 0 -and $pre.json -and $pre.json.counts.items.passed -eq 46 -and @($pre.json.issues).Count -eq 0) {
             [void](Invoke-StagedCli -Arguments @('finalize', '--batch-dir', $batch.Root) -Quiet)
@@ -939,9 +966,25 @@ if ($Item.StartsWith('D')) {
         }
         $planPre = Invoke-StagedCli -Arguments @('d04-resume-plan', '--batch-dir', $batch.Root, '--manifest', $Manifest, '--lock-root', $StagedLockRoot) -Quiet
         $planAct = if ($planPre.json) { [string]$planPre.json.action } else { '' }
-        if ($planAct -in @('BLOCKED_ENV', 'RESTORE_REQUIRED', 'INVALID_EVIDENCE', 'HALF_ARCHIVED', 'PART_FAILED')) {
+        if ($planAct -in @('INVALID_EVIDENCE', 'HALF_ARCHIVED', 'PART_FAILED')) {
+            $closeStageId = if ($planPre.json) { [string]$planPre.json.stage_id } else { '' }
+            $firstIssue = if ($planPre.json -and $planPre.json.issues -and @($planPre.json.issues).Count -gt 0) { @($planPre.json.issues)[0] } else { $null }
+            $closeVerdict = 'INVALID_EVIDENCE'
+            if ($planAct -eq 'PART_FAILED') {
+                $lvl = if ($firstIssue -and $firstIssue.level) { [string]$firstIssue.level } else { 'NEEDS_FIX' }
+                $closeVerdict = $(if ($lvl -in @('PASS', 'NEEDS_FIX', 'BLOCKED_ENV', 'INVALID_EVIDENCE', 'RESTORE_FAILED', 'SKIPPED')) { $lvl } else { 'NEEDS_FIX' })
+            }
+            $closeCode = if ($firstIssue -and $firstIssue.code) { [string]$firstIssue.code } else { $planAct }
+            $closeMsg = if ($planPre.json -and $planPre.json.reason) { [string]$planPre.json.reason } else { $planAct }
+            if ($closeStageId) {
+                [void](Invoke-StagedCli -Arguments @('close-attempt', '--batch-dir', $batch.Root, '--stage-id', $closeStageId, '--lifecycle-state', 'FAILED', '--verdict', $closeVerdict, '--code', $closeCode, '--message', $closeMsg) -Quiet)
+            }
+            Write-Host ("D04 closed open attempt per 9-level resume plan: action={0} stage={1} verdict={2} reason={3}" -f $planAct, $closeStageId, $closeVerdict, $closeMsg)
+            exit $(if ($closeVerdict -eq 'RESTORE_FAILED') { 4 } elseif ($planAct -in @('INVALID_EVIDENCE', 'HALF_ARCHIVED')) { 3 } else { 1 })
+        }
+        if ($planAct -in @('BLOCKED_ENV', 'RESTORE_REQUIRED')) {
             Write-Host ("D04 blocked by 9-level resume plan: action={0} reason={1}" -f $planAct, $planPre.json.reason)
-            exit $(if ($planAct -eq 'RESTORE_REQUIRED') { 4 } elseif ($planAct -in @('INVALID_EVIDENCE', 'HALF_ARCHIVED')) { 3 } else { 2 })
+            exit $(if ($planAct -eq 'RESTORE_REQUIRED') { 4 } else { 2 })
         }
         $res = $null
         if ($planAct -ne 'READY_TO_COMPLETE') {

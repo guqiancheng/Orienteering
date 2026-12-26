@@ -2107,6 +2107,24 @@ class ZeroTouchCoreTests(StagedFixture):
                 self.batch_dir, MANIFEST_PATH, rec["stage_id"], "A", "PHONE-A", baseline_dir,
                 lock_root=lock_root, pid=4321, active_pid_checker=lambda *_: True, now_ts=self.now,
             )
+        # Dead caller PID must not override live lock holder PID.
+        with self.assertRaises(staged.DeviceLockError):
+            staged.restore_stage_transaction(
+                self.batch_dir, MANIFEST_PATH, rec["stage_id"], "A", "PHONE-A", baseline_dir,
+                lock_root=lock_root, pid=9999,
+                active_pid_checker=lambda p, *_: int(p) == 4321,
+                now_ts=self.now,
+            )
+        # prepare_only validates preconditions without closing open attempt or writing restore event.
+        prep = staged.restore_stage_transaction(
+            self.batch_dir, MANIFEST_PATH, rec["stage_id"], "A", "PHONE-A", baseline_dir,
+            lock_root=lock_root, pid=4321, active_pid_checker=lambda *_: False,
+            expected_baseline_sha256=staged.sha256_file(bfile), prepare_only=True, now_ts=self.now,
+        )
+        self.assertTrue(prep["ok"])
+        self.assertTrue(prep["prepared"])
+        open_stage = staged.load_json(self.batch_dir / "stages" / rec["stage_id"] / "stage.json")
+        self.assertEqual(open_stage["status"], "IN_PROGRESS")
         # Dead PID allows controlled recovery, closes interrupted attempt with separated lifecycle/verdict.
         res = staged.restore_stage_transaction(
             self.batch_dir, MANIFEST_PATH, rec["stage_id"], "A", "PHONE-A", baseline_dir,
@@ -2124,6 +2142,12 @@ class ZeroTouchCoreTests(StagedFixture):
         self.assertEqual(df_code, 2)
         self.assertTrue((self.batch_dir / "reports" / "device-fast-diagnostic.json").is_file())
         self.assertTrue((self.batch_dir / "reports" / "device-fast-diagnostic.md").is_file())
+
+    def test_d02_dual_direct_rejects_serial_mismatch(self):
+        self.make_dual_batch()
+        bad = self.submit_d02_direct(evidence_override=lambda ev: ev["identity"].update({"serial_a": "OTHER-A"}))
+        self.assertEqual(bad["status"], "INVALID_EVIDENCE")
+        self.assertIn("D02_SERIAL_MISMATCH", {i["code"] for i in bad["issues"]})
 
 
 if __name__ == "__main__":

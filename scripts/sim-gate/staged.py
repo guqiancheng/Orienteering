@@ -1676,6 +1676,7 @@ def restore_stage_transaction(
     expected_baseline_sha256: str = "",
     restore_ok: bool = True,
     restore_detail: str = "",
+    prepare_only: bool = False,
     active_pid_checker: Any = None,
     now_ts: float | None = None,
 ) -> dict[str, Any]:
@@ -1683,7 +1684,9 @@ def restore_stage_transaction(
 
     Refuses cross-batch recovery, live holder interruption, and baseline digest mismatch.
     Closes any open interrupted/failed attempt with separated lifecycle/verdict while
-    retaining all historical evidence.
+    retaining all historical evidence. When ``prepare_only`` is True, validates ownership,
+    PID liveness, baseline digest, and recovery-lock acquisition without mutating batch
+    stage/event state or restore journals.
     """
     _load_manifest(manifest_path)
     batch = _load_batch(batch_dir)
@@ -1692,6 +1695,8 @@ def restore_stage_transaction(
 
     # Step 1 & 2: Check existing lease / lock ownership and verify original process exited.
     lock_file = _lock_path(root, serial)
+    lock_pid: Any = None
+    lock_start = ""
     if lock_file.is_file():
         try:
             existing_lock = load_json(lock_file)
@@ -1702,10 +1707,12 @@ def restore_stage_transaction(
                 raise PendingRestoreError(
                     f"cross-batch restore rejected: device {serial} locked by batch {existing_lock.get('batch_id')}"
                 )
-            holder_pid = existing_lock.get("pid") if pid is None else pid
-            holder_start = str(existing_lock.get("process_start_time") or process_start_time or "")
-            if holder_pid is not None and pid_alive(int(holder_pid), holder_start):
-                raise DeviceLockError(f"original process {holder_pid} holding {serial} is still alive")
+            lock_pid = existing_lock.get("pid")
+            lock_start = str(existing_lock.get("process_start_time") or "")
+            if lock_pid is not None and pid_alive(int(lock_pid), lock_start):
+                raise DeviceLockError(f"original process {lock_pid} holding {serial} is still alive")
+            if pid is not None and str(pid) != str(lock_pid) and pid_alive(int(pid), process_start_time):
+                raise DeviceLockError(f"original process {pid} holding {serial} is still alive")
     elif pid is not None and pid_alive(int(pid), process_start_time):
         raise DeviceLockError(f"original process {pid} holding {serial} is still alive")
 
@@ -1749,8 +1756,19 @@ def restore_stage_transaction(
         now_ts=now_ts,
     )
     try:
-        if pid is not None and pid_alive(int(pid), process_start_time):
+        if lock_pid is not None and pid_alive(int(lock_pid), lock_start):
+            raise DeviceLockError(f"original process {lock_pid} detected alive after acquiring recovery lock")
+        if pid is not None and str(pid) != str(lock_pid) and pid_alive(int(pid), process_start_time):
             raise DeviceLockError(f"original process {pid} detected alive after acquiring recovery lock")
+        if prepare_only:
+            return {
+                "ok": True,
+                "prepared": True,
+                "stage_id": stage_id,
+                "recovery_id": recovery_stage_id,
+                "role": role,
+                "serial": serial,
+            }
 
         # Step 6 & 7: Append independent restore event.
         at = now_iso(now_ts)
@@ -2943,6 +2961,20 @@ def _validate_d02_dual_direct_stage(
             issues.add("INVALID_EVIDENCE", "D02_IDENTITY_MISSING", "D02 direct evidence missing identity run_id/event_id")
         if int(identity.get("token_version", 0) or 0) < 2:
             issues.add("INVALID_EVIDENCE", "D02_TOKEN_VERSION", "D02 direct evidence requires rotated token_version >= 2")
+        expected_serial_a = (endpoints.get("A") or {}).get("serial")
+        expected_serial_b = (endpoints.get("B") or {}).get("serial")
+        if expected_serial_a and identity.get("serial_a") != expected_serial_a:
+            issues.add(
+                "INVALID_EVIDENCE",
+                "D02_SERIAL_MISMATCH",
+                f"D02 direct evidence serial_a ({identity.get('serial_a')!r}) does not match stage endpoint A ({expected_serial_a!r})",
+            )
+        if expected_serial_b and identity.get("serial_b") != expected_serial_b:
+            issues.add(
+                "INVALID_EVIDENCE",
+                "D02_SERIAL_MISMATCH",
+                f"D02 direct evidence serial_b ({identity.get('serial_b')!r}) does not match stage endpoint B ({expected_serial_b!r})",
+            )
         # Timeline strict monotonic order on host coordinator clock.
         timeline = biz.get("timeline") if isinstance(biz.get("timeline"), dict) else {}
         order = list(d02_cfg.get("timeline_order") or ["a_offline", "b_redeemed", "b_uploaded", "a_online", "a_auth_failed"])
@@ -4763,6 +4795,7 @@ def build_parser() -> argparse.ArgumentParser:
     restore_stg.add_argument("--pid", type=int, default=None)
     restore_stg.add_argument("--process-start-time", default="")
     restore_stg.add_argument("--expected-baseline-sha256", default="")
+    restore_stg.add_argument("--prepare-only", action="store_true")
     restore_stg.add_argument("--restore-failed", action="store_true")
     restore_stg.add_argument("--detail", default="")
 
@@ -4957,6 +4990,7 @@ def main(argv: list[str] | None = None) -> int:
                 expected_baseline_sha256=args.expected_baseline_sha256,
                 restore_ok=not bool(args.restore_failed),
                 restore_detail=args.detail,
+                prepare_only=bool(args.prepare_only),
             )
             _print(result)
             return 0 if result["ok"] else VERDICT_EXIT["RESTORE_FAILED"]
