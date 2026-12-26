@@ -274,7 +274,7 @@ function Get-StagePorts {
 function Get-SceneEvidenceFiles {
     param([string]$ScenarioDir)
     $files = @()
-    foreach ($name in @('result.json', 'lock-proof.json', 'native-snapshot.ndjson', 'injection.ndjson', 'server-segments.json', 'coverage_A.json', 'coverage_B.json')) {
+    foreach ($name in @('result.json', 'lock-proof.json', 'native-snapshot.ndjson', 'injection.ndjson', 'server-segments.json', 'coverage_A.json', 'coverage_B.json', 'cdp-forwards.json')) {
         $candidate = Join-Path $ScenarioDir $name
         if (Test-Path -LiteralPath $candidate) { $files += $candidate }
     }
@@ -1231,6 +1231,10 @@ if ($Item.StartsWith('D')) {
     if (Test-Path -LiteralPath (Join-Path $runDir 'device.json')) {
         [void](New-Item -ItemType Directory -Path $evidenceDir -Force)
         Copy-Item -LiteralPath (Join-Path $runDir 'device.json') -Destination (Join-Path $evidenceDir 'device-run.json') -Force
+    }
+    if (Test-Path -LiteralPath (Join-Path $scenarioDir 'cdp-forwards.json')) {
+        [void](New-Item -ItemType Directory -Path $evidenceDir -Force)
+        Copy-Item -LiteralPath (Join-Path $scenarioDir 'cdp-forwards.json') -Destination (Join-Path $evidenceDir 'cdp-forwards.json') -Force
     }
     if ($Item -eq 'D02') {
         $d02BizPath = Join-Path $scenarioDir 'd02-direct-evidence.json'

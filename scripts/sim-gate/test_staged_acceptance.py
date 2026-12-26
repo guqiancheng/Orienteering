@@ -2150,5 +2150,193 @@ class ZeroTouchCoreTests(StagedFixture):
         self.assertIn("D02_SERIAL_MISMATCH", {i["code"] for i in bad["issues"]})
 
 
+class DeviceGuardRegressionTests(unittest.TestCase):
+    REPO_ROOT = Path(__file__).resolve().parents[2]
+
+    def _run_ps(self, script: str):
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
+
+    def test_no_hardcoded_swipe_in_power_or_restoration(self):
+        for rel in ("scripts/sim-device/power.ps1", "scripts/sim-device/restoration.ps1"):
+            text = (self.REPO_ROOT / rel).read_text(encoding="utf8")
+            self.assertNotIn("input swipe 600 2300 600 400", text)
+            self.assertIn("Unlock-SimNonSecureKeyguard", text)
+
+    def test_restore_stage_catches_restore_simpair_exception(self):
+        text = (self.REPO_ROOT / "scripts/run_sim_device.ps1").read_text(encoding="utf8")
+        self.assertIn("Restore-SimPair $baselineFull @($activeDevice) $journal -PreserveOtherPending", text)
+        self.assertIn("RestoreStage exception for", text)
+        self.assertIn("--restore-failed", text)
+
+    def test_battery_gate_blocks_low_stopped_and_unknown(self):
+        adb_ps1 = str(self.REPO_ROOT / "scripts/sim-device/adb.ps1").replace("'", "''")
+        ps = f"""
+. '{adb_ps1}'
+$script:mockOut = ''
+function Invoke-SimAdbShell {{ param([string]$Serial, [string]$Command, [int]$TimeoutMs=60000, [switch]$AllowFail)
+    return [pscustomobject]@{{ ExitCode = 0; StdOut = $script:mockOut; StdErr = ''; Output = $script:mockOut }}
+}}
+$script:mockOut = "Current Battery Service state:`n  UPDATES STOPPED`n  level: 80`n  USB powered: true"
+$r1 = Assert-SimBatteryLevelGate -Serial 'SER1' -MinLevel 25
+$script:mockOut = "Current Battery Service state:`n  USB powered: true"
+$r2 = Assert-SimBatteryLevelGate -Serial 'SER1' -MinLevel 25
+$script:mockOut = "Current Battery Service state:`n  level: 20`n  USB powered: true"
+$r3 = Assert-SimBatteryLevelGate -Serial 'SER1' -MinLevel 25
+$script:mockOut = "Current Battery Service state:`n  level: 60`n  USB powered: true"
+$r4 = Assert-SimBatteryLevelGate -Serial 'SER1' -MinLevel 25
+[ordered]@{{
+    stopped = @{{ ok = $r1.ok; code = $r1.code }}
+    unknown = @{{ ok = $r2.ok; code = $r2.code }}
+    low = @{{ ok = $r3.ok; code = $r3.code }}
+    good = @{{ ok = $r4.ok; code = $r4.code; level = $r4.level }}
+}} | ConvertTo-Json -Compress
+"""
+        code, out, err = self._run_ps(ps)
+        self.assertEqual(code, 0, msg=err)
+        data = json.loads(out)
+        self.assertEqual((data["stopped"]["ok"], data["stopped"]["code"]), (False, "BATTERY_UPDATES_STOPPED"))
+        self.assertEqual((data["unknown"]["ok"], data["unknown"]["code"]), (False, "BATTERY_LEVEL_UNKNOWN"))
+        self.assertEqual((data["low"]["ok"], data["low"]["code"]), (False, "BATTERY_LEVEL_LOW"))
+        self.assertEqual((data["good"]["ok"], data["good"]["level"]), (True, 60))
+
+    def test_power_restore_asleep_baseline_and_stay_on_bitmask(self):
+        power_ps1 = str(self.REPO_ROOT / "scripts/sim-device/power.ps1").replace("'", "''")
+        ps = f"""
+. '{power_ps1}'
+$script:stayOn = '0'
+$script:awake = $true
+$script:cmds = @()
+function Invoke-SimAdbShell {{ param([string]$Serial, [string]$Command, [int]$TimeoutMs=60000, [switch]$AllowFail)
+    $script:cmds += $Command
+    if ($Command -match '^settings put global stay_on_while_plugged_in (\\d+)$') {{ $script:stayOn = $Matches[1]; return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }} }}
+    if ($Command -eq 'settings get global stay_on_while_plugged_in') {{ return [pscustomobject]@{{ ExitCode = 0; StdOut = $script:stayOn; StdErr = ''; Output = $script:stayOn }} }}
+    if ($Command -eq 'dumpsys battery reset') {{ return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }} }}
+    if ($Command -eq 'dumpsys battery') {{ return [pscustomobject]@{{ ExitCode = 0; StdOut = "AC powered: false`nUSB powered: true`nWireless powered: false`nstatus: 2`nlevel: 52"; StdErr = ''; Output = '' }} }}
+    if ($Command -eq 'input keyevent KEYCODE_SLEEP') {{ $script:awake = $false; return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }} }}
+    return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }}
+}}
+function Get-SimDevicePowerState {{ param([string]$Serial)
+    return [pscustomobject]@{{ Awake = $script:awake; DisplayState = $(if ($script:awake) {{ 'ON' }} else {{ 'OFF' }}); KeyguardShowing = (-not $script:awake); Raw = '' }}
+}}
+function Get-SimKeyguardState {{ param([string]$Serial)
+    return [pscustomobject]@{{ Showing = (-not $script:awake); InputRestricted = $false; Raw = '' }}
+}}
+$saved = [pscustomobject]@{{
+    awake = $false
+    keyguard_showing = $true
+    stay_on_while_plugged_in = '7'
+    battery = [pscustomobject]@{{ ac_powered = $false; usb_powered = $true; wireless_powered = $false; level = 80 }}
+}}
+$res = Restore-SimPowerState -Serial 'SER1' -State $saved -AttemptUnlock
+[ordered]@{{ ok = $res.ok; blockers = @($res.blockers); stay_on = $script:stayOn; awake = $script:awake }} | ConvertTo-Json -Compress
+"""
+        code, out, err = self._run_ps(ps)
+        self.assertEqual(code, 0, msg=err)
+        data = json.loads(out)
+        self.assertTrue(data["ok"], msg=data)
+        self.assertEqual(data["blockers"], [])
+        self.assertEqual(data["stay_on"], "7")
+        self.assertFalse(data["awake"])
+
+    def test_restore_adb_forwards_removes_only_owned_and_keeps_foreign(self):
+        rest_ps1 = str(self.REPO_ROOT / "scripts/sim-device/restoration.ps1").replace("'", "''")
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest_path = Path(tmp) / "cdp-forwards.json"
+            manifest_path.write_text(json.dumps({
+                "kind": "cdp-forwards",
+                "version": 1,
+                "run_id": "run-1",
+                "entries": [
+                    {"serial": "SER1", "local_port": 51001, "remote_socket": "localabstract:webview_devtools_remote_111", "pid": 111, "run_id": "run-1"},
+                    {"serial": "SER1", "local_port": 51002, "remote_socket": "localabstract:webview_devtools_remote_222", "pid": 222, "run_id": "run-1"},
+                    {"serial": "SER1", "local_port": 51003, "remote_socket": "localabstract:webview_devtools_remote_333", "pid": 333, "run_id": "run-1"},
+                ],
+            }), encoding="utf8")
+            mpath = str(manifest_path).replace("'", "''")
+            ps = f"""
+. '{rest_ps1}'
+$script:forwards = @(
+    'SER1 tcp:50000 localabstract:baseline_sock',
+    'SER1 tcp:51001 localabstract:webview_devtools_remote_111',
+    'SER1 tcp:51002 localabstract:other_process_sock',
+    'SER1 tcp:59999 localabstract:unrelated_tool'
+)
+$script:removed = @()
+function Invoke-SimAdb {{ param([string[]]$Arguments=@(), [string]$Serial='', [int]$TimeoutMs=120000, [switch]$AllowFail)
+    if ($Arguments[0] -eq 'forward' -and $Arguments[1] -eq '--list') {{
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = ($script:forwards -join "`n"); StdErr = ''; Output = ($script:forwards -join "`n") }}
+    }}
+    if ($Arguments[0] -eq 'forward' -and $Arguments[1] -eq '--remove') {{
+        $tok = $Arguments[2]
+        $script:removed += $tok
+        $script:forwards = @($script:forwards | Where-Object {{ $_ -notmatch "\\s$([regex]::Escape($tok))\\s" }})
+        return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }}
+    }}
+    return [pscustomobject]@{{ ExitCode = 0; StdOut = ''; StdErr = ''; Output = '' }}
+}}
+$res = Restore-SimAdbForwards -Serial 'SER1' -SavedForwardLines @('SER1 tcp:50000 localabstract:baseline_sock') -OwnedForwardsPath '{mpath}' -RunId 'run-1'
+[ordered]@{{
+    ok = $res.ok
+    removed_ports = @($script:removed)
+    actual = @($res.actual)
+    skipped_absent = @($res.skipped_absent)
+    skipped_foreign_count = @($res.skipped_foreign).Count
+}} | ConvertTo-Json -Compress
+"""
+            code, out, err = self._run_ps(ps)
+            self.assertEqual(code, 0, msg=err)
+            data = json.loads(out)
+            self.assertTrue(data["ok"], msg=data)
+            self.assertEqual(data["removed_ports"], ["tcp:51001"])
+            self.assertIn("SER1 tcp:50000 localabstract:baseline_sock", data["actual"])
+            self.assertIn("SER1 tcp:51002 localabstract:other_process_sock", data["actual"])
+            self.assertIn("SER1 tcp:59999 localabstract:unrelated_tool", data["actual"])
+            self.assertNotIn("SER1 tcp:51001 localabstract:webview_devtools_remote_111", data["actual"])
+            self.assertEqual(data["skipped_absent"], ["tcp:51003"])
+            self.assertEqual(data["skipped_foreign_count"], 1)
+
+    def test_cdp_ts_record_and_parse_forward_remote(self):
+        cdp_src = (self.REPO_ROOT / "client/tests/e2e/sim-device/cdp.ts").read_text(encoding="utf8")
+        self.assertIn("export function recordCdpForward", cdp_src)
+        self.assertIn("export function removeOwnedCdpForward", cdp_src)
+        self.assertIn("localabstract:webview_devtools_remote_${pid}", cdp_src)
+        with tempfile.TemporaryDirectory() as tmp:
+            # Strip Playwright import in an isolated temp copy so the test runs without node_modules.
+            stubbed = cdp_src.replace(
+                "import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';",
+                "const chromium = {} as any; type Browser = any; type BrowserContext = any; type Page = any;",
+            )
+            tmp_cdp = Path(tmp) / "cdp.ts"
+            tmp_cdp.write_text(stubbed, encoding="utf8")
+            fwd_file = str(Path(tmp) / "cdp-forwards.json")
+            script = (
+                f"import {{ parseForwardRemote, recordCdpForward }} from {json.dumps(tmp_cdp.as_uri())};"
+                f"import fs from 'node:fs';"
+                f"recordCdpForward({{ serial: 'A1', local_port: 52001, remote_socket: 'localabstract:webview_devtools_remote_99', pid: 99, run_id: 'r1', created_at: '2026-12-26T00:00:00Z' }}, {json.dumps(fwd_file)});"
+                f"recordCdpForward({{ serial: 'B1', local_port: 52002, remote_socket: 'localabstract:webview_devtools_remote_88', pid: 88, run_id: 'r1', created_at: '2026-12-26T00:00:00Z' }}, {json.dumps(fwd_file)});"
+                "const data = JSON.parse(fs.readFileSync(" + json.dumps(fwd_file) + ", 'utf8'));"
+                "const out = parseForwardRemote('A1 tcp:52001 localabstract:webview_devtools_remote_99\\nB1 tcp:52002 localabstract:other', 'A1', 52001);"
+                "const miss = parseForwardRemote('A1 tcp:52001 localabstract:webview_devtools_remote_99', 'A1', 59999);"
+                "console.log(JSON.stringify({ count: data.entries.length, out, miss }));"
+            )
+            proc = subprocess.run(
+                ["node", "--experimental-strip-types", "--input-type=module", "-e", script],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            res = json.loads(proc.stdout.strip().splitlines()[-1])
+            self.assertEqual(res["count"], 2)
+            self.assertEqual(res["out"], "localabstract:webview_devtools_remote_99")
+            self.assertIsNone(res["miss"])
+
+
 if __name__ == "__main__":
     unittest.main()

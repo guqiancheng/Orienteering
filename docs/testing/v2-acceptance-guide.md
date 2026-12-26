@@ -18,6 +18,13 @@
 - **普通阶段受控恢复 `RestoreStage` 与生命周期分离**：`run_sim_device.ps1 -RestoreStage` / `run_v2_acceptance.ps1 -Action RestoreStage` 执行 10 步同批次受控恢复事务（校验租约/PID 与启动时间、禁止跨批次、核验基线摘要、保留他角色 pending、关闭中断/失败 attempt 并保留历史）；生命周期字段（`COMPLETED` / `INTERRUPTED` / `FAILED`）与正式 6 级评定（`RESTORE_FAILED > INVALID_EVIDENCE > BLOCKED_ENV > IN_PROGRESS > NEEDS_FIX > PASS`）严格分离。
 - **`RunAll`、`DeviceFast` 与补登记并存**：`run_v2_acceptance.ps1 -Action RunAll`（默认 `dual_online`，支持 `-Resume`、`-Profile Full|DeviceFast`、`-Only` 逗号分隔、`-FailFast`）提供全自动编排；`Full + Release` 经只读全量预检 46/46 PASS 后自动 `Finalize`。`DeviceFast` 输出独立 `reports/device-fast-diagnostic.{json,md}` 并硬编码 `release_eligible = false`。按 2026-12-26 裁决，同业务代码、同构建测试 APK 下仅改脚本/文档不作废既有 PASS 证据，符合条件的 Quick/分项报告经主控台核实后可独立补登记正式签收。
 
+## 设备守护、CDP 精确回收与恢复加固（`V2-ZERO-TOUCH-GUARD`）
+
+- **CDP 转发精确归属回收**：`cdp.ts` 在每条 `adb forward` 建立后立即按 `(serial, local_port)` 独立持久化 `(serial, local_port, remote_socket, pid, run_id)` 至本次运行的 `cdp-forwards.json`；结束清理与 `Restore-SimAdbForwards` 均仅核对当前 `localabstract:webview_devtools_remote_<pid>` 后精确移除本次创建的转发（已消失跳过，被他用或归属不明保留诊断记录且不误删），已取消对非基线新增转发的无差别差集删除。
+- **统一动态滑屏与按序恢复**：`power.ps1`、`restoration.ps1` 与 `preflight.ps1` 全部移除硬编码滑屏，统一使用 `Unlock-SimNonSecureKeyguard` / `Invoke-SimSwipeUnlock`（仅唤醒且非安全滑动锁屏下有限重试并回读；遇安全锁 `inputRestricted=true` 或未知 MIUI/HyperOS 弹窗阻断并输出脱敏焦点诊断）。`Restore-SimDeviceState` 严格按序执行：`业务完成 → 恢复电池真实供电 → 恢复网络与测试权限 → 恢复辅助设置 → 恢复原常亮位掩码 → 恢复原屏幕 awake 状态 → 最终回读`。原始基线为息屏时正确还原息屏不再误报 `RESTORE_FAILED`；已改设备状态但最终恢复未完成维持最高优先级 `RESTORE_FAILED`。
+- **真实电量门禁与常亮位掩码**：`battery unplug` 前（`preflight.ps1`、`Set-SimBatteryUnplugged` 及 `D04` `prepareD04Lock` 锁屏前复检）统一检查电量 ≥25%、无 `UPDATES STOPPED` 且读数有效；恢复阶段仅验证真实供电状态与基线一致，不要求百分比回退。设备阶段保存完整 `stay_on_while_plugged_in` 位掩码；进入 `D04` 锁屏前显式置 `0` 并回读确认，结束后精确恢复原位掩码。
+- **受控恢复异常审计与异常矩阵**：`run_sim_device.ps1` 在 `$RestoreStage` 调用 `Restore-SimPair` 外包 `try/catch`，异常时补调一次 `--restore-failed` 落盘审计事件并保留原 `pending-restore` 阻断。不修改全局勿扰模式（DND），沿用 `wakeup_for_keyguard_notification=0`。ADB 掉线按阶段分级处理（业务前有限重试、`unauthorized` 立即阻断、`D04` 计量中掉线判失败、恢复中掉线判 `RESTORE_FAILED`，不默认全局重启 `adb server`）。
+
 本指南以最新负责人裁决为准。
 
 ## V2 分时无人值守验收改造方案
