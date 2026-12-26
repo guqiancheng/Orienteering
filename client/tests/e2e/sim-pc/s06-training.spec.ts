@@ -61,6 +61,12 @@ async function trainingRunIdFromStorage(page: Page): Promise<number> {
   return id!;
 }
 
+function startTrainingButton(page: Page, eventName: string) {
+  return page.getByRole('region', { name: '训练课程列表' })
+    .locator('section', { has: page.getByRole('heading', { name: eventName, exact: true }) })
+    .getByRole('button', { name: '开始训练', exact: true });
+}
+
 test('s06 纸质图训练与教练分析台', async ({ request }) => {
   const actors: Actor[] = [];
   try {
@@ -128,7 +134,7 @@ async function runTrainingScenario(request: APIRequestContext, launch: ReturnTyp
   // Accuracy above 50 m from the start guarantees the first punch fails on precision.
   await setSensor(A.page, { lat: ROUTE.controls[0].lat, lng: ROUTE.controls[0].lng, accuracy: 65, provider: 'gps' });
   const requestMark = A.requests.length;
-  await A.page.getByRole('button', { name: '开始训练' }).click();
+  await startTrainingButton(A.page, seed.eventName).click();
   await A.page.waitForURL('**/training/run', { timeout: 20_000 });
   await expect(A.page.getByRole('heading', { name: '纯纸质图训练' })).toBeVisible();
   await expect(A.page.getByRole('heading', { name: '第 1 点' })).toBeVisible({ timeout: 20_000 });
@@ -173,7 +179,7 @@ async function runTrainingScenario(request: APIRequestContext, launch: ReturnTyp
   await A.page.getByRole('button', { name: '返回队员主页并清理本机' }).click();
   await A.page.getByRole('dialog').getByRole('button', { name: '确认退出并清理' }).click();
   await A.page.waitForURL('**/hub', { timeout: 20_000 });
-  await expect(A.page.getByText('3 条')).toBeVisible({ timeout: 20_000 });
+  await expect(A.page.getByText('3 条', { exact: true })).toBeVisible({ timeout: 20_000 });
   const hubText = await A.page.locator('main').innerText();
   expect(hubText).toContain('正式赛');
   expect(hubText.match(/训练/g)?.length).toBeGreaterThanOrEqual(2);
@@ -191,7 +197,7 @@ async function runTrainingScenario(request: APIRequestContext, launch: ReturnTyp
       enabled: true, lat, lng, accuracy: 5,
     }));
   }, { lat: ROUTE.controls[0].lat, lng: ROUTE.controls[0].lng });
-  await M.page.getByRole('button', { name: '开始训练' }).click();
+  await startTrainingButton(M.page, seed.eventName).click();
   await M.page.waitForURL('**/training/run', { timeout: 20_000 });
   await expect(M.page.getByRole('heading', { name: '第 1 点' })).toBeVisible({ timeout: 20_000 });
   await M.page.waitForTimeout(800);
@@ -247,37 +253,49 @@ async function runTrainingScenario(request: APIRequestContext, launch: ReturnTyp
   await W.page.getByTestId('analysis-scope-TRAINING').click();
   await expect(W.page.locator('[data-testid^="analysis-preview-TRAINING-"]')).toHaveCount(1, { timeout: 20_000 });
   await expect(W.page.locator('[data-testid^="analysis-preview-RACE-"]')).toHaveCount(0);
-  await expect(W.page.getByTestId('analysis-replay-loaded')).toHaveCount(0);
+  await expect(W.page.getByTestId('ghost-replay-loaded')).toHaveCount(0);
   await expect(map.locator('[data-heatmap-cell]').first()).toBeVisible();
   expect(segmentRequests).toHaveLength(0);
-  await W.page.getByTestId('analysis-load-segments').click();
-  await expect(W.page.getByTestId('analysis-replay-loaded')).toBeVisible();
+  await W.page.getByTestId('ghost-load-segments').click();
+  await expect(W.page.getByTestId('ghost-replay-loaded')).toBeVisible();
   expect(segmentRequests).toHaveLength(1);
   expect(segmentRequests[0]).toContain('/api/v1/admin/tracks/TRAINING/');
-  const loadedText = await W.page.getByTestId('analysis-replay-loaded').innerText();
-  expect(loadedText).toMatch(/完整点数\s*\d+/);
-  expect(loadedText).toContain('含 1 处断档');
-  await expect(W.page.getByTestId('analysis-replay-loaded').locator('tbody tr')).toHaveCount(2);
+  await expect(W.page.getByTestId('ghost-preview-list')).toContainText(`轨迹 #${gapRunId} · 2 段 / 240 点`);
+  // Ghost Replay renders separate polylines at gaps. Each seeded boot spans 180 s.
+  const lines = W.page.getByTestId('ghost-replay-loaded').locator('svg polyline');
+  await expect(lines).toHaveCount(2);
+  expect(await lines.evaluateAll((paths: SVGPolylineElement[]) =>
+    paths.map((line) => line.points.numberOfItems))).toEqual([120, 120]);
 
-  const clock = W.page.getByTestId('analysis-replay-clock');
+  const clock = W.page.getByTestId('ghost-replay-clock');
   const initialClock = (await clock.textContent()) ?? '';
-  await W.page.getByTestId('analysis-replay-toggle').click();
-  await expect(W.page.getByTestId('analysis-replay-toggle')).toContainText('暂停回放');
+  await W.page.getByTestId('ghost-play-toggle').click();
+  await expect(W.page.getByTestId('ghost-play-toggle')).toContainText('暂停回放');
   await expect(clock).not.toHaveText(initialClock);
-  await expect(W.page.getByTestId('analysis-replay-marker')).toHaveCount(1);
-  await W.page.getByTestId('analysis-replay-reset').click();
-  await expect(W.page.getByTestId('analysis-replay-toggle')).toContainText('播放回放');
+  const marker = W.page.locator('[data-testid^="ghost-marker-"]');
+  await expect(marker).toHaveCount(1);
+  await W.page.getByTestId('ghost-play-toggle').click();
+  await expect(W.page.getByTestId('ghost-play-toggle')).toContainText('播放回放');
+  const progress = W.page.getByTestId('ghost-replay-progress');
+  await progress.fill('180500');
+  await expect(marker).toHaveAttribute('data-in-gap', 'true');
+  await progress.fill('181000');
+  await expect(marker).toHaveAttribute('data-in-gap', 'false');
+  await W.page.getByTestId('ghost-play-reset').click();
+  await expect(W.page.getByTestId('ghost-play-toggle')).toContainText('播放回放');
+
+  await expect(clock).toHaveText(initialClock);
 
   // Compare scope merges both owners; switching clears the loaded replay again.
   await W.page.getByTestId('analysis-scope-COMPARE').click();
   await expect(W.page.locator('[data-testid^="analysis-preview-"]')).toHaveCount(3, { timeout: 20_000 });
-  await expect(W.page.getByTestId('analysis-replay-loaded')).toHaveCount(0);
-  await W.page.getByTestId('analysis-load-segments').click();
-  await expect(W.page.getByTestId('analysis-replay-loaded')).toBeVisible();
+  await expect(W.page.getByTestId('ghost-replay-loaded')).toHaveCount(0);
+  await W.page.getByTestId('ghost-load-segments').click();
+  await expect(W.page.getByTestId('ghost-replay-loaded')).toBeVisible();
   expect(segmentRequests).toHaveLength(2);
   await W.page.getByTestId('analysis-scope-RACE').click();
   await expect(W.page.locator('[data-testid^="analysis-preview-RACE-"]')).toHaveCount(2, { timeout: 20_000 });
-  await expect(W.page.getByTestId('analysis-replay-loaded')).toHaveCount(0);
+  await expect(W.page.getByTestId('ghost-replay-loaded')).toHaveCount(0);
 
   verify('s06', String(eventId), String(trainingRunId), String(mockRunId), 's06-before.json', 's06-after.json');
   done('S06', ['F13', 'F14', 'F16', 'F17', 'F18', 'F19', 'F20'], {

@@ -53,7 +53,7 @@ async function runExitScenario(request: APIRequestContext, launch: ReturnType<ty
   await ui.logoutMember(A);
   await ui.loginAthlete(A, 'S01001', '2468');
   await expect(A.page.getByText(seed.eventName).first()).toBeVisible();
-  await expect(A.page.getByText('1 条')).toBeVisible();
+  await expect(A.page.getByText('1 条', { exact: true })).toBeVisible();
   await expect(A.page.getByText('正式赛').first()).toBeVisible();
   await expect(A.page.getByText('队员模式').first()).toBeVisible();
 
@@ -62,7 +62,7 @@ async function runExitScenario(request: APIRequestContext, launch: ReturnType<ty
   await ui.loginAthlete(A, 'S01001', '2468');
   await expect(A.page.getByText('S02 异服赛事').first()).toBeVisible({ timeout: 20_000 });
   await expect(A.page.getByText(seed.eventName)).toHaveCount(0);
-  await expect(A.page.getByText('1 条')).toBeVisible();
+  await expect(A.page.getByText('1 条', { exact: true })).toBeVisible();
   await ui.switchServer(A, null);
   await ui.loginAthlete(A, 'S01001', '2468');
   await expect(A.page.getByText(seed.eventName).first()).toBeVisible({ timeout: 20_000 });
@@ -72,7 +72,7 @@ async function runExitScenario(request: APIRequestContext, launch: ReturnType<ty
   const B = await launch('B');
   await ui.loginAthlete(B, 'S01002', '2468');
   await expect(B.page.getByText('林晓').first()).toBeVisible();
-  await expect(B.page.getByText('0 条')).toBeVisible();
+  await expect(B.page.getByText('0 条', { exact: true })).toBeVisible();
   await expect(B.page.getByText(/暂无正式赛或训练记录/)).toBeVisible();
   await ui.joinByCode(B, seed.joinCode);
   await ui.joinAsMember(B, '林晓', 'S01002');
@@ -93,7 +93,7 @@ async function runExitScenario(request: APIRequestContext, launch: ReturnType<ty
   // Logout on another record without confirming, then re-login: no operation rights remain.
   await ui.logoutMember(B);
   await ui.loginAthlete(B, 'S01002', '2468');
-  await expect(B.page.getByText('1 条')).toBeVisible();
+  await expect(B.page.getByText('1 条', { exact: true })).toBeVisible();
   await expect(B.page.getByText('进行中的参赛记录')).toHaveCount(0);
   await expect(B.page.getByText('返回候赛继续参赛记录')).toHaveCount(0);
   await B.page.goto('http://127.0.0.1:15662/result');
