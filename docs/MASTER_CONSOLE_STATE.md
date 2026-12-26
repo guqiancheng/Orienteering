@@ -24,13 +24,12 @@
   11. `V2-ATHLETE-TRACK-AUTOLOAD` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-autoload` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-autoload/Orienteering` 仍存在，归属及清理由主控台复核。
   12. `V2-ATHLETE-TRACK-REALMAP` R1 — 已注销 Git 工作树、分支 `feat/v2-athlete-track-realmap` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-athlete-track-realmap/Orienteering` 仍存在，归属及清理由主控台复核。
   13. `V2-APP-BATTERY-PROMPT` R1 — 已注销 Git 工作树、分支 `codex/v2-app-battery-prompt` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/v2-app-battery-prompt/Orienteering` 因 Windows 长路径残留，归属及清理由主控台复核。
-  39. `FIX-ACCEPTANCE-PC-GATES` R1 — worktree `C:/Users/Administrator/.codex/worktrees/fix-acceptance-pc-gates/Orienteering`（HEAD `adfcd1d`，clean）、分支 `codex/fix-acceptance-pc-gates`、收件箱 `docs/reviews/inbox/FIX-ACCEPTANCE-PC-GATES-R1-Codex-133444.md`（快速合入 `946b681`，待清理）。
-  40. `FIX-SIM-DEVICE-D01-D04-D06` R2 — worktree `C:/Users/Administrator/.codex/worktrees/fix-sim-device-d01-d04-d06/Orienteering`（HEAD `1718b04`，clean）、分支 `codex/fix-sim-device-d01-d04-d06`、收件箱 `docs/reviews/inbox/FIX-SIM-DEVICE-D01-D04-D06-R2-Helium-142238.md`（快速合入 `20a33ee`，待清理）。
+  40. `FIX-SIM-DEVICE-D01-D04-D06` R2 — 已注销 Git worktree、分支 `codex/fix-sim-device-d01-d04-d06` 已删除；目录 `C:/Users/Administrator/.codex/worktrees/fix-sim-device-d01-d04-d06/Orienteering` 因 Windows 权限占用残留，归属及清理由主控台复核（`#39 FIX-ACCEPTANCE-PC-GATES` worktree 与分支已完整清理）。
 - 候选核验临时副本 `C:/Users/Administrator/AppData/Local/Temp/history-review-4e8192f4ec014204a54678f39a372a24` 待核实清理。
 - Release 签名配置位于 `C:/Users/Administrator/.codex/keys/orienteering-release.properties`，密钥库位于同目录；口令不入库。
 
 ## 未闭环事项
 
-- `GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 及对应 AUTO 门禁均已在 `docs/TASKS.csv` 登记为「已通过」（L0/L1/R01–R03 依据 `81721d5`，D04/D05 复验依据 `61782e4`）；历史诊断与验收证据目录只读保留。
+- `GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 及对应 AUTO 门禁均已在 `docs/TASKS.csv` 登记为「已通过」（L0/L1/R01–R03 依据 `81721d5`，D04/D05 复验依据 `61782e4`）；2026-12-26 放宽裁决已落库（`9eec6b6` / `9411128`），双机真机复验全过（`D02/D03/D05` 依据 `c2746ef` `auto-d01-d06-20261226-0208`，`D01/D04/D06` 依据 `4eea993` `retest-d01-d04-d06-20261226-1425`，合计 6/6、29/29 PASS）。历史诊断与验收证据目录只读保留。
 - 外部阅读导航 `D:/Learning _projects/定向越野文档/我的定向越野资料导航.md` 已于 2026-12-21 完成同步并闭环（`EXT-NAV-SYNC` R1 PASS，SHA-256 `202975E08E546F5CF8AC1CA38AFE482A10309B671BCCEE1704FA08BC91FF6D7D`，修复 13 处失效链接、补登 4 份核心入口，35 条链接零失效，无 Git merge/worktree）。
 - 未闭环的 T 级建议、历史设备诊断和发布授权见 Git 历史及任务表；v2.0.0 尚未正式发布。
