@@ -80,6 +80,6 @@
 
 ## 6. 独立检验必查项
 
-1. **静态门禁**：对任务改动路径运行 `node .agents/skills/hallmark/scripts/sloplint.mjs <path> --scope app --tier floor`，确认无新增 `10a`（`transition: all` / `top/left` 动画）、`33`（缺失 `aria-hidden`）、`39a`（边框抖动）或遗留 `#e879f9`。
+1. **静态门禁**：确认改动路径无新增 `transition: all` / `top`/`left` 布局属性动画、缺失 `aria-hidden` 的装饰 SVG、表单校验态边框宽度抖动或遗留 `#e879f9`（v2.1 施工期曾用临时技能 `hallmark/scripts/sloplint.mjs` 扫描，该一次性技能已于 `v2.1.0` 发版后退役）。
 2. **渲染对照**：在隔离环境截取桌面 `1440×900` 与手机 `390×844`（户外 + 夜跑双模式），与 [ui-unified-suite-demo.html](ui-unified-suite-demo.html) / [ui-polish-demo.html](ui-polish-demo.html) 核对配色、透视镜反差、触控不冲突。
 3. **静默兜底验证**：确认开启 `prefers-reduced-motion: reduce` 或点击顶栏「背景流动」暂停后，所有动效立即静止。

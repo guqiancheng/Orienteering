@@ -128,7 +128,7 @@
 
 1. **Web 与 Android 共享前端代码**
    - 推荐使用 **Vite + React（或 Vue 3）+ TypeScript + Tailwind CSS** 统一编写 Web 制图端与 App 端界面，通过 **Capacitor** 打包为 Android APK；定位直接调用 Android 系统原生 `LocationManager`（不依赖 Google Play 服务，适配国产安卓机），扫码采用纯 JS 解码。
-   - 界面设计与规范遵循项目已安装的 `.agents/skills/ui-ux-pro-max/`。
+   - 界面设计与规范遵循项目冻结视觉契约 [docs/DESIGN.md](DESIGN.md)。
 2. **坐标系强制统一（严禁跨坐标系计算距离）**
    - 高德地图使用 **GCJ-02**，Android 原生 GPS 返回 **WGS-84**。
    - 必须提供独立、经过严格单元测试的 `WGS-84 ↔ GCJ-02` 坐标转换与 **Haversine 球面距离计算模块**，数据库统一明确存储坐标系，确保 GPS 误差判定精确到米级。
