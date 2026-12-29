@@ -1,5 +1,6 @@
 ---
 name: dead-code-cleanup
+disable-model-invocation: true
 description: Detect and safely remove unused files, exports, functions, variables, CSS rules, and dependencies using static analysis tools before deletion. Use when cleaning up accumulated dead code after major milestones or refactors.
 ---
 

@@ -1,5 +1,6 @@
 ---
 name: architecture-audit
+disable-model-invocation: true
 description: Read-only architectural health check to detect oversized God files, circular dependencies, cross-layer coupling, and duplicated responsibilities, producing a prioritized, step-by-step refactoring plan. Use before scheduling refactoring tasks or during R3 architectural circuit-breaking.
 ---
 

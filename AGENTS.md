@@ -1,40 +1,23 @@
-## 当前执行口径（负责人裁决）
+# Orienteering 工程协作规则
 
-- 主目录 `D:\Learning _projects\Orienteering` 常驻 `master`，活跃开发 worktree 上限 **10 个**；当前主控台持有人见 `docs/MASTER_CONSOLE_STATE.md`，模板 4 交当前主控台。
-- 模板接力流水线规则见 `docs/RELAY_PIPELINE.md`（在途状态见 `docs/relay/STATE.md`）：接管流水线的 Dot 即为项目唯一主控台，负责发起、转交和终止；开发与检验窗口仅执行收到的模板并按模板回报，严禁自行派发、转交、合入或改动任务表。
-- 所有窗口先从主目录读取最新已提交的 `AGENTS.md`、`docs/TASKS.csv` 和 `docs/PLAYBOOK.md`（或 `git show master:路径`），覆盖旧 worktree 相反说明，无需为此合并 `master`。主控台合入预检优先用 `scripts/merge_precheck.ps1` 只读提取，无需全量读 CSV。跨任务同步见 `TECH_PLAN.md` §6.2.1。
-- **路由变更契约自闭环**：自 `v2.1` 起，新增或改动 `/api/v1/...` 路由或公开 OpenAPI 契约的后端任务，若无同批并行后端任务写冲突，派发定稿默认一并授权 `server/app/api/__init__.py`（如需挂载）、`server/tests/unit/test_openapi_contract.py`（仅本任务路由清单与断言）及隔离环境用锁定 `openapi-typescript` 自动生成的 `client/src/shared/api/schema.d.ts`（严禁手改），实现单任务闭环；仅并行写冲突或既有同步批次才单列 `API-SYNC`。
-- 负责人将某轮检验指令直接发给某 AI，即指定该会话为本轮核验者，覆盖任务表与临时规则推荐，无需因模型名不同再确认；同轮可并行发多名核验者。实际分工优先级：负责人指定 → 有效临时规则 → 任务表长期建议。历史交接文件仅作快照。
-- 负责人要求“生成任务供派发”时，主控台直接建独立 worktree、登记为开发中并输出正式模板 1；仅在询问“有哪些可做/可派发”时按 `dispatch` 输出只读预览。
+> 本文件仅保留所有窗口必须常驻遵守的核心红线与高频约定；详细模板、状态机、接力流程、主控台收口与验收脚本参数采用按需加载：
+> - 多模型交接模板、状态流转表与分工细则：[docs/PLAYBOOK.md](docs/PLAYBOOK.md)
+> - 模板接力流水线与在途状态：[docs/RELAY_PIPELINE.md](docs/RELAY_PIPELINE.md) / [docs/relay/STATE.md](docs/relay/STATE.md)
+> - 主控台持有人与活跃现场：[docs/MASTER_CONSOLE_STATE.md](docs/MASTER_CONSOLE_STATE.md) / [.agents/skills/orienteering-master-console/SKILL.md](.agents/skills/orienteering-master-console/SKILL.md)
+> - 无人值守验收与真机 Gate 口径：[docs/testing/v2-acceptance-guide.md](docs/testing/v2-acceptance-guide.md)
 
-## 主控台一句话接管与本地记录
+## 核心执行口径
 
-- 负责人对目标 Dot 说“由你接管 Orienteering 流水线”或“你现在是主控台”，即授予主控与调度权；全项目同一时刻仅认 1 名持有人，平台名仅作标识，流水线与执行窗口不得自行任命。**接管不等于批准新任务、修复扩权或合入**。
-- 接管步骤与《全局进度看板》四分区格式（一、待负责人处理；二、当前版本详细进度；三、历史已完结版本总览；四、主干与运行现场）按 `.trae/skills/orienteering-master-console/SKILL.md` 执行：核实旧主控停派与在途事项后，先独立提交 `docs/MASTER_CONSOLE_STATE.md` 唯一持有人记录，再补齐普通滞后登记并输出看板；**无法核实、缺权限或记录冲突时暂停报告，不宣称接管完成**。已在途任务仍由原窗口续跑，不重派。
-- `docs/MASTER_CONSOLE_STATE.md` 仅主控台单写，遵循**精简活跃态原则**：只留当前 1 条持有人记录 + 未闭环运行现场/设备/端口/残留路径 + 未落库待裁决事项；闭环即清理（历史留 Git），长期裁决升格入本文件；密钥、令牌、真实 PIN 只记配置位置，严禁入库。
+- **主目录与规则源**：`D:\Learning _projects\Orienteering` 常驻 `master`，活跃开发 worktree 上限 **10 个**。所有窗口先从主目录读取最新已提交的 `AGENTS.md`、`docs/TASKS.csv` 和 `docs/PLAYBOOK.md`（或 `git show master:路径`），覆盖旧 worktree 相反说明，无需为此合并 `master`。
+- **唯一主控台**：全项目同一时刻仅认 `docs/MASTER_CONSOLE_STATE.md` 登记的 1 名持有人负责调度、状态维护与合入；负责人明确说“由你接管 Orienteering 流水线”或“你现在是主控台”才触发接管（接管不等于批准新任务、修复扩权或合入，流程见 `orienteering-master-console` skill）。开发与检验窗口严禁自行派发、转交、合入或改动任务表。
+- **路由变更契约自闭环**：新增或改动 `/api/v1/...` 路由或公开 OpenAPI 契约的后端任务，若无同批并行后端任务写冲突，默认一并授权 `server/app/api/__init__.py`（如需挂载）、`server/tests/unit/test_openapi_contract.py`（仅本任务路由清单与断言）及隔离环境用锁定 `openapi-typescript` 自动生成的 `client/src/shared/api/schema.d.ts`（严禁手改）；仅并行写冲突时单列 `API-SYNC`（跨任务同步见 `docs/TECH_PLAN.md` §6.2.1）。
+- **敏感信息防入库**：密钥、令牌、真实 PIN、签名口令仅记配置位置，严禁写入代码、文档或 `docs/MASTER_CONSOLE_STATE.md`。
 
-## 会话标题
+## Git、发布与自动化验收
 
-- 开发、修复、方案、检验会话统一为 `任务ID｜中文描述｜Rn·角色`（描述 ≤ 25 字符，任务 ID 不缩写，不写模型名或提交号；角色为“开发 / 方案 / 修复 / 检验”）。主控临时执行窗口可用“主控台｜调度与验收”（标题不授主控权）。
-- 支持重命名工具时直接设置，不支持时保留首行标题并静默继续。PLAYBOOK 模板正文一律不写模型名，推荐模型仅注于模板上方。
-
-# 注意事项
-
-- 每次改动完成后必须创建对应 Git commit。
-- 推送 GitHub 须推送本地完整提交历史（不用孤立分支或压缩为单提交），仅明确推送目标分支（禁 `git push --all`），推送前核对提交者名称/邮箱。
-- 每次发布或更新 APK（含 GitHub Release 与本地包）必须附完整更新说明（版本号、主要更新/修复、安装或兼容说明、SHA-256），且与版本实际内容一致。
-- **v2 推送与发版节奏**：`v2.0` / `v2.1` / `v2.2` 阶段收口后正常推 `master` 至 GitHub；内部真机验收用独立仿真调试构建，不对外发 Release；`v2.0` 不发 APK，待 `v2.2`、`V2-PRE-DEVICE-GATES` 文档/指南/截图及 `GATE-V2.2-FIELD` 全部通过后，同步更新 `client/android/app/build.gradle` 的 `versionCode`/`versionName`，统一发布 `v2.0.0` 正式 Release 与 APK。
-
-## V2 及后续版本全无人值守功能验收（负责人裁决）
-
-- 永久取消人工功能点测与户外人工跑测；人工仅按需审查 UI 视觉风格。`GATE-V2.0`、`GATE-V2.1`、`GATE-V2.2-FIELD` 转为全无人值守自动化 Gate，执行与汇总说明见 [V2 无人值守验收指南](docs/testing/v2-acceptance-guide.md)。
-- **2026-12-26 放宽裁决（负责人确认，覆盖旧严口径）**：
-  1. **D04 锁屏时长**：正式锁屏窗口从 300 秒放宽为 **120 秒**（固定 **120 样本 / 24 窗**，每机独立 ≥114 样本、≥23 窗；比例阈值 ≥95% / ≥99% / 最长缺失 ≤30s 不变）。
-  2. **跨提交复用**：同一应用业务代码 / 同构建测试 APK 产物下，仅改动测试脚本或文档**不作废**既有 PASS 证据，允许跨提交复用。
-  3. **免拔插执行**：取消 `business_probe.ps1` 的 `other_role_offline` 物理拔插强制校验，允许两台真机同时插线直接执行并签收。
-  4. **Quick / 分项补登记**：允许以已通过的 Quick 或独立分项报告（如 `D02/D03/D05` `c2746ef` + `D01/D04/D06` `4eea993`）直接补登记正式签收，不再强制整套重跑。
-- 仅模拟真实用法与自然异常，禁止伪造状态/响应；设备/环境缺失、中断、证据不全或恢复失败仍阻断。自动化脚本与汇总器（`manifest.json`/`staged.py`/`business_probe.ps1`）须按本裁决同步对齐并过单测。
-- 主控台核实提交、交付物和报告后直接登记三项 Gate 结果；独立检验、修复审批、R3 熔断、批准合入、单写、签名、版本、更新说明与发布授权规则不变。
+- **提交与推送**：每次改动完成后必须创建对应 Git commit；推送 GitHub 须推送完整提交历史（禁用孤立分支或压为单提交），仅明确推送目标分支（禁 `git push --all`），推送前核对 `user.name`/`user.email`。
+- **发版与 APK**：内部真机仿真调试构建不对外发 Release；每次发布或更新正式 APK（含 GitHub Release 与本地包）须同步更新 `client/android/app/build.gradle`（`versionCode`/`versionName`）与 `CHANGELOG.md`，并附与实际内容一致的完整更新说明（版本号、主要更新/修复、安装或兼容说明、SHA-256）。
+- **全无人值守验收**：永久取消人工功能点测与户外人工跑测（人工仅按需审查 UI 视觉风格）。功能与真机验收统一走自动化 Gate，禁止伪造状态或响应；双真机零插拔编排、D04 120s 阈值、跨提交复用与恢复口径见 [v2-acceptance-guide.md](docs/testing/v2-acceptance-guide.md)。
 
 ## Git Commit 日志规范
 
@@ -59,34 +42,16 @@ Adopted-Report: <仅 Rn 修复（n≥2）填写本轮采纳收件箱报告文件
 
 `<type>` 约定：`feat`（开发）、`fix`（修复）、`merge`（合入）、`docs`（文档/任务表）、`chore`（工程配置）。
 
-## 测试与文档
+## 工程纪律、测试与文档
 
-- 负责人阅读入口为 `D:/Learning _projects/定向越野文档/我的定向越野资料导航.md`：修改收录资料、移动文件或清理 worktree 时同步更新快照（含来源版本与日期）、说明与链接并校验目标存在；无权限时交接中登记由主控台同步。
-- 涉及管理员流程/界面/功能变更，同步核查并更新 `docs/user-guides/admin.md` 及受影响截图（有并行冲突时由主控台统筹）。
-- 开发/修复收尾与独立检验各跑一次直接相关的轻量验证（界面改动只截当前界面），聚焦复杂计算、基本可用性与易错场景，避免纯文案/样式/属性赋值测试；全量、端到端与正式打包集中错峰执行（命令见 `TECH_PLAN.md` §6.3）。阶段收尾按实现巡检文档。
-- 开发与修复默认遵循 `.agents/skills/karpathy-guidelines/SKILL.md`；专项任务按主控台模板 1/3B 指定遵循 `dead-code-cleanup`、`code-simplifier` 或 `architecture-audit`。
+- **最小必要改动**：编码前明确假设与可验证目标；只改本任务必需路径，不引入未要求的抽象，不顺手格式化或重构无关代码。重构/体检/清理任务按需手动调用 `.agents/skills/` 下的 `architecture-audit`、`code-simplifier` 或 `dead-code-cleanup`。
+- **分级验证**：开发/修复收尾与独立检验各跑一次直接相关的轻量验证（界面改动只截当前界面），聚焦复杂计算、基本可用性与易错场景，避免纯文案/样式/属性赋值测试；全量、端到端与正式打包集中错峰执行（命令见 `docs/TECH_PLAN.md` §6.3）。
+- **文档同步**：涉及管理员流程/界面/功能变更，同步核查 `docs/user-guides/admin.md` 及受影响截图；修改收录资料、移动文件或清理 worktree 时同步更新外部阅读入口 `D:/Learning _projects/定向越野文档/我的定向越野资料导航.md`（无权限时在交接中登记由主控台同步）。
 
 ## 多模型协同与分支检验铁律
 
-1. **任务隔离**。主控台统一建独立分支与 worktree，隔离 `DATABASE_URL`、`DATA_DIR`、端口、代理与运行状态。仅改任务表或负责人明确授权路径；共享契约（`models.py`、`schemas.py`、`schema.d.ts`、`domain/` 等）须专项授权；功能分支严禁改 `TASKS.csv` 和 `TASKS.xlsx`。
-2. **独立检验**。同轮可多名核验者并行核验同一提交，但只采纳 1 份为正式结论；遇自写自审等冲突暂停报告。固定交付 commit、核对 clean，按 PRD/TECH_PLAN/授权逐提交核查并在隔离目录/副本跑一次轻量验证。
-   - **收件箱零提交落盘 & 防污染**：严禁改受跟踪文件、任务表或 `git add/commit`；将完整报告按 PLAYBOOK 标准模板写入 `<任务worktree>/docs/reviews/inbox/<任务ID>-<轮次>-<执行者简名>-<HHMMSS>.md`（禁覆盖，勿写主目录），并在**最终回复正文完整输出同一份报告**，文末直接附已填报告路径的模板 3A 或模板 4。严禁在任务 worktree 残留 `.app_secret_key`、临时 DB、截图或产物；临时验证环境用后清理。
-   - **中性工程措辞**：鉴权/会话/令牌/权限边界等缺陷统一用中性工程术语描述状态不一致与修复逻辑，防风控误报中断；若正文输出被中断，负责人可直接以收件箱文件推进。
-   - **定级校准与结论二选一**：严重/一般阻断，T 级建议不阻断。验收条款或冻结 Gate 明文的硬红线（权限/凭证隔离、物理隔离、数据/并发一致性、防注入/超限、约定错误码与契约）按实定级不豁免；其余项定“严重/一般”须给出正常使用或合理异常下的真实触发路径，同时满足①真实可达、②实质影响，否则一律定 T 级建议。无前提/环境阻塞须全量核查并仅输出 `PASS`（附模板 4）或 `NEEDS_FIX`（附模板 3A）；仅遇明确阻塞（提交缺失、非 clean、缺依赖）才停机并列未完成清单。
-3. **修复审批与 R3 熔断**。先提方案（模板 3A），负责人批准（模板 3B）后进入 Rn/FIX（n≥2）。低风险未扩权项可整批批准；规则变更、扩权、迁移和争议成绩裁决须逐项确认。**R3 架构熔断**：同任务到 R3 仍未 PASS，或连续两轮同类机制反复暴露新变体，暂停派发局部修复，先按 `architecture-audit` 做跨轮根因盘点，由负责人裁决走 `code-simplifier` 架构减法重构或收口转真机自动验收。
-4. **批准合入**。仅当前用户消息明确批准的任务可串行合入，预检与收口按主控台 skill §merge 执行；夹带任务表、越权或冲突即停。默认**快速合入**（收件箱/worktree/分支清理延后并记入 `MASTER_CONSOLE_STATE.md` 待清理清单，沿用本次批准后续批量清理）；负责人明确要求「标准收口」时当次清理。收口后仅输出看板，不自动派发。
-5. **任务表单写**。仅主控台在 `master` 核实证据后维护 `docs/TASKS.csv`，每次更新运行 `python scripts/sync_tasks_xlsx.py`；合入收口可将 CSV 与 `docs/relay/STATE.md`、`docs/MASTER_CONSOLE_STATE.md` 合并为一次 docs 提交（不入库派生 xlsx），其他任务表更新独立提交。禁为通过核对临时改状态。
-
-| 触发条件 | 开发任务状态变更 |
-| --- | --- |
-| 正式派发，已准备工作树 | 待开发 → 开发中 |
-| R1 提交并停止写入 | 开发中 → 待检验，记轮次与开发 commit |
-| 采纳报告 NEEDS_FIX | 待检验 → 待修复，修复中保持该状态 |
-| Rn 修复提交并停止写入 | 待修复 → 待检验，更新轮次与开发 commit |
-| 采纳报告 PASS | 待检验 → 待合入，记开发 commit 与检验摘要 |
-| 获批合入收口（含快速合入） | 待合入 → 检验通过，记最终轮次、开发 commit、摘要与合入标记 |
-
-补正限本轮授权、归属整理入下轮核查，均不改状态或轮次；异常转移须负责人书面裁决，已取消为终态。
-
-6. **交接与必附模板**。按 PLAYBOOK 填真实参数用 text 代码块交接，模板正文不写模型名（推荐模型仅注于上方）。非待开发、已有 worktree/未合并分支/在途执行者不得重复派发。**禁止遗漏模板**：正常完成开发/修复（附模板 2）、检验 `NEEDS_FIX`（附 3A）、方案（附 3B）、检验 `PASS`（附模板 4）必须在回复末尾完整输出下一阶段模板，仅阻塞停机、R3 熔断或待裁决时豁免。
-7. **派发即授权**。负责人直接派发或批准修复即授权本轮范围写入，核对后简记并立即执行，无需二次确认（只读预览/方案不授权写入）。同任务同轮仅 1 名写入者；遇重复执行、权限冲突或归属不明暂停报告，遗留改动单独提交不得覆盖/混入/丢弃（承接者记录原执行者、轮次、归属、授权与整理者，Trailer 用实际 Agent、原 Round 与前序 Target-Commit）。交付后停写、确认 HEAD/范围/clean 并附模板 2；换会话移交在途信息，不凭等待/clean/无新提交推定失联。
+1. **任务隔离与授权**：主控台统一建独立分支与 worktree，隔离 `DATABASE_URL`、`DATA_DIR`、端口、代理与运行状态。仅改任务表或负责人明确授权路径；共享契约（`models.py`、`schemas.py`、`schema.d.ts`、`domain/` 等）须专项授权；功能分支严禁改 `docs/TASKS.csv` 和 `docs/TASKS.xlsx`。派发或批准修复即授予本轮写入许可，同任务同轮仅 1 名写入者。
+2. **独立检验红线**：固定交付 commit、核对 clean，在隔离目录/副本跑一次轻量验证。严禁修改受跟踪文件、`git add/commit` 或残留 `.app_secret_key`/临时 DB/截图；将完整报告按 PLAYBOOK 模板写入 `<任务worktree>/docs/reviews/inbox/<任务ID>-<轮次>-<执行者简名>-<HHMMSS>.md`（禁覆盖，勿写主目录）并在最终回复正文完整输出。定级校准：安全/权限/物理隔离/数据并发一致性/契约错误码硬红线按实定级；其余项定“严重/一般”须同时满足①真实可达、②实质影响，否则定 T 级建议（不阻断）。无环境阻塞时全量核查并仅输出 `PASS` 或 `NEEDS_FIX`。
+3. **修复审批与 R3 熔断**：先提方案（模板 3A），负责人批准（模板 3B）后进入 Rn 修复（n≥2）。同任务到 R3 仍未 PASS，或连续两轮同类机制反复暴露新变体，触发 **R3 架构熔断**：暂停局部修复，先按 `architecture-audit` 盘点根因，由负责人裁决走 `code-simplifier` 重构或收口。
+4. **批准合入与任务表单写**：仅当前用户消息明确批准的任务可串行合入（默认快速合入，延后清理记入 `docs/MASTER_CONSOLE_STATE.md`；要求「标准收口」时当次清理），夹带任务表、越权或冲突即停。`docs/TASKS.csv` 仅主控台在 `master` 核实证据后单写并运行 `python scripts/sync_tasks_xlsx.py`（派生 xlsx 不入库）。
+5. **交接必附模板**：正常完成开发/修复（附模板 2）、检验 `NEEDS_FIX`（附 3A）、方案（附 3B）、检验 `PASS`（附模板 4）必须在回复末尾用 text 代码块完整输出下一阶段模板，模板正文禁写模型名（推荐仅注于上方）；仅阻塞停机、R3 熔断或待裁决时豁免。详细状态流转、多核验采纳、会话标题与交接例外见 [docs/PLAYBOOK.md](docs/PLAYBOOK.md)。

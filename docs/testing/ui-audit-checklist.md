@@ -1,6 +1,7 @@
 # Orienteering 双端 UI 审计清单
 
-> 本文档面向本项目现行精简 UI 技能组合（`UI/UX Pro Max` + `Jakub's Skills` 核心 10 项 + `Hallmark` `audit` 只读模式），为 Web 战术管理/复盘/制图端与 Mobile 户外/夜跑双光学端提供可执行的分层审计清单。
+> [!NOTE]
+> **归档说明（2026-12-30 Harness 审计）**：v2.1 双端 UI 精修与 2.3 节 6 项缺陷已随 `v2.1.0` 合入发布；为降低仓库体积与上下文开销，原 `.agents/skills/` 下的 12 个一次性外部 UI 技能（`ui-ux-pro-max`、`hallmark`、`better-*`、`interface-review`、`viewport-audit`）已移除。本文保留为历史审计基线与分层核查参考，现行视觉与交互规范以 [docs/DESIGN.md](../DESIGN.md) 和 [client/src/index.css](../../client/src/index.css) 为准。
 >
 > **唯一视觉契约**：[docs/DESIGN.md](../DESIGN.md) 与 [client/src/index.css](../../client/src/index.css)（`.web-tactical` / `.mobile-outdoor` / `.mobile-night`）。任何审计或修复都不得覆盖三套隔离光学 Token，也不得引入无关的营销页主题抽卡。
 

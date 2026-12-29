@@ -1,5 +1,6 @@
 ---
 name: code-simplifier
+disable-model-invocation: true
 description: Simplify and refine existing or recently generated code for clarity, consistency, and lower code volume without changing external behavior. Use when reducing AI-generated code bloat, flattening deep nesting, removing redundant abstractions, or performing R3 architectural simplification.
 ---
 

@@ -1,5 +1,6 @@
 ---
 name: orienteering-master-console
+disable-model-invocation: true
 description: Run Orienteering master-console checks and approved merges. Use for status, scan, merge, dispatch, 主控台看板, 待检验, 待合入, 合入, 可独立派发提示词. Do not use for feature development.
 ---
 
@@ -47,7 +48,7 @@ git branch --no-merged master
 
 #### 二、当前版本详细进度（总—分结构）
 
-- 先给出当前推进版本（`v2.0`、`v2.1`、`v2.2`）总体统计。
+- 先给出当前推进版本（如有活跃迭代版本；若全部已闭环则注明当前无未完结版本）总体统计。
 - 再按版本号逐一「总—分」展开：每个版本先用一行说明该版本总计、已合入、在途、待开发与 Gate 状态，紧接着用紧凑表格列出该版本包含的全部任务，列固定为 `任务ID｜内容｜状态｜备注 / 下一步`，明确标出在途进展、受阻或未解锁依赖。
 - 统计口径：总任务数只计该版本的开发任务（不含门禁行）；已合入取检验通过且是否合入 master 为是的任务数；在途为开发中、待检验、待合入、待修复合并数量；Gate 状态按该版本自动化 Gate（及可选 UI 风格审查）当前状态汇总（如「自动化 0/1 待验收」）。
 
@@ -97,7 +98,7 @@ git -C <worktree路径> status --short --branch
 
 ## 状态维护（TASKS.csv 状态机登记）
 
-`docs/TASKS.csv` 的状态维护是主控台职责（铁律 5：任务表仅在 master 单写），开发与检验模型不得改动。正常转移、轮次与提交记录统一按 master 的 `AGENTS.md` 铁律 5。逐项核对交付与报告，状态更新须运行 `python scripts/sync_tasks_xlsx.py`；合入收口时任务表登记可与 `docs/relay/STATE.md`、`docs/MASTER_CONSOLE_STATE.md` 合并为一次 docs 提交（仅暂存这些文档），其他状态更新仍独立提交（仅暂存 CSV）。每轮只登记一份采纳报告：在「最新检验结论/问题摘要」写明采纳报告文件名与核验者；同轮其余候选核验不登记为正式结论，也不单独触发状态流转。
+`docs/TASKS.csv` 的状态维护是主控台职责（仅在 master 单写），开发与检验模型不得改动。正常转移、轮次与提交记录统一按 master 的 `docs/PLAYBOOK.md` 状态流转表执行。逐项核对交付与报告，状态更新须运行 `python scripts/sync_tasks_xlsx.py`；合入收口时任务表登记可与 `docs/relay/STATE.md`、`docs/MASTER_CONSOLE_STATE.md` 合并为一次 docs 提交（仅暂存这些文档），其他状态更新仍独立提交（仅暂存 CSV）。每轮只登记一份采纳报告：在「最新检验结论/问题摘要」写明采纳报告文件名与核验者；同轮其余候选核验不登记为正式结论，也不单独触发状态流转。
 
 异常转移须由负责人书面裁决并登记：
 - 无当轮 commit 且 clean 作废 → `开发中`/`待修复` 回 `待开发`（释放名额）；
